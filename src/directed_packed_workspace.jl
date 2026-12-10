@@ -74,7 +74,8 @@ function PackedDirectedCanonicalizationWorkspace(capacity::Integer)
     )
 end
 
-@inline _packed_directed_vertex_bit(vertex::Int)::UInt64 = UInt64(1) << (vertex - 1)
+# Bit of `vertex` in `1:64`; the masked shift count compiles to a single shift.
+@inline _packed_directed_vertex_bit(vertex::Int)::UInt64 = UInt64(1) << ((vertex - 1) & 63)
 
 function _prepare_packed_directed_rows!(
     packed::PackedDirectedCanonicalizationWorkspace, graph::DirectedGCGraph
@@ -975,9 +976,12 @@ function _packed_directed_refine_queue!(
             cell_start = 64 - leading_zeros(below)
             above = before & ~(_packed_directed_vertex_bit(first_new) - UInt64(1))
             cell_end = iszero(above) ? n + 1 : trailing_zeros(above) + 1
-            span =
-                (_packed_directed_vertex_bit(cell_end) - UInt64(1)) &
-                ~(_packed_directed_vertex_bit(cell_start) - UInt64(1))
+            below_end = if cell_end > 64
+                typemax(UInt64)
+            else
+                _packed_directed_vertex_bit(cell_end) - UInt64(1)
+            end
+            span = below_end & ~(_packed_directed_vertex_bit(cell_start) - UInt64(1))
             fragments = packed.cell_starts & span
             new_starts &= ~fragments
             if !iszero(queued & _packed_directed_vertex_bit(cell_start))
