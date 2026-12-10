@@ -15,7 +15,8 @@ struct DirectedQueueRefinementScratch
     lab::Vector{Int}
     vertex_start::Vector{Int}
     cell_end::Vector{Int}
-    queued::Vector{Bool}
+    # Bit `start` is set when the cell starting at `start` is queued.
+    queued::Vector{UInt64}
     cursor::Vector{Int}
     splitter::Vector{Int}
     out_keys::Vector{Int}
@@ -41,7 +42,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
-        zeros(Bool, n),
+        zeros(UInt64, cld(n, 64)),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -159,6 +160,33 @@ end
 )::Bool
     @inbounds return scratch.out_keys[left] == scratch.out_keys[right] &&
                      scratch.in_keys[left] == scratch.in_keys[right]
+end
+
+@inline function _directed_queue_is_queued(
+    scratch::DirectedQueueRefinementScratch, start::Int
+)::Bool
+    @inbounds return !iszero(
+        scratch.queued[((start - 1) >> 6) + 1] & (UInt64(1) << ((start - 1) & 63))
+    )
+end
+
+@inline function _directed_queue_set_queued!(
+    scratch::DirectedQueueRefinementScratch, start::Int, value::Bool
+)::Nothing
+    word = ((start - 1) >> 6) + 1
+    bit = UInt64(1) << ((start - 1) & 63)
+    @inbounds scratch.queued[word] =
+        value ? scratch.queued[word] | bit : scratch.queued[word] & ~bit
+    return nothing
+end
+
+# The lowest queued start, or 0.
+@inline function _directed_queue_first(scratch::DirectedQueueRefinementScratch, n::Int)::Int
+    @inbounds for word in 1:cld(n, 64)
+        bits = scratch.queued[word]
+        iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
+    end
+    return 0
 end
 
 # Sorts `lab[start:stop]` by key: insertion sort for up to 32 members, else sorted runs of 16
@@ -293,7 +321,7 @@ function _directed_queue_split!(
         end
         _directed_queue_sort_cell!(scratch, touched_start, stop)
 
-        was_queued = scratch.queued[start]
+        was_queued = _directed_queue_is_queued(scratch, start)
         largest_start = start
         largest_size = 0
         fragment_start = start
@@ -309,14 +337,14 @@ function _directed_queue_split!(
                 !_directed_queue_key_equal(scratch, vertex, scratch.lab[position + 1])
                 scratch.cell_end[fragment_start] = position
                 size = position - fragment_start + 1
-                scratch.queued[fragment_start] = true
+                _directed_queue_set_queued!(scratch, fragment_start, true)
                 if size > largest_size
                     largest_start = fragment_start
                     largest_size = size
                 end
             end
         end
-        was_queued || (scratch.queued[largest_start] = false)
+        was_queued || _directed_queue_set_queued!(scratch, largest_start, false)
     end
 
     @inbounds for index in 1:touched_count
@@ -358,12 +386,12 @@ function _directed_queue_refine!(
         scratch.cell_end[position] = position + counts[color] - 1
         position += counts[color]
     end
-    @inbounds for start in 1:n
-        scratch.queued[start] = false
+    @inbounds for word in 1:cld(n, 64)
+        scratch.queued[word] = UInt64(0)
     end
     @inbounds for color in 1:num_colors
-        scratch.queued[scratch.splitter[color]] =
-            iszero(singleton_color) || color == singleton_color
+        (iszero(singleton_color) || color == singleton_color) &&
+            _directed_queue_set_queued!(scratch, scratch.splitter[color], true)
     end
     @inbounds for vertex in 1:n
         color = color_stack[vertex, depth]
@@ -373,19 +401,11 @@ function _directed_queue_refine!(
     end
 
     cells = num_colors
-    start = 1
     @inbounds while cells < n
-        while start <= n && !scratch.queued[start]
-            start += 1
-        end
-        start > n && break
-        scratch.queued[start] = false
-        split = _directed_queue_split!(scratch, start)
-        cells += split
-        if split > 0
-            # A split may queue starts below the current one.
-            start = 1
-        end
+        start = _directed_queue_first(scratch, n)
+        iszero(start) && break
+        _directed_queue_set_queued!(scratch, start, false)
+        cells += _directed_queue_split!(scratch, start)
     end
 
     rank = 0
