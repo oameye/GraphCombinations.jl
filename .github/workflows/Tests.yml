@@ -71,7 +71,10 @@ jobs:
           julia --project=. -e 'using Test, GraphCombinations;
           include("test/directed_canonicalization.jl");
           include("test/directed_workspace.jl");
-          include("test/directed_levelwise.jl")'
+          include("test/directed_levelwise.jl");
+          include("test/directed_witness_buffer.jl");
+          include("test/directed_recursive.jl");
+          include("test/directed_components.jl")'
       - name: Run static analysis
         if: ${{ matrix.version != 'lts' }}
         run: julia --project=. -e 'using Pkg; Pkg.test(; test_args=["static"])'

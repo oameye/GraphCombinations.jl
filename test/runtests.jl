@@ -12,7 +12,11 @@ if STATIC_ANALYSIS
         using JET
         report = JET.report_package(
             GraphCombinations;
-            target_modules=(GraphCombinations, GraphCombinations.DirectedLevelwise),
+            target_modules=(
+                GraphCombinations,
+                GraphCombinations.DirectedLevelwise,
+                GraphCombinations.DirectedRecursive,
+            ),
         )
         @test isempty(JET.get_reports(report))
     end
@@ -97,12 +101,24 @@ else
         include("directed_workspace.jl")
     end
 
+    @testset "directed witness-only result" begin
+        include("directed_witness_buffer.jl")
+    end
+
     @testset "packed directed workspace" begin
         include("directed_packed_workspace.jl")
     end
 
     @testset "levelwise directed canonicalization" begin
         include("directed_levelwise.jl")
+    end
+
+    @testset "recursive stabilizer directed workspace" begin
+        include("directed_recursive.jl")
+    end
+
+    @testset "directed component decomposition" begin
+        include("directed_components.jl")
     end
 
     @testset "Wick reference oracle" begin

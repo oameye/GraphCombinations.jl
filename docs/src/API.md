@@ -44,7 +44,9 @@ result; the workspace and buffer types support repeated warmed calls without all
 `canonicalize_directed_simple!` is the fast entry point: it uses the one-word levelwise kernel
 for loop-free simple graphs with at most 64 vertices, routes every other graph to the general
 kernel, and returns the same canonical image, witness, and automorphism order as
-`canonicalize_directed!`.
+`canonicalize_directed!`. `canonicalize_directed_components!` canonicalizes each weak component
+separately and combines the results; a buffer built with `materialize_canonical=false` keeps only
+the witness and automorphism order.
 
 ### Graphs and storage
 
@@ -54,6 +56,7 @@ DirectedGCGraphBuffer
 load_directed_graph!
 DirectedCanonicalizationWorkspace
 DirectedSimpleCanonicalizationWorkspace
+DirectedComponentCanonicalizationWorkspace
 DirectedCanonicalizationBuffer
 ```
 
@@ -63,6 +66,7 @@ DirectedCanonicalizationBuffer
 canonicalize_directed
 canonicalize_directed!
 canonicalize_directed_simple!
+canonicalize_directed_components!
 DirectedCanonicalizationResult
 canonical_graph
 canonical_automorphism_order
