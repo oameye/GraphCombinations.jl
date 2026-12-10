@@ -143,14 +143,29 @@ function _directed_queue_prepare!(
         end
     end
     @inbounds rows.out_offsets[n + 1] = count + 1
-    _directed_rows_complete!(rows, cursor, true)
+    # A symmetric matrix has its out-rows as in-rows: one lookup per edge decides it.
+    symmetric = true
+    @inbounds for source in 1:n
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            target = rows.out_targets[edge]
+            if multiplicities[(target - 1) * n + source] != rows.out_weights[edge]
+                symmetric = false
+                break
+            end
+        end
+        symmetric || break
+    end
+    _directed_rows_complete!(rows, cursor, true, symmetric)
     return nothing
 end
 
 # The in-rows and the symmetry flag of `rows`, whose out-rows are set and whose
 # `in_offsets[target + 1]` hold the in-degrees.
 function _directed_rows_complete!(
-    rows::DirectedSparseRows, cursor::Vector{Int}, out_bits_ready::Bool
+    rows::DirectedSparseRows,
+    cursor::Vector{Int},
+    out_bits_ready::Bool,
+    known_symmetric::Bool,
 )::Nothing
     n = rows.num_vertices
     count = rows.out_offsets[n + 1] - 1
@@ -159,39 +174,50 @@ function _directed_rows_complete!(
     rows.words = words
     rows.edges_per_vertex = iszero(n) ? 0 : cld(count, n)
     want_bits = rows.edges_per_vertex > words
-    want_bits && fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
     simple = true
-    @inbounds rows.in_offsets[1] = 1
-    @inbounds for vertex in 1:n
-        rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
-        cursor[vertex] = rows.in_offsets[vertex]
-    end
-    @inbounds for source in 1:n
-        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            target = rows.out_targets[edge]
-            slot = cursor[target]
-            weight = rows.out_weights[edge]
-            rows.in_sources[slot] = source
-            rows.in_weights[slot] = weight
-            cursor[target] = slot + 1
-            simple &= weight == 1
-            want_bits && (
-                rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
-                    UInt64(1) << ((source - 1) & 63)
-            )
+    if known_symmetric
+        # The in-rows are the out-rows.
+        copyto!(rows.in_offsets, 1, rows.out_offsets, 1, n + 1)
+        copyto!(rows.in_sources, 1, rows.out_targets, 1, count)
+        copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
+        @inbounds for edge in 1:count
+            simple &= rows.out_weights[edge] == 1
         end
+        rows.symmetric = true
+    else
+        want_bits && fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
+        @inbounds rows.in_offsets[1] = 1
+        @inbounds for vertex in 1:n
+            rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
+            cursor[vertex] = rows.in_offsets[vertex]
+        end
+        @inbounds for source in 1:n
+            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                target = rows.out_targets[edge]
+                slot = cursor[target]
+                weight = rows.out_weights[edge]
+                rows.in_sources[slot] = source
+                rows.in_weights[slot] = weight
+                cursor[target] = slot + 1
+                simple &= weight == 1
+                want_bits && (
+                    rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
+                        UInt64(1) << ((source - 1) & 63)
+                )
+            end
+        end
+        # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
+        symmetric = true
+        @inbounds for index in 1:(n + 1)
+            symmetric &= rows.out_offsets[index] == rows.in_offsets[index]
+        end
+        @inbounds for edge in 1:count
+            symmetric &=
+                rows.out_targets[edge] == rows.in_sources[edge] &&
+                rows.out_weights[edge] == rows.in_weights[edge]
+        end
+        rows.symmetric = symmetric
     end
-    # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
-    symmetric = true
-    @inbounds for index in 1:(n + 1)
-        symmetric &= rows.out_offsets[index] == rows.in_offsets[index]
-    end
-    @inbounds for edge in 1:count
-        symmetric &=
-            rows.out_targets[edge] == rows.in_sources[edge] &&
-            rows.out_weights[edge] == rows.in_weights[edge]
-    end
-    rows.symmetric = symmetric
     max_degree = 0
     @inbounds for vertex in 1:n
         degree =
@@ -211,6 +237,7 @@ function _directed_rows_complete!(
             end
         end
     end
+    rows.bits && known_symmetric && copyto!(rows.in_bits, 1, rows.out_bits, 1, n * words)
     return nothing
 end
 
