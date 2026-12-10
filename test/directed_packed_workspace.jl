@@ -1,3 +1,6 @@
+using GraphCombinations:
+    PackedDirectedCanonicalizationWorkspace, canonicalize_directed_packed!
+
 @testset "packed directed candidate agrees exhaustively" begin
     general_workspace = DirectedCanonicalizationWorkspace(3)
     packed_workspace = PackedDirectedCanonicalizationWorkspace(3)
