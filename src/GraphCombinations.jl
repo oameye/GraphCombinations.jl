@@ -14,6 +14,7 @@ using DispatchDoctor: @stable
     include("directed_canonicalization.jl")
     include("directed_refinement.jl")
     include("directed_workspace.jl")
+    include("directed_queue_refinement.jl")
     include("directed_input_buffer.jl")
     include("directed_packed_workspace.jl")
     include("directed_levelwise/DirectedLevelwise.jl")

@@ -413,20 +413,32 @@ function _record_directed_workspace_leaf!(
     return depth - 1
 end
 
-# Depth-first individualization-refinement search with automorphism pruning (McKay). Leaves
+# Wave refinement for the search; it needs no singleton hint.
+@inline function _directed_workspace_wave_refine!(
+    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int, ::Int
+)::Nothing
+    _directed_workspace_refine!(workspace, graph, depth)
+    return nothing
+end
+
+# Depth-first individualization-refinement search with automorphism pruning (McKay). Each
+# node is refined by `refine!(workspace, graph, depth, singleton_color)`, where
+# `singleton_color` is the color of the vertex just individualized, or 0 at the root. Leaves
 # equivalent to the first or the best leaf give automorphisms and end the subtree that holds
 # them. On the first path, children in the orbit of an earlier child are skipped, and the
 # automorphism order is the product of the orbit sizes of the first child at each level.
 # Exact twins in the target cell are skipped everywhere. Returns the depth whose node
 # continues; the minimum leaf is that of the unpruned search.
 function _search_directed_partition_workspace!(
+    refine!::R,
     workspace::DirectedCanonicalizationWorkspace,
     graph::DirectedGCGraph,
     depth::Int,
     on_first_path::Bool,
-)::Int
+    singleton_color::Int,
+)::Int where {R}
     workspace.search_nodes += 1
-    _directed_workspace_refine!(workspace, graph, depth)
+    refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_workspace_target_color!(workspace, graph, depth)
     iszero(target_color) && return _record_directed_workspace_leaf!(workspace, graph, depth)
 
@@ -468,7 +480,12 @@ function _search_directed_partition_workspace!(
         workspace.current_path[depth] = chosen_vertex
         iszero(first_child) && (first_child = chosen_vertex)
         resume = _search_directed_partition_workspace!(
-            workspace, graph, child_depth, on_first_path && chosen_vertex == first_child
+            refine!,
+            workspace,
+            graph,
+            child_depth,
+            on_first_path && chosen_vertex == first_child,
+            target_color,
         )
         resume < depth && return resume
     end
@@ -563,7 +580,9 @@ function canonicalize_directed!(
 
     _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(workspace, graph, 1, true)
+    _search_directed_partition_workspace!(
+        _directed_workspace_wave_refine!, workspace, graph, 1, true, 0
+    )
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(
@@ -584,7 +603,9 @@ function canonicalize_directed!(
     end
     _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(workspace, graph, 1, true)
+    _search_directed_partition_workspace!(
+        _directed_workspace_wave_refine!, workspace, graph, 1, true, 0
+    )
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(

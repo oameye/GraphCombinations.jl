@@ -11,6 +11,7 @@ the workspace grows it when a search needs more, so it only affects memory and t
 struct DirectedSimpleCanonicalizationWorkspace
     recursive::DirectedRecursive.PackedRecursiveStabilizerWorkspace
     levelwise::DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
+    queue::DirectedQueueRefinementScratch
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
@@ -19,6 +20,7 @@ function DirectedSimpleCanonicalizationWorkspace(
     return DirectedSimpleCanonicalizationWorkspace(
         DirectedRecursive.PackedRecursiveStabilizerWorkspace(capacity),
         DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(capacity; frontier_capacity),
+        DirectedQueueRefinementScratch(capacity),
     )
 end
 
@@ -39,11 +41,11 @@ properties of the graph, so the result is canonical. If refinement alone makes t
 a loop-free graph discrete, that partition is the result. Graphs with loops, and graphs whose
 refined non-singleton cells are all classes of mutual exact twins (as in complete and empty
 graphs), use the recursive stabilizer kernel; all others use the levelwise kernel. Graphs with repeated edges
-or more than 64 vertices use the general `canonicalize_directed!` kernel. Every route returns an
-exact canonical image with its old-to-canonical witness and automorphism order. The levelwise
-kernel picks its leaf by refinement trace, so on some graphs, such as strongly regular ones, its
-canonical image differs from that of `canonicalize_directed!`; the automorphism order is always
-the same.
+or more than 64 vertices use the general search of `canonicalize_directed!` with splitter-queue
+refinement. Every route returns an exact canonical image with its old-to-canonical witness and
+automorphism order. The routes refine in other orders than `canonicalize_directed!`, so on many
+graphs their canonical images differ from its images; the automorphism order is always the
+same.
 
 The caller owns `buffer` and `workspace`; repeated warmed calls reuse all search scratch.
 """
@@ -61,7 +63,9 @@ function canonicalize_directed_simple!(
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
     _check_directed_workspace_capacity(buffer, general, graph)
     if !_prepare_packed_directed_rows!(recursive.packed, graph)
-        return canonicalize_directed!(buffer, general, graph, vertex_colors)
+        return _canonicalize_directed_queue!(
+            buffer, general, workspace.queue, graph, vertex_colors
+        )
     end
     root = if _directed_has_loop(graph)
         -1
