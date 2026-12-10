@@ -347,7 +347,7 @@ function recursive_root_class(
     end
     GC._reset_directed_workspace_search!(workspace)
     GC._directed_workspace_initialize_colors!(workspace, n)
-    GC._packed_directed_workspace_refine!(packed, graph, 1)
+    GC._packed_directed_refine_root!(packed, graph, 1)
     iszero(GC._directed_workspace_target_color!(workspace, graph, 1)) && return 0
     num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, 1)
     @inbounds for color in 1:num_colors

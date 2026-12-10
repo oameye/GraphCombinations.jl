@@ -343,10 +343,6 @@ end
     return count_ones(starts & (_packed_directed_vertex_bit(start) - UInt64(1))) + 1
 end
 
-# Number of cells currently in start form.
-@inline _packed_directed_num_cells(packed::PackedDirectedCanonicalizationWorkspace)::Int =
-    count_ones(packed.cell_starts)
-
 # Appends the members of `mask` to the fragments after `fragments`, grouped by splitter key in
 # ascending key order. Returns the new number of fragments.
 function _packed_directed_sorted_fragments!(
@@ -553,23 +549,6 @@ end
         _packed_directed_apply_fragments!(record, packed, old_starts, start, fragments)
     end
     return split_members
-end
-
-# Collects the cells of the start-form partition that meet `split_members`, in rank order, as
-# the next active splitters. Returns their number.
-@inline function _packed_directed_next_active!(
-    packed::PackedDirectedCanonicalizationWorkspace, split_members::UInt64
-)::Int
-    count = 0
-    starts = packed.cell_starts
-    @inbounds while !iszero(starts)
-        mask = packed.start_masks[trailing_zeros(starts) + 1]
-        starts &= starts - UInt64(1)
-        iszero(mask & split_members) && continue
-        count += 1
-        packed.active_masks[count] = mask
-    end
-    return count
 end
 
 function _packed_directed_workspace_refine!(
@@ -961,4 +940,79 @@ function canonicalize_directed_packed!(
     return canonicalize_directed_packed!(
         buffer, packed, _directed_graph_view(graph), active_colors
     )
+end
+
+# Equitable refinement of the start-form partition in `packed` with a splitter queue: cells
+# whose starts are in `queued` are applied one at a time, lowest start first. A split cell
+# queues all its fragments if it was itself queued and all but its first largest fragment
+# otherwise, since the partition is already equitable with respect to the whole cell. Every
+# choice depends only on the ordered partition, so the result is isomorphism-equivariant.
+# `before_step(start)` is called before each splitter is applied and `record` is passed on to
+# `_packed_directed_split_step!`.
+function _packed_directed_refine_queue!(
+    before_step::B,
+    record::R,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    queued::UInt64,
+)::Nothing where {B,R}
+    n = graph.num_vertices
+    @inbounds while !iszero(queued)
+        start = trailing_zeros(queued) + 1
+        queued &= queued - UInt64(1)
+        before_step(start)
+        before = packed.cell_starts
+        split = _packed_directed_split_step!(
+            record, packed, graph, packed.start_masks[start]
+        )
+        iszero(split) && continue
+
+        new_starts = packed.cell_starts & ~before
+        while !iszero(new_starts)
+            first_new = trailing_zeros(new_starts) + 1
+            below = before & (_packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_start = 64 - leading_zeros(below)
+            above = before & ~(_packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_end = iszero(above) ? n + 1 : trailing_zeros(above) + 1
+            span =
+                (_packed_directed_vertex_bit(cell_end) - UInt64(1)) &
+                ~(_packed_directed_vertex_bit(cell_start) - UInt64(1))
+            fragments = packed.cell_starts & span
+            new_starts &= ~fragments
+            if !iszero(queued & _packed_directed_vertex_bit(cell_start))
+                queued |= fragments
+            else
+                largest = 0
+                largest_size = 0
+                remaining = fragments
+                while !iszero(remaining)
+                    fragment = trailing_zeros(remaining) + 1
+                    remaining &= remaining - UInt64(1)
+                    size = count_ones(packed.start_masks[fragment])
+                    if size > largest_size
+                        largest = fragment
+                        largest_size = size
+                    end
+                end
+                queued |= fragments & ~_packed_directed_vertex_bit(largest)
+            end
+        end
+    end
+    return nothing
+end
+
+# Equitable refinement of the ordered partition in `color_stack[:, depth]` with every cell
+# queued, written back as dense ranks. Its cells are those of any equitable refinement
+# schedule; their order is this schedule's.
+function _packed_directed_refine_root!(
+    packed::PackedDirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
+)::Nothing
+    iszero(graph.num_vertices) && return nothing
+    _packed_directed_cells_from_stack!(packed, graph, depth)
+    initial_starts = packed.cell_starts
+    _packed_directed_refine_queue!(
+        _ -> nothing, _packed_directed_no_record, packed, graph, initial_starts
+    )
+    _packed_directed_cells_to_stack!(packed, depth, initial_starts)
+    return nothing
 end

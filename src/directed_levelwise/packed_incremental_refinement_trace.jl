@@ -59,66 +59,6 @@ function trace_record_split!(
     return nothing
 end
 
-function traced_refine_splitter!(
-    traced::IncrementalRefinementTraceWorkspace,
-    graph::GC.DirectedGCGraph,
-    splitter_mask::UInt64,
-    splitter_index::Int,
-)::UInt64
-    packed = traced.packed
-    # Tag 2 = splitter application.  The splitter index is its canonical
-    # position in the active wave; the mask itself is intentionally absent.
-    trace_event_push!(traced, 2)
-    trace_event_push!(traced, splitter_index)
-    trace_event_push!(traced, count_ones(splitter_mask))
-    trace_event_push!(traced, GC._packed_directed_num_cells(packed))
-    record =
-        (old_rank, count, new_rank, fragments) ->
-            trace_record_split!(traced, old_rank, count, new_rank - 1, fragments)
-    return GC._packed_directed_split_step!(record, packed, graph, splitter_mask)
-end
-
-function traced_refine!(
-    traced::IncrementalRefinementTraceWorkspace, graph::GC.DirectedGCGraph, depth::Int
-)::Nothing
-    packed = traced.packed
-    workspace = packed.workspace
-    n = graph.num_vertices
-    iszero(n) && return nothing
-
-    active_count = GC._packed_directed_cells_from_stack!(packed, graph, depth)
-    initial_starts = packed.cell_starts
-    @inbounds for index in 1:active_count
-        packed.active_masks[index] = packed.cell_masks[index]
-    end
-
-    wave = 0
-    while active_count > 0
-        wave += 1
-        # Tag 1 = active splitter wave.
-        trace_event_push!(traced, 1)
-        trace_event_push!(traced, wave)
-        trace_event_push!(traced, active_count)
-        trace_event_push!(traced, GC._packed_directed_num_cells(packed))
-
-        split_members = UInt64(0)
-        @inbounds for index in 1:active_count
-            split_members |= traced_refine_splitter!(
-                traced, graph, packed.active_masks[index], index
-            )
-        end
-        workspace.refinement_rounds += 1
-        iszero(split_members) && break
-        active_count = GC._packed_directed_next_active!(packed, split_members)
-    end
-
-    trace_event_push!(traced, 0) # end-of-refinement sentinel
-    trace_event_push!(
-        traced, GC._packed_directed_cells_to_stack!(packed, depth, initial_starts)
-    )
-    return nothing
-end
-
 # Packed rows must already be prepared by `levelwise_prepare_rows!`.
 function prepare_traced_partition!(
     traced::IncrementalRefinementTraceWorkspace,

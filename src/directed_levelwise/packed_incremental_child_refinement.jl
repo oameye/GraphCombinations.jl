@@ -1,62 +1,3 @@
-# Equitable refinement of the start-form partition in `packed` with a splitter queue: cells
-# whose starts are in `queued` are applied one at a time, lowest start first. A split cell
-# queues all its fragments if it was itself queued and all but its first largest fragment
-# otherwise, since the partition is already equitable with respect to the whole cell. Every
-# choice depends only on the ordered partition, so the result is isomorphism-equivariant.
-# `before_step(start)` is called before each splitter is applied and `record` is passed on to
-# `_packed_directed_split_step!`.
-function packed_refine_queue!(
-    before_step::B,
-    record::R,
-    packed::GC.PackedDirectedCanonicalizationWorkspace,
-    graph::GC.DirectedGCGraph,
-    queued::UInt64,
-)::Nothing where {B,R}
-    n = graph.num_vertices
-    @inbounds while !iszero(queued)
-        start = trailing_zeros(queued) + 1
-        queued &= queued - UInt64(1)
-        before_step(start)
-        before = packed.cell_starts
-        split = GC._packed_directed_split_step!(
-            record, packed, graph, packed.start_masks[start]
-        )
-        iszero(split) && continue
-
-        new_starts = packed.cell_starts & ~before
-        while !iszero(new_starts)
-            first_new = trailing_zeros(new_starts) + 1
-            below = before & (GC._packed_directed_vertex_bit(first_new) - UInt64(1))
-            cell_start = 64 - leading_zeros(below)
-            above = before & ~(GC._packed_directed_vertex_bit(first_new) - UInt64(1))
-            cell_end = iszero(above) ? n + 1 : trailing_zeros(above) + 1
-            span =
-                (GC._packed_directed_vertex_bit(cell_end) - UInt64(1)) &
-                ~(GC._packed_directed_vertex_bit(cell_start) - UInt64(1))
-            fragments = packed.cell_starts & span
-            new_starts &= ~fragments
-            if !iszero(queued & GC._packed_directed_vertex_bit(cell_start))
-                queued |= fragments
-            else
-                largest = 0
-                largest_size = 0
-                remaining = fragments
-                while !iszero(remaining)
-                    fragment = trailing_zeros(remaining) + 1
-                    remaining &= remaining - UInt64(1)
-                    size = count_ones(packed.start_masks[fragment])
-                    if size > largest_size
-                        largest = fragment
-                        largest_size = size
-                    end
-                end
-                queued |= fragments & ~GC._packed_directed_vertex_bit(largest)
-            end
-        end
-    end
-    return nothing
-end
-
 function traced_refine_from_singleton!(
     traced::IncrementalRefinementTraceWorkspace,
     graph::GC.DirectedGCGraph,
@@ -82,7 +23,7 @@ function traced_refine_from_singleton!(
     record =
         (old_rank, count, new_rank, fragments) ->
             trace_record_split!(traced, old_rank, count, new_rank - 1, fragments)
-    packed_refine_queue!(
+    GC._packed_directed_refine_queue!(
         before_step, record, packed, graph, GC._packed_directed_vertex_bit(singleton_start)
     )
 
@@ -160,7 +101,7 @@ function path_individualize!(
             members &= members - UInt64(1)
         end
     end
-    packed_refine_queue!(
+    GC._packed_directed_refine_queue!(
         _ -> nothing,
         GC._packed_directed_no_record,
         packed,
@@ -729,9 +670,9 @@ function levelwise_incremental_search!(
     orbit.generator_unions = 0
     orbit.orbit_path_skips = 0
 
-    # Root input need not be equitable, so retain the full exact root refinement.
+    # Root input need not be equitable: refine with every cell queued.
     prepare_traced_partition!(base.traced, graph, vertex_colors)
-    traced_refine!(base.traced, graph, 1)
+    GC._packed_directed_refine_root!(base.traced.packed, graph, 1)
     levelwise_store_root!(base, graph)
     orbit.parent_path_known[1] = false
     orbit.known_generator_count = 0

@@ -74,9 +74,7 @@ function levelwise_witness_reconstructs(buffer, edges, n::Int)::Bool
     return DirectedGCGraph(levelwise_relabel(edges, ranks), n) == canonical_graph(buffer)
 end
 
-@testset "$label agrees exhaustively with the general kernel" for (label, make, run!) in
-                                                                  LEVELWISE_ENTRIES
-
+@testset "$label is exhaustively canonical" for (label, make, run!) in LEVELWISE_ENTRIES
     n = 3
     simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
@@ -116,18 +114,32 @@ end
     @test mismatches == 0
     @test relabeling_failures == 0
 
-    # All 4096 loop-free graphs on four vertices.
+    # All 4096 loop-free graphs on four vertices. Invariance under a transposition and a
+    # 4-cycle on every graph is invariance under every relabelling.
     n = 4
     simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
     simple = DirectedCanonicalizationBuffer(n)
+    relabeled = DirectedCanonicalizationBuffer(n)
     general = DirectedCanonicalizationBuffer(n)
     mismatches = 0
     for mask in 0:(2 ^ 12 - 1), colors in ([1, 1, 1, 1], [1, 1, 2, 2])
-        graph = DirectedGCGraph(levelwise_edges_from_mask(n, mask; loops=false), n)
+        edges = levelwise_edges_from_mask(n, mask; loops=false)
+        graph = DirectedGCGraph(edges, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
         run!(simple, simple_workspace, graph, colors)
-        levelwise_agrees(simple, general, n) || (mismatches += 1)
+        canonical_automorphism_order(simple) == canonical_automorphism_order(general) ||
+            (mismatches += 1)
+        levelwise_witness_reconstructs(simple, edges, n) || (mismatches += 1)
+        for mapping in ([2, 1, 3, 4], [2, 3, 4, 1])
+            run!(
+                relabeled,
+                simple_workspace,
+                DirectedGCGraph(levelwise_relabel(edges, mapping), n),
+                levelwise_relabel_colors(colors, mapping),
+            )
+            canonical_graph(relabeled) == canonical_graph(simple) || (mismatches += 1)
+        end
     end
     @test mismatches == 0
 end
