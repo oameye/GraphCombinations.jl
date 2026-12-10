@@ -43,10 +43,12 @@ end
     n = graph.num_vertices
     reversed = _hard_reversed(graph)
     buffer = DirectedCanonicalizationBuffer(n)
-    for routes in (_hard_direct_routes(n), _hard_component_routes(n))
+    # Kernels may choose different canonical images; each must be relabelling-invariant, and
+    # all must agree on the automorphism order.
+    expected_order = order
+    for routes in (_hard_direct_routes(n), _hard_component_routes(n)), route in routes
         expected_image = nothing
-        expected_order = order
-        for route in routes, input in (graph, reversed)
+        for input in (graph, reversed)
             route(buffer, input, colors)
             image = canonical_graph(buffer)
             expected_image === nothing && (expected_image = image)

@@ -38,161 +38,44 @@ end
 
 function trace_record_split!(
     traced::IncrementalRefinementTraceWorkspace,
-    graph::GC.DirectedGCGraph,
-    depth::Int,
     color::Int,
-    cell_mask::UInt64,
+    count::Int,
     next_color::Int,
-)::Int
+    fragments::Int,
+)::Nothing
     packed = traced.packed
-    workspace = packed.workspace
-    count = GC._packed_directed_sorted_cell!(packed, cell_mask)
-
-    group_count = 0
-    previous_key = -1
-    @inbounds for index in 1:count
-        vertex = workspace.order[index]
-        key = packed.splitter_keys[vertex]
-        if index == 1 || key != previous_key
-            group_count += 1
-            previous_key = key
-        end
-    end
-
     # Tag 3 = one cell split.  Record only canonical partition coordinates and
     # invariant directed-count keys/sizes, never original vertex identities.
     trace_event_push!(traced, 3)
     trace_event_push!(traced, color)
     trace_event_push!(traced, count)
     trace_event_push!(traced, next_color + 1)
-    trace_event_push!(traced, group_count)
-
-    previous_key = -1
-    group_size = 0
-    @inbounds for index in 1:count
-        vertex = workspace.order[index]
-        key = packed.splitter_keys[vertex]
-        if index == 1
-            previous_key = key
-            group_size = 1
-        elseif key == previous_key
-            group_size += 1
-        else
-            trace_event_push!(traced, previous_key)
-            trace_event_push!(traced, group_size)
-            previous_key = key
-            group_size = 1
-        end
+    trace_event_push!(traced, fragments)
+    @inbounds for index in 1:fragments
+        trace_event_push!(traced, packed.fragment_keys[index])
+        trace_event_push!(traced, count_ones(packed.fragment_masks[index]))
     end
-    trace_event_push!(traced, previous_key)
-    trace_event_push!(traced, group_size)
     traced.split_events += 1
-    return count
+    return nothing
 end
 
 function traced_refine_splitter!(
     traced::IncrementalRefinementTraceWorkspace,
     graph::GC.DirectedGCGraph,
-    depth::Int,
     splitter_mask::UInt64,
     splitter_index::Int,
-    num_colors::Int,
-)::Tuple{UInt64,Int}
+)::UInt64
     packed = traced.packed
-    workspace = packed.workspace
-    n = graph.num_vertices
-    packed.active_splitter_steps += 1
-
     # Tag 2 = splitter application.  The splitter index is its canonical
     # position in the active wave; the mask itself is intentionally absent.
     trace_event_push!(traced, 2)
     trace_event_push!(traced, splitter_index)
     trace_event_push!(traced, count_ones(splitter_mask))
-    trace_event_push!(traced, num_colors)
-
-    touched_vertices = GC._packed_directed_touched_vertices(packed, splitter_mask)
-    iszero(touched_vertices) && return UInt64(0), num_colors
-
-    remaining = touched_vertices
-    @inbounds while !iszero(remaining)
-        vertex = trailing_zeros(remaining) + 1
-        packed.splitter_keys[vertex] = GC._packed_directed_splitter_key(
-            packed, vertex, splitter_mask, n
-        )
-        remaining &= remaining - UInt64(1)
-    end
-
-    split_members = UInt64(0)
-    @inbounds for color in 1:num_colors
-        cell_mask = packed.cell_masks[color]
-        touched_cell = cell_mask & touched_vertices
-        iszero(touched_cell) && continue
-
-        first_key = if touched_cell == cell_mask
-            first_vertex = trailing_zeros(touched_cell) + 1
-            packed.splitter_keys[first_vertex]
-        else
-            0
-        end
-
-        differs = false
-        members = touched_cell
-        while !iszero(members)
-            vertex = trailing_zeros(members) + 1
-            if packed.splitter_keys[vertex] != first_key
-                differs = true
-                break
-            end
-            members &= members - UInt64(1)
-        end
-        differs || continue
-
-        split_members |= cell_mask
-        workspace.signatures[color] = 1
-        packed.active_cell_splits += 1
-    end
-    iszero(split_members) && return UInt64(0), num_colors
-    GC._packed_directed_zero_untouched_keys!(packed, split_members, touched_vertices)
-
-    next_color = 0
-    @inbounds for color in 1:num_colors
-        cell_mask = packed.cell_masks[color]
-        if iszero(cell_mask & split_members)
-            next_color += 1
-            packed.next_active_masks[next_color] = cell_mask
-            members = cell_mask
-            while !iszero(members)
-                vertex = trailing_zeros(members) + 1
-                workspace.refined_colors[vertex] = next_color
-                members &= members - UInt64(1)
-            end
-            continue
-        end
-
-        # Leaves the cell sorted by key in workspace.order[1:count].
-        count = trace_record_split!(traced, graph, depth, color, cell_mask, next_color)
-
-        previous_key = -1
-        for index in 1:count
-            vertex = workspace.order[index]
-            key = packed.splitter_keys[vertex]
-            if index == 1 || key != previous_key
-                next_color += 1
-                packed.next_active_masks[next_color] = 0
-                previous_key = key
-            end
-            workspace.refined_colors[vertex] = next_color
-            packed.next_active_masks[next_color] |= GC._packed_directed_vertex_bit(vertex)
-        end
-    end
-
-    @inbounds for vertex in 1:n
-        workspace.color_stack[vertex, depth] = workspace.refined_colors[vertex]
-    end
-    @inbounds for color in 1:next_color
-        packed.cell_masks[color] = packed.next_active_masks[color]
-    end
-    return split_members, next_color
+    trace_event_push!(traced, GC._packed_directed_num_cells(packed))
+    record =
+        (old_rank, count, new_rank, fragments) ->
+            trace_record_split!(traced, old_rank, count, new_rank - 1, fragments)
+    return GC._packed_directed_split_step!(record, packed, graph, splitter_mask)
 end
 
 function traced_refine!(
@@ -203,8 +86,8 @@ function traced_refine!(
     n = graph.num_vertices
     iszero(n) && return nothing
 
-    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, depth)
-    active_count = num_colors
+    active_count = GC._packed_directed_cells_from_stack!(packed, graph, depth)
+    initial_starts = packed.cell_starts
     @inbounds for index in 1:active_count
         packed.active_masks[index] = packed.cell_masks[index]
     end
@@ -216,33 +99,23 @@ function traced_refine!(
         trace_event_push!(traced, 1)
         trace_event_push!(traced, wave)
         trace_event_push!(traced, active_count)
-        trace_event_push!(traced, num_colors)
+        trace_event_push!(traced, GC._packed_directed_num_cells(packed))
 
         split_members = UInt64(0)
         @inbounds for index in 1:active_count
-            split, num_colors = traced_refine_splitter!(
-                traced, graph, depth, packed.active_masks[index], index, num_colors
+            split_members |= traced_refine_splitter!(
+                traced, graph, packed.active_masks[index], index
             )
-            split_members |= split
         end
         workspace.refinement_rounds += 1
         iszero(split_members) && break
-
-        next_count = 0
-        @inbounds for color in 1:num_colors
-            mask = packed.cell_masks[color]
-            iszero(mask & split_members) && continue
-            next_count += 1
-            packed.next_active_masks[next_count] = mask
-        end
-        active_count = next_count
-        @inbounds for index in 1:active_count
-            packed.active_masks[index] = packed.next_active_masks[index]
-        end
+        active_count = GC._packed_directed_next_active!(packed, split_members)
     end
 
     trace_event_push!(traced, 0) # end-of-refinement sentinel
-    trace_event_push!(traced, num_colors)
+    trace_event_push!(
+        traced, GC._packed_directed_cells_to_stack!(packed, depth, initial_starts)
+    )
     return nothing
 end
 

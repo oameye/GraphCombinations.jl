@@ -1,38 +1,57 @@
-function packed_refine_from_singleton!(
+# Equitable refinement of the start-form partition in `packed` with a splitter queue: cells
+# whose starts are in `queued` are applied one at a time, lowest start first. A split cell
+# queues all its fragments if it was itself queued and all but its first largest fragment
+# otherwise, since the partition is already equitable with respect to the whole cell. Every
+# choice depends only on the ordered partition, so the result is isomorphism-equivariant.
+# `before_step(start)` is called before each splitter is applied and `record` is passed on to
+# `_packed_directed_split_step!`.
+function packed_refine_queue!(
+    before_step::B,
+    record::R,
     packed::GC.PackedDirectedCanonicalizationWorkspace,
     graph::GC.DirectedGCGraph,
-    depth::Int,
-    singleton_mask::UInt64,
-)::Nothing
-    workspace = packed.workspace
+    queued::UInt64,
+)::Nothing where {B,R}
     n = graph.num_vertices
-    iszero(n) && return nothing
+    @inbounds while !iszero(queued)
+        start = trailing_zeros(queued) + 1
+        queued &= queued - UInt64(1)
+        before_step(start)
+        before = packed.cell_starts
+        split = GC._packed_directed_split_step!(
+            record, packed, graph, packed.start_masks[start]
+        )
+        iszero(split) && continue
 
-    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, depth)
-    active_count = 1
-    packed.active_masks[1] = singleton_mask
-
-    while active_count > 0
-        split_members = UInt64(0)
-        @inbounds for index in 1:active_count
-            split, num_colors = GC._packed_directed_workspace_refine_splitter!(
-                packed, graph, depth, packed.active_masks[index], num_colors
-            )
-            split_members |= split
-        end
-        workspace.refinement_rounds += 1
-        iszero(split_members) && break
-
-        next_count = 0
-        @inbounds for color in 1:num_colors
-            mask = packed.cell_masks[color]
-            iszero(mask & split_members) && continue
-            next_count += 1
-            packed.next_active_masks[next_count] = mask
-        end
-        active_count = next_count
-        @inbounds for index in 1:active_count
-            packed.active_masks[index] = packed.next_active_masks[index]
+        new_starts = packed.cell_starts & ~before
+        while !iszero(new_starts)
+            first_new = trailing_zeros(new_starts) + 1
+            below = before & (GC._packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_start = 64 - leading_zeros(below)
+            above = before & ~(GC._packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_end = iszero(above) ? n + 1 : trailing_zeros(above) + 1
+            span =
+                (GC._packed_directed_vertex_bit(cell_end) - UInt64(1)) &
+                ~(GC._packed_directed_vertex_bit(cell_start) - UInt64(1))
+            fragments = packed.cell_starts & span
+            new_starts &= ~fragments
+            if !iszero(queued & GC._packed_directed_vertex_bit(cell_start))
+                queued |= fragments
+            else
+                largest = 0
+                largest_size = 0
+                remaining = fragments
+                while !iszero(remaining)
+                    fragment = trailing_zeros(remaining) + 1
+                    remaining &= remaining - UInt64(1)
+                    size = count_ones(packed.start_masks[fragment])
+                    if size > largest_size
+                        largest = fragment
+                        largest_size = size
+                    end
+                end
+                queued |= fragments & ~GC._packed_directed_vertex_bit(largest)
+            end
         end
     end
     return nothing
@@ -45,47 +64,32 @@ function traced_refine_from_singleton!(
     singleton_mask::UInt64,
 )::Nothing
     packed = traced.packed
-    workspace = packed.workspace
-    n = graph.num_vertices
-    iszero(n) && return nothing
+    iszero(graph.num_vertices) && return nothing
 
-    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, depth)
-    active_count = 1
-    packed.active_masks[1] = singleton_mask
-    wave = 0
-
-    while active_count > 0
-        wave += 1
-        trace_event_push!(traced, 1)
-        trace_event_push!(traced, wave)
-        trace_event_push!(traced, active_count)
-        trace_event_push!(traced, num_colors)
-
-        split_members = UInt64(0)
-        @inbounds for index in 1:active_count
-            split, num_colors = traced_refine_splitter!(
-                traced, graph, depth, packed.active_masks[index], index, num_colors
-            )
-            split_members |= split
+    GC._packed_directed_cells_from_stack!(packed, graph, depth)
+    initial_starts = packed.cell_starts
+    singleton_start = packed.vertex_start[trailing_zeros(singleton_mask) + 1]
+    before_step =
+        start -> begin
+            # Tag 2 = splitter application: its rank, size and the current number of cells.
+            starts = packed.cell_starts
+            trace_event_push!(traced, 2)
+            trace_event_push!(traced, GC._packed_directed_rank(starts, start))
+            @inbounds trace_event_push!(traced, count_ones(packed.start_masks[start]))
+            trace_event_push!(traced, count_ones(starts))
+            return nothing
         end
-        workspace.refinement_rounds += 1
-        iszero(split_members) && break
-
-        next_count = 0
-        @inbounds for color in 1:num_colors
-            mask = packed.cell_masks[color]
-            iszero(mask & split_members) && continue
-            next_count += 1
-            packed.next_active_masks[next_count] = mask
-        end
-        active_count = next_count
-        @inbounds for index in 1:active_count
-            packed.active_masks[index] = packed.next_active_masks[index]
-        end
-    end
+    record =
+        (old_rank, count, new_rank, fragments) ->
+            trace_record_split!(traced, old_rank, count, new_rank - 1, fragments)
+    packed_refine_queue!(
+        before_step, record, packed, graph, GC._packed_directed_vertex_bit(singleton_start)
+    )
 
     trace_event_push!(traced, 0)
-    trace_event_push!(traced, num_colors)
+    trace_event_push!(
+        traced, GC._packed_directed_cells_to_stack!(packed, depth, initial_starts)
+    )
     return nothing
 end
 
@@ -149,47 +153,52 @@ function incremental_experimental_inverse!(
     @inbounds for vertex in 1:n
         workspace.color_stack[vertex, 1] = colors[levelwise_slot(base, node, vertex)]
     end
-    depth = 1
+    GC._packed_directed_cells_from_stack!(packed, graph, 1)
 
-    while true
-        target_color = GC._directed_workspace_target_color!(workspace, graph, depth)
-        if iszero(target_color)
-            @inbounds for vertex in 1:n
-                base.scratch_inverse[workspace.color_stack[vertex, depth]] = vertex
+    # Follow the first path in start form: individualize the lowest vertex of the first
+    # smallest non-singleton cell and refine, until the partition is discrete.
+    @inbounds while true
+        target_start = 0
+        target_size = typemax(Int)
+        starts = packed.cell_starts
+        while !iszero(starts)
+            start = trailing_zeros(starts) + 1
+            starts &= starts - UInt64(1)
+            size = (iszero(starts) ? n + 1 : trailing_zeros(starts) + 1) - start
+            if 1 < size < target_size
+                target_start = start
+                target_size = size
+            end
+        end
+        if iszero(target_start)
+            for position in 1:n
+                base.scratch_inverse[position] =
+                    trailing_zeros(packed.start_masks[position]) + 1
             end
             base.experimental_paths += 1
             return nothing
         end
 
-        chosen_vertex = 0
-        @inbounds for vertex in 1:n
-            if workspace.color_stack[vertex, depth] == target_color
-                chosen_vertex = vertex
-                break
-            end
+        cell_mask = packed.start_masks[target_start]
+        chosen_bit = cell_mask & (~cell_mask + UInt64(1))
+        rest = cell_mask & ~chosen_bit
+        packed.start_masks[target_start] = chosen_bit
+        packed.start_masks[target_start + 1] = rest
+        packed.cell_starts |= GC._packed_directed_vertex_bit(target_start + 1)
+        members = rest
+        while !iszero(members)
+            packed.vertex_start[trailing_zeros(members) + 1] = target_start + 1
+            members &= members - UInt64(1)
         end
-        iszero(chosen_vertex) &&
-            error("incremental experimental path found no target-cell member")
-
-        child_depth = depth + 1
-        child_depth <= n + 1 ||
-            error("incremental experimental path depth capacity exhausted")
-        @inbounds for vertex in 1:n
-            color = workspace.color_stack[vertex, depth]
-            workspace.color_stack[vertex, child_depth] = if color < target_color
-                color
-            elseif color > target_color
-                color + 1
-            elseif vertex == chosen_vertex
-                target_color
-            else
-                target_color + 1
-            end
-        end
-        packed_refine_from_singleton!(
-            packed, graph, child_depth, GC._packed_directed_vertex_bit(chosen_vertex)
+        # Refined exactly as the level search refines a child, so a first child can inherit
+        # its parent's path.
+        packed_refine_queue!(
+            _ -> nothing,
+            GC._packed_directed_no_record,
+            packed,
+            graph,
+            GC._packed_directed_vertex_bit(target_start),
         )
-        depth = child_depth
     end
 end
 

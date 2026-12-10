@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased
+
+### Faster levelwise kernel
+
+The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
+the cells it touches, and it refines children and experimental paths with a splitter queue that
+leaves out the largest fragment of each split cell. On the hard corpus it is 1.2 to 1.8 times
+faster on hypercube Q5, the cycle, directed-cycle unions, and the rook, Shrikhande, Paley,
+Petersen, and triangular graphs, and unchanged on the others.
+
+The canonical images of `canonicalize_directed_simple!` change on some graphs. They remain
+canonical, and witnesses and automorphism orders are exact; do not compare images across
+versions.
+
 ## v0.5.0
 
 GraphCombinations v0.5.0 makes exact directed canonicalization fast enough for production
