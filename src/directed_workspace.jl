@@ -17,6 +17,14 @@ mutable struct DirectedCanonicalizationWorkspace
     cell_counts::Vector{Int}
     inverse_mapping::Vector{Int}
     best_inverse_mapping::Vector{Int}
+    # Automorphism pruning: the first leaf, the vertices chosen on the first, best and
+    # current paths, and the orbits of the automorphisms found so far (union-find whose root
+    # is the smallest vertex of its orbit).
+    first_inverse_mapping::Vector{Int}
+    first_path::Vector{Int}
+    best_path::Vector{Int}
+    current_path::Vector{Int}
+    orbit_parent::Vector{Int}
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -33,6 +41,11 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n * (1 + 2 * n)),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
@@ -299,86 +312,146 @@ end
     return true
 end
 
-function _record_directed_workspace_candidate!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, multiplicity::Int
-)::Nothing
-    n = graph.num_vertices
-    if !workspace.has_best
-        iszero(n) ||
-            copyto!(workspace.best_inverse_mapping, 1, workspace.inverse_mapping, 1, n)
-        workspace.automorphism_order = multiplicity
-        workspace.has_best = true
-        return nothing
+@inline function _directed_orbit_root(
+    workspace::DirectedCanonicalizationWorkspace, vertex::Int
+)::Int
+    parent = workspace.orbit_parent
+    root = vertex
+    @inbounds while parent[root] != root
+        root = parent[root]
     end
+    @inbounds while parent[vertex] != root
+        next = parent[vertex]
+        parent[vertex] = root
+        vertex = next
+    end
+    return root
+end
 
-    comparison = _compare_directed_inverse_mappings(
-        graph, workspace.inverse_mapping, workspace.best_inverse_mapping
-    )
-    if comparison < 0
-        iszero(n) ||
-            copyto!(workspace.best_inverse_mapping, 1, workspace.inverse_mapping, 1, n)
-        workspace.automorphism_order = multiplicity
-    elseif iszero(comparison)
-        workspace.automorphism_order = Base.Checked.checked_add(
-            workspace.automorphism_order, multiplicity
-        )
+@inline function _directed_orbit_union!(
+    workspace::DirectedCanonicalizationWorkspace, left::Int, right::Int
+)::Nothing
+    left_root = _directed_orbit_root(workspace, left)
+    right_root = _directed_orbit_root(workspace, right)
+    @inbounds if left_root < right_root
+        workspace.orbit_parent[right_root] = left_root
+    elseif right_root < left_root
+        workspace.orbit_parent[left_root] = right_root
     end
     return nothing
 end
 
-function _record_directed_workspace_leaf!(
+# Records the automorphism that maps the current leaf onto the leaf `reference` and returns
+# the depth of the deepest common ancestor of the current path, which leads to a leaf at
+# `depth`, and `path`. The automorphism fixes the common prefix and maps the current child of
+# that ancestor to the child on `path`, so the current child's subtree holds nothing new.
+function _directed_workspace_automorphism!(
     workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
+    n::Int,
     depth::Int,
-    multiplicity::Int,
-)::Nothing
+    reference::Vector{Int},
+    path::Vector{Int},
+)::Int
+    @inbounds for position in 1:n
+        _directed_orbit_union!(
+            workspace, workspace.inverse_mapping[position], reference[position]
+        )
+    end
+    ancestor = 1
+    @inbounds while ancestor < depth && workspace.current_path[ancestor] == path[ancestor]
+        ancestor += 1
+    end
+    return ancestor
+end
+
+# Handles the discrete partition at `depth` and returns the depth whose node continues.
+function _record_directed_workspace_leaf!(
+    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
+)::Int
     n = graph.num_vertices
     @inbounds for vertex in 1:n
         canonical_vertex = workspace.color_stack[vertex, depth]
         workspace.inverse_mapping[canonical_vertex] = vertex
     end
     workspace.search_leaves += 1
-    _record_directed_workspace_candidate!(workspace, graph, multiplicity)
-    return nothing
+    if !workspace.has_best
+        @inbounds for position in 1:n
+            workspace.first_inverse_mapping[position] = workspace.inverse_mapping[position]
+            workspace.best_inverse_mapping[position] = workspace.inverse_mapping[position]
+        end
+        @inbounds for level in 1:(depth - 1)
+            workspace.first_path[level] = workspace.current_path[level]
+            workspace.best_path[level] = workspace.current_path[level]
+        end
+        workspace.has_best = true
+        return depth - 1
+    end
+    if iszero(
+        _compare_directed_inverse_mappings(
+            graph, workspace.inverse_mapping, workspace.first_inverse_mapping
+        ),
+    )
+        return _directed_workspace_automorphism!(
+            workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
+        )
+    end
+    comparison = _compare_directed_inverse_mappings(
+        graph, workspace.inverse_mapping, workspace.best_inverse_mapping
+    )
+    if comparison < 0
+        @inbounds for position in 1:n
+            workspace.best_inverse_mapping[position] = workspace.inverse_mapping[position]
+        end
+        @inbounds for level in 1:(depth - 1)
+            workspace.best_path[level] = workspace.current_path[level]
+        end
+    elseif iszero(comparison)
+        return _directed_workspace_automorphism!(
+            workspace, n, depth, workspace.best_inverse_mapping, workspace.best_path
+        )
+    end
+    return depth - 1
 end
 
+# Depth-first individualization-refinement search with automorphism pruning (McKay). Leaves
+# equivalent to the first or the best leaf give automorphisms and end the subtree that holds
+# them. On the first path, children in the orbit of an earlier child are skipped, and the
+# automorphism order is the product of the orbit sizes of the first child at each level.
+# Exact twins in the target cell are skipped everywhere. Returns the depth whose node
+# continues; the minimum leaf is that of the unpruned search.
 function _search_directed_partition_workspace!(
     workspace::DirectedCanonicalizationWorkspace,
     graph::DirectedGCGraph,
     depth::Int,
-    multiplicity::Int,
-)::Nothing
+    on_first_path::Bool,
+)::Int
     workspace.search_nodes += 1
     _directed_workspace_refine!(workspace, graph, depth)
     target_color = _directed_workspace_target_color!(workspace, graph, depth)
-    if iszero(target_color)
-        _record_directed_workspace_leaf!(workspace, graph, depth, multiplicity)
-        return nothing
-    end
+    iszero(target_color) && return _record_directed_workspace_leaf!(workspace, graph, depth)
 
     n = graph.num_vertices
     child_depth = depth + 1
+    first_child = 0
     @inbounds for chosen_vertex in 1:n
         workspace.color_stack[chosen_vertex, depth] == target_color || continue
+        # On the first path the orbits are those of automorphisms fixing this node, and an
+        # orbit whose smallest vertex is smaller than this one has an explored child.
+        on_first_path &&
+            _directed_orbit_root(workspace, chosen_vertex) != chosen_vertex &&
+            continue
 
         has_earlier_twin = false
         for earlier_vertex in 1:(chosen_vertex - 1)
             workspace.color_stack[earlier_vertex, depth] == target_color || continue
             if _directed_workspace_exact_twins(graph, chosen_vertex, earlier_vertex)
                 has_earlier_twin = true
+                on_first_path &&
+                    _directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)
                 break
             end
         end
         has_earlier_twin && continue
-
-        twin_class_size = 1
-        for later_vertex in (chosen_vertex + 1):n
-            workspace.color_stack[later_vertex, depth] == target_color || continue
-            if _directed_workspace_exact_twins(graph, chosen_vertex, later_vertex)
-                twin_class_size += 1
-            end
-        end
-        child_multiplicity = Base.Checked.checked_mul(multiplicity, twin_class_size)
 
         for vertex in 1:n
             color = workspace.color_stack[vertex, depth]
@@ -392,9 +465,36 @@ function _search_directed_partition_workspace!(
                 target_color + 1
             end
         end
-        _search_directed_partition_workspace!(
-            workspace, graph, child_depth, child_multiplicity
+        workspace.current_path[depth] = chosen_vertex
+        iszero(first_child) && (first_child = chosen_vertex)
+        resume = _search_directed_partition_workspace!(
+            workspace, graph, child_depth, on_first_path && chosen_vertex == first_child
         )
+        resume < depth && return resume
+    end
+
+    if on_first_path
+        first_root = _directed_orbit_root(workspace, first_child)
+        orbit_size = 0
+        @inbounds for vertex in 1:n
+            workspace.color_stack[vertex, depth] == target_color || continue
+            orbit_size += _directed_orbit_root(workspace, vertex) == first_root
+        end
+        workspace.automorphism_order = Base.Checked.checked_mul(
+            workspace.automorphism_order, orbit_size
+        )
+    end
+    return depth - 1
+end
+
+# Starts a general search: trivial automorphism group and singleton orbits.
+function _start_directed_workspace_search!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int
+)::Nothing
+    _reset_directed_workspace_search!(workspace)
+    workspace.automorphism_order = 1
+    @inbounds for vertex in 1:n
+        workspace.orbit_parent[vertex] = vertex
     end
     return nothing
 end
@@ -461,9 +561,9 @@ function canonicalize_directed!(
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end
 
-    _reset_directed_workspace_search!(workspace)
+    _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(workspace, graph, 1, 1)
+    _search_directed_partition_workspace!(workspace, graph, 1, true)
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(
@@ -482,9 +582,9 @@ function canonicalize_directed!(
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = 1
     end
-    _reset_directed_workspace_search!(workspace)
+    _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(workspace, graph, 1, 1)
+    _search_directed_partition_workspace!(workspace, graph, 1, true)
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(
