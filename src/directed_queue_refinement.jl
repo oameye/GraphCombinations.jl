@@ -119,6 +119,7 @@ function _directed_queue_prepare!(
         rows.in_offsets[vertex] = 0
     end
     count = 0
+    words = cld(n, 64)
     @inbounds for source in 1:n
         rows.out_offsets[source] = count + 1
         offset = (source - 1) * n
@@ -129,6 +130,8 @@ function _directed_queue_prepare!(
             @simd for k in 1:min(64, n - block)
                 mask |= UInt64(!iszero(multiplicities[offset + block + k])) << (k - 1)
             end
+            # The mask is also the block's word of out-neighbor bits.
+            rows.out_bits[(source - 1) * words + (block >> 6) + 1] = mask
             while !iszero(mask)
                 target = block + trailing_zeros(mask) + 1
                 count += 1
@@ -140,15 +143,24 @@ function _directed_queue_prepare!(
         end
     end
     @inbounds rows.out_offsets[n + 1] = count + 1
-    _directed_rows_complete!(rows, cursor)
+    _directed_rows_complete!(rows, cursor, true)
     return nothing
 end
 
 # The in-rows and the symmetry flag of `rows`, whose out-rows are set and whose
 # `in_offsets[target + 1]` hold the in-degrees.
-function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})::Nothing
+function _directed_rows_complete!(
+    rows::DirectedSparseRows, cursor::Vector{Int}, out_bits_ready::Bool
+)::Nothing
     n = rows.num_vertices
     count = rows.out_offsets[n + 1] - 1
+    # Neighbor bits pay off only when a vertex has more edges than words.
+    words = cld(n, 64)
+    rows.words = words
+    rows.edges_per_vertex = iszero(n) ? 0 : cld(count, n)
+    want_bits = rows.edges_per_vertex > words
+    want_bits && fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
+    simple = true
     @inbounds rows.in_offsets[1] = 1
     @inbounds for vertex in 1:n
         rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
@@ -158,9 +170,15 @@ function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})
         for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
             target = rows.out_targets[edge]
             slot = cursor[target]
+            weight = rows.out_weights[edge]
             rows.in_sources[slot] = source
-            rows.in_weights[slot] = rows.out_weights[edge]
+            rows.in_weights[slot] = weight
             cursor[target] = slot + 1
+            simple &= weight == 1
+            want_bits && (
+                rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
+                    UInt64(1) << ((source - 1) & 63)
+            )
         end
     end
     # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
@@ -182,25 +200,14 @@ function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})
         max_degree = max(max_degree, degree)
     end
     rows.low_degree = 16 * max_degree <= n
-    # Neighbor bits pay off only when a vertex has more edges than words.
-    words = cld(n, 64)
-    rows.words = words
-    rows.edges_per_vertex = iszero(n) ? 0 : cld(count, n)
-    simple = true
-    @inbounds for edge in 1:count
-        simple &= rows.out_weights[edge] == 1
-    end
-    rows.bits = simple && rows.edges_per_vertex > words
-    if rows.bits
+    rows.bits = want_bits && simple
+    if rows.bits && !out_bits_ready
         fill!(view(rows.out_bits, 1:(n * words)), UInt64(0))
-        fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
         @inbounds for source in 1:n
             for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
                 target = rows.out_targets[edge]
                 rows.out_bits[(source - 1) * words + ((target - 1) >> 6) + 1] |=
                     UInt64(1) << ((target - 1) & 63)
-                rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
-                    UInt64(1) << ((source - 1) & 63)
             end
         end
     end

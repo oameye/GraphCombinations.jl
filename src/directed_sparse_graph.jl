@@ -55,7 +55,7 @@ function DirectedSparseGCGraph(
         end
     end
     rows.out_offsets[n + 1] = count + 1
-    _directed_rows_complete!(rows, zeros(Int, n))
+    _directed_rows_complete!(rows, zeros(Int, n), false)
     return DirectedSparseGCGraph(n, rows)
 end
 
