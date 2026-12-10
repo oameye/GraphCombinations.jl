@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Faster levelwise kernel
+### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
 the cells it touches, and it refines children and experimental paths with a splitter queue that
@@ -10,12 +10,15 @@ leaves out the largest fragment of each split cell. Before the level search it c
 automorphisms along the root's first path, deepest level first as nauty does, and prunes each
 parent's children by every known automorphism that fixes the parent. While the search stays on
 the first path and a target cell is a single orbit, it takes the next first-path partition
-without refining again.
+without refining again. The root of `canonicalize_directed_simple!` is refined with the same
+queue in cell-start form, the packed rows are built once per call in one vectorized scan, and
+the canonical image is written from them.
 
-On the hard corpus it is 1.7 to 4.1 times faster than v0.5.0 on hypercube Q5, the cycle,
-directed-cycle unions, and the rook, Shrikhande, Paley, Petersen, and triangular graphs, and
-unchanged on the others. Hard vertex-transitive graphs are now 1.3 to 1.7 times slower than
-prepared Nauty, down from 2.1 to 5.5 times.
+On the hard corpus `canonicalize_directed_simple!` is 2.7 to 8.6 times faster than v0.5.0 on
+hypercube Q5, the cycle, directed-cycle unions, and the rook, Shrikhande, Paley, Petersen, and
+triangular graphs, 3.1 times on the asymmetric graph, 1.8 times on K6,6, and unchanged on
+complete and empty graphs. It is now faster than prepared Nauty on every graph of the hard
+corpus, 0.63 to 0.91 times its time on the graphs where v0.5.0 was 2.1 to 5.5 times slower.
 
 The canonical images of `canonicalize_directed_simple!` change on some graphs. They remain
 canonical, and witnesses and automorphism orders are exact; do not compare images across
