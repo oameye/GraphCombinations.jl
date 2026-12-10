@@ -12,7 +12,7 @@ function IncrementalRefinementTraceWorkspace(capacity::Integer)
     n >= 0 || throw(ArgumentError("capacity must be non-negative"))
     # A successful cell split strictly increases the number of cells.  The
     # event payload can nevertheless be quadratic because each split records
-    # all fragments.  This generous research bound keeps the prepared path
+    # all fragments.  This generous bound keeps the prepared path
     # allocation-free for the one-word regime.
     trace_capacity = max(64, 16 * max(n, 1)^2 + 32 * max(n, 1) + 64)
     return IncrementalRefinementTraceWorkspace(
@@ -291,6 +291,7 @@ function traced_refine!(
     return nothing
 end
 
+# Packed rows must already be prepared by `levelwise_prepare_rows!`.
 function prepare_traced_partition!(
     traced::IncrementalRefinementTraceWorkspace,
     graph::GC.DirectedGCGraph,
@@ -300,8 +301,6 @@ function prepare_traced_partition!(
     length(colors) == n || error("one color required per vertex")
     packed = traced.packed
     workspace = packed.workspace
-    GC._prepare_packed_directed_rows!(packed, graph) ||
-        error("incremental trace research requires a simple directed graph with n <= 64")
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(colors[vertex])
     end
@@ -311,51 +310,4 @@ function prepare_traced_partition!(
     GC._directed_workspace_initialize_colors!(workspace, n)
     trace_event_reset!(traced)
     return nothing
-end
-
-function refine_root_trace!(
-    traced::IncrementalRefinementTraceWorkspace,
-    graph::GC.DirectedGCGraph,
-    colors::AbstractVector{<:Integer},
-)::Nothing
-    prepare_traced_partition!(traced, graph, colors)
-    traced_refine!(traced, graph, 1)
-    return nothing
-end
-
-function refine_individualized_trace!(
-    traced::IncrementalRefinementTraceWorkspace,
-    graph::GC.DirectedGCGraph,
-    colors::AbstractVector{<:Integer},
-    chosen_vertex::Int,
-)::Nothing
-    prepare_traced_partition!(traced, graph, colors)
-    packed = traced.packed
-    workspace = packed.workspace
-    GC._packed_directed_workspace_refine!(packed, graph, 1)
-    target_color = GC._directed_workspace_target_color!(workspace, graph, 1)
-    iszero(target_color) && error("cannot individualize a discrete root partition")
-    workspace.color_stack[chosen_vertex, 1] == target_color ||
-        error("chosen vertex is outside the root target cell")
-
-    n = graph.num_vertices
-    @inbounds for vertex in 1:n
-        color = workspace.color_stack[vertex, 1]
-        workspace.color_stack[vertex, 2] = if color < target_color
-            color
-        elseif color > target_color
-            color + 1
-        elseif vertex == chosen_vertex
-            target_color
-        else
-            target_color + 1
-        end
-    end
-    trace_event_reset!(traced)
-    traced_refine!(traced, graph, 2)
-    return nothing
-end
-
-function trace_view(traced::IncrementalRefinementTraceWorkspace)
-    return @view traced.trace[1:traced.trace_length]
 end

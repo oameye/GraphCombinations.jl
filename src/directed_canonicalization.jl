@@ -94,9 +94,23 @@ struct DirectedCanonicalizationResult
     _automorphism_order::Int
 end
 
+"""
+    canonical_graph(result)
+
+Return the canonical image of a `DirectedCanonicalizationResult` or a filled
+`DirectedCanonicalizationBuffer` as a `DirectedGCGraph`. Isomorphic colored inputs produce equal
+canonical images.
+"""
 canonical_graph(result::DirectedCanonicalizationResult)::DirectedGCGraph = result._canonical
 canonical_relabeling(result::DirectedCanonicalizationResult)::VertexRelabeling =
     result._relabeling
+"""
+    canonical_automorphism_order(result)
+
+Return the exact order of the color-preserving automorphism group of the canonicalized graph,
+for a `DirectedCanonicalizationResult` or a filled `DirectedCanonicalizationBuffer`. The order is
+an `Int`; an order that does not fit raises an `OverflowError` instead of wrapping.
+"""
 canonical_automorphism_order(result::DirectedCanonicalizationResult)::Int =
     result._automorphism_order
 

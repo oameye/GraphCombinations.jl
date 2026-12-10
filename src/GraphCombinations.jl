@@ -34,20 +34,29 @@ using DispatchDoctor: @stable
     include("generation.jl")
 end
 
+"""
+    DirectedSimpleCanonicalizationWorkspace(capacity; frontier_capacity=max(256, 16 * capacity))
+
+Reusable workspace for `canonicalize_directed_simple!` on graphs with at most `capacity`
+vertices. `frontier_capacity` is the initial number of search nodes stored per level; the
+workspace grows it when a search needs more, so it only affects memory and the first call.
+"""
 const DirectedSimpleCanonicalizationWorkspace =
     DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
 
 """
     canonicalize_directed_simple!(buffer, workspace, graph, vertex_colors)
 
-Canonicalize a simple colored directed graph with at most 64 vertices using the prepared
-one-word levelwise kernel. The caller owns `buffer` and `workspace`; repeated warmed calls reuse
-all search, trace, frontier, and automorphism scratch.
+Canonicalize a colored directed graph exactly, using the prepared one-word levelwise kernel for
+loop-free simple graphs with at most 64 vertices. Graphs with loops, repeated edges, or more
+than 64 vertices are routed to the general `canonicalize_directed!` kernel. The caller owns
+`buffer` and `workspace`; repeated warmed calls reuse all search, trace, frontier, and
+automorphism scratch. If a search level needs more frontier storage than `frontier_capacity`,
+the workspace grows once and keeps the larger capacity for later calls.
 
-The result is written into the existing `DirectedCanonicalizationBuffer`, preserving its exact
-old-to-canonical witness, inverse order, canonical image, and automorphism-order contract.
-Unsupported graph shapes remain the responsibility of the general `canonicalize_directed!`
-path.
+The result is written into the existing `DirectedCanonicalizationBuffer`, with the same
+old-to-canonical witness, inverse order, canonical image, and automorphism order as
+`canonicalize_directed!`.
 """
 function canonicalize_directed_simple!(
     buffer::DirectedCanonicalizationBuffer,
@@ -85,13 +94,11 @@ export allgraphs,
     DirectedCanonicalizationResult,
     DirectedCanonicalizationWorkspace,
     DirectedCanonicalizationBuffer,
-    PackedDirectedCanonicalizationWorkspace,
     DirectedSimpleCanonicalizationWorkspace,
     VertexRelabeling,
     load_directed_graph!,
     canonicalize_directed,
     canonicalize_directed!,
-    canonicalize_directed_packed!,
     canonicalize_directed_simple!,
     canonical_graph,
     canonical_automorphism_order,

@@ -3,7 +3,7 @@
 """
     PackedDirectedCanonicalizationWorkspace(capacity)
 
-Research/production-candidate storage for exact directed canonicalization. It reuses the certified
+Storage for exact directed canonicalization with packed one-word adjacency. It reuses the
 `DirectedCanonicalizationWorkspace` search state and adds packed outgoing/incoming adjacency rows,
 packed color-cell masks, reusable active-splitter scratch, and root-level automorphism-orbit state.
 Graphs with at most 64 vertices and edge multiplicities in `0:1` use the packed `UInt64`

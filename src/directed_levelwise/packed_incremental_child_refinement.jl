@@ -256,22 +256,65 @@ function incremental_quotient_next_frontier!(
     return retained_count
 end
 
+# Loops are routed to the general kernel: the levelwise trace does not reproduce the general
+# canonical convention on graphs with loops.
+function levelwise_prepare_rows!(
+    base::PackedLevelwiseWorkspace, graph::GC.DirectedGCGraph
+)::Bool
+    GC._prepare_packed_directed_rows!(base.traced.packed, graph) || return false
+    rows = base.traced.packed.out_rows
+    @inbounds for vertex in 1:(graph.num_vertices)
+        iszero(rows[vertex] & GC._packed_directed_vertex_bit(vertex)) || return false
+    end
+    return GC._prepare_packed_directed_rows!(base.path_packed, graph)
+end
+
+"""
+    canonicalize_levelwise_incremental!(buffer, candidate, graph, vertex_colors)
+
+Exact levelwise canonicalization. Loop-free simple graphs with at most 64 vertices use the
+packed one-word kernel; every other graph is routed to the general `canonicalize_directed!`
+kernel embedded in the workspace. When a search level outgrows the frontier storage, the
+frontier capacity is doubled and the search restarts, so the result never depends on the
+initial `frontier_capacity`.
+"""
 function canonicalize_levelwise_incremental!(
     buffer::GC.DirectedCanonicalizationBuffer,
     candidate::PackedLevelwiseIncrementalWorkspace,
     graph::GC.DirectedGCGraph,
     vertex_colors::AbstractVector{<:Integer},
 )::GC.DirectedCanonicalizationBuffer
+    base = candidate.orbit.base
+    n = graph.num_vertices
+    n <= base.capacity ||
+        throw(ArgumentError("graph has more vertices than the workspace capacity."))
+    length(vertex_colors) == n ||
+        throw(ArgumentError("vertex_colors must have one entry per vertex."))
+    GC._check_directed_workspace_capacity(buffer, base.traced.packed.workspace, graph)
+    if !levelwise_prepare_rows!(base, graph)
+        return GC.canonicalize_directed!(
+            buffer, base.traced.packed.workspace, graph, vertex_colors
+        )
+    end
+    while !levelwise_incremental_search!(buffer, candidate, graph, vertex_colors)
+        candidate.orbit = PackedLevelwiseOrbitWorkspace(
+            base.capacity; frontier_capacity=2 * candidate.orbit.base.frontier_capacity
+        )
+        levelwise_prepare_rows!(candidate.orbit.base, graph)
+    end
+    return buffer
+end
+
+# Returns `false` when a search level exceeds the frontier capacity; rows must be prepared.
+function levelwise_incremental_search!(
+    buffer::GC.DirectedCanonicalizationBuffer,
+    candidate::PackedLevelwiseIncrementalWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::Bool
     orbit = candidate.orbit
     base = orbit.base
     n = graph.num_vertices
-    n <= base.capacity || error("levelwise workspace capacity exhausted")
-    length(vertex_colors) == n || error("vertex_colors must have one entry per vertex")
-    GC._check_directed_workspace_capacity(buffer, base.traced.packed.workspace, graph)
-    GC._prepare_packed_directed_rows!(base.traced.packed, graph) ||
-        error("incremental child research requires a simple directed graph with n <= 64")
-    GC._prepare_packed_directed_rows!(base.path_packed, graph) ||
-        error("incremental child research requires a simple directed graph with n <= 64")
 
     reset_levelwise_stats!(base)
     orbit.generators = 0
@@ -290,7 +333,8 @@ function canonicalize_levelwise_incremental!(
         base.maximum_frontier = max(base.maximum_frontier, current_count)
         root_target = levelwise_target_color!(base, base.current_colors, 1, n)
         if iszero(root_target)
-            return levelwise_finalize!(buffer, base, graph, current_count)
+            levelwise_finalize!(buffer, base, graph, current_count)
+            return true
         end
 
         next_count = 0
@@ -321,8 +365,7 @@ function canonicalize_levelwise_incremental!(
                     )
                 elseif iszero(comparison)
                     next_count += 1
-                    next_count <= base.frontier_capacity ||
-                        error("levelwise frontier capacity exhausted")
+                    next_count <= base.frontier_capacity || return false
                     levelwise_store_traced_child!(
                         base, next_count, base.current_multiplicities[node], n
                     )
