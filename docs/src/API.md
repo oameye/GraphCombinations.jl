@@ -54,6 +54,7 @@ the witness and automorphism order.
 ```@docs
 DirectedGCGraph
 DirectedGCGraphBuffer
+DirectedSparseGCGraph
 load_directed_graph!
 DirectedCanonicalizationWorkspace
 DirectedSimpleCanonicalizationWorkspace

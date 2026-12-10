@@ -1,16 +1,44 @@
 # --- Splitter-queue refinement for the general directed kernel ---
 
 """
-Scratch for `_canonicalize_directed_queue!` on graphs with at most `capacity` vertices: sparse
-weighted rows, the ordered partition as positions and cells, splitter keys and the queue.
+Sparse weighted rows of a directed multigraph with at most `capacity` vertices and `edge_capacity`
+distinct edges: each out-row sorted by target and each in-row sorted by source, with the
+multiplicity of every edge.
 """
-struct DirectedQueueRefinementScratch
+mutable struct DirectedSparseRows
+    num_vertices::Int
     out_offsets::Vector{Int}
     out_targets::Vector{Int}
     out_weights::Vector{Int}
     in_offsets::Vector{Int}
     in_sources::Vector{Int}
     in_weights::Vector{Int}
+    # The in-rows equal the out-rows: in-keys then equal out-keys and are not accumulated.
+    symmetric::Bool
+end
+
+function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
+    n = Int(capacity)
+    m = Int(edge_capacity)
+    return DirectedSparseRows(
+        0,
+        ones(Int, n + 1),
+        zeros(Int, m),
+        zeros(Int, m),
+        ones(Int, n + 1),
+        zeros(Int, m),
+        zeros(Int, m),
+        true,
+    )
+end
+
+"""
+Scratch for `_canonicalize_directed_queue!` on graphs with at most `capacity` vertices: sparse
+rows for dense input, the ordered partition as positions and cells, splitter keys and the
+queue.
+"""
+struct DirectedQueueRefinementScratch
+    rows::DirectedSparseRows
     # `lab[position]` is a vertex; the cell starting at `start` ends at `cell_end[start]`.
     lab::Vector{Int}
     vertex_start::Vector{Int}
@@ -25,20 +53,17 @@ struct DirectedQueueRefinementScratch
     touched_cells::Vector{Int}
     cell_touched::Vector{Bool}
     sort_scratch::Vector{Int}
-    # The in-rows equal the out-rows: in-keys then equal out-keys and are not accumulated.
-    symmetric::Base.RefValue{Bool}
+    # Rows of two leaves' images, zero between uses, and the positions of a reference leaf.
+    row_current::Vector{Int}
+    row_reference::Vector{Int}
+    reference_position::Vector{Int}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
     return DirectedQueueRefinementScratch(
-        zeros(Int, n + 1),
-        zeros(Int, n * n),
-        zeros(Int, n * n),
-        zeros(Int, n + 1),
-        zeros(Int, n * n),
-        zeros(Int, n * n),
+        DirectedSparseRows(n, n * n),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -51,23 +76,25 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Bool, n),
         zeros(Int, n),
-        Ref(false),
+        zeros(Int, n),
+        zeros(Int, n),
+        zeros(Int, n),
     )
 end
 
-# Sparse weighted out- and in-rows of `graph`: one branch-free scan of the multiplicity matrix
-# for the out-rows, then the in-rows by counting.
+# Sparse rows of `graph`: the out-rows from a scan of the multiplicity matrix, then the in-rows.
 function _directed_queue_prepare!(
-    scratch::DirectedQueueRefinementScratch, graph::DirectedGCGraph
+    rows::DirectedSparseRows, cursor::Vector{Int}, graph::DirectedGCGraph
 )::Nothing
     n = graph.num_vertices
     multiplicities = graph.multiplicities
+    rows.num_vertices = n
     @inbounds for vertex in 1:(n + 1)
-        scratch.in_offsets[vertex] = 0
+        rows.in_offsets[vertex] = 0
     end
     count = 0
     @inbounds for source in 1:n
-        scratch.out_offsets[source] = count + 1
+        rows.out_offsets[source] = count + 1
         offset = (source - 1) * n
         # A vectorized pass marks the nonzero targets of each block of 64; the set bits are
         # then visited in order.
@@ -79,39 +106,48 @@ function _directed_queue_prepare!(
             while !iszero(mask)
                 target = block + trailing_zeros(mask) + 1
                 count += 1
-                scratch.out_targets[count] = target
-                scratch.out_weights[count] = multiplicities[offset + target]
-                scratch.in_offsets[target + 1] += 1
+                rows.out_targets[count] = target
+                rows.out_weights[count] = multiplicities[offset + target]
+                rows.in_offsets[target + 1] += 1
                 mask &= mask - UInt64(1)
             end
         end
     end
-    @inbounds scratch.out_offsets[n + 1] = count + 1
-    @inbounds scratch.in_offsets[1] = 1
+    @inbounds rows.out_offsets[n + 1] = count + 1
+    _directed_rows_complete!(rows, cursor)
+    return nothing
+end
+
+# The in-rows and the symmetry flag of `rows`, whose out-rows are set and whose
+# `in_offsets[target + 1]` hold the in-degrees.
+function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})::Nothing
+    n = rows.num_vertices
+    count = rows.out_offsets[n + 1] - 1
+    @inbounds rows.in_offsets[1] = 1
     @inbounds for vertex in 1:n
-        scratch.in_offsets[vertex + 1] += scratch.in_offsets[vertex]
-        scratch.cursor[vertex] = scratch.in_offsets[vertex]
+        rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
+        cursor[vertex] = rows.in_offsets[vertex]
     end
     @inbounds for source in 1:n
-        for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
-            target = scratch.out_targets[edge]
-            slot = scratch.cursor[target]
-            scratch.in_sources[slot] = source
-            scratch.in_weights[slot] = scratch.out_weights[edge]
-            scratch.cursor[target] = slot + 1
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            target = rows.out_targets[edge]
+            slot = cursor[target]
+            rows.in_sources[slot] = source
+            rows.in_weights[slot] = rows.out_weights[edge]
+            cursor[target] = slot + 1
         end
     end
     # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
     symmetric = true
     @inbounds for index in 1:(n + 1)
-        symmetric &= scratch.out_offsets[index] == scratch.in_offsets[index]
+        symmetric &= rows.out_offsets[index] == rows.in_offsets[index]
     end
     @inbounds for edge in 1:count
         symmetric &=
-            scratch.out_targets[edge] == scratch.in_sources[edge] &&
-            scratch.out_weights[edge] == scratch.in_weights[edge]
+            rows.out_targets[edge] == rows.in_sources[edge] &&
+            rows.out_weights[edge] == rows.in_weights[edge]
     end
-    scratch.symmetric[] = symmetric
+    rows.symmetric = symmetric
     return nothing
 end
 
@@ -119,7 +155,7 @@ end
 # edges are scattered.
 function _directed_queue_write_buffer!(
     buffer::DirectedCanonicalizationBuffer,
-    scratch::DirectedQueueRefinementScratch,
+    rows::DirectedSparseRows,
     n::Int,
     best_inverse_mapping::Vector{Int},
     automorphism_order::Int,
@@ -133,9 +169,9 @@ function _directed_queue_write_buffer!(
         fill!(view(multiplicities, 1:(n * n)), 0)
         @inbounds for source in 1:n
             offset = (buffer.old_to_canonical[source] - 1) * n
-            for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
-                canonical_target = buffer.old_to_canonical[scratch.out_targets[edge]]
-                multiplicities[offset + canonical_target] = scratch.out_weights[edge]
+            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                canonical_target = buffer.old_to_canonical[rows.out_targets[edge]]
+                multiplicities[offset + canonical_target] = rows.out_weights[edge]
             end
         end
     end
@@ -253,7 +289,7 @@ end
 # becomes its key classes in ascending key order. A split cell that was queued queues all its
 # fragments, any other all but its first largest. Returns the change in the number of cells.
 function _directed_queue_split!(
-    scratch::DirectedQueueRefinementScratch, splitter_start::Int
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
     splitter_end = @inbounds scratch.cell_end[splitter_start]
     splitter_size = splitter_end - splitter_start + 1
@@ -261,26 +297,26 @@ function _directed_queue_split!(
         scratch.splitter[index] = scratch.lab[splitter_start + index - 1]
     end
     touched_count = 0
-    symmetric = scratch.symmetric[]
+    symmetric = rows.symmetric
     @inbounds for index in 1:splitter_size
         member = scratch.splitter[index]
         if !symmetric
-            for edge in scratch.out_offsets[member]:(scratch.out_offsets[member + 1] - 1)
-                target = scratch.out_targets[edge]
+            for edge in rows.out_offsets[member]:(rows.out_offsets[member + 1] - 1)
+                target = rows.out_targets[edge]
                 if iszero(scratch.out_keys[target]) && iszero(scratch.in_keys[target])
                     touched_count += 1
                     scratch.touched[touched_count] = target
                 end
-                scratch.in_keys[target] += scratch.out_weights[edge]
+                scratch.in_keys[target] += rows.out_weights[edge]
             end
         end
-        for edge in scratch.in_offsets[member]:(scratch.in_offsets[member + 1] - 1)
-            source = scratch.in_sources[edge]
+        for edge in rows.in_offsets[member]:(rows.in_offsets[member + 1] - 1)
+            source = rows.in_sources[edge]
             if iszero(scratch.out_keys[source]) && iszero(scratch.in_keys[source])
                 touched_count += 1
                 scratch.touched[touched_count] = source
             end
-            scratch.out_keys[source] += scratch.in_weights[edge]
+            scratch.out_keys[source] += rows.in_weights[edge]
         end
     end
 
@@ -362,6 +398,7 @@ end
 function _directed_queue_refine!(
     workspace::DirectedCanonicalizationWorkspace,
     scratch::DirectedQueueRefinementScratch,
+    rows::DirectedSparseRows,
     n::Int,
     depth::Int,
     singleton_color::Int,
@@ -405,7 +442,7 @@ function _directed_queue_refine!(
         start = _directed_queue_first(scratch, n)
         iszero(start) && break
         _directed_queue_set_queued!(scratch, start, false)
-        cells += _directed_queue_split!(scratch, start)
+        cells += _directed_queue_split!(scratch, rows, start)
     end
 
     rank = 0
@@ -420,22 +457,21 @@ end
 
 struct _DirectedQueueRefine
     scratch::DirectedQueueRefinementScratch
+    rows::DirectedSparseRows
 end
 
 @inline function (refine::_DirectedQueueRefine)(
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    depth::Int,
-    singleton_color::Int,
-)::Nothing
+    workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int, singleton_color::Int
+)::Nothing where {G}
     _directed_queue_refine!(
-        workspace, refine.scratch, graph.num_vertices, depth, singleton_color
+        workspace, refine.scratch, refine.rows, graph.num_vertices, depth, singleton_color
     )
     return nothing
 end
 
-# Equal images mean that the map from the current leaf to `reference` is an automorphism,
-# which the sparse rows test in O(edges); only unequal leaves need the dense comparison.
+# On dense input equal images mean that the map from the current leaf to `reference` is an
+# automorphism, which the sparse rows test in O(edges); only unequal leaves need the dense
+# comparison.
 function _directed_leaf_compare(
     refine::_DirectedQueueRefine,
     workspace::DirectedCanonicalizationWorkspace,
@@ -443,15 +479,15 @@ function _directed_leaf_compare(
     depth::Int,
     reference::Vector{Int},
 )::Int
-    scratch = refine.scratch
+    rows = refine.rows
     n = graph.num_vertices
     color_stack = workspace.color_stack
     multiplicities = graph.multiplicities
     @inbounds for source in 1:n
         offset = (reference[color_stack[source, depth]] - 1) * n
-        for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
-            image = reference[color_stack[scratch.out_targets[edge], depth]]
-            multiplicities[offset + image] == scratch.out_weights[edge] ||
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            image = reference[color_stack[rows.out_targets[edge], depth]]
+            multiplicities[offset + image] == rows.out_weights[edge] ||
                 return _compare_directed_inverse_mappings(
                     graph, workspace.inverse_mapping, reference
                 )
@@ -460,18 +496,178 @@ function _directed_leaf_compare(
     return 0
 end
 
+@inline function _directed_twins(
+    ::_DirectedQueueRefine, graph::DirectedGCGraph, left::Int, right::Int
+)::Bool
+    return _directed_workspace_exact_twins(graph, left, right)
+end
+
+# Whether the map from the current leaf at `depth` to the leaf `reference` is an automorphism,
+# which holds exactly when their images are equal: each row's image row is scattered and checked.
+function _directed_sparse_automorphism(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    depth::Int,
+    reference::Vector{Int},
+)::Bool where {G}
+    rows = refine.rows
+    row = refine.scratch.row_current
+    color_stack = workspace.color_stack
+    automorphism = true
+    @inbounds for source in 1:(graph.num_vertices)
+        image = reference[color_stack[source, depth]]
+        edges = rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+        image_edges = rows.out_offsets[image]:(rows.out_offsets[image + 1] - 1)
+        length(edges) == length(image_edges) || return false
+        for edge in image_edges
+            row[rows.out_targets[edge]] = rows.out_weights[edge]
+        end
+        for edge in edges
+            target = reference[color_stack[rows.out_targets[edge], depth]]
+            if row[target] != rows.out_weights[edge]
+                automorphism = false
+                break
+            end
+        end
+        for edge in image_edges
+            row[rows.out_targets[edge]] = 0
+        end
+        automorphism || return false
+    end
+    return true
+end
+
+# `_compare_directed_inverse_mappings` from the sparse rows: canonical row by canonical row,
+# both leaves' rows are scattered and the first differing column decides.
+function _directed_leaf_compare(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    depth::Int,
+    reference::Vector{Int},
+)::Int where {G}
+    _directed_sparse_automorphism(refine, workspace, graph, depth, reference) && return 0
+    scratch = refine.scratch
+    rows = refine.rows
+    n = graph.num_vertices
+    color_stack = workspace.color_stack
+    current = workspace.inverse_mapping
+    row_current = scratch.row_current
+    row_reference = scratch.row_reference
+    reference_position = scratch.reference_position
+    @inbounds for canonical_vertex in 1:n
+        reference_position[reference[canonical_vertex]] = canonical_vertex
+    end
+    @inbounds for canonical_source in 1:n
+        current_source = current[canonical_source]
+        reference_source = reference[canonical_source]
+        current_edges =
+            rows.out_offsets[current_source]:(rows.out_offsets[current_source + 1] - 1)
+        reference_edges =
+            rows.out_offsets[reference_source]:(rows.out_offsets[reference_source + 1] - 1)
+        for edge in current_edges
+            row_current[color_stack[rows.out_targets[edge], depth]] = rows.out_weights[edge]
+        end
+        for edge in reference_edges
+            row_reference[reference_position[rows.out_targets[edge]]] = rows.out_weights[edge]
+        end
+        column = n + 1
+        for edge in current_edges
+            target = color_stack[rows.out_targets[edge], depth]
+            row_current[target] == row_reference[target] || (column = min(column, target))
+        end
+        for edge in reference_edges
+            target = reference_position[rows.out_targets[edge]]
+            row_current[target] == row_reference[target] || (column = min(column, target))
+        end
+        comparison = if column > n
+            0
+        else
+            row_current[column] < row_reference[column] ? -1 : 1
+        end
+        for edge in current_edges
+            row_current[color_stack[rows.out_targets[edge], depth]] = 0
+        end
+        for edge in reference_edges
+            row_reference[reference_position[rows.out_targets[edge]]] = 0
+        end
+        iszero(comparison) || return comparison
+    end
+    return 0
+end
+
+# `_directed_workspace_exact_twins` from the sparse rows: `left` and `right` are exact twins
+# exactly when swapping them is an automorphism.
+function _directed_twins(
+    refine::_DirectedQueueRefine, graph::G, left::Int, right::Int
+)::Bool where {G}
+    rows = refine.rows
+    row = refine.scratch.row_current
+    left_out = rows.out_offsets[left]:(rows.out_offsets[left + 1] - 1)
+    right_out = rows.out_offsets[right]:(rows.out_offsets[right + 1] - 1)
+    length(left_out) == length(right_out) || return false
+    @inbounds for edge in right_out
+        row[rows.out_targets[edge]] = rows.out_weights[edge]
+    end
+    twins = true
+    @inbounds for edge in left_out
+        target = rows.out_targets[edge]
+        swapped = if target == left
+            right
+        elseif target == right
+            left
+        else
+            target
+        end
+        if row[swapped] != rows.out_weights[edge]
+            twins = false
+            break
+        end
+    end
+    @inbounds for edge in right_out
+        row[rows.out_targets[edge]] = 0
+    end
+    twins || return false
+    # Columns from the other vertices: the weights into `left` and into `right` agree.
+    left_in = rows.in_offsets[left]:(rows.in_offsets[left + 1] - 1)
+    right_in = rows.in_offsets[right]:(rows.in_offsets[right + 1] - 1)
+    outside = 0
+    @inbounds for edge in right_in
+        source = rows.in_sources[edge]
+        (source == left || source == right) && continue
+        row[source] = rows.in_weights[edge]
+        outside += 1
+    end
+    @inbounds for edge in left_in
+        source = rows.in_sources[edge]
+        (source == left || source == right) && continue
+        if row[source] != rows.in_weights[edge]
+            twins = false
+            break
+        end
+        outside -= 1
+    end
+    @inbounds for edge in right_in
+        row[rows.in_sources[edge]] = 0
+    end
+    return twins && iszero(outside)
+end
+
 """
 Exact canonicalization of any directed multigraph with the general search, refined by a
-splitter queue instead of waves. Its canonical images follow their own convention, not that of
-`canonicalize_directed!`; witnesses and automorphism orders are exact.
+splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
+their own convention, not that of `canonicalize_directed!`; witnesses and automorphism orders
+are exact.
 """
 function _canonicalize_directed_queue!(
     buffer::DirectedCanonicalizationBuffer,
     workspace::DirectedCanonicalizationWorkspace,
     scratch::DirectedQueueRefinementScratch,
-    graph::DirectedGCGraph,
+    rows::DirectedSparseRows,
+    graph::G,
     vertex_colors::AbstractVector{<:Integer},
-)::DirectedCanonicalizationBuffer
+)::DirectedCanonicalizationBuffer where {G}
     n = graph.num_vertices
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
@@ -483,14 +679,28 @@ function _canonicalize_directed_queue!(
     end
     _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _directed_queue_prepare!(scratch, graph)
     _search_directed_partition_workspace!(
-        _DirectedQueueRefine(scratch), workspace, graph, 1, true, 0
+        _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
     )
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _directed_queue_write_buffer!(
-        buffer, scratch, n, workspace.best_inverse_mapping, workspace.automorphism_order
+        buffer, rows, n, workspace.best_inverse_mapping, workspace.automorphism_order
     )
     return buffer
+end
+
+function _canonicalize_directed_queue!(
+    buffer::DirectedCanonicalizationBuffer,
+    workspace::DirectedCanonicalizationWorkspace,
+    scratch::DirectedQueueRefinementScratch,
+    graph::DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::DirectedCanonicalizationBuffer
+    length(scratch.lab) >= graph.num_vertices ||
+        throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
+    _directed_queue_prepare!(scratch.rows, scratch.cursor, graph)
+    return _canonicalize_directed_queue!(
+        buffer, workspace, scratch, scratch.rows, graph, vertex_colors
+    )
 end

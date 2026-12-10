@@ -92,8 +92,8 @@ end
 @inline function _check_directed_workspace_capacity(
     buffer::DirectedCanonicalizationBuffer,
     workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-)::Nothing
+    graph::G,
+)::Nothing where {G}
     n = graph.num_vertices
     length(workspace.colors) >= n || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
@@ -265,8 +265,8 @@ function _directed_workspace_refine!(
 end
 
 function _directed_workspace_target_color!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
-)::Int
+    workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {G}
     n = graph.num_vertices
     @inbounds for color in 1:n
         workspace.cell_counts[color] = 0
@@ -365,20 +365,23 @@ end
 @inline function _directed_leaf_compare(
     ::Any,
     workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
+    graph::G,
     ::Int,
     reference::Vector{Int},
-)::Int
+)::Int where {G}
     return _compare_directed_inverse_mappings(graph, workspace.inverse_mapping, reference)
+end
+
+# Whether `left` and `right` are exact twins, as `_directed_workspace_exact_twins`. `refine!`
+# may supply a faster test.
+@inline function _directed_twins(::Any, graph::G, left::Int, right::Int)::Bool where {G}
+    return _directed_workspace_exact_twins(graph, left, right)
 end
 
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
-    refine!::R,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    depth::Int,
-)::Int where {R}
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {R,G}
     n = graph.num_vertices
     @inbounds for vertex in 1:n
         canonical_vertex = workspace.color_stack[vertex, depth]
@@ -443,11 +446,11 @@ end
 function _search_directed_partition_workspace!(
     refine!::R,
     workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
+    graph::G,
     depth::Int,
     on_first_path::Bool,
     singleton_color::Int,
-)::Int where {R}
+)::Int where {R,G}
     workspace.search_nodes += 1
     refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_workspace_target_color!(workspace, graph, depth)
@@ -468,7 +471,7 @@ function _search_directed_partition_workspace!(
         has_earlier_twin = false
         for earlier_vertex in 1:(chosen_vertex - 1)
             workspace.color_stack[earlier_vertex, depth] == target_color || continue
-            if _directed_workspace_exact_twins(graph, chosen_vertex, earlier_vertex)
+            if _directed_twins(refine!, graph, chosen_vertex, earlier_vertex)
                 has_earlier_twin = true
                 on_first_path &&
                     _directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)

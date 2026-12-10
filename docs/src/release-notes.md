@@ -20,6 +20,15 @@ triangular graphs, 3.1 times on the asymmetric graph, 1.8 times on K6,6, and unc
 complete and empty graphs. It is now faster than prepared Nauty on every graph of the hard
 corpus, 0.63 to 0.91 times its time on the graphs where v0.5.0 was 2.1 to 5.5 times slower.
 
+### Sparse input
+
+`DirectedSparseGCGraph(edges, num_vertices)` stores a directed multigraph as sparse weighted
+rows. `canonicalize_directed_simple!` gives it the same result as the dense `DirectedGCGraph` of
+the same edges. On graphs that leave the one-word kernels it never stores or scans the
+`num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 6.4 µs against
+10 µs for dense input and 6.6 µs for prepared Nauty, and 4.7 µs with
+`materialize_canonical=false`.
+
 ### Faster general route
 
 The general search of `canonicalize_directed!` now prunes by automorphisms as nauty does: leaves

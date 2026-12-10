@@ -394,3 +394,38 @@ end
     end
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
 end
+
+@testset "sparse input canonicalizes as the dense graph" begin
+    cases = (
+        ([1 => 2, 2 => 3, 3 => 1, 1 => 2], 3, [1, 1, 1]),
+        ([(1, 2), (2, 1), (2, 2), (3, 1)], 4, [1, 2, 1, 1]),
+        (
+            vcat(
+                [i => mod1(i + 1, 70) for i in 1:70], [mod1(i + 1, 70) => i for i in 1:70]
+            ),
+            70,
+            ones(Int, 70),
+        ),
+        ([i => mod1(3i, 67) for i in 1:67], 67, vcat([2], ones(Int, 66))),
+        (vcat([i => mod1(i + 1, 66) for i in 1:66], [1 => 2]), 66, ones(Int, 66)),
+        (Pair{Int,Int}[], 0, Int[]),
+    )
+    for (edges, n, colors) in cases
+        dense = DirectedCanonicalizationBuffer(n)
+        sparse = DirectedCanonicalizationBuffer(n)
+        workspace = DirectedSimpleCanonicalizationWorkspace(n)
+        canonicalize_directed_simple!(
+            dense,
+            workspace,
+            DirectedGCGraph([first(e) => last(e) for e in edges], n),
+            colors,
+        )
+        canonicalize_directed_simple!(
+            sparse, workspace, DirectedSparseGCGraph(edges, n), colors
+        )
+        @test canonical_graph(sparse) == canonical_graph(dense)
+        @test sparse.old_to_canonical[1:n] == dense.old_to_canonical[1:n]
+        @test canonical_automorphism_order(sparse) == canonical_automorphism_order(dense)
+    end
+    @test_throws ArgumentError DirectedSparseGCGraph([1 => 3], 2)
+end

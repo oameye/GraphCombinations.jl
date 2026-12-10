@@ -12,6 +12,8 @@ struct DirectedSimpleCanonicalizationWorkspace
     recursive::DirectedRecursive.PackedRecursiveStabilizerWorkspace
     levelwise::DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
     queue::DirectedQueueRefinementScratch
+    # Multiplicity matrix of a sparse input graph with at most 64 vertices.
+    dense::Vector{Int}
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
@@ -21,6 +23,7 @@ function DirectedSimpleCanonicalizationWorkspace(
         DirectedRecursive.PackedRecursiveStabilizerWorkspace(capacity),
         DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(capacity; frontier_capacity),
         DirectedQueueRefinementScratch(capacity),
+        zeros(Int, min(Int(capacity), 64)^2),
     )
 end
 
@@ -108,5 +111,36 @@ function canonicalize_directed_simple!(
         throw(ArgumentError("vertex_colors must cover every active vertex."))
     return canonicalize_directed_simple!(
         buffer, workspace, _directed_graph_view(graph), @view(vertex_colors[1:n])
+    )
+end
+
+# A simple sparse graph with at most 64 vertices is written into the workspace's matrix for the
+# one-word kernels; every other sparse graph runs the general search on its own rows.
+function canonicalize_directed_simple!(
+    buffer::DirectedCanonicalizationBuffer,
+    workspace::DirectedSimpleCanonicalizationWorkspace,
+    graph::DirectedSparseGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::DirectedCanonicalizationBuffer
+    n = graph.num_vertices
+    general = workspace.recursive.packed.workspace
+    n <= length(general.colors) ||
+        throw(ArgumentError("graph has more vertices than the workspace capacity."))
+    if n > 64 || !_directed_sparse_simple(graph)
+        return _canonicalize_directed_queue!(
+            buffer, general, workspace.queue, graph.rows, graph, vertex_colors
+        )
+    end
+    dense = workspace.dense
+    rows = graph.rows
+    fill!(view(dense, 1:(n * n)), 0)
+    @inbounds for source in 1:n
+        offset = (source - 1) * n
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            dense[offset + rows.out_targets[edge]] = rows.out_weights[edge]
+        end
+    end
+    return canonicalize_directed_simple!(
+        buffer, workspace, DirectedGCGraph(n, dense), vertex_colors
     )
 end
