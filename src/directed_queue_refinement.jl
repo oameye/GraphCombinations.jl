@@ -57,6 +57,8 @@ struct DirectedQueueRefinementScratch
     rows::DirectedSparseRows
     # `lab[position]` is a vertex; the cell starting at `start` ends at `cell_end[start]`.
     lab::Vector{Int}
+    # The refined `lab` of each depth, `length(lab)` entries per depth.
+    lab_stack::Vector{Int}
     position::Vector{Int}
     vertex_start::Vector{Int}
     cell_end::Vector{Int}
@@ -87,6 +89,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     return DirectedQueueRefinementScratch(
         DirectedSparseRows(n, n * n),
         zeros(Int, n),
+        zeros(Int, n * (n + 1)),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -656,40 +659,77 @@ function _directed_queue_refine!(
         return nothing
     end
     color_stack = workspace.color_stack
-    counts = workspace.cell_counts
-    @inbounds for color in 1:n
-        counts[color] = 0
+    capacity = length(scratch.lab)
+    if iszero(singleton_color) || depth == 1
+        counts = workspace.cell_counts
+        @inbounds for color in 1:n
+            counts[color] = 0
+        end
+        num_colors = 0
+        @inbounds for vertex in 1:n
+            color = color_stack[vertex, depth]
+            counts[color] += 1
+            num_colors = max(num_colors, color)
+        end
+        # `splitter` holds each color's cell start, `cursor` the next free position of the cell.
+        position = 1
+        @inbounds for color in 1:num_colors
+            scratch.splitter[color] = position
+            scratch.cursor[color] = position
+            scratch.cell_end[position] = position + counts[color] - 1
+            position += counts[color]
+        end
+        @inbounds for word in 1:cld(n, 64)
+            scratch.queued[word] = UInt64(0)
+        end
+        @inbounds for color in 1:num_colors
+            (iszero(singleton_color) || color == singleton_color) &&
+                _directed_queue_set_queued!(scratch, scratch.splitter[color], true)
+        end
+        @inbounds for vertex in 1:n
+            color = color_stack[vertex, depth]
+            scratch.vertex_start[vertex] = scratch.splitter[color]
+            scratch.lab[scratch.cursor[color]] = vertex
+            rows.low_degree && (scratch.position[vertex] = scratch.cursor[color])
+            scratch.cursor[color] += 1
+        end
+        cells = num_colors
+    else
+        # The parent's refined order with the chosen vertex first in its cell: the child's
+        # colors then ascend along it, and one pass finds the cells.
+        copyto!(scratch.lab, 1, scratch.lab_stack, (depth - 2) * capacity + 1, n)
+        chosen = workspace.current_path[depth - 1]
+        target_start = 1
+        @inbounds while color_stack[scratch.lab[target_start], depth] < singleton_color
+            target_start += 1
+        end
+        other = target_start
+        @inbounds while scratch.lab[other] != chosen
+            other += 1
+        end
+        @inbounds scratch.lab[other] = scratch.lab[target_start]
+        @inbounds scratch.lab[target_start] = chosen
+        @inbounds for word in 1:cld(n, 64)
+            scratch.queued[word] = UInt64(0)
+        end
+        _directed_queue_set_queued!(scratch, target_start, true)
+        cells = 0
+        start = 1
+        previous = 0
+        @inbounds for position in 1:n
+            vertex = scratch.lab[position]
+            color = color_stack[vertex, depth]
+            if color != previous
+                cells > 0 && (scratch.cell_end[start] = position - 1)
+                cells += 1
+                start = position
+                previous = color
+            end
+            scratch.vertex_start[vertex] = start
+            rows.low_degree && (scratch.position[vertex] = position)
+        end
+        @inbounds scratch.cell_end[start] = n
     end
-    num_colors = 0
-    @inbounds for vertex in 1:n
-        color = color_stack[vertex, depth]
-        counts[color] += 1
-        num_colors = max(num_colors, color)
-    end
-    # `splitter` holds each color's cell start, `cursor` the next free position of the cell.
-    position = 1
-    @inbounds for color in 1:num_colors
-        scratch.splitter[color] = position
-        scratch.cursor[color] = position
-        scratch.cell_end[position] = position + counts[color] - 1
-        position += counts[color]
-    end
-    @inbounds for word in 1:cld(n, 64)
-        scratch.queued[word] = UInt64(0)
-    end
-    @inbounds for color in 1:num_colors
-        (iszero(singleton_color) || color == singleton_color) &&
-            _directed_queue_set_queued!(scratch, scratch.splitter[color], true)
-    end
-    @inbounds for vertex in 1:n
-        color = color_stack[vertex, depth]
-        scratch.vertex_start[vertex] = scratch.splitter[color]
-        scratch.lab[scratch.cursor[color]] = vertex
-        rows.low_degree && (scratch.position[vertex] = scratch.cursor[color])
-        scratch.cursor[color] += 1
-    end
-
-    cells = num_colors
     @inbounds while cells < n
         start = _directed_queue_first(scratch, n)
         iszero(start) && break
@@ -713,6 +753,7 @@ function _directed_queue_refine!(
         color_stack[vertex, depth] = rank
     end
     scratch.target[] = target
+    copyto!(scratch.lab_stack, (depth - 1) * capacity + 1, scratch.lab, 1, n)
     workspace.refinement_rounds += 1
     return nothing
 end
