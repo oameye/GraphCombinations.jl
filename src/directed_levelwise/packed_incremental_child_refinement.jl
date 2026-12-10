@@ -139,6 +139,54 @@ function incremental_prepare_child_trace!(
     return nothing
 end
 
+# Individualizes `vertex`, a member of the cell starting at `target_start`, in the start-form
+# partition in `packed` (the vertex first, the rest of the cell after it) and refines, exactly
+# as the level search refines a child.
+function path_individualize!(
+    packed::GC.PackedDirectedCanonicalizationWorkspace,
+    graph::GC.DirectedGCGraph,
+    target_start::Int,
+    vertex::Int,
+)::Nothing
+    @inbounds begin
+        chosen_bit = GC._packed_directed_vertex_bit(vertex)
+        rest = packed.start_masks[target_start] & ~chosen_bit
+        packed.start_masks[target_start] = chosen_bit
+        packed.start_masks[target_start + 1] = rest
+        packed.cell_starts |= GC._packed_directed_vertex_bit(target_start + 1)
+        members = rest
+        while !iszero(members)
+            packed.vertex_start[trailing_zeros(members) + 1] = target_start + 1
+            members &= members - UInt64(1)
+        end
+    end
+    packed_refine_queue!(
+        _ -> nothing,
+        GC._packed_directed_no_record,
+        packed,
+        graph,
+        GC._packed_directed_vertex_bit(target_start),
+    )
+    return nothing
+end
+
+# Start of the first smallest non-singleton cell of the start-form partition, or 0.
+function path_target_start(packed::GC.PackedDirectedCanonicalizationWorkspace, n::Int)::Int
+    target_start = 0
+    target_size = typemax(Int)
+    starts = packed.cell_starts
+    while !iszero(starts)
+        start = trailing_zeros(starts) + 1
+        starts &= starts - UInt64(1)
+        size = (iszero(starts) ? n + 1 : trailing_zeros(starts) + 1) - start
+        if 1 < size < target_size
+            target_start = start
+            target_size = size
+        end
+    end
+    return target_start
+end
+
 function incremental_experimental_inverse!(
     candidate::PackedLevelwiseIncrementalWorkspace,
     graph::GC.DirectedGCGraph,
@@ -155,51 +203,273 @@ function incremental_experimental_inverse!(
     end
     GC._packed_directed_cells_from_stack!(packed, graph, 1)
 
-    # Follow the first path in start form: individualize the lowest vertex of the first
-    # smallest non-singleton cell and refine, until the partition is discrete.
-    @inbounds while true
-        target_start = 0
-        target_size = typemax(Int)
-        starts = packed.cell_starts
-        while !iszero(starts)
-            start = trailing_zeros(starts) + 1
-            starts &= starts - UInt64(1)
-            size = (iszero(starts) ? n + 1 : trailing_zeros(starts) + 1) - start
-            if 1 < size < target_size
-                target_start = start
-                target_size = size
-            end
-        end
-        if iszero(target_start)
-            for position in 1:n
-                base.scratch_inverse[position] =
-                    trailing_zeros(packed.start_masks[position]) + 1
-            end
-            base.experimental_paths += 1
-            return nothing
-        end
-
-        cell_mask = packed.start_masks[target_start]
-        chosen_bit = cell_mask & (~cell_mask + UInt64(1))
-        rest = cell_mask & ~chosen_bit
-        packed.start_masks[target_start] = chosen_bit
-        packed.start_masks[target_start + 1] = rest
-        packed.cell_starts |= GC._packed_directed_vertex_bit(target_start + 1)
-        members = rest
-        while !iszero(members)
-            packed.vertex_start[trailing_zeros(members) + 1] = target_start + 1
-            members &= members - UInt64(1)
-        end
-        # Refined exactly as the level search refines a child, so a first child can inherit
-        # its parent's path.
-        packed_refine_queue!(
-            _ -> nothing,
-            GC._packed_directed_no_record,
+    # Follow the first path: individualize the lowest vertex of the first smallest
+    # non-singleton cell and refine, until the partition is discrete.
+    while true
+        target_start = path_target_start(packed, n)
+        iszero(target_start) && break
+        @inbounds path_individualize!(
             packed,
             graph,
-            GC._packed_directed_vertex_bit(target_start),
+            target_start,
+            trailing_zeros(packed.start_masks[target_start]) + 1,
         )
     end
+    @inbounds for position in 1:n
+        base.scratch_inverse[position] = trailing_zeros(packed.start_masks[position]) + 1
+    end
+    base.experimental_paths += 1
+    return nothing
+end
+
+# Loads the start-form partition saved for first-path `level` into `packed`.
+function first_path_restore!(
+    orbit::PackedLevelwiseOrbitWorkspace,
+    packed::GC.PackedDirectedCanonicalizationWorkspace,
+    level::Int,
+    n::Int,
+)::Nothing
+    starts = orbit.path_starts[level]
+    packed.cell_starts = starts
+    offset = (level - 1) * length(orbit.first_leaf)
+    @inbounds while !iszero(starts)
+        start = trailing_zeros(starts) + 1
+        starts &= starts - UInt64(1)
+        mask = orbit.path_masks[offset + start]
+        packed.start_masks[start] = mask
+        while !iszero(mask)
+            packed.vertex_start[trailing_zeros(mask) + 1] = start
+            mask &= mask - UInt64(1)
+        end
+    end
+    return nothing
+end
+
+# Joins exact twins in `cell`: a transposition of twins fixes every partition that has them
+# in one cell.
+function cell_twin_union!(
+    orbit::PackedLevelwiseOrbitWorkspace,
+    packed::GC.PackedDirectedCanonicalizationWorkspace,
+    cell::UInt64,
+)::Nothing
+    members = cell
+    @inbounds while !iszero(members)
+        vertex = trailing_zeros(members) + 1
+        members &= members - UInt64(1)
+        earlier_members = cell & (GC._packed_directed_vertex_bit(vertex) - UInt64(1))
+        while !iszero(earlier_members)
+            earlier = trailing_zeros(earlier_members) + 1
+            earlier_members &= earlier_members - UInt64(1)
+            vertex_find!(orbit, earlier) == earlier || continue
+            levelwise_exact_twins(packed, earlier, vertex) || continue
+            left = vertex_find!(orbit, vertex)
+            left == earlier && break
+            orbit.vertex_parent[max(left, earlier)] = min(left, earlier)
+            break
+        end
+    end
+    return nothing
+end
+
+# Joins the vertex orbits of the members of `cell` under the known generator `index`.
+function known_generator_union!(
+    orbit::PackedLevelwiseOrbitWorkspace, index::Int, cell::UInt64
+)::Nothing
+    offset = (index - 1) * length(orbit.first_leaf)
+    @inbounds while !iszero(cell)
+        vertex = trailing_zeros(cell) + 1
+        cell &= cell - UInt64(1)
+        left = vertex_find!(orbit, vertex)
+        right = vertex_find!(orbit, orbit.known_generators[offset + vertex])
+        left == right && continue
+        orbit.vertex_parent[max(left, right)] = min(left, right)
+        orbit.generator_unions += 1
+    end
+    return nothing
+end
+
+# Stores `orbit.permutation` as a known generator while there is room.
+function known_generator_store!(orbit::PackedLevelwiseOrbitWorkspace, n::Int)::Nothing
+    word = length(orbit.first_leaf)
+    orbit.known_generator_count < word || return nothing
+    offset = orbit.known_generator_count * word
+    @inbounds for vertex in 1:n
+        orbit.known_generators[offset + vertex] = orbit.permutation[vertex]
+    end
+    orbit.known_generator_count += 1
+    return nothing
+end
+
+# Collects automorphisms along the root's first path, deepest level first, as nauty does. At
+# each level the target cell's vertex orbits are joined under every generator found so far,
+# which all fix the partition at that level, and each vertex outside the first vertex's orbit
+# is followed down its own first path. When that path keeps the first path's cell shape at
+# every level and its leaf maps onto the first leaf by an automorphism, the automorphism is a
+# new generator. Pruning by these generators only merges equivalent children, so it changes
+# neither the canonical image nor the automorphism order.
+function first_path_generators!(
+    candidate::PackedLevelwiseIncrementalWorkspace, graph::GC.DirectedGCGraph
+)::Nothing
+    orbit = candidate.orbit
+    base = orbit.base
+    packed = base.path_packed
+    n = graph.num_vertices
+    word = length(orbit.first_leaf)
+    orbit.known_generator_count = 0
+
+    @inbounds for vertex in 1:n
+        packed.workspace.color_stack[vertex, 1] = base.current_colors[levelwise_slot(
+            base, 1, vertex
+        )]
+    end
+    GC._packed_directed_cells_from_stack!(packed, graph, 1)
+    levels = 0
+    @inbounds while true
+        levels += 1
+        orbit.path_starts[levels] = packed.cell_starts
+        offset = (levels - 1) * word
+        for position in 1:n
+            orbit.path_masks[offset + position] = packed.start_masks[position]
+        end
+        target_start = path_target_start(packed, n)
+        orbit.path_targets[levels] = target_start
+        iszero(target_start) && break
+        path_individualize!(
+            packed,
+            graph,
+            target_start,
+            trailing_zeros(packed.start_masks[target_start]) + 1,
+        )
+    end
+    @inbounds for position in 1:n
+        orbit.first_leaf[position] = trailing_zeros(packed.start_masks[position]) + 1
+    end
+    base.experimental_paths += 1
+
+    rows = packed.out_rows
+    permutation = orbit.permutation
+    @inbounds for level in (levels - 1):-1:1
+        target_start = orbit.path_targets[level]
+        cell = orbit.path_masks[(level - 1) * word + target_start]
+        first_vertex = trailing_zeros(cell) + 1
+        for vertex in 1:n
+            orbit.vertex_parent[vertex] = vertex
+        end
+        for index in 1:orbit.known_generator_count
+            known_generator_union!(orbit, index, cell)
+        end
+        cell_twin_union!(orbit, packed, cell)
+
+        others = cell & (cell - UInt64(1))
+        while !iszero(others)
+            vertex = trailing_zeros(others) + 1
+            others &= others - UInt64(1)
+            vertex_find!(orbit, vertex) == vertex_find!(orbit, first_vertex) && continue
+
+            first_path_restore!(orbit, packed, level, n)
+            path_individualize!(packed, graph, target_start, vertex)
+            depth = level + 1
+            same_shape = packed.cell_starts == orbit.path_starts[depth]
+            while same_shape && depth < levels
+                start = path_target_start(packed, n)
+                path_individualize!(
+                    packed, graph, start, trailing_zeros(packed.start_masks[start]) + 1
+                )
+                depth += 1
+                same_shape = packed.cell_starts == orbit.path_starts[depth]
+            end
+            base.experimental_paths += 1
+            same_shape || continue
+
+            for position in 1:n
+                permutation[orbit.first_leaf[position]] =
+                    trailing_zeros(packed.start_masks[position]) + 1
+            end
+            automorphism = true
+            for source in 1:n
+                row = rows[source]
+                image = UInt64(0)
+                while !iszero(row)
+                    image |= GC._packed_directed_vertex_bit(
+                        permutation[trailing_zeros(row) + 1]
+                    )
+                    row &= row - UInt64(1)
+                end
+                if image != rows[permutation[source]]
+                    automorphism = false
+                    break
+                end
+            end
+            automorphism || continue
+            orbit.generators += 1
+            known_generator_store!(orbit, n)
+            members = cell
+            while !iszero(members)
+                member = trailing_zeros(members) + 1
+                members &= members - UInt64(1)
+                left = vertex_find!(orbit, member)
+                right = vertex_find!(orbit, permutation[member])
+                left == right && continue
+                orbit.vertex_parent[max(left, right)] = min(left, right)
+                orbit.generator_unions += 1
+            end
+        end
+    end
+    return nothing
+end
+
+# Stores first-path `level` as frontier node 1 of the next level, with the first leaf as its
+# experimental path.
+function first_path_store_child!(
+    orbit::PackedLevelwiseOrbitWorkspace, level::Int, n::Int
+)::Nothing
+    base = orbit.base
+    offset = (level - 1) * length(orbit.first_leaf)
+    starts = orbit.path_starts[level]
+    rank = 0
+    @inbounds while !iszero(starts)
+        start = trailing_zeros(starts) + 1
+        starts &= starts - UInt64(1)
+        rank += 1
+        members = orbit.path_masks[offset + start]
+        while !iszero(members)
+            base.next_colors[levelwise_slot(base, 1, trailing_zeros(members) + 1)] = rank
+            members &= members - UInt64(1)
+        end
+    end
+    orbit.path_known[1] = true
+    @inbounds for position in 1:n
+        base.retained_inverses[levelwise_slot(base, 1, position)] = orbit.first_leaf[position]
+    end
+    return nothing
+end
+
+# Joins the parent's target-cell vertex orbits under every known generator that maps each
+# cell of the parent partition onto itself. Returns the target cell.
+function known_generators_seed!(
+    orbit::PackedLevelwiseOrbitWorkspace, node::Int, target_color::Int, n::Int
+)::UInt64
+    base = orbit.base
+    word = length(orbit.first_leaf)
+    cell = UInt64(0)
+    @inbounds for vertex in 1:n
+        base.current_colors[levelwise_slot(base, node, vertex)] == target_color &&
+            (cell |= GC._packed_directed_vertex_bit(vertex))
+    end
+    @inbounds for index in 1:orbit.known_generator_count
+        offset = (index - 1) * word
+        fixes = true
+        for vertex in 1:n
+            if base.current_colors[levelwise_slot(
+                base, node, orbit.known_generators[offset + vertex]
+            )] != base.current_colors[levelwise_slot(base, node, vertex)]
+                fixes = false
+                break
+            end
+        end
+        fixes && known_generator_union!(orbit, index, cell)
+    end
+    return cell
 end
 
 # Exact twins of a loop-free graph: equal rows outside the pair and symmetric adjacency within it.
@@ -284,6 +554,7 @@ function incremental_match_sibling!(
                 break
             end
         end
+        known_generator_store!(orbit, n)
         if fixes_parent
             orbit.generators += 1
             for vertex in 1:n
@@ -444,8 +715,18 @@ function levelwise_incremental_search!(
     traced_refine!(base.traced, graph, 1)
     levelwise_store_root!(base, graph)
     orbit.parent_path_known[1] = false
+    orbit.known_generator_count = 0
+    if !iszero(levelwise_target_color!(base, base.current_colors, 1, n))
+        first_path_generators!(candidate, graph)
+        # The root's first path is the experimental path its first child inherits.
+        orbit.parent_path_known[1] = true
+        @inbounds for position in 1:n
+            orbit.parent_inverses[levelwise_slot(base, 1, position)] = orbit.first_leaf[position]
+        end
+    end
     current_count = 1
     base.retained_nodes = 1
+    on_first_path = orbit.parent_path_known[1]
 
     while true
         base.levels += 1
@@ -469,6 +750,29 @@ function levelwise_incremental_search!(
             first_in_cell = true
             for vertex in 1:n
                 orbit.vertex_parent[vertex] = vertex
+            end
+            cell = known_generators_seed!(orbit, node, target_color, n)
+            if on_first_path
+                # The only node is on the root's first path. When its target cell is one
+                # orbit, its only child is the next first-path partition, and with no other
+                # child to compare, that child needs no trace.
+                cell_twin_union!(orbit, base.traced.packed, cell)
+                first_root = vertex_find!(orbit, trailing_zeros(cell) + 1)
+                members = cell
+                while on_first_path && !iszero(members)
+                    on_first_path =
+                        vertex_find!(orbit, trailing_zeros(members) + 1) == first_root
+                    members &= members - UInt64(1)
+                end
+            end
+            if on_first_path
+                first_path_store_child!(orbit, base.levels + 1, n)
+                base.next_multiplicities[1] = Base.Checked.checked_mul(
+                    multiplicity, count_ones(cell)
+                )
+                base.generated_nodes += 1
+                next_count = 1
+                break
             end
 
             for chosen_vertex in 1:n
