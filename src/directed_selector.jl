@@ -80,8 +80,13 @@ function canonicalize_directed_simple!(
             buffer, recursive, graph, vertex_colors
         )
     end
-    return DirectedLevelwise.canonicalize_levelwise_incremental!(
-        buffer, workspace.levelwise, graph, vertex_colors
+    # A loop-free simple graph: the levelwise kernel reuses the prepared rows.
+    levelwise = workspace.levelwise
+    DirectedLevelwise.levelwise_copy_rows!(
+        levelwise.orbit.base, recursive.packed, graph.num_vertices
+    )
+    return DirectedLevelwise.levelwise_search_prepared!(
+        buffer, levelwise, graph, vertex_colors
     )
 end
 

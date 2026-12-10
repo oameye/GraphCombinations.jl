@@ -615,7 +615,21 @@ function levelwise_prepare_rows!(
     @inbounds for vertex in 1:(graph.num_vertices)
         iszero(rows[vertex] & GC._packed_directed_vertex_bit(vertex)) || return false
     end
-    return GC._prepare_packed_directed_rows!(base.path_packed, graph)
+    levelwise_copy_rows!(base, base.traced.packed, graph.num_vertices)
+    return true
+end
+
+# Copies the packed rows of a simple loop-free graph from `rows` into the search workspaces.
+function levelwise_copy_rows!(
+    base::PackedLevelwiseWorkspace, rows::GC.PackedDirectedCanonicalizationWorkspace, n::Int
+)::Nothing
+    @inbounds for vertex in 1:n
+        for packed in (base.traced.packed, base.path_packed)
+            packed.out_rows[vertex] = rows.out_rows[vertex]
+            packed.in_rows[vertex] = rows.in_rows[vertex]
+        end
+    end
+    return nothing
 end
 
 """
@@ -645,11 +659,24 @@ function canonicalize_levelwise_incremental!(
             buffer, base.traced.packed.workspace, graph, vertex_colors
         )
     end
+    return levelwise_search_prepared!(buffer, candidate, graph, vertex_colors)
+end
+
+# Levelwise search on a simple loop-free graph whose rows are in `candidate` and whose sizes
+# the caller has checked. Grows the frontier until the search fits.
+function levelwise_search_prepared!(
+    buffer::GC.DirectedCanonicalizationBuffer,
+    candidate::PackedLevelwiseIncrementalWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::GC.DirectedCanonicalizationBuffer
     while !levelwise_incremental_search!(buffer, candidate, graph, vertex_colors)
+        rows = candidate.orbit.base.traced.packed
         candidate.orbit = PackedLevelwiseOrbitWorkspace(
-            base.capacity; frontier_capacity=2 * candidate.orbit.base.frontier_capacity
+            candidate.orbit.base.capacity;
+            frontier_capacity=2 * candidate.orbit.base.frontier_capacity,
         )
-        levelwise_prepare_rows!(candidate.orbit.base, graph)
+        levelwise_copy_rows!(candidate.orbit.base, rows, graph.num_vertices)
     end
     return buffer
 end
