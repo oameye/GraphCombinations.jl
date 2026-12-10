@@ -342,13 +342,24 @@ function recursive_root_class(
     packed = candidate.packed
     workspace = packed.workspace
     n = graph.num_vertices
+    iszero(n) && return 0
+    GC._reset_directed_workspace_search!(workspace)
+    uniform = true
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
+        uniform &= vertex_colors[vertex] == vertex_colors[1]
     end
-    GC._reset_directed_workspace_search!(workspace)
-    GC._directed_workspace_initialize_colors!(workspace, n)
-    iszero(n) && return 0
-    GC._packed_directed_cells_from_stack!(packed, graph, 1)
+    if uniform
+        # One cell: no sorting of colors is needed.
+        packed.cell_starts = UInt64(1)
+        packed.start_masks[1] = n == 64 ? typemax(UInt64) : (UInt64(1) << n) - UInt64(1)
+        @inbounds for vertex in 1:n
+            packed.vertex_start[vertex] = 1
+        end
+    else
+        GC._directed_workspace_initialize_colors!(workspace, n)
+        GC._packed_directed_cells_from_stack!(packed, graph, 1)
+    end
     GC._packed_directed_refine_queue!(
         _ -> nothing, GC._packed_directed_no_record, packed, graph, packed.cell_starts
     )
