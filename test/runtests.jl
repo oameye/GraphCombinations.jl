@@ -110,6 +110,10 @@ else
         include("colored_port_canonical_actions.jl")
     end
 
+    @testset "colored port compact traversal" begin
+        include("colored_port_compact.jl")
+    end
+
     @testset "colored port pruning" begin
         include("colored_port_pruning.jl")
     end
