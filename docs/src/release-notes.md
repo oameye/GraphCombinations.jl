@@ -25,9 +25,9 @@ corpus, 0.63 to 0.91 times its time on the graphs where v0.5.0 was 2.1 to 5.5 ti
 `DirectedSparseGCGraph(edges, num_vertices)` stores a directed multigraph as sparse weighted
 rows. `canonicalize_directed_simple!` gives it the same result as the dense `DirectedGCGraph` of
 the same edges. On graphs that leave the one-word kernels it never stores or scans the
-`num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 6.4 µs against
-10 µs for dense input and 6.6 µs for prepared Nauty, and 4.7 µs with
-`materialize_canonical=false`.
+`num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 0.86 times the
+time of prepared Nauty, and 0.58 times with `materialize_canonical=false`, where dense input takes
+1.55 times.
 
 ### Faster general route
 
@@ -38,9 +38,10 @@ images and automorphism orders are unchanged, and its search sizes equal nauty's
 corpus: hypercube Q5 takes 21 nodes instead of 6593, and the 8-edge matching is 2500 times
 faster. For graphs with repeated edges or more than 64 vertices, `canonicalize_directed_simple!`
 runs the same search with splitter-queue refinement over sparse rows and tests leaf equality as
-an automorphism. Above 64 vertices it now takes 0.6 to 1.6 times the time of prepared Nauty
-(cycles of 80 and 100 vertices, the 7-cube, rook 9x9, Paley 73, random graphs), where it was up
-to 3400 times slower.
+an automorphism; it splits only touched cells on graphs of low degree, counts large splitters
+and tests twins by neighbor bits on simple graphs, and derives each child's partition from its
+parent's. Above 64 vertices it now takes 0.26 to 0.94 times the time of prepared Nauty on cycles
+of 80 and 100 vertices, the 7-cube, rook 9x9 and Paley 73, where it was up to 3400 times slower.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
