@@ -1,3 +1,19 @@
+const LevelwiseKernel = GraphCombinations.DirectedLevelwise
+
+# The levelwise kernel itself, and the public entry that selects between the one-word kernels.
+const LEVELWISE_ENTRIES = (
+    (
+        "levelwise kernel",
+        (n; kwargs...) -> LevelwiseKernel.PackedLevelwiseIncrementalWorkspace(n; kwargs...),
+        LevelwiseKernel.canonicalize_levelwise_incremental!,
+    ),
+    (
+        "selecting simple entry",
+        (n; kwargs...) -> DirectedSimpleCanonicalizationWorkspace(n; kwargs...),
+        canonicalize_directed_simple!,
+    ),
+)
+
 function levelwise_edges_from_mask(n::Int, mask::Int; loops::Bool=true)
     edges = Pair{Int,Int}[]
     bit = 0
@@ -58,9 +74,11 @@ function levelwise_witness_reconstructs(buffer, edges, n::Int)::Bool
     return DirectedGCGraph(levelwise_relabel(edges, ranks), n) == canonical_graph(buffer)
 end
 
-@testset "levelwise kernel agrees exhaustively with the general kernel" begin
+@testset "$label agrees exhaustively with the general kernel" for (label, make, run!) in
+                                                                  LEVELWISE_ENTRIES
+
     n = 3
-    simple_workspace = DirectedSimpleCanonicalizationWorkspace(n)
+    simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
     simple = DirectedCanonicalizationBuffer(n)
     relabeled = DirectedCanonicalizationBuffer(n)
@@ -70,18 +88,18 @@ end
     mismatches = 0
     relabeling_failures = 0
 
-    # All 512 graphs on three vertices, including loops, which are routed to general.
+    # All 512 graphs on three vertices, including loops.
     for mask in 0:(2 ^ 9 - 1), colors in colorings
         edges = levelwise_edges_from_mask(n, mask)
         graph = DirectedGCGraph(edges, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
-        canonicalize_directed_simple!(simple, simple_workspace, graph, colors)
+        run!(simple, simple_workspace, graph, colors)
         levelwise_agrees(simple, general, n) || (mismatches += 1)
         levelwise_witness_reconstructs(simple, edges, n) || (mismatches += 1)
 
         for mapping in permutations
             relabeled_edges = levelwise_relabel(edges, mapping)
-            canonicalize_directed_simple!(
+            run!(
                 relabeled,
                 simple_workspace,
                 DirectedGCGraph(relabeled_edges, n),
@@ -100,7 +118,7 @@ end
 
     # All 4096 loop-free graphs on four vertices.
     n = 4
-    simple_workspace = DirectedSimpleCanonicalizationWorkspace(n)
+    simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
     simple = DirectedCanonicalizationBuffer(n)
     general = DirectedCanonicalizationBuffer(n)
@@ -108,13 +126,15 @@ end
     for mask in 0:(2 ^ 12 - 1), colors in ([1, 1, 1, 1], [1, 1, 2, 2])
         graph = DirectedGCGraph(levelwise_edges_from_mask(n, mask; loops=false), n)
         canonicalize_directed!(general, general_workspace, graph, colors)
-        canonicalize_directed_simple!(simple, simple_workspace, graph, colors)
+        run!(simple, simple_workspace, graph, colors)
         levelwise_agrees(simple, general, n) || (mismatches += 1)
     end
     @test mismatches == 0
 end
 
-@testset "levelwise kernel on symmetric fixtures grows its frontier" begin
+@testset "$label on symmetric fixtures grows its frontier" for (label, make, run!) in
+                                                               LEVELWISE_ENTRIES
+
     petersen_edges = vcat(
         [v => mod1(v + 1, 5) for v in 1:5],
         [v => v + 5 for v in 1:5],
@@ -138,16 +158,16 @@ end
         general = DirectedCanonicalizationBuffer(n)
         canonicalize_directed!(general, DirectedCanonicalizationWorkspace(n), graph, colors)
         for frontier_capacity in (1, 256)
-            workspace = DirectedSimpleCanonicalizationWorkspace(n; frontier_capacity)
+            workspace = make(n; frontier_capacity)
             simple = DirectedCanonicalizationBuffer(n)
-            canonicalize_directed_simple!(simple, workspace, graph, colors)
+            run!(simple, workspace, graph, colors)
             @test levelwise_agrees(simple, general, n)
             @test canonical_automorphism_order(simple) == order
         end
     end
 end
 
-@testset "levelwise kernel routes unsupported graphs to the general kernel" begin
+@testset "simple entry routes unsupported graphs to the general kernel" begin
     capacity = 70
     workspace = DirectedSimpleCanonicalizationWorkspace(capacity)
     general_workspace = DirectedCanonicalizationWorkspace(capacity)
@@ -181,7 +201,7 @@ end
     )
 end
 
-@testset "levelwise kernel reuses graph buffers across active sizes" begin
+@testset "simple entry reuses graph buffers across active sizes" begin
     workspace = DirectedSimpleCanonicalizationWorkspace(12)
     buffer = DirectedCanonicalizationBuffer(12)
     graph = DirectedGCGraphBuffer(12)

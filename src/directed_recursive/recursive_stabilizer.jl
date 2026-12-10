@@ -325,6 +325,52 @@ function recursive_search!(
     return Base.Checked.checked_mul(orbit_size, candidate.best_child_orders[depth])
 end
 
+"""
+    recursive_probe_depth(candidate, graph, vertex_colors, max_depth)
+
+Follow the first individualization path of the search tree (the first vertex of each target
+cell) and return the number of individualizations after which the refined partition is
+discrete, or `max_depth + 1` if `max_depth` individualizations do not suffice. Return `-1` when the root target cell contains exact twins: the
+recursive kernel seeds those orbits directly. A return value of `0` leaves the discrete root
+partition in `color_stack[:, 1]`. Requires prepared packed rows.
+"""
+function recursive_probe_depth(
+    candidate::PackedRecursiveStabilizerWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+    max_depth::Int,
+)::Int
+    packed = candidate.packed
+    workspace = packed.workspace
+    n = graph.num_vertices
+    @inbounds for vertex in 1:n
+        workspace.colors[vertex] = Int(vertex_colors[vertex])
+    end
+    GC._reset_directed_workspace_search!(workspace)
+    GC._directed_workspace_initialize_colors!(workspace, n)
+    depth = 1
+    while true
+        GC._packed_directed_workspace_refine!(packed, graph, depth)
+        target_color = GC._directed_workspace_target_color!(workspace, graph, depth)
+        iszero(target_color) && return depth - 1
+        depth > max_depth && return max_depth + 1
+        chosen_vertex = 0
+        @inbounds for vertex in 1:n
+            workspace.color_stack[vertex, depth] == target_color || continue
+            if iszero(chosen_vertex)
+                chosen_vertex = vertex
+            elseif depth == 1 &&
+                GC._directed_workspace_exact_twins(graph, chosen_vertex, vertex)
+                return -1
+            end
+        end
+        recursive_individualize!(
+            candidate, graph, depth, depth + 1, target_color, chosen_vertex
+        )
+        depth += 1
+    end
+end
+
 function reset_recursive_stabilizer_stats!(
     candidate::PackedRecursiveStabilizerWorkspace
 )::Nothing
@@ -357,7 +403,22 @@ function canonicalize_recursive_stabilizers!(
     if !GC._prepare_packed_directed_rows!(packed, graph)
         return GC.canonicalize_directed!(buffer, workspace, graph, vertex_colors)
     end
+    return canonicalize_recursive_prepared!(buffer, candidate, graph, vertex_colors)
+end
 
+"""
+Recursive stabilizer search on a graph whose packed rows are already prepared in
+`candidate.packed` and whose sizes the caller has checked.
+"""
+function canonicalize_recursive_prepared!(
+    buffer::GC.DirectedCanonicalizationBuffer,
+    candidate::PackedRecursiveStabilizerWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::GC.DirectedCanonicalizationBuffer
+    packed = candidate.packed
+    workspace = packed.workspace
+    n = graph.num_vertices
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end

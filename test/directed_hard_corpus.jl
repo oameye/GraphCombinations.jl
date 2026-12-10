@@ -1,6 +1,7 @@
 include("hard_corpus_fixtures.jl")
 
 const HardRecursive = GraphCombinations.DirectedRecursive
+const HardLevelwise = GraphCombinations.DirectedLevelwise
 
 function _hard_reversed(graph::DirectedGCGraph)::DirectedGCGraph
     n = graph.num_vertices
@@ -13,12 +14,16 @@ end
 
 function _hard_direct_routes(n::Int)
     general = DirectedCanonicalizationWorkspace(n)
-    levelwise = DirectedSimpleCanonicalizationWorkspace(n)
+    selected = DirectedSimpleCanonicalizationWorkspace(n)
+    levelwise = HardLevelwise.PackedLevelwiseIncrementalWorkspace(n)
     recursive = HardRecursive.PackedRecursiveStabilizerWorkspace(n)
     return (
         (buffer, graph, colors) -> canonicalize_directed!(buffer, general, graph, colors),
         (buffer, graph, colors) ->
-            canonicalize_directed_simple!(buffer, levelwise, graph, colors),
+            canonicalize_directed_simple!(buffer, selected, graph, colors),
+        (buffer, graph, colors) -> HardLevelwise.canonicalize_levelwise_incremental!(
+            buffer, levelwise, graph, colors
+        ),
         (buffer, graph, colors) -> HardRecursive.canonicalize_recursive_stabilizers!(
             buffer, recursive, graph, colors
         ),
@@ -30,7 +35,7 @@ function _hard_component_routes(n::Int)
         let workspace = DirectedComponentCanonicalizationWorkspace(n, kernel)
             (buffer, graph, colors) ->
                 canonicalize_directed_components!(buffer, workspace, graph, colors)
-        end for kernel in (Val(:general), Val(:recursive), Val(:levelwise))
+        end for kernel in (Val(:selected), Val(:general), Val(:recursive), Val(:levelwise))
     )
 end
 
