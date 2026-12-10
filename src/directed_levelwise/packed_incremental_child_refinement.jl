@@ -245,31 +245,57 @@ function first_path_restore!(
     return nothing
 end
 
-# Joins exact twins in `cell`: a transposition of twins fixes every partition that has them
-# in one cell.
-function cell_twin_union!(
+# Orbit of the vertices in `seed`, all members of `cell`, under the known generators selected
+# by `usable` (bit `i - 1` for generator `i`), which must map `cell` onto itself, closed under
+# transpositions of exact twins in `cell`, which fix every partition that has them in one cell.
+function cell_orbit(
     orbit::PackedLevelwiseOrbitWorkspace,
     packed::GC.PackedDirectedCanonicalizationWorkspace,
     cell::UInt64,
-)::Nothing
-    members = cell
-    @inbounds while !iszero(members)
-        vertex = trailing_zeros(members) + 1
-        members &= members - UInt64(1)
-        earlier_members = cell & (GC._packed_directed_vertex_bit(vertex) - UInt64(1))
-        while !iszero(earlier_members)
-            earlier = trailing_zeros(earlier_members) + 1
-            earlier_members &= earlier_members - UInt64(1)
-            vertex_find!(orbit, earlier) == earlier || continue
-            levelwise_exact_twins(packed, earlier, vertex) || continue
-            left = vertex_find!(orbit, vertex)
-            left == earlier && break
-            orbit.vertex_parent[max(left, earlier)] = min(left, earlier)
-            break
+    seed::UInt64,
+    usable::UInt64,
+)::UInt64
+    word = length(orbit.first_leaf)
+    reached = seed
+    pending = seed
+    @inbounds while true
+        while !iszero(pending)
+            vertex = trailing_zeros(pending) + 1
+            pending &= pending - UInt64(1)
+            generators = usable
+            while !iszero(generators)
+                index = trailing_zeros(generators) + 1
+                generators &= generators - UInt64(1)
+                image = GC._packed_directed_vertex_bit(
+                    orbit.known_generators[(index - 1) * word + vertex]
+                )
+                iszero(reached & image) || continue
+                reached |= image
+                pending |= image
+            end
         end
+        rest = cell & ~reached
+        while !iszero(rest)
+            candidate = trailing_zeros(rest) + 1
+            rest &= rest - UInt64(1)
+            members = reached
+            while !iszero(members)
+                member = trailing_zeros(members) + 1
+                members &= members - UInt64(1)
+                if levelwise_exact_twins(packed, member, candidate)
+                    pending |= GC._packed_directed_vertex_bit(candidate)
+                    break
+                end
+            end
+        end
+        iszero(pending) && return reached
+        reached |= pending
     end
-    return nothing
 end
+
+# Mask selecting the first `count` known generators.
+@inline known_generator_mask(count::Int)::UInt64 =
+    count >= 64 ? typemax(UInt64) : (UInt64(1) << count) - UInt64(1)
 
 # Joins the vertex orbits of the members of `cell` under the known generator `index`.
 function known_generator_union!(
@@ -352,19 +378,18 @@ function first_path_generators!(
         target_start = orbit.path_targets[level]
         cell = orbit.path_masks[(level - 1) * word + target_start]
         first_vertex = trailing_zeros(cell) + 1
-        for vertex in 1:n
-            orbit.vertex_parent[vertex] = vertex
-        end
-        for index in 1:orbit.known_generator_count
-            known_generator_union!(orbit, index, cell)
-        end
-        cell_twin_union!(orbit, packed, cell)
+        reached = cell_orbit(
+            orbit,
+            packed,
+            cell,
+            GC._packed_directed_vertex_bit(first_vertex),
+            known_generator_mask(orbit.known_generator_count),
+        )
 
-        others = cell & (cell - UInt64(1))
-        while !iszero(others)
-            vertex = trailing_zeros(others) + 1
-            others &= others - UInt64(1)
-            vertex_find!(orbit, vertex) == vertex_find!(orbit, first_vertex) && continue
+        tried = reached
+        while !iszero(cell & ~tried)
+            vertex = trailing_zeros(cell & ~tried) + 1
+            tried |= GC._packed_directed_vertex_bit(vertex)
 
             first_path_restore!(orbit, packed, level, n)
             path_individualize!(packed, graph, target_start, vertex)
@@ -403,16 +428,15 @@ function first_path_generators!(
             automorphism || continue
             orbit.generators += 1
             known_generator_store!(orbit, n)
-            members = cell
-            while !iszero(members)
-                member = trailing_zeros(members) + 1
-                members &= members - UInt64(1)
-                left = vertex_find!(orbit, member)
-                right = vertex_find!(orbit, permutation[member])
-                left == right && continue
-                orbit.vertex_parent[max(left, right)] = min(left, right)
-                orbit.generator_unions += 1
-            end
+            # The vertex is in the first vertex's orbit; so is everything the generators reach.
+            reached = cell_orbit(
+                orbit,
+                packed,
+                cell,
+                reached | GC._packed_directed_vertex_bit(vertex),
+                known_generator_mask(orbit.known_generator_count),
+            )
+            tried |= reached
         end
     end
     return nothing
@@ -444,18 +468,13 @@ function first_path_store_child!(
     return nothing
 end
 
-# Joins the parent's target-cell vertex orbits under every known generator that maps each
-# cell of the parent partition onto itself. Returns the target cell.
-function known_generators_seed!(
-    orbit::PackedLevelwiseOrbitWorkspace, node::Int, target_color::Int, n::Int
+# Mask of the known generators that map each cell of `node`'s partition onto itself.
+function known_generators_fixing(
+    orbit::PackedLevelwiseOrbitWorkspace, node::Int, n::Int
 )::UInt64
     base = orbit.base
     word = length(orbit.first_leaf)
-    cell = UInt64(0)
-    @inbounds for vertex in 1:n
-        base.current_colors[levelwise_slot(base, node, vertex)] == target_color &&
-            (cell |= GC._packed_directed_vertex_bit(vertex))
-    end
+    usable = UInt64(0)
     @inbounds for index in 1:orbit.known_generator_count
         offset = (index - 1) * word
         fixes = true
@@ -467,9 +486,9 @@ function known_generators_seed!(
                 break
             end
         end
-        fixes && known_generator_union!(orbit, index, cell)
+        fixes && (usable |= UInt64(1) << (index - 1))
     end
-    return cell
+    return usable
 end
 
 # Exact twins of a loop-free graph: equal rows outside the pair and symmetric adjacency within it.
@@ -751,18 +770,30 @@ function levelwise_incremental_search!(
             for vertex in 1:n
                 orbit.vertex_parent[vertex] = vertex
             end
-            cell = known_generators_seed!(orbit, node, target_color, n)
-            if on_first_path
-                # The only node is on the root's first path. When its target cell is one
-                # orbit, its only child is the next first-path partition, and with no other
-                # child to compare, that child needs no trace.
-                cell_twin_union!(orbit, base.traced.packed, cell)
-                first_root = vertex_find!(orbit, trailing_zeros(cell) + 1)
-                members = cell
-                while on_first_path && !iszero(members)
-                    on_first_path =
-                        vertex_find!(orbit, trailing_zeros(members) + 1) == first_root
-                    members &= members - UInt64(1)
+            cell = UInt64(0)
+            for vertex in 1:n
+                base.current_colors[levelwise_slot(base, node, vertex)] == target_color &&
+                    (cell |= GC._packed_directed_vertex_bit(vertex))
+            end
+            usable = known_generators_fixing(orbit, node, n)
+            # The only node is on the root's first path. When its target cell is one orbit,
+            # its only child is the next first-path partition, and with no other child to
+            # compare, that child needs no trace.
+            on_first_path =
+                on_first_path &&
+                cell_orbit(
+                    orbit,
+                    base.traced.packed,
+                    cell,
+                    GC._packed_directed_vertex_bit(trailing_zeros(cell) + 1),
+                    usable,
+                ) == cell
+            if !on_first_path
+                generators = usable
+                while !iszero(generators)
+                    index = trailing_zeros(generators) + 1
+                    generators &= generators - UInt64(1)
+                    known_generator_union!(orbit, index, cell)
                 end
             end
             if on_first_path

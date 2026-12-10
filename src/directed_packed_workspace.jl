@@ -401,6 +401,10 @@ end
 
     touched_vertices = _packed_directed_touched_vertices(packed, splitter_mask)
     iszero(touched_vertices) && return UInt64(0)
+    iszero(splitter_mask & (splitter_mask - UInt64(1))) &&
+        return _packed_directed_singleton_split_step!(
+            record, packed, n, trailing_zeros(splitter_mask) + 1, touched_vertices
+        )
 
     touched_starts = UInt64(0)
     remaining = touched_vertices
@@ -463,25 +467,90 @@ end
                 packed, cell_mask & ~low, fragments
             )
         end
-        record(
-            _packed_directed_rank(old_starts, start),
-            count_ones(cell_mask),
-            _packed_directed_rank(packed.cell_starts, start),
-            fragments,
-        )
+        _packed_directed_apply_fragments!(record, packed, old_starts, start, fragments)
+    end
+    return split_members
+end
 
-        fragment_start = start
-        for index in 1:fragments
-            fragment = packed.fragment_masks[index]
-            index > 1 && (packed.cell_starts |= _packed_directed_vertex_bit(fragment_start))
-            packed.start_masks[fragment_start] = fragment
-            members = fragment
-            while !iszero(members)
-                packed.vertex_start[trailing_zeros(members) + 1] = fragment_start
-                members &= members - UInt64(1)
-            end
-            fragment_start += count_ones(fragment)
+# Records the split of the cell starting at `start` into the `fragments` fragments in
+# `fragment_masks` and replaces it by them in the start-form partition.
+@inline function _packed_directed_apply_fragments!(
+    record::F,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    old_starts::UInt64,
+    start::Int,
+    fragments::Int,
+)::Nothing where {F}
+    count = 0
+    @inbounds for index in 1:fragments
+        count += count_ones(packed.fragment_masks[index])
+    end
+    record(
+        _packed_directed_rank(old_starts, start),
+        count,
+        _packed_directed_rank(packed.cell_starts, start),
+        fragments,
+    )
+    fragment_start = start
+    @inbounds for index in 1:fragments
+        fragment = packed.fragment_masks[index]
+        index > 1 && (packed.cell_starts |= _packed_directed_vertex_bit(fragment_start))
+        packed.start_masks[fragment_start] = fragment
+        members = fragment
+        while !iszero(members)
+            packed.vertex_start[trailing_zeros(members) + 1] = fragment_start
+            members &= members - UInt64(1)
         end
+        fragment_start += count_ones(fragment)
+    end
+    return nothing
+end
+
+# `_packed_directed_split_step!` for a one-vertex splitter `splitter`: a member's key only
+# records whether it has an edge to and from the splitter, so each touched cell splits into at
+# most four fragments, found by masks, in the same key order.
+@inline function _packed_directed_singleton_split_step!(
+    record::F,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    n::Int,
+    splitter::Int,
+    touched_vertices::UInt64,
+)::UInt64 where {F}
+    @inbounds begin
+        to_splitter = packed.in_rows[splitter]
+        from_splitter = packed.out_rows[splitter]
+    end
+    touched_starts = UInt64(0)
+    remaining = touched_vertices
+    @inbounds while !iszero(remaining)
+        touched_starts |= _packed_directed_vertex_bit(
+            packed.vertex_start[trailing_zeros(remaining) + 1]
+        )
+        remaining &= remaining - UInt64(1)
+    end
+
+    old_starts = packed.cell_starts
+    split_members = UInt64(0)
+    @inbounds while !iszero(touched_starts)
+        start = trailing_zeros(touched_starts) + 1
+        touched_starts &= touched_starts - UInt64(1)
+        cell_mask = packed.start_masks[start]
+        fragments = 0
+        for (mask, key) in (
+            (cell_mask & ~to_splitter & ~from_splitter, 0),
+            (cell_mask & ~to_splitter & from_splitter, 1),
+            (cell_mask & to_splitter & ~from_splitter, n + 1),
+            (cell_mask & to_splitter & from_splitter, n + 2),
+        )
+            iszero(mask) && continue
+            fragments += 1
+            packed.fragment_keys[fragments] = key
+            packed.fragment_masks[fragments] = mask
+        end
+        fragments > 1 || continue
+        split_members |= cell_mask
+        packed.active_cell_splits += 1
+        _packed_directed_apply_fragments!(record, packed, old_starts, start, fragments)
     end
     return split_members
 end
