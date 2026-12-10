@@ -41,6 +41,7 @@ struct DirectedQueueRefinementScratch
     rows::DirectedSparseRows
     # `lab[position]` is a vertex; the cell starting at `start` ends at `cell_end[start]`.
     lab::Vector{Int}
+    position::Vector{Int}
     vertex_start::Vector{Int}
     cell_end::Vector{Int}
     # Bit `start` is set when the cell starting at `start` is queued.
@@ -51,7 +52,8 @@ struct DirectedQueueRefinementScratch
     in_keys::Vector{Int}
     touched::Vector{Int}
     touched_cells::Vector{Int}
-    cell_touched::Vector{Bool}
+    # Touched members of a cell, by its start.
+    cell_touched::Vector{Int}
     sort_scratch::Vector{Int}
     # Rows of two leaves' images, zero between uses, and the positions of a reference leaf.
     row_current::Vector{Int}
@@ -67,6 +69,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
+        zeros(Int, n),
         zeros(UInt64, cld(n, 64)),
         zeros(Int, n),
         zeros(Int, n),
@@ -74,7 +77,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
-        zeros(Bool, n),
+        zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -320,50 +323,84 @@ function _directed_queue_split!(
         end
     end
 
+    # The touched members of each cell are gathered at its back, so a split sorts only them:
+    # the untouched members keep the smallest key, zero, and stay one fragment in front. A
+    # cell with few touched members gets them by swaps, any other by one partitioning scan.
     cell_count = 0
     @inbounds for index in 1:touched_count
         start = scratch.vertex_start[scratch.touched[index]]
-        scratch.cell_touched[start] && continue
-        scratch.cell_touched[start] = true
-        cell_count += 1
-        scratch.touched_cells[cell_count] = start
+        if iszero(scratch.cell_touched[start])
+            cell_count += 1
+            scratch.touched_cells[cell_count] = start
+            scratch.cursor[start] = scratch.cell_end[start]
+        end
+        scratch.cell_touched[start] += 1
+    end
+    @inbounds for index in 1:touched_count
+        vertex = scratch.touched[index]
+        start = scratch.vertex_start[vertex]
+        2 * scratch.cell_touched[start] < scratch.cell_end[start] - start + 1 || continue
+        back = scratch.cursor[start]
+        from = scratch.position[vertex]
+        other = scratch.lab[back]
+        scratch.lab[from] = other
+        scratch.position[other] = from
+        scratch.lab[back] = vertex
+        scratch.position[vertex] = back
+        scratch.cursor[start] = back - 1
     end
 
     new_cells = 0
     @inbounds for cell_index in 1:cell_count
         start = scratch.touched_cells[cell_index]
-        scratch.cell_touched[start] = false
+        touched = scratch.cell_touched[start]
+        scratch.cell_touched[start] = 0
         stop = scratch.cell_end[start]
         start == stop && continue
-        first_vertex = scratch.lab[start]
-        uniform = true
-        for position in (start + 1):stop
-            uniform &= _directed_queue_key_equal(
-                scratch, first_vertex, scratch.lab[position]
-            )
+        touched_start = stop - touched + 1
+        if touched_start == start
+            # A fully touched cell with one key class is not split.
+            first_vertex = scratch.lab[start]
+            uniform = true
+            for position in (start + 1):stop
+                uniform &= _directed_queue_key_equal(
+                    scratch, first_vertex, scratch.lab[position]
+                )
+            end
+            uniform && continue
         end
-        uniform && continue
-
-        # Untouched members have the smallest key, zero: they go first, and only the touched
-        # members are sorted. The order within a key class is irrelevant.
-        touched_start = start
-        for position in start:stop
-            vertex = scratch.lab[position]
-            if iszero(scratch.out_keys[vertex]) && iszero(scratch.in_keys[vertex])
-                scratch.lab[position] = scratch.lab[touched_start]
-                scratch.lab[touched_start] = vertex
-                touched_start += 1
+        if 2 * touched >= stop - start + 1
+            front = start
+            for position in start:stop
+                vertex = scratch.lab[position]
+                if iszero(scratch.out_keys[vertex]) && iszero(scratch.in_keys[vertex])
+                    scratch.lab[position] = scratch.lab[front]
+                    scratch.lab[front] = vertex
+                    front += 1
+                end
+            end
+            for position in start:(touched_start - 1)
+                scratch.position[scratch.lab[position]] = position
             end
         end
         _directed_queue_sort_cell!(scratch, touched_start, stop)
+        for position in touched_start:stop
+            scratch.position[scratch.lab[position]] = position
+        end
 
         was_queued = _directed_queue_is_queued(scratch, start)
         largest_start = start
         largest_size = 0
-        fragment_start = start
-        for position in start:stop
+        if touched_start > start
+            scratch.cell_end[start] = touched_start - 1
+            _directed_queue_set_queued!(scratch, start, true)
+            largest_size = touched_start - start
+            new_cells += 1
+        end
+        fragment_start = touched_start
+        for position in touched_start:stop
             vertex = scratch.lab[position]
-            if position > start &&
+            if position > touched_start &&
                 !_directed_queue_key_equal(scratch, scratch.lab[position - 1], vertex)
                 fragment_start = position
                 new_cells += 1
@@ -434,6 +471,7 @@ function _directed_queue_refine!(
         color = color_stack[vertex, depth]
         scratch.vertex_start[vertex] = scratch.splitter[color]
         scratch.lab[scratch.cursor[color]] = vertex
+        scratch.position[vertex] = scratch.cursor[color]
         scratch.cursor[color] += 1
     end
 
