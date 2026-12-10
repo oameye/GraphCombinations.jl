@@ -326,13 +326,15 @@ function recursive_search!(
 end
 
 """
-    recursive_root_probe(candidate, graph, vertex_colors)
+    recursive_root_class(candidate, graph, vertex_colors)
 
-Refine the root partition and classify it. Return `0` when it is discrete (the partition is left
-in `color_stack[:, 1]`), `-1` when its target cell contains exact twins, which the recursive
-kernel seeds directly, and `1` otherwise. Requires prepared packed rows.
+Refine the root partition of a loop-free graph and classify it. Return `0` when it is discrete,
+leaving it in `color_stack[:, 1]`. Return `-1` when every non-singleton cell is a class of mutual
+exact twins, that is, a module inducing a complete or an empty subgraph. Twins stay twins under
+refinement, so the recursive kernel then seeds every sibling of a first child and searches
+linearly many nodes. Return `1` otherwise. Requires prepared packed rows.
 """
-function recursive_root_probe(
+function recursive_root_class(
     candidate::PackedRecursiveStabilizerWorkspace,
     graph::GC.DirectedGCGraph,
     vertex_colors::AbstractVector{<:Integer},
@@ -346,18 +348,27 @@ function recursive_root_probe(
     GC._reset_directed_workspace_search!(workspace)
     GC._directed_workspace_initialize_colors!(workspace, n)
     GC._packed_directed_workspace_refine!(packed, graph, 1)
-    target_color = GC._directed_workspace_target_color!(workspace, graph, 1)
-    iszero(target_color) && return 0
-    chosen_vertex = 0
-    @inbounds for vertex in 1:n
-        workspace.color_stack[vertex, 1] == target_color || continue
-        if iszero(chosen_vertex)
-            chosen_vertex = vertex
-        elseif GC._directed_workspace_exact_twins(graph, chosen_vertex, vertex)
-            return -1
+    iszero(GC._directed_workspace_target_color!(workspace, graph, 1)) && return 0
+    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, 1)
+    @inbounds for color in 1:num_colors
+        cell = packed.cell_masks[color]
+        count_ones(cell) > 1 || continue
+        first = trailing_zeros(cell) + 1
+        complete = !iszero(packed.out_rows[first] & cell)
+        out_outside = packed.out_rows[first] & ~cell
+        in_outside = packed.in_rows[first] & ~cell
+        members = cell
+        while !iszero(members)
+            vertex = trailing_zeros(members) + 1
+            members &= members - UInt64(1)
+            inside = complete ? cell & ~GC._packed_directed_vertex_bit(vertex) : UInt64(0)
+            packed.out_rows[vertex] & cell == inside || return 1
+            packed.in_rows[vertex] & cell == inside || return 1
+            packed.out_rows[vertex] & ~cell == out_outside || return 1
+            packed.in_rows[vertex] & ~cell == in_outside || return 1
         end
     end
-    return 1
+    return -1
 end
 
 function reset_recursive_stabilizer_stats!(

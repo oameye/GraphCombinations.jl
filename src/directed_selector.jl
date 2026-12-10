@@ -34,13 +34,16 @@ end
     canonicalize_directed_simple!(buffer, workspace, graph, vertex_colors)
 
 Canonicalize a colored directed graph exactly with the fastest prepared kernel for its structure.
-Simple graphs with at most 64 vertices use a one-word kernel chosen deterministically from the
-graph. If refinement alone makes the partition discrete, that partition is the result. Graphs
-with loops, or whose root target cell holds exact twins, use the recursive stabilizer kernel,
-which seeds twin orbits directly; all others use the levelwise kernel. Graphs with repeated
-edges or more than 64 vertices use the general `canonicalize_directed!` kernel. Every route
-writes the same old-to-canonical witness, inverse order, canonical image, and automorphism order
-as `canonicalize_directed!`, so the choice affects only speed.
+Simple graphs with at most 64 vertices use a one-word kernel chosen from isomorphism-invariant
+properties of the graph, so the result is canonical. If refinement alone makes the partition of
+a loop-free graph discrete, that partition is the result. Graphs with loops, and graphs whose
+refined non-singleton cells are all classes of mutual exact twins (as in complete and empty
+graphs), use the recursive stabilizer kernel; all others use the levelwise kernel. Graphs with repeated edges
+or more than 64 vertices use the general `canonicalize_directed!` kernel. Every route returns an
+exact canonical image with its old-to-canonical witness and automorphism order. The levelwise
+kernel picks its leaf by refinement trace, so on some graphs, such as strongly regular ones, its
+canonical image differs from that of `canonicalize_directed!`; the automorphism order is always
+the same.
 
 The caller owns `buffer` and `workspace`; repeated warmed calls reuse all search scratch.
 """
@@ -63,7 +66,7 @@ function canonicalize_directed_simple!(
     root = if _directed_has_loop(graph)
         -1
     else
-        DirectedRecursive.recursive_root_probe(recursive, graph, vertex_colors)
+        DirectedRecursive.recursive_root_class(recursive, graph, vertex_colors)
     end
     if iszero(root)
         # The refined root partition is discrete: it is the only leaf of every kernel.

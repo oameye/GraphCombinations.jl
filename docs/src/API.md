@@ -42,9 +42,10 @@ canonicalization, and connectivity do not require `Graphs.jl`.
 Exact canonical labeling of colored directed multigraphs. `canonicalize_directed` allocates its
 result; the workspace and buffer types support repeated warmed calls without allocation.
 `canonicalize_directed_simple!` is the fast entry point: for simple graphs with at most 64
-vertices it chooses between the one-word recursive and levelwise kernels from the graph's
-structure, routes every other graph to the general kernel, and returns the same canonical image,
-witness, and automorphism order as `canonicalize_directed!`. `canonicalize_directed_components!` canonicalizes each weak component
+vertices it chooses between the one-word recursive and levelwise kernels from isomorphism-invariant
+properties of the graph and routes every other graph to the general kernel. Its result is
+canonical with the same automorphism order as `canonicalize_directed!`, but the levelwise kernel
+may pick a different canonical image, so images from the two entries must not be mixed. `canonicalize_directed_components!` canonicalizes each weak component
 separately and combines the results; a buffer built with `materialize_canonical=false` keeps only
 the witness and automorphism order.
 

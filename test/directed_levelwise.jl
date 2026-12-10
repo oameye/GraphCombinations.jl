@@ -167,6 +167,126 @@ end
     end
 end
 
+# Unions of `copies` circulants on `m` vertices, optionally linked copy-to-copy by a shift and
+# made bidirected. Their symmetry exercises sibling merges, orbit pruning, the cross-node
+# quotient and trace discards at once.
+function levelwise_circulant_union(copies::Int, m::Int, steps, shift, bidirected::Bool)
+    vertex(c, v) = c * m + mod(v, m) + 1
+    edges = [
+        vertex(c, v) => vertex(c, v + s) for c in 0:(copies - 1) for v in 0:(m - 1) for
+        s in steps
+    ]
+    if shift !== nothing
+        append!(
+            edges,
+            [
+                vertex(c, v) => vertex(mod(c + 1, copies), v + shift) for
+                c in 0:(copies - 1) for v in 0:(m - 1)
+            ],
+        )
+    end
+    bidirected && append!(edges, [last(e) => first(e) for e in edges])
+    return unique(filter(e -> first(e) != last(e), edges))
+end
+
+@testset "$label is exact on symmetric circulant unions" for (
+        label, workspace_of, canonicalize!
+    ) in LEVELWISE_ENTRIES
+
+    cases = 0
+    for copies in 2:4,
+        m in 3:6,
+        steps in ((1,), (1, 2), (m ÷ 2,)),
+        shift in (nothing, 0, 1),
+        bidirected in (false, true),
+        colored in (false, true)
+
+        edges = levelwise_circulant_union(copies, m, steps, shift, bidirected)
+        n = copies * m
+        colors = colored ? [isodd(v ÷ m) ? 2 : 1 for v in 0:(n - 1)] : ones(Int, n)
+        stride = first(a for a in 2:n if gcd(a, n) == 1)
+        mapping = [mod(stride * (v - 1), n) + 1 for v in 1:n]
+        graph = DirectedGCGraph(edges, n)
+        relabeled = DirectedGCGraph(levelwise_relabel(edges, mapping), n)
+        relabeled_colors = levelwise_relabel_colors(colors, mapping)
+
+        workspace = workspace_of(n)
+        result = DirectedCanonicalizationBuffer(n)
+        canonicalize!(result, workspace, graph, colors)
+        image = DirectedCanonicalizationBuffer(n)
+        canonicalize!(image, workspace, relabeled, relabeled_colors)
+        components = DirectedCanonicalizationBuffer(n)
+        canonicalize_directed_components!(
+            components,
+            DirectedComponentCanonicalizationWorkspace(n, Val(:general)),
+            graph,
+            colors,
+        )
+
+        @test canonical_graph(result) == canonical_graph(image)
+        @test canonical_automorphism_order(result) ==
+            canonical_automorphism_order(components)
+        @test levelwise_witness_reconstructs(result, edges, n)
+        if n <= 10
+            general = DirectedCanonicalizationBuffer(n)
+            canonicalize_directed!(
+                general, DirectedCanonicalizationWorkspace(n), graph, colors
+            )
+            @test levelwise_agrees(result, general, n)
+        end
+        cases += 1
+    end
+    @test cases == 3 * 4 * 3 * 3 * 2 * 2
+end
+
+# Graphs of two non-group Latin squares of order 5: cells adjacent when they share a row, a
+# column or a symbol. The levelwise kernel picks a different canonical leaf than the general
+# kernel here, and its equal-trace siblings reach the unmatched-sibling, cross-node quotient and
+# trace-discard paths of the search.
+const LEVELWISE_LATIN_SQUARES = (
+    [4 2 3 5 1; 3 4 1 2 5; 5 3 2 1 4; 2 1 5 4 3; 1 5 4 3 2],
+    [5 2 1 3 4; 2 3 5 4 1; 4 5 3 1 2; 1 4 2 5 3; 3 1 4 2 5],
+)
+
+function levelwise_latin_square_edges(square)
+    m = size(square, 1)
+    vertex(r, c) = (r - 1) * m + c
+    return [
+        vertex(r, c) => vertex(s, d) for r in 1:m for c in 1:m for s in 1:m for
+        d in 1:m if (r, c) != (s, d) && (r == s || c == d || square[r, c] == square[s, d])
+    ]
+end
+
+@testset "$label is canonical on Latin square graphs" for (
+        label, workspace_of, canonicalize!
+    ) in LEVELWISE_ENTRIES
+
+    for square in LEVELWISE_LATIN_SQUARES, colored in (false, true)
+        edges = levelwise_latin_square_edges(square)
+        n = length(square)
+        colors = colored ? [v <= size(square, 1) ? 2 : 1 for v in 1:n] : ones(Int, n)
+        graph = DirectedGCGraph(edges, n)
+        result = DirectedCanonicalizationBuffer(n)
+        canonicalize!(result, workspace_of(n), graph, colors)
+        general = DirectedCanonicalizationBuffer(n)
+        canonicalize_directed!(general, DirectedCanonicalizationWorkspace(n), graph, colors)
+        @test canonical_automorphism_order(result) == canonical_automorphism_order(general)
+        @test levelwise_witness_reconstructs(result, edges, n)
+
+        for stride in (2, 7, 11)
+            mapping = [mod(stride * (v - 1), n) + 1 for v in 1:n]
+            image = DirectedCanonicalizationBuffer(n)
+            canonicalize!(
+                image,
+                workspace_of(n),
+                DirectedGCGraph(levelwise_relabel(edges, mapping), n),
+                levelwise_relabel_colors(colors, mapping),
+            )
+            @test canonical_graph(image) == canonical_graph(result)
+        end
+    end
+end
+
 @testset "simple entry routes unsupported graphs to the general kernel" begin
     capacity = 70
     workspace = DirectedSimpleCanonicalizationWorkspace(capacity)
