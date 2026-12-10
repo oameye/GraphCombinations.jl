@@ -280,6 +280,12 @@ mutable struct DirectedRelationCanonicalizationWorkspace
     cell_counts::Vector{Int}
     inverse_mapping::Vector{Int}
     best_inverse_mapping::Vector{Int}
+    # Automorphism pruning, as in `DirectedCanonicalizationWorkspace`.
+    first_inverse_mapping::Vector{Int}
+    first_path::Vector{Int}
+    best_path::Vector{Int}
+    current_path::Vector{Int}
+    orbit_parent::Vector{Int}
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -305,6 +311,11 @@ function DirectedRelationCanonicalizationWorkspace(
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         signatures,
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
+        Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
@@ -544,84 +555,90 @@ end
     return 0
 end
 
-function _relation_record_candidate!(
-    workspace::DirectedRelationCanonicalizationWorkspace,
-    graph::DirectedRelationGraph,
-    multiplicity::Int,
-)::Nothing
-    n = graph.num_vertices
-    if !workspace.has_best
-        iszero(n) ||
-            copyto!(workspace.best_inverse_mapping, 1, workspace.inverse_mapping, 1, n)
-        workspace.automorphism_order = multiplicity
-        workspace.has_best = true
-        return nothing
-    end
-    comparison = _compare_relation_inverse_mappings(
-        graph, workspace.inverse_mapping, workspace.best_inverse_mapping
-    )
-    if comparison < 0
-        iszero(n) ||
-            copyto!(workspace.best_inverse_mapping, 1, workspace.inverse_mapping, 1, n)
-        workspace.automorphism_order = multiplicity
-    elseif iszero(comparison)
-        workspace.automorphism_order = Base.Checked.checked_add(
-            workspace.automorphism_order, multiplicity
-        )
-    end
-    return nothing
-end
-
+# Handles the discrete partition at `depth` and returns the depth whose node continues, as
+# `_record_directed_workspace_leaf!`.
 function _relation_record_leaf!(
     workspace::DirectedRelationCanonicalizationWorkspace,
     graph::DirectedRelationGraph,
     depth::Int,
-    multiplicity::Int,
-)::Nothing
+)::Int
     n = graph.num_vertices
     @inbounds for vertex in 1:n
         canonical_vertex = workspace.color_stack[vertex, depth]
         workspace.inverse_mapping[canonical_vertex] = vertex
     end
     workspace.search_leaves += 1
-    _relation_record_candidate!(workspace, graph, multiplicity)
-    return nothing
+    if !workspace.has_best
+        @inbounds for position in 1:n
+            workspace.first_inverse_mapping[position] = workspace.inverse_mapping[position]
+            workspace.best_inverse_mapping[position] = workspace.inverse_mapping[position]
+        end
+        @inbounds for level in 1:(depth - 1)
+            workspace.first_path[level] = workspace.current_path[level]
+            workspace.best_path[level] = workspace.current_path[level]
+        end
+        workspace.has_best = true
+        return depth - 1
+    end
+    if iszero(
+        _compare_relation_inverse_mappings(
+            graph, workspace.inverse_mapping, workspace.first_inverse_mapping
+        ),
+    )
+        return _directed_workspace_automorphism!(
+            workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
+        )
+    end
+    comparison = _compare_relation_inverse_mappings(
+        graph, workspace.inverse_mapping, workspace.best_inverse_mapping
+    )
+    if comparison < 0
+        @inbounds for position in 1:n
+            workspace.best_inverse_mapping[position] = workspace.inverse_mapping[position]
+        end
+        @inbounds for level in 1:(depth - 1)
+            workspace.best_path[level] = workspace.current_path[level]
+        end
+    elseif iszero(comparison)
+        return _directed_workspace_automorphism!(
+            workspace, n, depth, workspace.best_inverse_mapping, workspace.best_path
+        )
+    end
+    return depth - 1
 end
 
+# Search with automorphism pruning, as `_search_directed_partition_workspace!`. Returns the
+# depth whose node continues.
 function _search_relation_workspace!(
     workspace::DirectedRelationCanonicalizationWorkspace,
     graph::DirectedRelationGraph,
     depth::Int,
-    multiplicity::Int,
-)::Nothing
+    on_first_path::Bool,
+)::Int
     workspace.search_nodes += 1
     _relation_refine!(workspace, graph, depth)
     target_color = _relation_target_color!(workspace, graph, depth)
-    if iszero(target_color)
-        _relation_record_leaf!(workspace, graph, depth, multiplicity)
-        return nothing
-    end
+    iszero(target_color) && return _relation_record_leaf!(workspace, graph, depth)
 
     n = graph.num_vertices
     child_depth = depth + 1
+    first_child = 0
     @inbounds for chosen_vertex in 1:n
         workspace.color_stack[chosen_vertex, depth] == target_color || continue
+        on_first_path &&
+            _directed_orbit_root(workspace, chosen_vertex) != chosen_vertex &&
+            continue
         has_earlier_twin = false
         for earlier_vertex in 1:(chosen_vertex - 1)
             workspace.color_stack[earlier_vertex, depth] == target_color || continue
             if _relation_exact_twins(graph, chosen_vertex, earlier_vertex)
                 has_earlier_twin = true
+                on_first_path &&
+                    _directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)
                 break
             end
         end
         has_earlier_twin && continue
-
-        twin_class_size = 1
-        for later_vertex in (chosen_vertex + 1):n
-            workspace.color_stack[later_vertex, depth] == target_color || continue
-            twin_class_size += _relation_exact_twins(graph, chosen_vertex, later_vertex)
-        end
-        child_multiplicity = Base.Checked.checked_mul(multiplicity, twin_class_size)
 
         for vertex in 1:n
             color = workspace.color_stack[vertex, depth]
@@ -635,15 +652,35 @@ function _search_relation_workspace!(
                 target_color + 1
             end
         end
-        _search_relation_workspace!(workspace, graph, child_depth, child_multiplicity)
+        workspace.current_path[depth] = chosen_vertex
+        iszero(first_child) && (first_child = chosen_vertex)
+        resume = _search_relation_workspace!(
+            workspace, graph, child_depth, on_first_path && chosen_vertex == first_child
+        )
+        resume < depth && return resume
     end
-    return nothing
+
+    if on_first_path
+        first_root = _directed_orbit_root(workspace, first_child)
+        orbit_size = 0
+        @inbounds for vertex in 1:n
+            workspace.color_stack[vertex, depth] == target_color || continue
+            orbit_size += _directed_orbit_root(workspace, vertex) == first_root
+        end
+        workspace.automorphism_order = Base.Checked.checked_mul(
+            workspace.automorphism_order, orbit_size
+        )
+    end
+    return depth - 1
 end
 
 function _reset_relation_workspace!(
-    workspace::DirectedRelationCanonicalizationWorkspace
+    workspace::DirectedRelationCanonicalizationWorkspace, n::Int
 )::Nothing
-    workspace.automorphism_order = 0
+    @inbounds for vertex in 1:n
+        workspace.orbit_parent[vertex] = vertex
+    end
+    workspace.automorphism_order = 1
     workspace.has_best = false
     workspace.search_nodes = 0
     workspace.search_leaves = 0
@@ -700,9 +737,9 @@ function canonicalize_directed_relations!(
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end
-    _reset_relation_workspace!(workspace)
+    _reset_relation_workspace!(workspace, n)
     _relation_initialize_colors!(workspace, n)
-    _search_relation_workspace!(workspace, graph, 1, 1)
+    _search_relation_workspace!(workspace, graph, 1, true)
     workspace.has_best || error("directed relation canonical search produced no candidate")
     _write_relation_buffer!(
         buffer, graph, workspace.best_inverse_mapping, workspace.automorphism_order
@@ -720,9 +757,9 @@ function canonicalize_directed_relations!(
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = 1
     end
-    _reset_relation_workspace!(workspace)
+    _reset_relation_workspace!(workspace, n)
     _relation_initialize_colors!(workspace, n)
-    _search_relation_workspace!(workspace, graph, 1, 1)
+    _search_relation_workspace!(workspace, graph, 1, true)
     workspace.has_best || error("directed relation canonical search produced no candidate")
     _write_relation_buffer!(
         buffer, graph, workspace.best_inverse_mapping, workspace.automorphism_order

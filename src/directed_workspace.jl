@@ -312,9 +312,9 @@ end
     return true
 end
 
-@inline function _directed_orbit_root(
-    workspace::DirectedCanonicalizationWorkspace, vertex::Int
-)::Int
+# Orbit helpers for any search workspace with `orbit_parent`, `inverse_mapping` and
+# `current_path`.
+@inline function _directed_orbit_root(workspace::W, vertex::Int)::Int where {W}
     parent = workspace.orbit_parent
     root = vertex
     @inbounds while parent[root] != root
@@ -329,8 +329,8 @@ end
 end
 
 @inline function _directed_orbit_union!(
-    workspace::DirectedCanonicalizationWorkspace, left::Int, right::Int
-)::Nothing
+    workspace::W, left::Int, right::Int
+)::Nothing where {W}
     left_root = _directed_orbit_root(workspace, left)
     right_root = _directed_orbit_root(workspace, right)
     @inbounds if left_root < right_root
@@ -346,12 +346,8 @@ end
 # `depth`, and `path`. The automorphism fixes the common prefix and maps the current child of
 # that ancestor to the child on `path`, so the current child's subtree holds nothing new.
 function _directed_workspace_automorphism!(
-    workspace::DirectedCanonicalizationWorkspace,
-    n::Int,
-    depth::Int,
-    reference::Vector{Int},
-    path::Vector{Int},
-)::Int
+    workspace::W, n::Int, depth::Int, reference::Vector{Int}, path::Vector{Int}
+)::Int where {W}
     @inbounds for position in 1:n
         _directed_orbit_union!(
             workspace, workspace.inverse_mapping[position], reference[position]
