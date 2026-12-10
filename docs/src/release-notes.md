@@ -20,6 +20,19 @@ triangular graphs, 3.1 times on the asymmetric graph, 1.8 times on K6,6, and unc
 complete and empty graphs. It is now faster than prepared Nauty on every graph of the hard
 corpus, 0.63 to 0.91 times its time on the graphs where v0.5.0 was 2.1 to 5.5 times slower.
 
+### Faster general route
+
+The general search of `canonicalize_directed!` now prunes by automorphisms as nauty does: leaves
+equivalent to the first or the best leaf end their subtree, children on the first path are
+pruned by orbits, and the automorphism order is the product of the first path's orbit sizes. Its
+images and automorphism orders are unchanged, and its search sizes equal nauty's on the hard
+corpus: hypercube Q5 takes 21 nodes instead of 6593, and the 8-edge matching is 2500 times
+faster. For graphs with repeated edges or more than 64 vertices, `canonicalize_directed_simple!`
+runs the same search with splitter-queue refinement over sparse rows and tests leaf equality as
+an automorphism. Above 64 vertices it is now within 0.7 to 2 times the time of prepared Nauty
+(cycles of 80 and 100 vertices, the 7-cube, rook 9x9, Paley 73, random graphs), where it was up
+to 3400 times slower.
+
 The canonical images of `canonicalize_directed_simple!` change on some graphs. They remain
 canonical, and witnesses and automorphism orders are exact; do not compare images across
 versions.
