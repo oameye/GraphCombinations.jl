@@ -33,6 +33,11 @@ an automorphism. Above 64 vertices it is now within 0.7 to 2 times the time of p
 (cycles of 80 and 100 vertices, the 7-cube, rook 9x9, Paley 73, random graphs), where it was up
 to 3400 times slower.
 
+The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
+114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
+all ancestor nodes (perfect matching of 7 edges: 5.1 ms to 92 µs). Images and automorphism
+orders of both are unchanged.
+
 The canonical images of `canonicalize_directed_simple!` change on some graphs. They remain
 canonical, and witnesses and automorphism orders are exact; do not compare images across
 versions.
