@@ -49,36 +49,74 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     )
 end
 
-# Sparse weighted out- and in-rows of `graph`.
+# Sparse weighted out- and in-rows of `graph`: one branch-free scan of the multiplicity matrix
+# for the out-rows, then the in-rows by counting.
 function _directed_queue_prepare!(
     scratch::DirectedQueueRefinementScratch, graph::DirectedGCGraph
 )::Nothing
     n = graph.num_vertices
     multiplicities = graph.multiplicities
+    @inbounds for vertex in 1:(n + 1)
+        scratch.in_offsets[vertex] = 0
+    end
     count = 0
     @inbounds for source in 1:n
         scratch.out_offsets[source] = count + 1
+        offset = (source - 1) * n
         for target in 1:n
-            weight = multiplicities[_directed_slot(source, target, n)]
-            iszero(weight) && continue
-            count += 1
-            scratch.out_targets[count] = target
-            scratch.out_weights[count] = weight
+            weight = multiplicities[offset + target]
+            scratch.out_targets[count + 1] = target
+            scratch.out_weights[count + 1] = weight
+            count += !iszero(weight)
         end
     end
     @inbounds scratch.out_offsets[n + 1] = count + 1
-    count = 0
-    @inbounds for target in 1:n
-        scratch.in_offsets[target] = count + 1
-        for source in 1:n
-            weight = multiplicities[_directed_slot(source, target, n)]
-            iszero(weight) && continue
-            count += 1
-            scratch.in_sources[count] = source
-            scratch.in_weights[count] = weight
+    @inbounds for edge in 1:count
+        scratch.in_offsets[scratch.out_targets[edge] + 1] += 1
+    end
+    @inbounds scratch.in_offsets[1] = 1
+    @inbounds for vertex in 1:n
+        scratch.in_offsets[vertex + 1] += scratch.in_offsets[vertex]
+        scratch.cursor[vertex] = scratch.in_offsets[vertex]
+    end
+    @inbounds for source in 1:n
+        for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
+            target = scratch.out_targets[edge]
+            slot = scratch.cursor[target]
+            scratch.in_sources[slot] = source
+            scratch.in_weights[slot] = scratch.out_weights[edge]
+            scratch.cursor[target] = slot + 1
         end
     end
-    @inbounds scratch.in_offsets[n + 1] = count + 1
+    return nothing
+end
+
+# `_write_directed_buffer!` from the sparse out-rows: the canonical image is cleared and its
+# edges are scattered.
+function _directed_queue_write_buffer!(
+    buffer::DirectedCanonicalizationBuffer,
+    scratch::DirectedQueueRefinementScratch,
+    n::Int,
+    best_inverse_mapping::Vector{Int},
+    automorphism_order::Int,
+)::Nothing
+    iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
+    @inbounds for canonical_vertex in 1:n
+        buffer.old_to_canonical[best_inverse_mapping[canonical_vertex]] = canonical_vertex
+    end
+    multiplicities = buffer.canonical_multiplicities
+    if !isempty(multiplicities)
+        fill!(view(multiplicities, 1:(n * n)), 0)
+        @inbounds for source in 1:n
+            offset = (buffer.old_to_canonical[source] - 1) * n
+            for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
+                canonical_target = buffer.old_to_canonical[scratch.out_targets[edge]]
+                multiplicities[offset + canonical_target] = scratch.out_weights[edge]
+            end
+        end
+    end
+    buffer.automorphism_order = automorphism_order
+    buffer.num_vertices = n
     return nothing
 end
 
@@ -319,8 +357,8 @@ function _canonicalize_directed_queue!(
     )
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
-    _write_directed_buffer!(
-        buffer, graph, workspace.best_inverse_mapping, workspace.automorphism_order
+    _directed_queue_write_buffer!(
+        buffer, scratch, n, workspace.best_inverse_mapping, workspace.automorphism_order
     )
     return buffer
 end
