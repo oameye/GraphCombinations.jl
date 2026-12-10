@@ -326,19 +326,16 @@ function recursive_search!(
 end
 
 """
-    recursive_probe_depth(candidate, graph, vertex_colors, max_depth)
+    recursive_root_probe(candidate, graph, vertex_colors)
 
-Follow the first individualization path of the search tree (the first vertex of each target
-cell) and return the number of individualizations after which the refined partition is
-discrete, or `max_depth + 1` if `max_depth` individualizations do not suffice. Return `-1` when the root target cell contains exact twins: the
-recursive kernel seeds those orbits directly. A return value of `0` leaves the discrete root
-partition in `color_stack[:, 1]`. Requires prepared packed rows.
+Refine the root partition and classify it. Return `0` when it is discrete (the partition is left
+in `color_stack[:, 1]`), `-1` when its target cell contains exact twins, which the recursive
+kernel seeds directly, and `1` otherwise. Requires prepared packed rows.
 """
-function recursive_probe_depth(
+function recursive_root_probe(
     candidate::PackedRecursiveStabilizerWorkspace,
     graph::GC.DirectedGCGraph,
     vertex_colors::AbstractVector{<:Integer},
-    max_depth::Int,
 )::Int
     packed = candidate.packed
     workspace = packed.workspace
@@ -348,27 +345,19 @@ function recursive_probe_depth(
     end
     GC._reset_directed_workspace_search!(workspace)
     GC._directed_workspace_initialize_colors!(workspace, n)
-    depth = 1
-    while true
-        GC._packed_directed_workspace_refine!(packed, graph, depth)
-        target_color = GC._directed_workspace_target_color!(workspace, graph, depth)
-        iszero(target_color) && return depth - 1
-        depth > max_depth && return max_depth + 1
-        chosen_vertex = 0
-        @inbounds for vertex in 1:n
-            workspace.color_stack[vertex, depth] == target_color || continue
-            if iszero(chosen_vertex)
-                chosen_vertex = vertex
-            elseif depth == 1 &&
-                GC._directed_workspace_exact_twins(graph, chosen_vertex, vertex)
-                return -1
-            end
+    GC._packed_directed_workspace_refine!(packed, graph, 1)
+    target_color = GC._directed_workspace_target_color!(workspace, graph, 1)
+    iszero(target_color) && return 0
+    chosen_vertex = 0
+    @inbounds for vertex in 1:n
+        workspace.color_stack[vertex, 1] == target_color || continue
+        if iszero(chosen_vertex)
+            chosen_vertex = vertex
+        elseif GC._directed_workspace_exact_twins(graph, chosen_vertex, vertex)
+            return -1
         end
-        recursive_individualize!(
-            candidate, graph, depth, depth + 1, target_color, chosen_vertex
-        )
-        depth += 1
     end
+    return 1
 end
 
 function reset_recursive_stabilizer_stats!(

@@ -22,10 +22,6 @@ function DirectedSimpleCanonicalizationWorkspace(
     )
 end
 
-# A partition still unresolved after this many individualizations on the first search path
-# marks the deep symmetric regime in which the levelwise kernel wins (hard-corpus crossover).
-const _SELECTOR_SHALLOW_DEPTH = 2
-
 @inline function _directed_has_loop(graph::DirectedGCGraph)::Bool
     n = graph.num_vertices
     @inbounds for vertex in 1:n
@@ -39,13 +35,12 @@ end
 
 Canonicalize a colored directed graph exactly with the fastest prepared kernel for its structure.
 Simple graphs with at most 64 vertices use a one-word kernel chosen deterministically from the
-graph. If refinement alone makes the partition discrete, that partition is the result. The
-recursive stabilizer kernel handles graphs with loops, root target cells holding exact twins,
-and graphs whose first search path becomes discrete within two individualizations; the levelwise
-kernel handles the rest. Graphs with repeated edges or more than 64 vertices use
-the general `canonicalize_directed!` kernel. Every route writes the same old-to-canonical
-witness, inverse order, canonical image, and automorphism order as `canonicalize_directed!`, so
-the choice affects only speed.
+graph. If refinement alone makes the partition discrete, that partition is the result. Graphs
+with loops, or whose root target cell holds exact twins, use the recursive stabilizer kernel,
+which seeds twin orbits directly; all others use the levelwise kernel. Graphs with repeated
+edges or more than 64 vertices use the general `canonicalize_directed!` kernel. Every route
+writes the same old-to-canonical witness, inverse order, canonical image, and automorphism order
+as `canonicalize_directed!`, so the choice affects only speed.
 
 The caller owns `buffer` and `workspace`; repeated warmed calls reuse all search scratch.
 """
@@ -65,21 +60,19 @@ function canonicalize_directed_simple!(
     if !_prepare_packed_directed_rows!(recursive.packed, graph)
         return canonicalize_directed!(buffer, general, graph, vertex_colors)
     end
-    depth = if _directed_has_loop(graph)
+    root = if _directed_has_loop(graph)
         -1
     else
-        DirectedRecursive.recursive_probe_depth(
-            recursive, graph, vertex_colors, _SELECTOR_SHALLOW_DEPTH
-        )
+        DirectedRecursive.recursive_root_probe(recursive, graph, vertex_colors)
     end
-    if iszero(depth)
+    if iszero(root)
         # The refined root partition is discrete: it is the only leaf of every kernel.
         @inbounds for vertex in 1:(graph.num_vertices)
             general.best_inverse_mapping[general.color_stack[vertex, 1]] = vertex
         end
         _write_directed_buffer!(buffer, graph, general.best_inverse_mapping, 1)
         return buffer
-    elseif depth <= _SELECTOR_SHALLOW_DEPTH
+    elseif root < 0
         return DirectedRecursive.canonicalize_recursive_prepared!(
             buffer, recursive, graph, vertex_colors
         )
