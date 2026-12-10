@@ -704,6 +704,64 @@ end
     return nothing
 end
 
+@inline function _directed_bit(
+    bits::Vector{UInt64}, row::Int, words::Int, vertex::Int
+)::Bool
+    @inbounds return !iszero(
+        bits[(row - 1) * words + ((vertex - 1) >> 6) + 1] &
+        (UInt64(1) << ((vertex - 1) & 63)),
+    )
+end
+
+# Exact twins on a graph with neighbor bits: outside `left` and `right` their rows of bits
+# agree, and the four entries between them match under the swap.
+function _directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::Bool
+    words = rows.words
+    _directed_bit(rows.out_bits, left, words, left) ==
+    _directed_bit(rows.out_bits, right, words, right) || return false
+    _directed_bit(rows.out_bits, left, words, right) ==
+    _directed_bit(rows.out_bits, right, words, left) || return false
+    left_word = ((left - 1) >> 6) + 1
+    right_word = ((right - 1) >> 6) + 1
+    left_bit = UInt64(1) << ((left - 1) & 63)
+    right_bit = UInt64(1) << ((right - 1) & 63)
+    left_offset = (left - 1) * words
+    right_offset = (right - 1) * words
+    @inbounds for word in 1:words
+        mask = ~(
+            (word == left_word ? left_bit : UInt64(0)) |
+            (word == right_word ? right_bit : UInt64(0))
+        )
+        rows.out_bits[left_offset + word] & mask ==
+        rows.out_bits[right_offset + word] & mask || return false
+        rows.in_bits[left_offset + word] & mask ==
+        rows.in_bits[right_offset + word] & mask || return false
+    end
+    return true
+end
+
+# Whether the map from the current leaf at `depth` to the leaf `reference` is an automorphism,
+# on a graph with neighbor bits: one bit per edge.
+function _directed_bit_automorphism(
+    rows::DirectedSparseRows,
+    workspace::DirectedCanonicalizationWorkspace,
+    depth::Int,
+    reference::Vector{Int},
+)::Bool
+    color_stack = workspace.color_stack
+    words = rows.words
+    @inbounds for source in 1:(rows.num_vertices)
+        image = reference[color_stack[source, depth]]
+        rows.out_offsets[source + 1] - rows.out_offsets[source] ==
+        rows.out_offsets[image + 1] - rows.out_offsets[image] || return false
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            target = reference[color_stack[rows.out_targets[edge], depth]]
+            _directed_bit(rows.out_bits, image, words, target) || return false
+        end
+    end
+    return true
+end
+
 @inline function _directed_target(
     refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
 )::Int where {G}
@@ -738,8 +796,9 @@ function _directed_leaf_compare(
 end
 
 @inline function _directed_twins(
-    ::_DirectedQueueRefine, graph::DirectedGCGraph, left::Int, right::Int
+    refine::_DirectedQueueRefine, graph::DirectedGCGraph, left::Int, right::Int
 )::Bool
+    refine.rows.bits && return _directed_bit_twins(refine.rows, left, right)
     return _directed_workspace_exact_twins(graph, left, right)
 end
 
@@ -753,6 +812,7 @@ function _directed_sparse_automorphism(
     reference::Vector{Int},
 )::Bool where {G}
     rows = refine.rows
+    rows.bits && return _directed_bit_automorphism(rows, workspace, depth, reference)
     row = refine.scratch.row_current
     color_stack = workspace.color_stack
     automorphism = true
@@ -844,6 +904,7 @@ function _directed_twins(
     refine::_DirectedQueueRefine, graph::G, left::Int, right::Int
 )::Bool where {G}
     rows = refine.rows
+    rows.bits && return _directed_bit_twins(rows, left, right)
     row = refine.scratch.row_current
     left_out = rows.out_offsets[left]:(rows.out_offsets[left + 1] - 1)
     right_out = rows.out_offsets[right]:(rows.out_offsets[right + 1] - 1)
