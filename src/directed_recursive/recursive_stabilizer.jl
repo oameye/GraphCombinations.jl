@@ -234,6 +234,21 @@ function recursive_record_automorphism!(
             error("stabilizer automorphism left the active target cell")
         recursive_orbit_union!(candidate, depth, best_vertex, child_vertex)
     end
+    # The automorphism fixes the path to this node, so it also lies in the stabilizer of
+    # every ancestor's path and joins orbits in each ancestor's target cell.
+    @inbounds for ancestor in 1:(depth - 1)
+        ancestor_mask = candidate.target_masks[ancestor]
+        for canonical_vertex in 1:n
+            best_vertex = candidate.best_inverse[recursive_slot(
+                candidate, depth, canonical_vertex
+            )]
+            iszero(ancestor_mask & recursive_bit(best_vertex)) && continue
+            child_vertex = candidate.best_inverse[recursive_slot(
+                candidate, child_depth, canonical_vertex
+            )]
+            recursive_orbit_union!(candidate, ancestor, best_vertex, child_vertex)
+        end
+    end
     candidate.automorphisms[depth] += 1
     candidate.total_automorphisms += 1
     return nothing
