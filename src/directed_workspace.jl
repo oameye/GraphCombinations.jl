@@ -372,6 +372,13 @@ end
     return _compare_directed_inverse_mappings(graph, workspace.inverse_mapping, reference)
 end
 
+# The target cell at `depth` after `refine!`; it may supply it from its own pass.
+@inline function _directed_target(
+    ::Any, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {G}
+    return _directed_workspace_target_color!(workspace, graph, depth)
+end
+
 # Whether `left` and `right` are exact twins, as `_directed_workspace_exact_twins`. `refine!`
 # may supply a faster test.
 @inline function _directed_twins(::Any, graph::G, left::Int, right::Int)::Bool where {G}
@@ -453,7 +460,7 @@ function _search_directed_partition_workspace!(
 )::Int where {R,G}
     workspace.search_nodes += 1
     refine!(workspace, graph, depth, singleton_color)
-    target_color = _directed_workspace_target_color!(workspace, graph, depth)
+    target_color = _directed_target(refine!, workspace, graph, depth)
     iszero(target_color) &&
         return _record_directed_workspace_leaf!(refine!, workspace, graph, depth)
 

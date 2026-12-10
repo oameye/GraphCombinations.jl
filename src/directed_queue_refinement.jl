@@ -15,7 +15,7 @@ mutable struct DirectedSparseRows
     in_weights::Vector{Int}
     # The in-rows equal the out-rows: in-keys then equal out-keys and are not accumulated.
     symmetric::Bool
-    # Every vertex has at most `num_vertices / 8` edges in and out: splits then handle only
+    # Every vertex has at most `num_vertices / 16` edges in and out: splits then handle only
     # the touched members of a cell.
     low_degree::Bool
 end
@@ -63,6 +63,8 @@ struct DirectedQueueRefinementScratch
     row_current::Vector{Int}
     row_reference::Vector{Int}
     reference_position::Vector{Int}
+    # The target cell of the last refined partition, as `_directed_workspace_target_color!`.
+    target::Base.RefValue{Int}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -86,6 +88,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
+        Ref(0),
     )
 end
 
@@ -162,7 +165,7 @@ function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})
             rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
         max_degree = max(max_degree, degree)
     end
-    rows.low_degree = 8 * max_degree <= n
+    rows.low_degree = 16 * max_degree <= n
     return nothing
 end
 
@@ -519,7 +522,10 @@ function _directed_queue_refine!(
     depth::Int,
     singleton_color::Int,
 )::Nothing
-    iszero(n) && return nothing
+    if iszero(n)
+        scratch.target[] = 0
+        return nothing
+    end
     color_stack = workspace.color_stack
     counts = workspace.cell_counts
     @inbounds for color in 1:n
@@ -563,11 +569,21 @@ function _directed_queue_refine!(
     end
 
     rank = 0
+    target = 0
+    target_size = typemax(Int)
     @inbounds for position in 1:n
         vertex = scratch.lab[position]
-        scratch.vertex_start[vertex] == position && (rank += 1)
+        if scratch.vertex_start[vertex] == position
+            rank += 1
+            size = scratch.cell_end[position] - position + 1
+            if 1 < size < target_size
+                target = rank
+                target_size = size
+            end
+        end
         color_stack[vertex, depth] = rank
     end
+    scratch.target[] = target
     workspace.refinement_rounds += 1
     return nothing
 end
@@ -584,6 +600,12 @@ end
         workspace, refine.scratch, refine.rows, graph.num_vertices, depth, singleton_color
     )
     return nothing
+end
+
+@inline function _directed_target(
+    refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
+)::Int where {G}
+    return refine.scratch.target[]
 end
 
 # On dense input equal images mean that the map from the current leaf to `reference` is an
