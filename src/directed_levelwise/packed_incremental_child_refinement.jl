@@ -193,6 +193,21 @@ function incremental_experimental_inverse!(
     end
 end
 
+# Exact twins of a loop-free graph: equal rows outside the pair and symmetric adjacency within it.
+@inline function levelwise_exact_twins(
+    packed::GC.PackedDirectedCanonicalizationWorkspace, left::Int, right::Int
+)::Bool
+    left_bit = GC._packed_directed_vertex_bit(left)
+    right_bit = GC._packed_directed_vertex_bit(right)
+    outside = ~(left_bit | right_bit)
+    @inbounds begin
+        packed.out_rows[left] & outside == packed.out_rows[right] & outside || return false
+        packed.in_rows[left] & outside == packed.in_rows[right] & outside || return false
+        return iszero(packed.out_rows[left] & right_bit) ==
+               iszero(packed.out_rows[right] & left_bit)
+    end
+end
+
 @inline function vertex_find!(candidate::PackedLevelwiseOrbitWorkspace, vertex::Int)::Int
     parent = candidate.vertex_parent
     root = vertex
@@ -456,6 +471,20 @@ function levelwise_incremental_search!(
                 # An automorphism fixing the parent maps an earlier sibling onto this child:
                 # the child is that sibling's node, so only its weight is added.
                 root = vertex_find!(orbit, chosen_vertex)
+                if root == chosen_vertex
+                    # Exact twins in the target cell are swapped by a transposition that fixes
+                    # the parent, so a twin's child is the earlier twin's child.
+                    for earlier in 1:(chosen_vertex - 1)
+                        base.current_colors[levelwise_slot(base, node, earlier)] ==
+                        target_color || continue
+                        vertex_find!(orbit, earlier) == earlier || continue
+                        levelwise_exact_twins(base.traced.packed, earlier, chosen_vertex) ||
+                            continue
+                        orbit.vertex_parent[chosen_vertex] = earlier
+                        root = earlier
+                        break
+                    end
+                end
                 if root != chosen_vertex
                     slot = orbit.child_slot[root]
                     orbit.child_slot[chosen_vertex] = slot
