@@ -328,6 +328,32 @@ end
     return nothing
 end
 
+# Equal images mean that the map from the current leaf to `reference` is an automorphism,
+# which the sparse rows test in O(edges); only unequal leaves need the dense comparison.
+function _directed_leaf_compare(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    depth::Int,
+    reference::Vector{Int},
+)::Int
+    scratch = refine.scratch
+    n = graph.num_vertices
+    color_stack = workspace.color_stack
+    multiplicities = graph.multiplicities
+    @inbounds for source in 1:n
+        offset = (reference[color_stack[source, depth]] - 1) * n
+        for edge in scratch.out_offsets[source]:(scratch.out_offsets[source + 1] - 1)
+            image = reference[color_stack[scratch.out_targets[edge], depth]]
+            multiplicities[offset + image] == scratch.out_weights[edge] ||
+                return _compare_directed_inverse_mappings(
+                    graph, workspace.inverse_mapping, reference
+                )
+        end
+    end
+    return 0
+end
+
 """
 Exact canonicalization of any directed multigraph with the general search, refined by a
 splitter queue instead of waves. Its canonical images follow their own convention, not that of

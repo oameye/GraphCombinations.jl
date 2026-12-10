@@ -364,10 +364,25 @@ function _directed_workspace_automorphism!(
     return ancestor
 end
 
+# Compares the image of the current leaf at `depth` with that of the leaf `reference`, as
+# `_compare_directed_inverse_mappings`. `refine!` may supply a faster comparison.
+@inline function _directed_leaf_compare(
+    ::Any,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    ::Int,
+    reference::Vector{Int},
+)::Int
+    return _compare_directed_inverse_mappings(graph, workspace.inverse_mapping, reference)
+end
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
-)::Int
+    refine!::R,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    depth::Int,
+)::Int where {R}
     n = graph.num_vertices
     @inbounds for vertex in 1:n
         canonical_vertex = workspace.color_stack[vertex, depth]
@@ -387,16 +402,16 @@ function _record_directed_workspace_leaf!(
         return depth - 1
     end
     if iszero(
-        _compare_directed_inverse_mappings(
-            graph, workspace.inverse_mapping, workspace.first_inverse_mapping
+        _directed_leaf_compare(
+            refine!, workspace, graph, depth, workspace.first_inverse_mapping
         ),
     )
         return _directed_workspace_automorphism!(
             workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
         )
     end
-    comparison = _compare_directed_inverse_mappings(
-        graph, workspace.inverse_mapping, workspace.best_inverse_mapping
+    comparison = _directed_leaf_compare(
+        refine!, workspace, graph, depth, workspace.best_inverse_mapping
     )
     if comparison < 0
         @inbounds for position in 1:n
@@ -440,7 +455,8 @@ function _search_directed_partition_workspace!(
     workspace.search_nodes += 1
     refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_workspace_target_color!(workspace, graph, depth)
-    iszero(target_color) && return _record_directed_workspace_leaf!(workspace, graph, depth)
+    iszero(target_color) &&
+        return _record_directed_workspace_leaf!(refine!, workspace, graph, depth)
 
     n = graph.num_vertices
     child_depth = depth + 1
