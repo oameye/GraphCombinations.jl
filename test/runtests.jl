@@ -10,7 +10,10 @@ using Test, GraphCombinations
 if STATIC_ANALYSIS
     @testset "Code linting" begin
         using JET
-        report = JET.report_package(GraphCombinations; target_modules=(GraphCombinations,))
+        report = JET.report_package(
+            GraphCombinations;
+            target_modules=(GraphCombinations, GraphCombinations.DirectedLevelwise),
+        )
         @test isempty(JET.get_reports(report))
     end
 
@@ -88,6 +91,18 @@ else
 
     @testset "directed refinement" begin
         include("directed_refinement.jl")
+    end
+
+    @testset "directed reusable workspace" begin
+        include("directed_workspace.jl")
+    end
+
+    @testset "packed directed workspace" begin
+        include("directed_packed_workspace.jl")
+    end
+
+    @testset "levelwise directed canonicalization" begin
+        include("directed_levelwise.jl")
     end
 
     @testset "Wick reference oracle" begin

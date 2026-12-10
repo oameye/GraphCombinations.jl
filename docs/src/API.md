@@ -37,6 +37,41 @@ activates `GraphsExt`, which provides the `build_graph` interoperability path an
 `Graphs.AbstractGraph`-compatible adapter for GC-owned multigraph values. Core generation,
 canonicalization, and connectivity do not require `Graphs.jl`.
 
+## Directed canonicalization
+
+Exact canonical labeling of colored directed multigraphs. `canonicalize_directed` allocates its
+result; the workspace and buffer types support repeated warmed calls without allocation.
+`canonicalize_directed_simple!` is the fast entry point: it uses the one-word levelwise kernel
+for loop-free simple graphs with at most 64 vertices, routes every other graph to the general
+kernel, and returns the same canonical image, witness, and automorphism order as
+`canonicalize_directed!`.
+
+### Graphs and storage
+
+```@docs
+DirectedGCGraph
+DirectedGCGraphBuffer
+load_directed_graph!
+DirectedCanonicalizationWorkspace
+DirectedSimpleCanonicalizationWorkspace
+DirectedCanonicalizationBuffer
+```
+
+### Canonicalization and results
+
+```@docs
+canonicalize_directed
+canonicalize_directed!
+canonicalize_directed_simple!
+DirectedCanonicalizationResult
+canonical_graph
+canonical_automorphism_order
+canonical_rank
+original_vertex
+VertexRelabeling
+vertex_mapping
+```
+
 ## Weighted colored-port generation
 
 ### Types
