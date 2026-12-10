@@ -17,10 +17,19 @@ function directed_hard_corpus!(SUITE)
         buffer = GC.DirectedCanonicalizationBuffer(n; materialize_canonical=false)
         _hard_corpus_benchmark!(
             group,
-            "levelwise",
+            "selected",
             GC.canonicalize_directed_simple!,
             buffer,
             GC.DirectedSimpleCanonicalizationWorkspace(n),
+            graph,
+            colors,
+        )
+        _hard_corpus_benchmark!(
+            group,
+            "levelwise",
+            GC.DirectedLevelwise.canonicalize_levelwise_incremental!,
+            buffer,
+            GC.DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(n),
             graph,
             colors,
         )

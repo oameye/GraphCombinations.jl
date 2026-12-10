@@ -325,6 +325,52 @@ function recursive_search!(
     return Base.Checked.checked_mul(orbit_size, candidate.best_child_orders[depth])
 end
 
+"""
+    recursive_root_class(candidate, graph, vertex_colors)
+
+Refine the root partition of a loop-free graph and classify it. Return `0` when it is discrete,
+leaving it in `color_stack[:, 1]`. Return `-1` when every non-singleton cell is a class of mutual
+exact twins, that is, a module inducing a complete or an empty subgraph. Twins stay twins under
+refinement, so the recursive kernel then seeds every sibling of a first child and searches
+linearly many nodes. Return `1` otherwise. Requires prepared packed rows.
+"""
+function recursive_root_class(
+    candidate::PackedRecursiveStabilizerWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::Int
+    packed = candidate.packed
+    workspace = packed.workspace
+    n = graph.num_vertices
+    @inbounds for vertex in 1:n
+        workspace.colors[vertex] = Int(vertex_colors[vertex])
+    end
+    GC._reset_directed_workspace_search!(workspace)
+    GC._directed_workspace_initialize_colors!(workspace, n)
+    GC._packed_directed_workspace_refine!(packed, graph, 1)
+    iszero(GC._directed_workspace_target_color!(workspace, graph, 1)) && return 0
+    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, 1)
+    @inbounds for color in 1:num_colors
+        cell = packed.cell_masks[color]
+        count_ones(cell) > 1 || continue
+        first = trailing_zeros(cell) + 1
+        complete = !iszero(packed.out_rows[first] & cell)
+        out_outside = packed.out_rows[first] & ~cell
+        in_outside = packed.in_rows[first] & ~cell
+        members = cell
+        while !iszero(members)
+            vertex = trailing_zeros(members) + 1
+            members &= members - UInt64(1)
+            inside = complete ? cell & ~GC._packed_directed_vertex_bit(vertex) : UInt64(0)
+            packed.out_rows[vertex] & cell == inside || return 1
+            packed.in_rows[vertex] & cell == inside || return 1
+            packed.out_rows[vertex] & ~cell == out_outside || return 1
+            packed.in_rows[vertex] & ~cell == in_outside || return 1
+        end
+    end
+    return -1
+end
+
 function reset_recursive_stabilizer_stats!(
     candidate::PackedRecursiveStabilizerWorkspace
 )::Nothing
@@ -357,7 +403,22 @@ function canonicalize_recursive_stabilizers!(
     if !GC._prepare_packed_directed_rows!(packed, graph)
         return GC.canonicalize_directed!(buffer, workspace, graph, vertex_colors)
     end
+    return canonicalize_recursive_prepared!(buffer, candidate, graph, vertex_colors)
+end
 
+"""
+Recursive stabilizer search on a graph whose packed rows are already prepared in
+`candidate.packed` and whose sizes the caller has checked.
+"""
+function canonicalize_recursive_prepared!(
+    buffer::GC.DirectedCanonicalizationBuffer,
+    candidate::PackedRecursiveStabilizerWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::GC.DirectedCanonicalizationBuffer
+    packed = candidate.packed
+    workspace = packed.workspace
+    n = graph.num_vertices
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end

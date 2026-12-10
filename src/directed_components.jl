@@ -14,6 +14,10 @@ mutable struct DirectedLevelwiseComponentKernel <: AbstractDirectedComponentKern
     workspace::DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
 end
 
+mutable struct DirectedSelectedComponentKernel <: AbstractDirectedComponentKernel
+    workspace::DirectedSimpleCanonicalizationWorkspace
+end
+
 @inline function _canonicalize_directed_component!(
     buffer::DirectedCanonicalizationBuffer,
     kernel::DirectedGeneralComponentKernel,
@@ -45,8 +49,18 @@ end
     )
 end
 
+@inline function _canonicalize_directed_component!(
+    buffer::DirectedCanonicalizationBuffer,
+    kernel::DirectedSelectedComponentKernel,
+    graph::DirectedGCGraph,
+    colors::AbstractVector{<:Integer},
+)::DirectedCanonicalizationBuffer
+    return canonicalize_directed_simple!(buffer, kernel.workspace, graph, colors)
+end
+
 """
     DirectedComponentCanonicalizationWorkspace(capacity)
+    DirectedComponentCanonicalizationWorkspace(capacity, Val(:selected))
     DirectedComponentCanonicalizationWorkspace(capacity, Val(:general))
     DirectedComponentCanonicalizationWorkspace(capacity, Val(:recursive))
     DirectedComponentCanonicalizationWorkspace(capacity, Val(:levelwise))
@@ -55,10 +69,11 @@ Reusable scratch for exact weak-component decomposition of colored directed mult
 most `capacity` vertices. Components are canonicalized independently, ordered by their exact
 colored canonical certificates, and recombined into one global witness and automorphism order.
 
-The default and `Val(:general)` constructors accept the complete directed-multigraph semantics.
-`Val(:recursive)` and `Val(:levelwise)` select the one-word production kernels for simple
-components with at most 64 vertices; any other component is routed to the general kernel.
-The policy is carried in the workspace type, so prepared canonicalization remains fully inferred.
+The default and `Val(:selected)` constructors canonicalize each component with
+`canonicalize_directed_simple!`, which picks the one-word kernel from the component's structure.
+`Val(:general)` always uses the general kernel, and `Val(:recursive)` and `Val(:levelwise)` fix one
+one-word kernel for simple components with at most 64 vertices; any other component is routed to
+the general kernel. The policy is carried in the workspace type, so prepared canonicalization remains fully inferred.
 The kernel choice affects performance and the private canonical convention, never exactness.
 """
 mutable struct DirectedComponentCanonicalizationWorkspace{
@@ -116,12 +131,19 @@ end
 function DirectedComponentCanonicalizationWorkspace(capacity::Integer)
     n = _checked_component_capacity(capacity)
     return _directed_component_workspace(
-        n, DirectedGeneralComponentKernel(DirectedCanonicalizationWorkspace(n))
+        n, DirectedSelectedComponentKernel(DirectedSimpleCanonicalizationWorkspace(n))
     )
 end
 
-function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:general})
+function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:selected})
     return DirectedComponentCanonicalizationWorkspace(capacity)
+end
+
+function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:general})
+    n = _checked_component_capacity(capacity)
+    return _directed_component_workspace(
+        n, DirectedGeneralComponentKernel(DirectedCanonicalizationWorkspace(n))
+    )
 end
 
 function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:recursive})
