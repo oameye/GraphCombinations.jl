@@ -84,30 +84,27 @@ function _prepare_packed_directed_rows!(
     n <= 64 || return false
     length(packed.out_rows) >= n || return false
 
-    # Branch-free row scan, then in-rows from the set bits of the out-rows.
+    # One branch-free, vectorized scan builds the out-rows and the in-rows.
     repeated = false
+    @inbounds for target in 1:n
+        packed.in_rows[target] = 0
+    end
     @inbounds for source in 1:n
         offset = (source - 1) * n
+        source_shift = (source - 1) & 63
         row = UInt64(0)
-        for target in 1:n
+        row_repeated = false
+        @simd for target in 1:n
             multiplicity = graph.multiplicities[offset + target]
-            repeated |= multiplicity > 1
-            row |= UInt64(!iszero(multiplicity)) << (target - 1)
+            row_repeated |= multiplicity > 1
+            edge = UInt64(!iszero(multiplicity))
+            row |= edge << ((target - 1) & 63)
+            packed.in_rows[target] |= edge << source_shift
         end
+        repeated |= row_repeated
         packed.out_rows[source] = row
-        packed.in_rows[source] = 0
     end
-    repeated && return false
-    @inbounds for source in 1:n
-        source_bit = _packed_directed_vertex_bit(source)
-        remaining = packed.out_rows[source]
-        while !iszero(remaining)
-            target = trailing_zeros(remaining) + 1
-            packed.in_rows[target] |= source_bit
-            remaining &= remaining - UInt64(1)
-        end
-    end
-    return true
+    return !repeated
 end
 
 function _packed_directed_workspace_build_cell_masks!(
