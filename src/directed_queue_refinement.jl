@@ -23,6 +23,7 @@ struct DirectedQueueRefinementScratch
     touched::Vector{Int}
     touched_cells::Vector{Int}
     cell_touched::Vector{Bool}
+    sort_scratch::Vector{Int}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -46,6 +47,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Bool, n),
+        zeros(Int, n),
     )
 end
 
@@ -138,6 +140,65 @@ end
                      scratch.in_keys[left] == scratch.in_keys[right]
 end
 
+# Sorts `lab[start:stop]` by key: insertion sort for up to 32 members, else sorted runs of 16
+# merged bottom-up through `sort_scratch`.
+function _directed_queue_sort_cell!(
+    scratch::DirectedQueueRefinementScratch, start::Int, stop::Int
+)::Nothing
+    lab = scratch.lab
+    run = stop - start < 32 ? 32 : 16
+    @inbounds for run_start in start:run:stop
+        for position in (run_start + 1):min(stop, run_start + run - 1)
+            vertex = lab[position]
+            previous = position - 1
+            while previous >= run_start &&
+                  _directed_queue_key_less(scratch, vertex, lab[previous])
+                lab[previous + 1] = lab[previous]
+                previous -= 1
+            end
+            lab[previous + 1] = vertex
+        end
+    end
+    buffer = scratch.sort_scratch
+    width = run
+    @inbounds while width <= stop - start
+        left = start
+        while left + width <= stop
+            middle = left + width - 1
+            right_end = min(left + 2 * width - 1, stop)
+            for index in left:right_end
+                buffer[index] = lab[index]
+            end
+            i = left
+            j = middle + 1
+            out = left
+            while i <= middle && j <= right_end
+                if _directed_queue_key_less(scratch, buffer[j], buffer[i])
+                    lab[out] = buffer[j]
+                    j += 1
+                else
+                    lab[out] = buffer[i]
+                    i += 1
+                end
+                out += 1
+            end
+            while i <= middle
+                lab[out] = buffer[i]
+                i += 1
+                out += 1
+            end
+            while j <= right_end
+                lab[out] = buffer[j]
+                j += 1
+                out += 1
+            end
+            left += 2 * width
+        end
+        width *= 2
+    end
+    return nothing
+end
+
 # Splits every cell that the splitter cell starting at `splitter_start` distinguishes. A
 # member's key is its total edge multiplicity to the splitter, then from it; a split cell
 # becomes its key classes in ascending key order. A split cell that was queued queues all its
@@ -195,17 +256,18 @@ function _directed_queue_split!(
         end
         uniform && continue
 
-        # Insertion sort of the cell by key; the order within a key class is irrelevant.
-        for position in (start + 1):stop
+        # Untouched members have the smallest key, zero: they go first, and only the touched
+        # members are sorted. The order within a key class is irrelevant.
+        touched_start = start
+        for position in start:stop
             vertex = scratch.lab[position]
-            previous = position - 1
-            while previous >= start &&
-                  _directed_queue_key_less(scratch, vertex, scratch.lab[previous])
-                scratch.lab[previous + 1] = scratch.lab[previous]
-                previous -= 1
+            if iszero(scratch.out_keys[vertex]) && iszero(scratch.in_keys[vertex])
+                scratch.lab[position] = scratch.lab[touched_start]
+                scratch.lab[touched_start] = vertex
+                touched_start += 1
             end
-            scratch.lab[previous + 1] = vertex
         end
+        _directed_queue_sort_cell!(scratch, touched_start, stop)
 
         was_queued = scratch.queued[start]
         largest_start = start
