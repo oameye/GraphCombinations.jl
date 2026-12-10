@@ -8,7 +8,6 @@ mutable struct PackedLevelwiseWorkspace
     current_multiplicities::Vector{Int}
     next_multiplicities::Vector{Int}
     retained_inverses::Vector{Int}
-    retained_hashes::Vector{UInt64}
     scratch_inverse::Vector{Int}
     best_inverse::Vector{Int}
     best_trace::Vector{Int}
@@ -45,7 +44,6 @@ function PackedLevelwiseWorkspace(
         zeros(Int, frontier),
         zeros(Int, frontier),
         zeros(Int, flat),
-        zeros(UInt64, frontier),
         zeros(Int, max(n, 1)),
         zeros(Int, max(n, 1)),
         zeros(Int, length(traced.trace)),
@@ -158,45 +156,6 @@ function levelwise_store_root!(
     end
     candidate.current_multiplicities[1] = 1
     return nothing
-end
-
-function levelwise_image_hash(
-    candidate::PackedLevelwiseWorkspace, graph::GC.DirectedGCGraph
-)::UInt64
-    n = graph.num_vertices
-    value = UInt64(0xcbf29ce484222325)
-    @inbounds for canonical_source in 1:n
-        old_source = candidate.scratch_inverse[canonical_source]
-        for canonical_target in 1:n
-            old_target = candidate.scratch_inverse[canonical_target]
-            item = graph.multiplicities[GC._directed_slot(old_source, old_target, n)]
-            value ⊻= UInt64(item + 1)
-            value *= UInt64(0x100000001b3)
-        end
-    end
-    return value
-end
-
-function levelwise_same_retained_image(
-    candidate::PackedLevelwiseWorkspace, graph::GC.DirectedGCGraph, retained::Int
-)::Bool
-    n = graph.num_vertices
-    @inbounds for canonical_source in 1:n
-        retained_source = candidate.retained_inverses[levelwise_slot(
-            candidate, retained, canonical_source
-        )]
-        scratch_source = candidate.scratch_inverse[canonical_source]
-        for canonical_target in 1:n
-            retained_target = candidate.retained_inverses[levelwise_slot(
-                candidate, retained, canonical_target
-            )]
-            scratch_target = candidate.scratch_inverse[canonical_target]
-            graph.multiplicities[GC._directed_slot(retained_source, retained_target, n)] ==
-            graph.multiplicities[GC._directed_slot(scratch_source, scratch_target, n)] ||
-                return false
-        end
-    end
-    return true
 end
 
 function levelwise_partition_transport(

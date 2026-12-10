@@ -193,6 +193,106 @@ function incremental_experimental_inverse!(
     end
 end
 
+# Exact twins of a loop-free graph: equal rows outside the pair and symmetric adjacency within it.
+@inline function levelwise_exact_twins(
+    packed::GC.PackedDirectedCanonicalizationWorkspace, left::Int, right::Int
+)::Bool
+    left_bit = GC._packed_directed_vertex_bit(left)
+    right_bit = GC._packed_directed_vertex_bit(right)
+    outside = ~(left_bit | right_bit)
+    @inbounds begin
+        packed.out_rows[left] & outside == packed.out_rows[right] & outside || return false
+        packed.in_rows[left] & outside == packed.in_rows[right] & outside || return false
+        return iszero(packed.out_rows[left] & right_bit) ==
+               iszero(packed.out_rows[right] & left_bit)
+    end
+end
+
+@inline function vertex_find!(candidate::PackedLevelwiseOrbitWorkspace, vertex::Int)::Int
+    parent = candidate.vertex_parent
+    root = vertex
+    @inbounds while parent[root] != root
+        root = parent[root]
+    end
+    @inbounds while parent[vertex] != root
+        next = parent[vertex]
+        parent[vertex] = root
+        vertex = next
+    end
+    return root
+end
+
+function incremental_store_slot_path!(
+    candidate::PackedLevelwiseIncrementalWorkspace, slot::Int, n::Int
+)::Nothing
+    orbit = candidate.orbit
+    frontier_store_path_inverse!(orbit, slot, n)
+    orbit.path_known[slot] = true
+    return nothing
+end
+
+# Compares the child just stored in `slot` with its live earlier siblings (slots
+# `sibling_start` to `slot - 1`, children of `parent_node`) by experimental leaf paths. On an
+# exact match the child is merged into the sibling and the sibling's slot is returned. When
+# the witnessing automorphism also fixes the parent partition, the parent target cell's
+# vertex orbits are joined, so later siblings in those orbits are never refined. Leaf levels
+# are left to `levelwise_finalize!`.
+function incremental_match_sibling!(
+    candidate::PackedLevelwiseIncrementalWorkspace,
+    graph::GC.DirectedGCGraph,
+    parent_node::Int,
+    target_color::Int,
+    sibling_start::Int,
+    slot::Int,
+)::Int
+    orbit = candidate.orbit
+    base = orbit.base
+    n = graph.num_vertices
+    iszero(levelwise_target_color!(base, base.next_colors, slot, n)) && return 0
+
+    @inbounds for sibling in sibling_start:(slot - 1)
+        orbit.path_known[sibling] && continue
+        incremental_experimental_inverse!(candidate, graph, base.next_colors, sibling)
+        incremental_store_slot_path!(candidate, sibling, n)
+    end
+    incremental_experimental_inverse!(candidate, graph, base.next_colors, slot)
+
+    @inbounds for sibling in sibling_start:(slot - 1)
+        frontier_leaf_automorphism!(orbit, sibling, n) || continue
+        base.exact_image_matches += 1
+        levelwise_partition_transport(base, base.next_colors, sibling, slot, n) || continue
+        base.next_multiplicities[sibling] = Base.Checked.checked_add(
+            base.next_multiplicities[sibling], base.next_multiplicities[slot]
+        )
+        base.proven_frontier_automorphisms += 1
+        permutation = orbit.permutation
+        fixes_parent = true
+        for vertex in 1:n
+            if base.current_colors[levelwise_slot(
+                base, parent_node, permutation[vertex]
+            )] != base.current_colors[levelwise_slot(base, parent_node, vertex)]
+                fixes_parent = false
+                break
+            end
+        end
+        if fixes_parent
+            orbit.generators += 1
+            for vertex in 1:n
+                base.current_colors[levelwise_slot(base, parent_node, vertex)] ==
+                target_color || continue
+                left = vertex_find!(orbit, vertex)
+                right = vertex_find!(orbit, permutation[vertex])
+                left == right && continue
+                orbit.vertex_parent[max(left, right)] = min(left, right)
+            end
+        end
+        return sibling
+    end
+
+    incremental_store_slot_path!(candidate, slot, n)
+    return 0
+end
+
 function incremental_quotient_next_frontier!(
     candidate::PackedLevelwiseIncrementalWorkspace,
     graph::GC.DirectedGCGraph,
@@ -214,28 +314,30 @@ function incremental_quotient_next_frontier!(
             continue
         end
 
-        incremental_experimental_inverse!(candidate, graph, base.next_colors, node)
-        image_hash = levelwise_image_hash(base, graph)
+        if orbit.path_known[node]
+            for canonical_vertex in 1:n
+                base.scratch_inverse[canonical_vertex] = base.retained_inverses[levelwise_slot(
+                    base, node, canonical_vertex
+                )]
+            end
+        else
+            incremental_experimental_inverse!(candidate, graph, base.next_colors, node)
+        end
         matched = 0
 
         for retained in 1:(node - 1)
             orbit.path_ready[retained] || continue
-            base.retained_hashes[retained] == image_hash || continue
-            levelwise_same_retained_image(base, graph, retained) || continue
+            frontier_leaf_automorphism!(orbit, retained, n) || continue
             base.exact_image_matches += 1
             levelwise_partition_transport(base, base.next_colors, retained, node, n) ||
                 continue
             matched = retained
-            frontier_build_generator!(orbit, retained, n)
             frontier_apply_generator!(orbit, base.next_colors, next_count, n)
             base.proven_frontier_automorphisms += 1
             break
         end
 
-        if iszero(matched)
-            frontier_store_path_inverse!(orbit, node, n)
-            base.retained_hashes[node] = image_hash
-        end
+        iszero(matched) && frontier_store_path_inverse!(orbit, node, n)
     end
 
     @inbounds for node in 1:next_count
@@ -251,6 +353,13 @@ function incremental_quotient_next_frontier!(
         retained_count += 1
         levelwise_copy_partition!(base, base.next_colors, retained_count, node, n)
         base.next_multiplicities[retained_count] = orbit.orbit_weight[node]
+        orbit.parent_path_known[retained_count] = orbit.path_ready[node]
+        orbit.path_ready[node] || continue
+        for canonical_vertex in 1:n
+            orbit.parent_inverses[levelwise_slot(base, retained_count, canonical_vertex)] = base.retained_inverses[levelwise_slot(
+                base, node, canonical_vertex
+            )]
+        end
     end
     base.quotient_discards += next_count - retained_count
     return retained_count
@@ -325,6 +434,7 @@ function levelwise_incremental_search!(
     prepare_traced_partition!(base.traced, graph, vertex_colors)
     traced_refine!(base.traced, graph, 1)
     levelwise_store_root!(base, graph)
+    orbit.parent_path_known[1] = false
     current_count = 1
     base.retained_nodes = 1
 
@@ -341,13 +451,52 @@ function levelwise_incremental_search!(
         has_best_trace = false
         base.best_trace_length = 0
 
+        epoch = 0
         @inbounds for node in 1:current_count
             target_color = levelwise_target_color!(base, base.current_colors, node, n)
             iszero(target_color) && error("mixed discrete/non-discrete trace frontier")
+            multiplicity = base.current_multiplicities[node]
+            sibling_start = next_count + 1
+            first_in_cell = true
+            for vertex in 1:n
+                orbit.vertex_parent[vertex] = vertex
+            end
 
             for chosen_vertex in 1:n
                 base.current_colors[levelwise_slot(base, node, chosen_vertex)] ==
                 target_color || continue
+                inherits_path = first_in_cell && orbit.parent_path_known[node]
+                first_in_cell = false
+
+                # An automorphism fixing the parent maps an earlier sibling onto this child:
+                # the child is that sibling's node, so only its weight is added.
+                root = vertex_find!(orbit, chosen_vertex)
+                if root == chosen_vertex
+                    # Exact twins in the target cell are swapped by a transposition that fixes
+                    # the parent, so a twin's child is the earlier twin's child.
+                    for earlier in 1:(chosen_vertex - 1)
+                        base.current_colors[levelwise_slot(base, node, earlier)] ==
+                        target_color || continue
+                        vertex_find!(orbit, earlier) == earlier || continue
+                        levelwise_exact_twins(base.traced.packed, earlier, chosen_vertex) ||
+                            continue
+                        orbit.vertex_parent[chosen_vertex] = earlier
+                        root = earlier
+                        break
+                    end
+                end
+                if root != chosen_vertex
+                    slot = orbit.child_slot[root]
+                    orbit.child_slot[chosen_vertex] = slot
+                    orbit.child_epoch[chosen_vertex] = orbit.child_epoch[root]
+                    if !iszero(slot) && orbit.child_epoch[root] == epoch
+                        base.next_multiplicities[slot] = Base.Checked.checked_add(
+                            base.next_multiplicities[slot], multiplicity
+                        )
+                    end
+                    orbit.orbit_path_skips += 1
+                    continue
+                end
 
                 incremental_prepare_child_trace!(
                     candidate, graph, base.current_colors, node, target_color, chosen_vertex
@@ -358,26 +507,49 @@ function levelwise_incremental_search!(
                 if comparison > 0
                     base.discarded_by_trace += next_count
                     next_count = 1
+                    epoch += 1
+                    sibling_start = 1
                     levelwise_copy_best_trace!(base)
                     has_best_trace = true
-                    levelwise_store_traced_child!(
-                        base, next_count, base.current_multiplicities[node], n
-                    )
                 elseif iszero(comparison)
                     next_count += 1
                     next_count <= base.frontier_capacity || return false
-                    levelwise_store_traced_child!(
-                        base, next_count, base.current_multiplicities[node], n
-                    )
                 else
                     base.discarded_by_trace += 1
+                    orbit.child_slot[chosen_vertex] = 0
+                    orbit.child_epoch[chosen_vertex] = epoch
+                    continue
+                end
+                levelwise_store_traced_child!(base, next_count, multiplicity, n)
+                orbit.path_known[next_count] = inherits_path
+                if inherits_path
+                    for canonical_vertex in 1:n
+                        base.retained_inverses[levelwise_slot(base, next_count, canonical_vertex)] = orbit.parent_inverses[levelwise_slot(
+                            base, node, canonical_vertex
+                        )]
+                    end
+                end
+                orbit.child_slot[chosen_vertex] = next_count
+                orbit.child_epoch[chosen_vertex] = epoch
+                next_count > sibling_start || continue
+
+                matched = incremental_match_sibling!(
+                    candidate, graph, node, target_color, sibling_start, next_count
+                )
+                if !iszero(matched)
+                    orbit.child_slot[chosen_vertex] = matched
+                    next_count -= 1
                 end
             end
         end
 
         iszero(next_count) &&
             error("incremental levelwise search produced an empty frontier")
-        if !iszero(levelwise_target_color!(base, base.next_colors, 1, n))
+        if iszero(levelwise_target_color!(base, base.next_colors, 1, n))
+            @inbounds for node in 1:next_count
+                orbit.parent_path_known[node] = false
+            end
+        else
             next_count = incremental_quotient_next_frontier!(candidate, graph, next_count)
         end
         base.retained_nodes += next_count

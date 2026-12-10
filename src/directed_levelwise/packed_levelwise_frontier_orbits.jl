@@ -4,6 +4,18 @@ mutable struct PackedLevelwiseOrbitWorkspace
     orbit_weight::Vector{Int}
     path_ready::Vector{Bool}
     permutation::Vector{Int}
+    # Sibling pruning while one parent's children are generated: frontier slots whose
+    # experimental path is already stored, vertex orbits of the parent's stabilizer, and the
+    # frontier slot (0 = discarded) and trace epoch each processed child vertex landed in.
+    path_known::Vector{Bool}
+    vertex_parent::Vector{Int}
+    child_slot::Vector{Int}
+    child_epoch::Vector{Int}
+    # Experimental leaf of each current-level node, carried over from the previous quotient.
+    # A node's first child (the first vertex of its target cell) is the first step of that
+    # path, so the child inherits the leaf without a new descent.
+    parent_inverses::Vector{Int}
+    parent_path_known::Vector{Bool}
     generators::Int
     generator_unions::Int
     orbit_path_skips::Int
@@ -20,6 +32,12 @@ function PackedLevelwiseOrbitWorkspace(
         zeros(Int, frontier),
         falses(frontier),
         zeros(Int, max(n, 1)),
+        falses(frontier),
+        zeros(Int, max(n, 1)),
+        zeros(Int, max(n, 1)),
+        zeros(Int, max(n, 1)),
+        zeros(Int, max(n, 1) * frontier),
+        falses(frontier),
         0,
         0,
         0,
@@ -77,6 +95,27 @@ function frontier_build_generator!(
         candidate.permutation[left_vertex] = right_vertex
     end
     return nothing
+end
+
+# Builds the witness-pair permutation of the `retained` path and the scratch leaf (see
+# `frontier_build_generator!`). The two leaves have equal labelled images exactly when that
+# permutation is a graph automorphism, checked here by permuting the packed out-rows.
+function frontier_leaf_automorphism!(
+    candidate::PackedLevelwiseOrbitWorkspace, retained::Int, n::Int
+)::Bool
+    frontier_build_generator!(candidate, retained, n)
+    rows = candidate.base.traced.packed.out_rows
+    permutation = candidate.permutation
+    @inbounds for vertex in 1:n
+        row = rows[vertex]
+        image = UInt64(0)
+        while !iszero(row)
+            image |= GC._packed_directed_vertex_bit(permutation[trailing_zeros(row) + 1])
+            row &= row - UInt64(1)
+        end
+        image == rows[permutation[vertex]] || return false
+    end
+    return true
 end
 
 function frontier_partition_transport_by_generator(
