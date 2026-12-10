@@ -65,17 +65,24 @@ function _directed_queue_prepare!(
     @inbounds for source in 1:n
         scratch.out_offsets[source] = count + 1
         offset = (source - 1) * n
-        for target in 1:n
-            weight = multiplicities[offset + target]
-            scratch.out_targets[count + 1] = target
-            scratch.out_weights[count + 1] = weight
-            count += !iszero(weight)
+        # A vectorized pass marks the nonzero targets of each block of 64; the set bits are
+        # then visited in order.
+        for block in 0:64:(n - 1)
+            mask = UInt64(0)
+            @simd for k in 1:min(64, n - block)
+                mask |= UInt64(!iszero(multiplicities[offset + block + k])) << (k - 1)
+            end
+            while !iszero(mask)
+                target = block + trailing_zeros(mask) + 1
+                count += 1
+                scratch.out_targets[count] = target
+                scratch.out_weights[count] = multiplicities[offset + target]
+                scratch.in_offsets[target + 1] += 1
+                mask &= mask - UInt64(1)
+            end
         end
     end
     @inbounds scratch.out_offsets[n + 1] = count + 1
-    @inbounds for edge in 1:count
-        scratch.in_offsets[scratch.out_targets[edge] + 1] += 1
-    end
     @inbounds scratch.in_offsets[1] = 1
     @inbounds for vertex in 1:n
         scratch.in_offsets[vertex + 1] += scratch.in_offsets[vertex]
