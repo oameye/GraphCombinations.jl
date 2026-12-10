@@ -3,14 +3,17 @@
 """
     PackedDirectedRelationCanonicalizationWorkspace(vertex_capacity, relation_capacity)
 
-Reusable exact search storage for simple native directed relation graphs with at most 64 vertices.
-Each fixed relation owns packed UInt64 in/out rows. Equitable-refinement signatures are stored as
+Reusable exact search storage for native directed relation graphs. Simple relation graphs with at
+most 64 vertices use the word-sized kernel; every other graph is routed to an embedded
+`DirectedRelationCanonicalizationWorkspace`, with the same canonical image, witness, and
+automorphism order. Each fixed relation owns packed UInt64 in/out rows. Equitable-refinement signatures are stored as
 UInt8 coordinates and ordered by stable counting/radix passes, avoiding both heap-allocated
 signature objects and overflow-prone mixed-radix integer packing.
 
 Search uses the same recursive stabilizer/orbit policy as the one-relation production kernel.
 """
 mutable struct PackedDirectedRelationCanonicalizationWorkspace
+    general::DirectedRelationCanonicalizationWorkspace
     vertex_capacity::Int
     relation_capacity::Int
     signature_stride::Int
@@ -46,15 +49,15 @@ end
 function PackedDirectedRelationCanonicalizationWorkspace(
     vertex_capacity::Integer, relation_capacity::Integer
 )
-    n = Int(vertex_capacity)
+    general = DirectedRelationCanonicalizationWorkspace(vertex_capacity, relation_capacity)
+    n = min(Int(vertex_capacity), 64)
     nr = Int(relation_capacity)
-    0 <= n <= 64 || throw(ArgumentError("packed relation kernel requires capacity <= 64"))
-    nr >= 0 || throw(ArgumentError("relation_capacity must be non-negative"))
     stride = Base.Checked.checked_add(1, Base.Checked.checked_mul(2 * n, nr))
     depth_capacity = n + 1
     flat_depth = Base.Checked.checked_mul(max(n, 1), depth_capacity)
     flat_rows = Base.Checked.checked_mul(n, nr)
     return PackedDirectedRelationCanonicalizationWorkspace(
+        general,
         n,
         nr,
         stride,
@@ -616,24 +619,6 @@ function _reset_packed_relation_search!(
     return nothing
 end
 
-function _check_packed_relation_capacity(
-    buffer::DirectedRelationCanonicalizationBuffer,
-    workspace::PackedDirectedRelationCanonicalizationWorkspace,
-    graph::DirectedRelationGraph,
-)::Nothing
-    n = graph.num_vertices
-    nr = graph.num_relations
-    n <= workspace.vertex_capacity ||
-        throw(DimensionMismatch("packed relation workspace vertex capacity is too small"))
-    nr <= workspace.relation_capacity ||
-        throw(DimensionMismatch("packed relation workspace relation capacity is too small"))
-    n <= buffer.vertex_capacity ||
-        throw(DimensionMismatch("directed relation result vertex capacity is too small"))
-    nr <= buffer.relation_capacity ||
-        throw(DimensionMismatch("directed relation result relation capacity is too small"))
-    return nothing
-end
-
 function canonicalize_directed_relations!(
     buffer::DirectedRelationCanonicalizationBuffer,
     workspace::PackedDirectedRelationCanonicalizationWorkspace,
@@ -643,12 +628,12 @@ function canonicalize_directed_relations!(
     n = graph.num_vertices
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
-    _check_packed_relation_capacity(buffer, workspace, graph)
-    _prepare_packed_relation_rows!(workspace, graph) || throw(
-        ArgumentError(
-            "packed relation kernel requires a simple native relation graph with n <= 64",
-        ),
-    )
+    _check_directed_relation_capacity(buffer, workspace.general, graph)
+    if !_prepare_packed_relation_rows!(workspace, graph)
+        return canonicalize_directed_relations!(
+            buffer, workspace.general, graph, vertex_colors
+        )
+    end
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end
@@ -671,12 +656,13 @@ function canonicalize_directed_relations!(
     graph::DirectedRelationGraph,
 )::DirectedRelationCanonicalizationBuffer
     n = graph.num_vertices
+    colors = workspace.general.colors
+    length(colors) >= n ||
+        throw(DimensionMismatch("directed relation workspace vertex capacity is too small"))
     @inbounds for vertex in 1:n
-        workspace.colors[vertex] = 1
+        colors[vertex] = 1
     end
-    return canonicalize_directed_relations!(
-        buffer, workspace, graph, @view(workspace.colors[1:n])
-    )
+    return canonicalize_directed_relations!(buffer, workspace, graph, @view(colors[1:n]))
 end
 
 function canonicalize_directed_relations!(

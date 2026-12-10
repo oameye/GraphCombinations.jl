@@ -64,12 +64,24 @@ end
     end
 end
 
-@testset "packed native relation support boundary" begin
-    graph = DirectedRelationGraph([(1, 1, 2), (1, 1, 2)], 2, 1)
-    workspace = PackedDirectedRelationCanonicalizationWorkspace(2, 1)
-    buffer = DirectedRelationCanonicalizationBuffer(2, 1)
-    @test_throws ArgumentError canonicalize_directed_relations!(buffer, workspace, graph)
-    @test_throws ArgumentError PackedDirectedRelationCanonicalizationWorkspace(65, 1)
+@testset "packed native relations route unsupported graphs to the general kernel" begin
+    cycle70 = [(1 + isodd(vertex), vertex, mod1(vertex + 1, 70)) for vertex in 1:70]
+    cases = (
+        DirectedRelationGraph([(1, 1, 2), (1, 1, 2), (2, 2, 3)], 3, 2),
+        DirectedRelationGraph(cycle70, 70, 2),
+        DirectedRelationGraph([(1, 1, 2), (2, 2, 3)], 3, 2),
+    )
+    general_workspace = DirectedRelationCanonicalizationWorkspace(70, 2)
+    packed_workspace = PackedDirectedRelationCanonicalizationWorkspace(70, 2)
+    general = DirectedRelationCanonicalizationBuffer(70, 2)
+    packed = DirectedRelationCanonicalizationBuffer(70, 2)
+    for graph in cases
+        canonicalize_directed_relations!(general, general_workspace, graph)
+        canonicalize_directed_relations!(packed, packed_workspace, graph)
+        @test canonical_graph(packed) == canonical_graph(general)
+        @test canonical_automorphism_order(packed) == canonical_automorphism_order(general)
+        @test _relation_test_inverse_consistent(packed)
+    end
 end
 
 @testset "native relation prepared buffer allocation" begin

@@ -683,7 +683,9 @@ end
     canonicalize_directed_relations!(buffer, workspace, graph, vertex_colors)
 
 Exact prepared native relation canonicalization for arbitrary non-negative multiplicities. Search
-scratch and output storage are caller-owned and reusable.
+scratch and output storage are caller-owned and reusable. With a
+`PackedDirectedRelationCanonicalizationWorkspace`, simple relation graphs with at most 64 vertices
+use the word-sized kernel and all others the general kernel; both give the same result.
 """
 function canonicalize_directed_relations!(
     buffer::DirectedRelationCanonicalizationBuffer,
@@ -742,6 +744,13 @@ function canonicalize_directed_relations!(
     )
 end
 
+"""
+    canonicalize_directed_relations(graph, vertex_colors=ones(Int, graph.num_vertices))
+
+Allocate a workspace and buffer, canonicalize `graph`, and return a
+`DirectedRelationCanonicalizationResult` with the canonical graph, the vertex relabeling, and the
+exact automorphism order.
+"""
 function canonicalize_directed_relations(
     graph::DirectedRelationGraph,
     vertex_colors::AbstractVector{<:Integer}=ones(Int, graph.num_vertices),

@@ -74,7 +74,9 @@ jobs:
           include("test/directed_levelwise.jl");
           include("test/directed_witness_buffer.jl");
           include("test/directed_recursive.jl");
-          include("test/directed_components.jl")'
+          include("test/directed_components.jl");
+          include("test/directed_relations.jl");
+          include("test/directed_relation_packed.jl")'
       - name: Run static analysis
         if: ${{ matrix.version != 'lts' }}
         run: julia --project=. -e 'using Pkg; Pkg.test(; test_args=["static"])'

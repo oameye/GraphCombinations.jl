@@ -76,6 +76,25 @@ VertexRelabeling
 vertex_mapping
 ```
 
+### Native directed relations
+
+Graphs with a fixed set of opaque relation labels, `M[relation, source, target]`, canonicalized
+under vertex relabelings only. The general workspace accepts any multiplicities; the packed
+workspace uses a word-sized kernel for simple relation graphs with at most 64 vertices and routes
+all others to the general kernel. Both give the same result.
+
+```@docs
+DirectedRelationGraph
+DirectedRelationGraphBuffer
+load_directed_relations!
+DirectedRelationCanonicalizationWorkspace
+PackedDirectedRelationCanonicalizationWorkspace
+DirectedRelationCanonicalizationBuffer
+canonicalize_directed_relations
+canonicalize_directed_relations!
+DirectedRelationCanonicalizationResult
+```
+
 ## Weighted colored-port generation
 
 ### Types
