@@ -69,18 +69,27 @@ function _prepare_packed_directed_rows!(
     n <= 64 || return false
     length(packed.out_rows) >= n || return false
 
-    @inbounds for vertex in 1:n
-        packed.out_rows[vertex] = 0
-        packed.in_rows[vertex] = 0
-    end
-
+    # Branch-free row scan, then in-rows from the set bits of the out-rows.
+    repeated = false
     @inbounds for source in 1:n
+        offset = (source - 1) * n
+        row = UInt64(0)
         for target in 1:n
-            multiplicity = graph.multiplicities[_directed_slot(source, target, n)]
-            iszero(multiplicity) && continue
-            multiplicity == 1 || return false
-            packed.out_rows[source] |= _packed_directed_vertex_bit(target)
-            packed.in_rows[target] |= _packed_directed_vertex_bit(source)
+            multiplicity = graph.multiplicities[offset + target]
+            repeated |= multiplicity > 1
+            row |= UInt64(!iszero(multiplicity)) << (target - 1)
+        end
+        packed.out_rows[source] = row
+        packed.in_rows[source] = 0
+    end
+    repeated && return false
+    @inbounds for source in 1:n
+        source_bit = _packed_directed_vertex_bit(source)
+        remaining = packed.out_rows[source]
+        while !iszero(remaining)
+            target = trailing_zeros(remaining) + 1
+            packed.in_rows[target] |= source_bit
+            remaining &= remaining - UInt64(1)
         end
     end
     return true
@@ -129,14 +138,41 @@ end
     return touched
 end
 
-@inline function _packed_directed_cached_key(
-    packed::PackedDirectedCanonicalizationWorkspace, vertex::Int, touched_vertices::UInt64
-)::Int
-    return if iszero(_packed_directed_vertex_bit(vertex) & touched_vertices)
-        0
-    else
-        packed.splitter_keys[vertex]
+@inline function _packed_directed_zero_untouched_keys!(
+    packed::PackedDirectedCanonicalizationWorkspace,
+    split_members::UInt64,
+    touched_vertices::UInt64,
+)::Nothing
+    remaining = split_members & ~touched_vertices
+    @inbounds while !iszero(remaining)
+        packed.splitter_keys[trailing_zeros(remaining) + 1] = 0
+        remaining &= remaining - UInt64(1)
     end
+    return nothing
+end
+
+# Members of `cell_mask` in `workspace.order[1:count]`, stably sorted by splitter key.
+# Keys of untouched members must already be zero (`_packed_directed_zero_untouched_keys!`).
+@inline function _packed_directed_sorted_cell!(
+    packed::PackedDirectedCanonicalizationWorkspace, cell_mask::UInt64
+)::Int
+    order = packed.workspace.order
+    keys = packed.splitter_keys
+    count = 0
+    members = cell_mask
+    @inbounds while !iszero(members)
+        vertex = trailing_zeros(members) + 1
+        key = keys[vertex]
+        position = count
+        while position >= 1 && key < keys[order[position]]
+            order[position + 1] = order[position]
+            position -= 1
+        end
+        order[position + 1] = vertex
+        count += 1
+        members &= members - UInt64(1)
+    end
+    return count
 end
 
 function _packed_directed_workspace_refine_splitter!(
@@ -192,6 +228,7 @@ function _packed_directed_workspace_refine_splitter!(
         packed.active_cell_splits += 1
     end
     iszero(split_members) && return UInt64(0), num_colors
+    _packed_directed_zero_untouched_keys!(packed, split_members, touched_vertices)
 
     next_color = 0
     @inbounds for color in 1:num_colors
@@ -208,33 +245,12 @@ function _packed_directed_workspace_refine_splitter!(
             continue
         end
 
-        count = 0
-        members = cell_mask
-        while !iszero(members)
-            vertex = trailing_zeros(members) + 1
-            count += 1
-            workspace.order[count] = vertex
-            members &= members - UInt64(1)
-        end
-
-        for index in 2:count
-            vertex = workspace.order[index]
-            key = _packed_directed_cached_key(packed, vertex, touched_vertices)
-            position = index - 1
-            while position >= 1 &&
-                  key < _packed_directed_cached_key(
-                packed, workspace.order[position], touched_vertices
-            )
-                workspace.order[position + 1] = workspace.order[position]
-                position -= 1
-            end
-            workspace.order[position + 1] = vertex
-        end
+        count = _packed_directed_sorted_cell!(packed, cell_mask)
 
         previous_key = -1
         for index in 1:count
             vertex = workspace.order[index]
-            key = _packed_directed_cached_key(packed, vertex, touched_vertices)
+            key = packed.splitter_keys[vertex]
             if index == 1 || key != previous_key
                 next_color += 1
                 packed.next_active_masks[next_color] = 0

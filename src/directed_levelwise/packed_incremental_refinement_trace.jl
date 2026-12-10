@@ -42,39 +42,17 @@ function trace_record_split!(
     depth::Int,
     color::Int,
     cell_mask::UInt64,
-    touched_vertices::UInt64,
     next_color::Int,
-)::Nothing
+)::Int
     packed = traced.packed
     workspace = packed.workspace
-    count = 0
-    members = cell_mask
-    @inbounds while !iszero(members)
-        vertex = trailing_zeros(members) + 1
-        count += 1
-        workspace.order[count] = vertex
-        members &= members - UInt64(1)
-    end
-
-    @inbounds for index in 2:count
-        vertex = workspace.order[index]
-        key = GC._packed_directed_cached_key(packed, vertex, touched_vertices)
-        position = index - 1
-        while position >= 1 &&
-              key < GC._packed_directed_cached_key(
-            packed, workspace.order[position], touched_vertices
-        )
-            workspace.order[position + 1] = workspace.order[position]
-            position -= 1
-        end
-        workspace.order[position + 1] = vertex
-    end
+    count = GC._packed_directed_sorted_cell!(packed, cell_mask)
 
     group_count = 0
     previous_key = -1
     @inbounds for index in 1:count
         vertex = workspace.order[index]
-        key = GC._packed_directed_cached_key(packed, vertex, touched_vertices)
+        key = packed.splitter_keys[vertex]
         if index == 1 || key != previous_key
             group_count += 1
             previous_key = key
@@ -93,7 +71,7 @@ function trace_record_split!(
     group_size = 0
     @inbounds for index in 1:count
         vertex = workspace.order[index]
-        key = GC._packed_directed_cached_key(packed, vertex, touched_vertices)
+        key = packed.splitter_keys[vertex]
         if index == 1
             previous_key = key
             group_size = 1
@@ -109,7 +87,7 @@ function trace_record_split!(
     trace_event_push!(traced, previous_key)
     trace_event_push!(traced, group_size)
     traced.split_events += 1
-    return nothing
+    return count
 end
 
 function traced_refine_splitter!(
@@ -174,6 +152,7 @@ function traced_refine_splitter!(
         packed.active_cell_splits += 1
     end
     iszero(split_members) && return UInt64(0), num_colors
+    GC._packed_directed_zero_untouched_keys!(packed, split_members, touched_vertices)
 
     next_color = 0
     @inbounds for color in 1:num_colors
@@ -190,37 +169,13 @@ function traced_refine_splitter!(
             continue
         end
 
-        trace_record_split!(
-            traced, graph, depth, color, cell_mask, touched_vertices, next_color
-        )
-
-        count = 0
-        members = cell_mask
-        while !iszero(members)
-            vertex = trailing_zeros(members) + 1
-            count += 1
-            workspace.order[count] = vertex
-            members &= members - UInt64(1)
-        end
-
-        for index in 2:count
-            vertex = workspace.order[index]
-            key = GC._packed_directed_cached_key(packed, vertex, touched_vertices)
-            position = index - 1
-            while position >= 1 &&
-                  key < GC._packed_directed_cached_key(
-                packed, workspace.order[position], touched_vertices
-            )
-                workspace.order[position + 1] = workspace.order[position]
-                position -= 1
-            end
-            workspace.order[position + 1] = vertex
-        end
+        # Leaves the cell sorted by key in workspace.order[1:count].
+        count = trace_record_split!(traced, graph, depth, color, cell_mask, next_color)
 
         previous_key = -1
         for index in 1:count
             vertex = workspace.order[index]
-            key = GC._packed_directed_cached_key(packed, vertex, touched_vertices)
+            key = packed.splitter_keys[vertex]
             if index == 1 || key != previous_key
                 next_color += 1
                 packed.next_active_masks[next_color] = 0
