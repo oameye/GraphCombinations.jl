@@ -70,8 +70,9 @@ function canonicalize_directed_simple!(
     end
     if iszero(root)
         # The refined root partition is discrete: it is the only leaf of every kernel.
-        @inbounds for vertex in 1:(graph.num_vertices)
-            general.best_inverse_mapping[general.color_stack[vertex, 1]] = vertex
+        @inbounds for position in 1:(graph.num_vertices)
+            general.best_inverse_mapping[position] =
+                trailing_zeros(recursive.packed.start_masks[position]) + 1
         end
         _write_directed_buffer_packed!(
             buffer, recursive.packed, graph, general.best_inverse_mapping, 1
