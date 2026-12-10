@@ -56,7 +56,8 @@ most `capacity` vertices. Components are canonicalized independently, ordered by
 colored canonical certificates, and recombined into one global witness and automorphism order.
 
 The default and `Val(:general)` constructors accept the complete directed-multigraph semantics.
-`Val(:recursive)` and `Val(:levelwise)` select the word-sized simple-directed production kernels.
+`Val(:recursive)` and `Val(:levelwise)` select the one-word production kernels for simple
+components with at most 64 vertices; any other component is routed to the general kernel.
 The policy is carried in the workspace type, so prepared canonicalization remains fully inferred.
 The kernel choice affects performance and the private canonical convention, never exactness.
 """
@@ -125,9 +126,6 @@ end
 
 function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:recursive})
     n = _checked_component_capacity(capacity)
-    n <= 64 || throw(
-        ArgumentError("recursive component kernel supports capacities up to 64 vertices"),
-    )
     return _directed_component_workspace(
         n,
         DirectedRecursiveComponentKernel(
@@ -138,9 +136,6 @@ end
 
 function DirectedComponentCanonicalizationWorkspace(capacity::Integer, ::Val{:levelwise})
     n = _checked_component_capacity(capacity)
-    n <= 64 || throw(
-        ArgumentError("levelwise component kernel supports capacities up to 64 vertices"),
-    )
     frontier_capacity = max(4096, 16 * max(n, 1)^2)
     return _directed_component_workspace(
         n,
@@ -221,12 +216,11 @@ function _load_directed_component!(
     graph::DirectedGCGraph,
     colors::AbstractVector{<:Integer},
     component::Int,
-)::Bool
+)::Nothing
     n = graph.num_vertices
     start = workspace.component_offsets[component]
     size = workspace.component_sizes[component]
     _prepare_directed_graph_buffer!(workspace.local_graph, size)
-    simple = true
 
     @inbounds for local_vertex in 1:size
         global_vertex = workspace.component_vertices[start + local_vertex - 1]
@@ -236,43 +230,11 @@ function _load_directed_component!(
         global_source = workspace.component_vertices[start + local_source - 1]
         for local_target in 1:size
             global_target = workspace.component_vertices[start + local_target - 1]
-            multiplicity = graph.multiplicities[_directed_slot(
+            workspace.local_graph.multiplicities[_directed_slot(local_source, local_target, size)] = graph.multiplicities[_directed_slot(
                 global_source, global_target, n
             )]
-            workspace.local_graph.multiplicities[_directed_slot(
-                local_source, local_target, size
-            )] = multiplicity
-            simple &= multiplicity <= 1
         end
     end
-    return simple
-end
-
-@inline function _check_component_kernel_support(
-    ::DirectedGeneralComponentKernel, ::Int, ::Bool
-)::Nothing
-    return nothing
-end
-
-@inline function _check_component_kernel_support(
-    ::DirectedRecursiveComponentKernel, size::Int, simple::Bool
-)::Nothing
-    size <= 64 ||
-        throw(ArgumentError("recursive component kernel supports at most 64 vertices"))
-    simple || throw(
-        ArgumentError("recursive component kernel requires simple directed components")
-    )
-    return nothing
-end
-
-@inline function _check_component_kernel_support(
-    ::DirectedLevelwiseComponentKernel, size::Int, simple::Bool
-)::Nothing
-    size <= 64 ||
-        throw(ArgumentError("levelwise component kernel supports at most 64 vertices"))
-    simple || throw(
-        ArgumentError("levelwise component kernel requires simple directed components")
-    )
     return nothing
 end
 
@@ -435,15 +397,6 @@ function _write_directed_component_result!(
     return buffer
 end
 
-@inline function _directed_graph_is_simple(graph::DirectedGCGraph)::Bool
-    n = graph.num_vertices
-    simple = true
-    @inbounds for slot in 1:(n * n)
-        simple &= graph.multiplicities[slot] <= 1
-    end
-    return simple
-end
-
 """
     canonicalize_directed_components!(buffer, workspace, graph, vertex_colors)
 
@@ -474,8 +427,6 @@ function canonicalize_directed_components!(
             buffer.num_vertices = 0
             return buffer
         end
-        simple = _directed_graph_is_simple(graph)
-        _check_component_kernel_support(workspace.kernel, n, simple)
         return _canonicalize_directed_component!(
             buffer, workspace.kernel, graph, vertex_colors
         )
@@ -483,9 +434,8 @@ function canonicalize_directed_components!(
 
     multiplicity_cursor = 1
     @inbounds for component in 1:num_components
-        simple = _load_directed_component!(workspace, graph, vertex_colors, component)
+        _load_directed_component!(workspace, graph, vertex_colors, component)
         size = workspace.component_sizes[component]
-        _check_component_kernel_support(workspace.kernel, size, simple)
         local_graph = _directed_graph_view(workspace.local_graph)
         local_colors = @view workspace.local_colors[1:size]
         _canonicalize_directed_component!(

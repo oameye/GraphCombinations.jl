@@ -354,11 +354,9 @@ function canonicalize_recursive_stabilizers!(
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex"))
     GC._check_directed_workspace_capacity(buffer, workspace, graph)
-    GC._prepare_packed_directed_rows!(packed, graph) || throw(
-        ArgumentError(
-            "recursive stabilizer kernel requires a simple directed graph with n <= 64"
-        ),
-    )
+    if !GC._prepare_packed_directed_rows!(packed, graph)
+        return GC.canonicalize_directed!(buffer, workspace, graph, vertex_colors)
+    end
 
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])

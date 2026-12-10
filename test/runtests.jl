@@ -12,7 +12,11 @@ if STATIC_ANALYSIS
         using JET
         report = JET.report_package(
             GraphCombinations;
-            target_modules=(GraphCombinations, GraphCombinations.DirectedLevelwise),
+            target_modules=(
+                GraphCombinations,
+                GraphCombinations.DirectedLevelwise,
+                GraphCombinations.DirectedRecursive,
+            ),
         )
         @test isempty(JET.get_reports(report))
     end

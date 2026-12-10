@@ -151,25 +151,32 @@ end
     @test canonical_automorphism_order(buffer) == 8
 end
 
-@testset "component kernel support is explicit" begin
-    @test_throws ArgumentError DirectedComponentCanonicalizationWorkspace(
-        65, Val(:recursive)
-    )
-    @test_throws ArgumentError DirectedComponentCanonicalizationWorkspace(
-        65, Val(:levelwise)
-    )
+@testset "component kernels route unsupported components to the general kernel" begin
     @test_throws ArgumentError DirectedComponentCanonicalizationWorkspace(8, Val(:unknown))
 
-    graph = DirectedGCGraph([1 => 2, 1 => 2, 3 => 4], 4)
-    recursive_workspace = DirectedComponentCanonicalizationWorkspace(8, Val(:recursive))
-    levelwise_workspace = DirectedComponentCanonicalizationWorkspace(8, Val(:levelwise))
-    buffer = DirectedCanonicalizationBuffer(8)
-    @test_throws ArgumentError canonicalize_directed_components!(
-        buffer, recursive_workspace, graph, ones(Int, 4)
+    cycle66 = [vertex => mod1(vertex + 1, 66) for vertex in 1:66]
+    cases = (
+        (DirectedGCGraph([1 => 2, 1 => 2, 3 => 4], 4), ones(Int, 4)),
+        (DirectedGCGraph([1 => 1, 2 => 3, 3 => 2], 3), Int[1, 2, 2]),
+        (DirectedGCGraph(vcat(cycle66, [67 => 68, 69 => 70]), 70), ones(Int, 70)),
+        (
+            DirectedGCGraph(vcat(cycle66, [66 => 67, 67 => 68, 68 => 69, 69 => 70]), 70),
+            ones(Int, 70),
+        ),
     )
-    @test_throws ArgumentError canonicalize_directed_components!(
-        buffer, levelwise_workspace, graph, ones(Int, 4)
-    )
+    general = DirectedComponentCanonicalizationWorkspace(70)
+    expected = DirectedCanonicalizationBuffer(70)
+    buffer = DirectedCanonicalizationBuffer(70)
+    for kernel in (Val(:recursive), Val(:levelwise))
+        workspace = DirectedComponentCanonicalizationWorkspace(70, kernel)
+        for (graph, colors) in cases
+            canonicalize_directed_components!(expected, general, graph, colors)
+            canonicalize_directed_components!(buffer, workspace, graph, colors)
+            @test canonical_graph(buffer) == canonical_graph(expected)
+            @test canonical_automorphism_order(buffer) ==
+                canonical_automorphism_order(expected)
+        end
+    end
 end
 
 @testset "component decomposition reuses active-size graph buffers" begin

@@ -91,3 +91,26 @@ end
     )
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
 end
+
+@testset "recursive stabilizer routes unsupported graphs to the general kernel" begin
+    cases = (
+        (DirectedGCGraph([1 => 2, 1 => 2, 2 => 3], 3), ones(Int, 3)),
+        (
+            DirectedGCGraph([vertex => mod1(vertex + 1, 70) for vertex in 1:70], 70),
+            ones(Int, 70),
+        ),
+    )
+    general_workspace = DirectedCanonicalizationWorkspace(70)
+    recursive_workspace = DirectedRecursiveGC.PackedRecursiveStabilizerWorkspace(70)
+    general_buffer = DirectedCanonicalizationBuffer(70)
+    recursive_buffer = DirectedCanonicalizationBuffer(70)
+    for (graph, colors) in cases
+        canonicalize_directed!(general_buffer, general_workspace, graph, colors)
+        DirectedRecursiveGC.canonicalize_recursive_stabilizers!(
+            recursive_buffer, recursive_workspace, graph, colors
+        )
+        @test canonical_graph(recursive_buffer) == canonical_graph(general_buffer)
+        @test canonical_automorphism_order(recursive_buffer) ==
+            canonical_automorphism_order(general_buffer)
+    end
+end
