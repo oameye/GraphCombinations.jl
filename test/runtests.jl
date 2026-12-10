@@ -121,6 +121,10 @@ else
         include("directed_components.jl")
     end
 
+    @testset "directed hard corpus" begin
+        include("directed_hard_corpus.jl")
+    end
+
     @testset "native directed relations" begin
         include("directed_relations.jl")
     end
