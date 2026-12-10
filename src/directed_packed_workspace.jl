@@ -1017,3 +1017,37 @@ function _packed_directed_refine_root!(
     _packed_directed_cells_to_stack!(packed, depth, initial_starts)
     return nothing
 end
+
+# `_write_directed_buffer!` for a simple graph whose rows are in `packed`: the canonical image
+# is written from the rows, one entry per edge, instead of read from the multiplicity matrix.
+function _write_directed_buffer_packed!(
+    buffer::DirectedCanonicalizationBuffer,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    best_inverse_mapping::Vector{Int},
+    automorphism_order::Int,
+)::Nothing
+    n = graph.num_vertices
+    iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
+    @inbounds for canonical_vertex in 1:n
+        buffer.old_to_canonical[best_inverse_mapping[canonical_vertex]] = canonical_vertex
+    end
+    multiplicities = buffer.canonical_multiplicities
+    if !isempty(multiplicities)
+        @inbounds for slot in 1:(n * n)
+            multiplicities[slot] = 0
+        end
+        @inbounds for canonical_source in 1:n
+            offset = (canonical_source - 1) * n
+            row = packed.out_rows[best_inverse_mapping[canonical_source]]
+            while !iszero(row)
+                multiplicities[offset + buffer.old_to_canonical[trailing_zeros(row) + 1]] =
+                    1
+                row &= row - UInt64(1)
+            end
+        end
+    end
+    buffer.automorphism_order = automorphism_order
+    buffer.num_vertices = n
+    return nothing
+end

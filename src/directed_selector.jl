@@ -73,7 +73,9 @@ function canonicalize_directed_simple!(
         @inbounds for vertex in 1:(graph.num_vertices)
             general.best_inverse_mapping[general.color_stack[vertex, 1]] = vertex
         end
-        _write_directed_buffer!(buffer, graph, general.best_inverse_mapping, 1)
+        _write_directed_buffer_packed!(
+            buffer, recursive.packed, graph, general.best_inverse_mapping, 1
+        )
         return buffer
     elseif root < 0
         return DirectedRecursive.canonicalize_recursive_prepared!(
