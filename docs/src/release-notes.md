@@ -1,5 +1,93 @@
 # Release notes
 
+## v0.5.0
+
+GraphCombinations v0.5.0 makes exact directed canonicalization fast enough for production
+workloads and widens what it accepts. It adds reusable capacity-sized storage, word-sized kernels
+with a deterministic selector, weak-component decomposition, witness-only results, native
+relation graphs, and a faster default weighted colored-port traversal. The release is additive.
+Canonical images, witnesses, and automorphism orders of the existing entry points are unchanged
+with respect to v0.4.0.
+
+### Reusable capacity API
+
+- `DirectedGCGraphBuffer(capacity)` owns mutable directed-multiplicity input storage.
+- `load_directed_graph!` reloads `Pair` or `(source, target)` edge vectors at any active size up
+  to capacity.
+- `DirectedCanonicalizationWorkspace(capacity)` and `DirectedCanonicalizationBuffer(capacity)`
+  accept active graphs smaller than their capacity.
+- `canonicalize_directed!` consumes the input buffer directly, so downstream packages need neither
+  `DirectedGCGraph` internals nor per-size workspace caches.
+- `DirectedCanonicalizationBuffer(capacity; materialize_canonical=false)` keeps only the witness,
+  its inverse, and the automorphism order, for callers that never read the canonical image.
+
+### Fast exact kernels
+
+`canonicalize_directed_simple!` with a `DirectedSimpleCanonicalizationWorkspace` is the fast entry
+point. For simple graphs with at most 64 vertices it stores adjacency rows and color cells in
+`UInt64` words and chooses a kernel from isomorphism-invariant properties of the graph:
+
+- a discrete refined root is returned directly, without search;
+- graphs with loops, and graphs whose refined cells are all classes of mutual exact twins (such
+  as complete and empty graphs), use a recursive stabilizer kernel that seeds twin orbits
+  directly;
+- all other graphs use a levelwise kernel. It expands one search level at a time, compares exact
+  refinement traces, prunes sibling branches by automorphisms that fix their parent, and merges
+  frontier nodes related by proven automorphisms.
+
+Graphs with repeated edges or more than 64 vertices are routed to the general kernel, so every
+input is handled. Every route returns a canonical image, its witness, and the exact automorphism
+order, and warmed calls do not allocate. The levelwise kernel picks its leaf by refinement trace,
+so on some graphs, such as strongly regular ones, its image differs from that of
+`canonicalize_directed!`; do not mix images from the two entry points. The general search itself now
+individualizes the smallest non-singleton cell and visits one branch per class of exact twins.
+
+### Weak components
+
+`DirectedComponentCanonicalizationWorkspace` and `canonicalize_directed_components!` canonicalize
+each weak component separately (with the selecting kernel by default, or `Val(:general)`) and
+combine the results. Images are canonical and automorphism orders are exact, but on disconnected
+graphs the image convention differs from `canonicalize_directed!`; do not mix images from the
+two entry points.
+
+### Native directed relations
+
+`DirectedRelationGraph` and `DirectedRelationGraphBuffer` hold multiplicities
+`M[relation, source, target]` over a fixed set of opaque relation labels, canonicalized under
+vertex relabelings only. `canonicalize_directed_relations` and
+`canonicalize_directed_relations!` use either `DirectedRelationCanonicalizationWorkspace` or the
+word-sized `PackedDirectedRelationCanonicalizationWorkspace`, which routes graphs outside its
+range to the general kernel. Both give the same result.
+
+### Weighted colored-port matchings
+
+The default accept-all multiplicity route now uses a compact traversal: sorted edge indices,
+compiled per-action edge tables, and a comparison that stops at the first difference. It is 3 to
+5 times faster and allocates 84 to 88 percent less on the benchmark problems, with identical
+results.
+
+### Performance
+
+On the hard canonicalization corpus, the best route is 1.7 to 3.4 times faster than Nauty on
+complete, empty, complete bipartite, and disconnected graphs. Hard vertex-transitive graphs
+remain slower than Nauty: hypercube Q5 by 5.5 times, the triangular graph T6 by 3.8 times, and
+the rook, Shrikhande, and Paley graphs by about 3 times. The comparison
+harness lives in `benchmarks/nauty`, with its own environment.
+
+### Certification
+
+- The word-sized kernels are checked against the general kernel on all 512 directed graphs on
+  three vertices (loops, five colorings, all relabelings) and all 4096 loop-free graphs on four
+  vertices.
+- A permanent hard corpus (complete, empty, complete bipartite, cycle, Petersen, triangular,
+  rook, hypercube, Paley, Shrikhande, directed-cycle unions, and an asymmetric graph) checks every
+  route against closed-form automorphism orders.
+- Allocation contracts run in a Julia 1.13 lane without coverage instrumentation.
+
+### Compatibility
+
+Consumers of the new API should depend on `GraphCombinations = "0.5"`.
+
 ## v0.4.0
 
 GraphCombinations v0.4.0 adds exact colored directed multigraph canonical labeling with a reusable allocation-free production workspace. The API is additive; existing scalar and weighted colored-port interfaces are unchanged.
