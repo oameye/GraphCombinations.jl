@@ -29,7 +29,7 @@ images and automorphism orders are unchanged, and its search sizes equal nauty's
 corpus: hypercube Q5 takes 21 nodes instead of 6593, and the 8-edge matching is 2500 times
 faster. For graphs with repeated edges or more than 64 vertices, `canonicalize_directed_simple!`
 runs the same search with splitter-queue refinement over sparse rows and tests leaf equality as
-an automorphism. Above 64 vertices it is now within 0.7 to 2 times the time of prepared Nauty
+an automorphism. Above 64 vertices it now takes 0.6 to 1.6 times the time of prepared Nauty
 (cycles of 80 and 100 vertices, the 7-cube, rook 9x9, Paley 73, random graphs), where it was up
 to 3400 times slower.
 
