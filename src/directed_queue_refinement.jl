@@ -24,6 +24,8 @@ struct DirectedQueueRefinementScratch
     touched_cells::Vector{Int}
     cell_touched::Vector{Bool}
     sort_scratch::Vector{Int}
+    # The in-rows equal the out-rows: in-keys then equal out-keys and are not accumulated.
+    symmetric::Base.RefValue{Bool}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -48,6 +50,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Bool, n),
         zeros(Int, n),
+        Ref(false),
     )
 end
 
@@ -97,6 +100,17 @@ function _directed_queue_prepare!(
             scratch.cursor[target] = slot + 1
         end
     end
+    # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
+    symmetric = true
+    @inbounds for index in 1:(n + 1)
+        symmetric &= scratch.out_offsets[index] == scratch.in_offsets[index]
+    end
+    @inbounds for edge in 1:count
+        symmetric &=
+            scratch.out_targets[edge] == scratch.in_sources[edge] &&
+            scratch.out_weights[edge] == scratch.in_weights[edge]
+    end
+    scratch.symmetric[] = symmetric
     return nothing
 end
 
@@ -219,15 +233,18 @@ function _directed_queue_split!(
         scratch.splitter[index] = scratch.lab[splitter_start + index - 1]
     end
     touched_count = 0
+    symmetric = scratch.symmetric[]
     @inbounds for index in 1:splitter_size
         member = scratch.splitter[index]
-        for edge in scratch.out_offsets[member]:(scratch.out_offsets[member + 1] - 1)
-            target = scratch.out_targets[edge]
-            if iszero(scratch.out_keys[target]) && iszero(scratch.in_keys[target])
-                touched_count += 1
-                scratch.touched[touched_count] = target
+        if !symmetric
+            for edge in scratch.out_offsets[member]:(scratch.out_offsets[member + 1] - 1)
+                target = scratch.out_targets[edge]
+                if iszero(scratch.out_keys[target]) && iszero(scratch.in_keys[target])
+                    touched_count += 1
+                    scratch.touched[touched_count] = target
+                end
+                scratch.in_keys[target] += scratch.out_weights[edge]
             end
-            scratch.in_keys[target] += scratch.out_weights[edge]
         end
         for edge in scratch.in_offsets[member]:(scratch.in_offsets[member + 1] - 1)
             source = scratch.in_sources[edge]
