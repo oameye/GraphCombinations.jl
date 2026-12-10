@@ -18,6 +18,13 @@ mutable struct DirectedSparseRows
     # Every vertex has at most `num_vertices / 16` edges in and out: splits then handle only
     # the touched members of a cell.
     low_degree::Bool
+    # On a simple graph, `words` words per vertex hold its out- and in-neighbors as bits, and
+    # `edges_per_vertex` is the average number of edges into a vertex, rounded up.
+    bits::Bool
+    words::Int
+    edges_per_vertex::Int
+    out_bits::Vector{UInt64}
+    in_bits::Vector{UInt64}
 end
 
 function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
@@ -33,6 +40,11 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         zeros(Int, m),
         true,
         true,
+        false,
+        0,
+        0,
+        zeros(UInt64, n * cld(n, 64)),
+        zeros(UInt64, n * cld(n, 64)),
     )
 end
 
@@ -60,6 +72,7 @@ struct DirectedQueueRefinementScratch
     cell_touched::Vector{Int}
     cell_marked::Vector{Bool}
     sort_scratch::Vector{Int}
+    splitter_bits::Vector{UInt64}
     # Rows of two leaves' images, zero between uses, and the positions of a reference leaf.
     row_current::Vector{Int}
     row_reference::Vector{Int}
@@ -87,6 +100,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Bool, n),
         zeros(Int, n),
+        zeros(UInt64, cld(n, 64)),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -168,6 +182,28 @@ function _directed_rows_complete!(rows::DirectedSparseRows, cursor::Vector{Int})
         max_degree = max(max_degree, degree)
     end
     rows.low_degree = 16 * max_degree <= n
+    # Neighbor bits pay off only when a vertex has more edges than words.
+    words = cld(n, 64)
+    rows.words = words
+    rows.edges_per_vertex = iszero(n) ? 0 : cld(count, n)
+    simple = true
+    @inbounds for edge in 1:count
+        simple &= rows.out_weights[edge] == 1
+    end
+    rows.bits = simple && rows.edges_per_vertex > words
+    if rows.bits
+        fill!(view(rows.out_bits, 1:(n * words)), UInt64(0))
+        fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
+        @inbounds for source in 1:n
+            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                target = rows.out_targets[edge]
+                rows.out_bits[(source - 1) * words + ((target - 1) >> 6) + 1] |=
+                    UInt64(1) << ((target - 1) & 63)
+                rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
+                    UInt64(1) << ((source - 1) & 63)
+            end
+        end
+    end
     return nothing
 end
 
@@ -316,6 +352,41 @@ end
     end
     touched_count = 0
     symmetric = rows.symmetric
+    n = rows.num_vertices
+    words = rows.words
+    if rows.bits && splitter_size * rows.edges_per_vertex > n * words
+        # A large splitter: each vertex outside the singleton cells counts its neighbors in
+        # the splitter by bits. The keys are those of the edge loop below.
+        splitter_bits = scratch.splitter_bits
+        @inbounds for word in 1:words
+            splitter_bits[word] = UInt64(0)
+        end
+        @inbounds for index in 1:splitter_size
+            member = scratch.splitter[index]
+            splitter_bits[((member - 1) >> 6) + 1] |= UInt64(1) << ((member - 1) & 63)
+        end
+        @inbounds for vertex in 1:n
+            start = scratch.vertex_start[vertex]
+            scratch.cell_end[start] == start && continue
+            offset = (vertex - 1) * words
+            out_key = 0
+            for word in 1:words
+                out_key += count_ones(rows.out_bits[offset + word] & splitter_bits[word])
+            end
+            in_key = 0
+            if !symmetric
+                for word in 1:words
+                    in_key += count_ones(rows.in_bits[offset + word] & splitter_bits[word])
+                end
+            end
+            iszero(out_key) && iszero(in_key) && continue
+            touched_count += 1
+            scratch.touched[touched_count] = vertex
+            scratch.out_keys[vertex] = out_key
+            scratch.in_keys[vertex] = in_key
+        end
+        return touched_count
+    end
     @inbounds for index in 1:splitter_size
         member = scratch.splitter[index]
         if !symmetric
