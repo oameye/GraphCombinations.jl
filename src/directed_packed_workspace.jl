@@ -957,7 +957,8 @@ function _packed_directed_refine_queue!(
     queued::UInt64,
 )::Nothing where {B,R}
     n = graph.num_vertices
-    @inbounds while !iszero(queued)
+    # A discrete partition is equitable: the queued splitters cannot split it.
+    @inbounds while !iszero(queued) && count_ones(packed.cell_starts) < n
         start = trailing_zeros(queued) + 1
         queued &= queued - UInt64(1)
         before_step(start)
