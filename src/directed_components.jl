@@ -407,7 +407,9 @@ colored certificates, and repeated isomorphic components contribute their exact 
 exchange symmetry to the automorphism order.
 
 The output uses the standard `DirectedCanonicalizationBuffer` contract, including witness-only
-buffers created with `materialize_canonical=false`.
+buffers created with `materialize_canonical=false`. Every component kernel gives the same result,
+but on disconnected graphs the canonical image differs from the one of `canonicalize_directed!`:
+compare canonical images only between results of the same entry point.
 """
 function canonicalize_directed_components!(
     buffer::DirectedCanonicalizationBuffer,
