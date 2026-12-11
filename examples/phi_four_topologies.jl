@@ -13,20 +13,66 @@
 
 using GraphCombinations, GraphMakie, CairoMakie
 import GraphMakie.NetworkLayout as NL
-import GraphCombinations as GC
+import GraphMakie.Graphs
 
-# `generate_graphs` returns each topology as a `ColoredGraph`. To draw it with GraphMakie we
-# turn its edges, each repeated by its multiplicity, into a Graphs.jl multigraph adapter.
-function drawable(graph)
-    return GC.build_graph([src => dst for (src, dst, _) in expanded_edges(graph)])
+# `generate_graphs` returns each topology as a `ColoredGraph`, a multigraph. GraphMakie draws any
+# Graphs.jl graph, so we wrap the edge list, each edge repeated by its multiplicity, and bend
+# parallel edges apart.
+struct Drawable <: Graphs.AbstractGraph{Int}
+    n::Int
+    edges::Vector{Graphs.SimpleEdge{Int}}
+end
+function Drawable(graph)
+    edges = [
+        Graphs.SimpleEdge(e.src, e.dst) for e in edge_entries(graph) for
+        _ in 1:e.multiplicity
+    ]
+    return Drawable(num_vertices(graph), edges)
+end
+Graphs.nv(g::Drawable) = g.n
+Graphs.ne(g::Drawable) = length(g.edges)
+Graphs.vertices(g::Drawable) = Base.OneTo(g.n)
+Graphs.edges(g::Drawable) = g.edges
+Graphs.edgetype(::Drawable) = Graphs.SimpleEdge{Int}
+Graphs.is_directed(::Type{Drawable}) = false
+Graphs.has_vertex(g::Drawable, v::Integer) = 1 <= v <= g.n
+function Graphs.has_edge(g::Drawable, u::Integer, v::Integer)
+    return any(e -> (e.src, e.dst) in ((u, v), (v, u)), g.edges)
+end
+function Graphs.outneighbors(g::Drawable, v::Integer)
+    return unique!([e.src == v ? e.dst : e.src for e in g.edges if v in (e.src, e.dst)])
+end
+Graphs.inneighbors(g::Drawable, v::Integer) = Graphs.outneighbors(g, v)
+
+# Parallel edges get curvatures spread evenly around zero.
+function curve_distances(graph; inc=0.25)
+    return [
+        d for e in edge_entries(graph) for d in (
+            if e.multiplicity == 1
+                (0.0,)
+            else
+                range(
+                -(e.multiplicity ÷ 2) * inc,
+                (e.multiplicity ÷ 2) * inc;
+                length=e.multiplicity,
+            )
+            end
+        )
+    ]
 end
 
-function pltkwargs(g)
-    return (;
+function draw!(ax, graph)
+    graphplot!(
+        ax,
+        Drawable(graph);
         layout=NL.Align(NL.Spring()),
-        curve_distance=GC.gen_distances(g),
+        curve_distance=curve_distances(graph),
         curve_distance_usage=true,
     )
+    hidedecorations!(ax)
+    hidespines!(ax)
+    ax.aspect = DataAspect()
+    return ax
 end
 
 # ## First Order
@@ -43,11 +89,8 @@ topologies_order1 = generate_graphs(p1, Connected)
 r = first(topologies_order1)
 symmetry_factor(p1, r)
 #-
-g = drawable(r.graph)
-f, ax, p = graphplot(g; pltkwargs(g)...)
-hidedecorations!(ax);
-hidespines!(ax);
-ax.aspect = DataAspect();
+f = Figure(; size=(300, 300))
+draw!(Axis(f[1, 1]), r.graph)
 f
 
 # ## Second Order
@@ -61,11 +104,7 @@ topologies_order2 = generate_graphs(p2, Connected)
 f = Figure(; size=(500, 500))
 axs = map(i -> Axis(f[i, 1]), 1:3)
 for (i, ax) in pairs(axs)
-    g = drawable(topologies_order2[i].graph)
-    graphplot!(ax, g; pltkwargs(g)...)
-    hidedecorations!(ax)
-    hidespines!(ax)
-    ax.aspect = DataAspect()
+    draw!(ax, topologies_order2[i].graph)
 end
 f
 
@@ -80,10 +119,6 @@ f = Figure(; size=(500, 500))
 axs_idx = [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3), (4, 1)]
 axs = map(i -> Axis(f[i...]), axs_idx)
 for (i, ax) in pairs(axs)
-    g = drawable(topologies_order3[i].graph)
-    graphplot!(ax, g; pltkwargs(g)...)
-    hidedecorations!(ax)
-    hidespines!(ax)
-    ax.aspect = DataAspect()
+    draw!(ax, topologies_order3[i].graph)
 end
 f
