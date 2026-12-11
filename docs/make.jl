@@ -1,22 +1,29 @@
 CI = get(ENV, "CI", nothing) == "true" || get(ENV, "GITHUB_TOKEN", nothing) !== nothing
+# DOCS_DRAFT=true skips the code execution for fast local previews.
+DRAFT = get(ENV, "DOCS_DRAFT", "") == "true"
+
+# The example pages are generated from `examples/` on CI; locally the checked-in pages are used,
+# since a local run writes local paths into them.
+CI && !DRAFT && include("make_md_examples.jl")
 
 using GraphCombinations
 using Documenter
+using DocumenterCitations
+using DocumenterCodeBlocks
+using DocumenterInterLinks
+using DocumenterLandingPage
+
+DocMeta.setdocmeta!(
+    GraphCombinations, :DocTestSetup, :(using GraphCombinations); recursive=true
+)
 
 include("pages.jl")
 
-# The README.md file is used index (home) page of the documentation.
-if CI
-    include("make_md_examples.jl")
-    cp(
-        normpath(@__FILE__, "../../README.md"),
-        normpath(@__FILE__, "../src/index.md");
-        force=true,
-    )
-else
-    nothing
-end
-# ^ when using LiveServer, this will generate a loop
+bib = CitationBibliography(joinpath(@__DIR__, "src", "refs.bib"); style=:authoryear)
+links = InterLinks(
+    "Julia" => "https://docs.julialang.org/en/v1/",
+    "Graphs" => "https://juliagraphs.org/Graphs.jl/stable/",
+)
 
 makedocs(;
     sitename="GraphCombinations.jl",
@@ -24,12 +31,13 @@ makedocs(;
     modules=GraphCombinations,
     format=Documenter.HTML(; canonical="https://oameye.github.io/GraphCombinations.jl"),
     pages=pages,
+    plugins=[bib, CodeBlocks(), LandingPage(), links],
     clean=true,
-    linkcheck=true,
-    warnonly=[:missing_docs, :linkcheck],
-    draft=false,#,(!CI),
-    doctest=false,  # We test it in the CI, no need to run it here
-    checkdocs=:exports,
+    linkcheck=!DRAFT,
+    warnonly=[:linkcheck],
+    draft=DRAFT,
+    doctest=true,
+    checkdocs=:public,
 )
 
 if CI

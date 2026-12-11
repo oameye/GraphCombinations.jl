@@ -1,60 +1,67 @@
-# GraphCombinations.jl
+```@raw html
+---
+layout: home
 
-[![docs](https://img.shields.io/badge/docs-online-blue.svg)](https://oameye.github.io/GraphCombinations.jl/)
-[![codecov](https://codecov.io/gh/oameye/GraphCombinations.jl/branch/main/graph/badge.svg)](https://app.codecov.io/gh/oameye/GraphCombinations.jl)
-[![Benchmarks](https://github.com/oameye/GraphCombinations.jl/actions/workflows/Benchmarks.yaml/badge.svg?branch=main)](https://oameye.github.io/GraphCombinations.jl/benchmarks/)
+hero:
+  name: GraphCombinations.jl
+  text: Canonical forms and generation of colored multigraphs
+  tagline: Canonicalize colored graphs and digraphs with exact automorphism groups, and enumerate every Feynman-diagram topology once, with its exact weight.
+  actions:
+    - theme: brand
+      text: Get started
+      link: manual/getting_started/
+    - theme: alt
+      text: Examples
+      link: examples/phi_four_topologies/
+    - theme: alt
+      text: View on GitHub
+      link: https://github.com/oameye/GraphCombinations.jl
 
-[![Code Style: Blue](https://img.shields.io/badge/blue%20style%20-%20blue-4495d1.svg)](https://github.com/JuliaDiff/BlueStyle)
-[![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
-[![jet](https://img.shields.io/badge/%F0%9F%9B%A9%EF%B8%8F_tested_with_JET.jl-233f9a)](https://github.com/aviatesk/JET.jl)
-[![StrictMode](https://img.shields.io/badge/tested_with-StrictMode.jl-blue)](https://github.com/el-oso/StrictMode.jl)
+features:
+  - icon: "≅"
+    title: One canonicalization verb
+    details: canonicalize handles directed and undirected graphs with vertex colors, edge colors, parallel edges and loops, and picks the kernel itself.
+  - icon: "|Aut|"
+    title: Exact automorphism groups
+    details: Group orders are exact for every graph, beyond Int when needed, and automorphism_group returns orbits and a generating set.
+  - icon: "ϕ⁴"
+    title: Feynman-diagram generation
+    details: generate_graphs enumerates the topologies of a degree histogram, a degree sequence or a colored port matching, with exact weights and custom transports.
+  - icon: "⚡"
+    title: Faster than nauty on small graphs
+    details: On the graphs of KeldyshContraction.jl the median time is 0.03 times that of the fastest natively built nauty routine. See the comparison page.
+  - icon: "0 B"
+    title: Allocation-free reuse
+    details: A CanonicalizationWorkspace and a GraphBuilder canonicalize graph after graph in hot loops without allocating.
+---
+```
 
-GraphCombinations.jl generates non-isomorphic multigraph topologies for a prescribed set of vertex degrees, with Feynman-diagram generation as the primary use case, and canonicalizes colored graphs and digraphs.
+```@meta
+CurrentModule = GraphCombinations
+```
 
-A degree histogram `n` uses `n[k]` for the number of degree-`k` vertices. Degree-1 vertices are fixed external vertices; internal vertices are quotient-labeled under degree-preserving relabelings. Parallel edges and self-loops/tadpoles are supported.
+GraphCombinations.jl started as a Julia port of a Mathematica approach to generating Feynman diagrams, described in [this Mathematica StackExchange post](https://mathematica.stackexchange.com/questions/170268/how-to-generate-all-feynman-diagrams-with-mathematica) by AccidentalFourierTransform. Generating each topology once requires deciding when two graphs are the same, so the package grew its own canonical labeling of colored multigraphs, in the individualization-refinement tradition of nauty [McKay1981, McKay2014](@cite). It is the graph engine of [KeldyshContraction.jl](https://github.com/oameye/KeldyshContraction.jl).
 
-```julia
+## Quick start
+
+Install the package with Julia's package manager:
+
+```julia-repl
+pkg> add GraphCombinations
+```
+
+The connected topologies of ``\phi^4`` theory at second order have two external legs and two interaction vertices of degree four:
+
+```@example home
 using GraphCombinations
 
 p = DegreeHistogram([2, 0, 0, 2])
-graphs = generate_graphs(p, Connected)
+[(r.weight, symmetry_factor(p, r)) for r in generate_graphs(p, Connected)]
 ```
 
-Each result `r` holds `r.graph`, the class's `canonical_form` as a `ColoredGraph`, and `r.weight`, the exact number of labeled half-edge matchings in the class. The symmetry factor of the topology is `symmetry_factor(p, r)`. Pass `AnyConnectivity` instead of `Connected` to keep disconnected graphs.
+Each topology comes with its exact number of Wick contractions and its symmetry factor. The same canonical labeling is available for any colored graph:
 
-The generator enumerates degree-constrained multigraphs directly instead of first constructing all Wick pairings. It uses a hybrid exact reduction strategy: low-redundancy inputs canonicalize completed graphs directly, while larger internal relabeling sectors quotient isomorphic partial states at completed multiplicity-row boundaries. Representatives, result ordering, and weights remain deterministic and exact. A brute-force Wick implementation is retained internally as a small-system correctness oracle.
-
-## Explicit degree sequences
-
-`DegreeSequence` is the lower-level interface when the vertices already exist explicitly rather than being specified through a degree histogram.
-
-```julia
-p = DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3])
-graphs = generate_graphs(p, Connected)
-```
-
-Here `degrees[v]` is the prescribed degree of vertex `v` and `colors[v]` its color. Relabelings preserve colors, so a vertex with a color of its own keeps its label. An optional color-pair matrix restricts which colors may be joined by an edge.
-
-## Colored-port matching
-
-For downstream diagram engines that need directed, typed half-edge matching rather than scalar degree sequences, `PortMatching` generates the classes of colored-port matchings.
-
-```julia
-p = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-graphs = generate_graphs(p, AnyConnectivity)
-```
-
-Rows of the source/target count matrices are vertices and columns are opaque port colors. Optional vertex colors and an admissibility array indexed by vertex and port colors restrict the matching. Each result also holds `r.port_edges`, the generator's representative. Signed or graded consumers pass their own `AbstractTransport{W}`, which carries the weight of each class and an optional pruning rule; GraphCombinations remains agnostic about the physical or algebraic meaning of any resulting sign.
-
-## Canonicalization
-
-```julia
+```@example home
 g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3])
-c = canonicalize(g)
-group_order(c)       # 2
-canonical_form(g, c) # the canonical image
+group_order(canonicalize(g))
 ```
-
-`canonicalize` handles directed and undirected graphs with vertex colors, edge colors, parallel edges and loops, and picks the kernel itself. `canonicalize!(ws, g)` reuses a `CanonicalizationWorkspace` and does not allocate when warmed. `is_isomorphic`, `isomorphism` and `automorphism_group` build on it.
-
-The package is heavily inspired by [this Mathematica StackExchange post](https://mathematica.stackexchange.com/questions/170268/how-to-generate-all-feynman-diagrams-with-mathematica) by AccidentalFourierTransform. A Mathematica notebook based on that approach is available in the [examples folder](https://github.com/oameye/GraphCombinations.jl/tree/main/examples).
