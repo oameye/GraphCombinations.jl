@@ -8,6 +8,7 @@ using Graphs: Graphs
 using NautyGraphs: NautyGraphs
 
 include(joinpath(@__DIR__, "..", "..", "test", "hard_corpus_fixtures.jl"))
+include(joinpath(@__DIR__, "native_nauty.jl"))
 
 const Recursive = GraphCombinations.DirectedRecursive
 
@@ -107,6 +108,29 @@ function compare(name, graph, colors)
     prepared = PreparedNauty(nauty)
     nauty_prepared = @belapsed run_prepared!($prepared) seconds = 1
     best = minimum(values(times))
+    native = ""
+    if !isempty(NATIVE_NAUTY)
+        edges = [
+            source => target for source in 1:n for
+            target in 1:n if isone(graph.multiplicities[(source - 1) * n + target])
+        ]
+        runs = native_runs(nauty, edges, colors)
+        native_times = map(runs) do (label, run)
+            round(Int, native_group_order(run)) == order ||
+                error("native nauty ($label) and GC disagree on |Aut| for $name")
+            return label => @belapsed $run() seconds = 1
+        end
+        label, fastest = native_times[argmin(last.(native_times))]
+        native = string(
+            "  best native nauty=",
+            lpad(microseconds(fastest), 8),
+            " (",
+            label,
+            ")",
+            "  best GC / best native=",
+            round(best / fastest; digits=2),
+        )
+    end
     println(
         rpad(name, 15),
         " n=",
@@ -123,12 +147,16 @@ function compare(name, graph, colors)
         lpad(microseconds(nauty_prepared), 8),
         "  best GC / nauty prepared=",
         round(best / nauty_prepared; digits=2),
+        native,
     )
     return nothing
 end
 
 println(
     "times in microseconds; GC includes witness, inverse, |Aut| and the canonical image"
+)
+isempty(NATIVE_NAUTY) && println(
+    "set NAUTY_LIB (build_native_nauty.sh) to compare with native nauty, sparsenauty and Traces",
 )
 for (name, graph, colors, _) in hard_corpus()
     compare(name, graph, colors)
