@@ -1,0 +1,157 @@
+using Test
+using GraphCombinations
+import GraphCombinations as GC
+
+double_factorial(n) = n <= 0 ? big(1) : prod(big, n:-2:1)
+
+# Number of perfect matchings of the labeled half-edges whose pairs are all allowed.
+function admissible_matchings(degrees, colors, allowed)
+    half_edges = [v for v in eachindex(degrees) for _ in 1:degrees[v]]
+    count_from(free) =
+        if isempty(free)
+            big(1)
+        else
+            first_end = half_edges[free[1]]
+            sum(
+                count_from(deleteat!(copy(free), [1, j])) for j in 2:length(free) if
+                allowed[colors[first_end], colors[half_edges[free[j]]]];
+                init=big(0),
+            )
+        end
+    return count_from(collect(eachindex(half_edges)))
+end
+
+@testset "DegreeHistogram reproduces allgraphs" begin
+    for counts in ([2, 0, 0, 2], [0, 0, 0, 2], [2, 1, 2], [4, 0, 0, 1], [0, 0, 2, 1])
+        p = DegreeHistogram(counts)
+        for connectivity in (Connected, AnyConnectivity)
+            results = generate_graphs(p, connectivity)
+            legacy = allgraphs(counts; connected=connectivity == Connected)
+            colors = vertex_colors(p)
+            expected = sort([
+                (canonical_form(ColoredGraph(colors, edges)), combinatoric_factor(p) ÷ S)
+                for (edges, S) in legacy
+            ])
+            @test [(r.graph, r.weight) for r in results] == expected
+            @test issorted(results; by=r -> r.graph)
+            @test all(r -> r.port_edges === nothing, results)
+            @test [symmetry_factor(p, r) for r in results] == [combinatoric_factor(p) ÷ r.weight for r in results]
+        end
+    end
+    weights = [w for (_, w) in generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected)]
+    @test sort(weights) == [192, 288, 288]
+    @test combinatoric_factor(DegreeHistogram([2, 0, 0, 2])) ==
+        combinatoric_factor([2, 0, 0, 2])
+end
+
+@testset "weights count labeled matchings" begin
+    for counts in ([2, 0, 0, 2], [0, 0, 0, 3], [2, 2, 0, 1])
+        p = DegreeHistogram(counts)
+        total = sum(r.weight for r in generate_graphs(p, AnyConnectivity))
+        @test total == double_factorial(total_degree(p) - 1)
+    end
+    for (degrees, colors, allowed) in (
+        ([2, 2, 2], [1, 1, 1], AllPairs()),
+        ([2, 2, 2], [1, 1, 2], [false true; true true]),
+        ([3, 1, 2, 2], [1, 2, 3, 3], [true true false; true false true; false true true]),
+        ([1, 1, 2, 2], [1, 1, 2, 2], [false true; true true]),
+    )
+        p = DegreeSequence(degrees, colors, allowed)
+        matrix = allowed isa AllPairs ? trues(maximum(colors), maximum(colors)) : allowed
+        total = sum(r.weight for r in generate_graphs(p, AnyConnectivity); init=big(0))
+        @test total == admissible_matchings(degrees, colors, matrix)
+    end
+end
+
+@testset "a vertex of its own color is fixed" begin
+    for (degrees, k) in (([1, 1, 3, 3], 2), ([1, 2, 2, 3], 1), ([2, 2, 2, 2], 2))
+        colors = [v <= k ? v : k + 1 for v in eachindex(degrees)]
+        p = DegreeSequence(degrees, colors)
+        for connectivity in (Connected, AnyConnectivity)
+            legacy = generate_multigraphs(
+                DegreeSequenceProblem(degrees; num_fixed=k);
+                connected=connectivity == Connected,
+            )
+            results = generate_graphs(p, connectivity)
+            @test sort([symmetry_factor(p, r) for r in results]) == sort(last.(legacy))
+        end
+    end
+end
+
+@testset "edgeless problems and graphs of a problem" begin
+    @test isempty(generate_graphs(DegreeSequence([0, 0]), Connected))
+    only_graph = only(generate_graphs(DegreeSequence([0, 0]), AnyConnectivity))
+    @test only_graph.weight == 1 && num_edges(only_graph.graph) == 0
+    @test only(generate_graphs(DegreeSequence(Int[]), Connected)).weight == 1
+    @test isempty(generate_graphs(DegreeSequence([1, 2]), AnyConnectivity))
+
+    p = DegreeHistogram([2, 0, 0, 2])
+    weights = Dict(r.graph => r.weight for r in generate_graphs(p, Connected))
+    h = ColoredGraph(p, [1 => 3, 2 => 4, 3 => 4, 3 => 4, 3 => 4])
+    @test weights[canonical_form(h)] == 192
+    @test_throws ArgumentError ColoredGraph(p, [1 => 3, 2 => 3, 3 => 4, 4 => 4])
+    @test_throws ArgumentError DegreeSequence([1, 1], [1, 3])
+    @test_throws ArgumentError DegreeSequence([1, 1], [1, 2], [true true; false true])
+    q = DegreeSequence([1, 1], [1, 2], [true false; false true])
+    @test_throws ArgumentError ColoredGraph(q, [1 => 2])
+end
+
+@testset "PortMatching" begin
+    # Unrestricted ports: the weights count the bijections from sources to targets.
+    for (sources, targets, colors) in (
+        (reshape([1, 2, 0], 3, 1), reshape([0, 0, 3], 3, 1), [1, 1, 2]),
+        ([1 0; 1 1; 0 1], [0 1; 1 0; 1 1], [1, 1, 1]),
+        (reshape([2, 1], 2, 1), reshape([1, 2], 2, 1), [1, 2]),
+    )
+        p = PortMatching(sources, targets, colors)
+        results = generate_graphs(p, AnyConnectivity)
+        @test sum(r.weight for r in results) == factorial(big(sum(sources)))
+        for r in results
+            # Representatives keep every vertex's port counts (#242).
+            out_degrees = zeros(Int, size(sources, 1))
+            foreach(e -> out_degrees[e.source] += 1, r.port_edges)
+            @test out_degrees == vec(sum(sources; dims=2))
+            @test canonical_form(ColoredDiGraph(p, r.port_edges)) == r.graph
+        end
+        @test issorted(results; by=r -> r.graph)
+    end
+    p = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
+    @test length(generate_graphs(p, AnyConnectivity)) == 2   # two loops, or a 2-cycle
+    @test length(generate_graphs(p, Connected)) == 1
+    results, statistics = generation_statistics(p, AnyConnectivity)
+    @test length(results) == 2 && statistics.transitions > 0
+    @test source_ports(p) == reshape([1, 1], 2, 1) &&
+        target_ports(p) == reshape([1, 1], 2, 1)
+    @test_throws ArgumentError ColoredDiGraph(p, [GC._PortEdge(1, 1, 1, 1)])
+end
+
+struct SignedNoLoops <: GC.AbstractTransport{Int} end
+function GC.transport_weight(::SignedNoLoops, parent::Int, multiplicity::Int, _, _, _, _)
+    return -parent * multiplicity
+end
+GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
+
+@testset "custom transport with pruning" begin
+    p = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
+    plain = generate_graphs(p, AnyConnectivity)
+    signed = generate_graphs(p, AnyConnectivity, SignedNoLoops())
+    loop_free = [r for r in plain if all(e -> e.source != e.target, r.port_edges)]
+    E = sum(source_ports(p))
+    @test [(r.graph, r.weight) for r in signed] == [(r.graph, (-1)^E * Int(r.weight)) for r in loop_free]
+    @test eltype(signed) <: GeneratedGraph{ColoredDiGraph,Int}
+end
+
+@testset "port relabeling witness" begin
+    problem = ColoredPortProblem(
+        [1, 1], reshape([1, 1], 2, 1), reshape([1, 1], 2, 1), trues(1, 1)
+    )
+    state = GC.ColoredPortState(
+        GC._PortMatchingState(
+            [GC._PortEdge(2, 2, 1, 1)], reshape([1, 0], 2, 1), reshape([1, 0], 2, 1)
+        ),
+    )
+    _, witness = canonical_relabeling(problem, state)
+    p = canonical_permutation(witness)
+    @test sort(p) == 1:2
+    @test all(v -> p[canonical_rank(witness, v)] == v, 1:2)
+end
