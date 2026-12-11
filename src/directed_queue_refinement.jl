@@ -862,7 +862,7 @@ struct _DirectedQueueRefine
     rows::DirectedSparseRows
 end
 
-_directed_full_pruning(::_DirectedQueueRefine)::Bool = true
+_directed_node_codes(::_DirectedQueueRefine)::Bool = true
 
 # The target cell is a range of the refined order, whose cell starts by color are in
 # `splitter`; bits over its members list them in increasing order.

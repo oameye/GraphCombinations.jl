@@ -472,7 +472,7 @@ function _record_directed_workspace_leaf!(
         workspace.has_best = true
         return depth - 1
     end
-    codes = _directed_full_pruning(refine!)
+    codes = _directed_node_codes(refine!)
     if (!codes || workspace.equal_first[depth]) && iszero(
         _directed_leaf_compare(
             refine!, workspace, graph, depth, workspace.first_inverse_mapping
@@ -481,7 +481,7 @@ function _record_directed_workspace_leaf!(
         resume = _directed_workspace_automorphism!(
             workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
         )
-        codes && _directed_local_orbits_union!(
+        _directed_local_orbits_union!(
             workspace, n, min(resume, depth - 1), workspace.first_inverse_mapping
         )
         return resume
@@ -510,7 +510,7 @@ function _record_directed_workspace_leaf!(
         resume = _directed_workspace_automorphism!(
             workspace, n, depth, workspace.best_inverse_mapping, workspace.best_path
         )
-        codes && _directed_local_orbits_union!(
+        _directed_local_orbits_union!(
             workspace, n, min(resume, depth - 1), workspace.best_inverse_mapping
         )
         return resume
@@ -682,10 +682,9 @@ function _directed_target_members!(
     return count
 end
 
-# Whether a search orders leaves by node codes first and prunes children by automorphisms off
-# the first path too. The reference kernel orders leaves by image alone and prunes only on the
-# first path: the one-word kernels are certified against its images and witnesses.
-_directed_full_pruning(::Any)::Bool = false
+# Whether a search orders leaves by node codes first and prunes nodes by them. The reference
+# kernel orders leaves by image alone: the one-word kernels are certified against its images.
+_directed_node_codes(::Any)::Bool = false
 
 # The code of the refined partition at `depth`: its cell sizes in color order, hashed.
 function _directed_node_code(
@@ -733,6 +732,47 @@ function _directed_node_invariant!(
     return equal_first || versus <= 0
 end
 
+# Sets up the pruning state of a node at `depth`: no local orbits yet, its path bits, and the
+# stored automorphisms of its parent that also fix its chosen vertex.
+function _directed_enter_node!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int, on_first_path::Bool
+)::Nothing
+    words = cld(n, 64)
+    @inbounds workspace.local_ready[depth] = false
+    @inbounds workspace.node_on_first_path[depth] = on_first_path
+    # The path bits of this depth are the parent's and its chosen vertex; every child is
+    # allowed until a stored automorphism fixing the path is applied.
+    @inbounds for word in 1:words
+        workspace.path_bits[(depth - 1) * words + word] =
+            depth == 1 ? UInt64(0) : workspace.path_bits[(depth - 2) * words + word]
+        workspace.allowed[(depth - 1) * words + word] = typemax(UInt64)
+    end
+    @inbounds workspace.applicable_count[depth] = 0
+    @inbounds workspace.allowed_count[depth] = 0
+    if depth > 1
+        chosen = workspace.current_path[depth - 1]
+        word_index = ((chosen - 1) >> 6) + 1
+        bit = UInt64(1) << ((chosen - 1) & 63)
+        @inbounds workspace.path_bits[(depth - 1) * words + word_index] |= bit
+        # A stored automorphism fixing this path fixes the parent's: of the parent's, keep
+        # those that also fix the chosen vertex.
+        @inbounds for index in 1:workspace.applicable_count[depth - 1]
+            generator = workspace.applicable[(depth - 2) * _DIRECTED_STORED_GENERATORS + index]
+            offset = (generator - 1) * words
+            iszero(workspace.generator_fixed[offset + word_index] & bit) && continue
+            for word in 1:words
+                workspace.allowed[(depth - 1) * words + word] &= workspace.generator_minima[offset + word]
+            end
+            count = workspace.applicable_count[depth] + 1
+            workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + count] =
+                generator
+            workspace.applicable_count[depth] = count
+        end
+        @inbounds workspace.allowed_count[depth] = workspace.allowed_count[depth - 1]
+    end
+    return nothing
+end
+
 function _search_directed_partition_workspace!(
     refine!::R,
     workspace::DirectedCanonicalizationWorkspace,
@@ -744,7 +784,7 @@ function _search_directed_partition_workspace!(
     workspace.search_nodes += 1
     refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_target(refine!, workspace, graph, depth)
-    _directed_full_pruning(refine!) &&
+    _directed_node_codes(refine!) &&
         !_directed_node_invariant!(refine!, workspace, graph, depth) &&
         return depth - 1
     iszero(target_color) &&
@@ -753,48 +793,15 @@ function _search_directed_partition_workspace!(
     n = graph.num_vertices
     child_depth = depth + 1
     first_child = 0
-    full = _directed_full_pruning(refine!)
     words = cld(n, 64)
-    if full
-        @inbounds workspace.local_ready[depth] = false
-        @inbounds workspace.node_on_first_path[depth] = on_first_path
-        # The path bits of this depth are the parent's and its chosen vertex; every child is
-        # allowed until a stored automorphism fixing the path is applied.
-        @inbounds for word in 1:words
-            workspace.path_bits[(depth - 1) * words + word] =
-                depth == 1 ? UInt64(0) : workspace.path_bits[(depth - 2) * words + word]
-            workspace.allowed[(depth - 1) * words + word] = typemax(UInt64)
-        end
-        @inbounds workspace.applicable_count[depth] = 0
-        @inbounds workspace.allowed_count[depth] = 0
-        if depth > 1
-            chosen = workspace.current_path[depth - 1]
-            word_index = ((chosen - 1) >> 6) + 1
-            bit = UInt64(1) << ((chosen - 1) & 63)
-            @inbounds workspace.path_bits[(depth - 1) * words + word_index] |= bit
-            # A stored automorphism fixing this path fixes the parent's: of the parent's, keep
-            # those that also fix the chosen vertex.
-            @inbounds for index in 1:workspace.applicable_count[depth - 1]
-                generator = workspace.applicable[(depth - 2) * _DIRECTED_STORED_GENERATORS + index]
-                offset = (generator - 1) * words
-                iszero(workspace.generator_fixed[offset + word_index] & bit) && continue
-                for word in 1:words
-                    workspace.allowed[(depth - 1) * words + word] &= workspace.generator_minima[offset + word]
-                end
-                count = workspace.applicable_count[depth] + 1
-                workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + count] =
-                    generator
-                workspace.applicable_count[depth] = count
-            end
-            @inbounds workspace.allowed_count[depth] = workspace.allowed_count[depth - 1]
-        end
-    end
+    _directed_enter_node!(workspace, n, depth, on_first_path)
     members = (depth - 1) * length(workspace.colors)
     member_count = _directed_target_members!(refine!, workspace, graph, depth, target_color)
     @inbounds for member in 1:member_count
         chosen_vertex = workspace.target_members[members + member]
-        # Off the first path, the orbits of the automorphisms found below this node prune.
-        if full && !on_first_path
+        # Off the first path, the automorphisms found below this node and the stored ones
+        # that fix its path prune.
+        if !on_first_path
             workspace.local_ready[depth] &&
                 _directed_local_root(workspace, depth, chosen_vertex) != chosen_vertex &&
                 continue
