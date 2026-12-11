@@ -58,11 +58,14 @@ until the next call on it; `copy` detaches it.
 struct Canonicalization{V<:AbstractVector{Int}}
     permutation::V
     rank::V
+    # The group order, or 0 when it exceeds `typemax(Int)`; the order is then `prod(factors)`.
     order::Int
+    factors::V
 end
 
 function Base.copy(c::Canonicalization)
-    return Canonicalization(collect(c.permutation), collect(c.rank), c.order)
+    factors = iszero(c.order) ? collect(c.factors) : Int[]
+    return Canonicalization(collect(c.permutation), collect(c.rank), c.order, factors)
 end
 
 """
@@ -84,10 +87,17 @@ canonical_rank(c::Canonicalization, v::Integer)::Int = c.rank[v]
     group_order(c)
     group_order(Int, c)
 
-Order of the automorphism group of the canonicalized graph, as a `BigInt`, or as an `Int`.
+Order of the automorphism group of the canonicalized graph, as a `BigInt`, or as an `Int`
+(`OverflowError` if it does not fit). The order is exact for every graph.
 """
-group_order(c::Canonicalization)::BigInt = BigInt(c.order)
-group_order(::Type{Int}, c::Canonicalization)::Int = c.order
+function group_order(c::Canonicalization)::BigInt
+    return iszero(c.order) ? prod(BigInt, c.factors) : BigInt(c.order)
+end
+function group_order(::Type{Int}, c::Canonicalization)::Int
+    iszero(c.order) &&
+        throw(OverflowError("the automorphism group order does not fit in an Int"))
+    return c.order
+end
 
 """
     has_trivial_automorphisms(c)
@@ -156,19 +166,29 @@ end
 function _run_kernel!(ws::CanonicalizationWorkspace, n::Int)
     total = length(ws.colors)
     if total == 0
-        return Canonicalization(view(ws.colors, 1:0), view(ws.colors, 1:0), 1)
+        empty = view(ws.colors, 1:0)
+        return Canonicalization(empty, empty, 1, empty)
     end
     _reserve!(ws, total)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
+    general = kernel.recursive.packed.workspace
+    # The fast kernels keep the group order in one `Int`. Their intermediate counts are orders
+    # of subgroups of the automorphism group, or partial sums of its positive leaf counts, so
+    # they overflow exactly when the group order exceeds `typemax(Int)`: an isomorphism
+    # invariant. Such graphs take the general route, which keeps the order as factors.
     if total <= 64
         dense = ws.dense
         fill!(view(dense, 1:(total * total)), 0)
         @inbounds for index in eachindex(ws.sources)
             dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
         end
-        canonicalize_directed_simple!(
-            buffer, kernel, DirectedGCGraph(total, dense), ws.colors
-        )
+        graph = DirectedGCGraph(total, dense)
+        try
+            canonicalize_directed_simple!(buffer, kernel, graph, ws.colors)
+        catch error
+            error isa OverflowError || rethrow()
+            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, ws.colors)
+        end
     else
         graph = DirectedSparseGCGraph(Pair{Int,Int}.(ws.sources, ws.targets), total)
         canonicalize_directed_simple!(buffer, kernel, graph, ws.colors)
@@ -177,6 +197,7 @@ function _run_kernel!(ws::CanonicalizationWorkspace, n::Int)
         view(buffer.canonical_to_old, 1:n),
         view(buffer.old_to_canonical, 1:n),
         buffer.automorphism_order,
+        view(general.order_factors, 1:(total + 1)),
     )
 end
 

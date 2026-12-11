@@ -24,6 +24,13 @@ graph: it builds its kernels on first use and grows with the graphs it sees. A w
 `canonicalize!` on a `GraphBuilder` allocates nothing. Edges of several colors are encoded by
 subdivision for now.
 
+### Exact group orders beyond `Int`
+
+`group_order(c)` is exact for every graph. The general route keeps the order as one orbit size per
+level of the first path; a graph whose order exceeds `typemax(Int)` (such as the empty graph on 21
+vertices) takes that route, which is an isomorphism invariant, so the canonical form stays well
+defined. `group_order(Int, c)` raises `OverflowError` for such graphs, as before.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
