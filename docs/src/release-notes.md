@@ -31,6 +31,14 @@ level of the first path; a graph whose order exceeds `typemax(Int)` (such as the
 vertices) takes that route, which is an isomorphism invariant, so the canonical form stays well
 defined. `group_order(Int, c)` raises `OverflowError` for such graphs, as before.
 
+### Disconnected graphs by components
+
+`canonicalize` canonicalizes the weak components of a disconnected graph separately, orders them
+by exact certificates, and assigns canonical positions color by color, so external legs and other
+low-colored vertices keep the first positions. Identical components contribute `2, ..., k` to the
+group order. Connectivity is an isomorphism invariant, so the choice of route keeps the form
+canonical.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
