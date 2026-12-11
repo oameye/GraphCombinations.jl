@@ -57,10 +57,10 @@ NautyGraphs.jl and Graphs.jl. Where GC goes further than they do, it says so.
    behaviors is an enum value, and a user-supplied behavior is a subtype with methods. Vertex
    colors carry everything that distinguishes vertices, so fixed vertices, per-vertex
    restrictions and external legs need no options of their own.
-4. **Coexist with the ecosystem.** GC exports no name that Graphs.jl, NautyGraphs.jl,
-   AbstractAlgebra.jl or Oscar.jl exports (section 6.1, checked against each package's exports
-   before release), so loading them together causes no ambiguity. Graphs.jl stays a weak
-   dependency, and the extension converts both ways.
+4. **Natural names over clash avoidance.** GC exports the standard names for its tasks
+   (`is_isomorphic`, `isomorphism`, `automorphism_group`, `orbits`, `multiplicity`) even where
+   NautyGraphs.jl, AbstractAlgebra.jl or Oscar.jl export the same name; a user who loads both
+   qualifies the call. Graphs.jl stays a weak dependency, and the extension converts both ways.
 5. **One permutation convention, everywhere.** `canonical_permutation(c)[i]` is the original
    vertex at canonical position `i` (nauty's `lab`, NautyGraphs.jl's `canonical_permutation`).
    `canonical_rank(c, v)` is the canonical position of original vertex `v` (its inverse). Every
@@ -115,7 +115,7 @@ and `DirectedRelationGraph`.
   multiplicity, unlike edge labels in nauty or Sage.
 - A repeated `(u, v, color)` is a multiplicity. Callers who want it once pass `unique(edges)`.
 - Loops are allowed. In `ColoredGraph`, a loop adds 2 to the degree of its vertex and 1 to
-  `num_edges` and to `edge_multiplicity(g, v, v)`; `(u, v, c)` and `(v, u, c)` are the same edge. In
+  `num_edges` and to `multiplicity(g, v, v)`; `(u, v, c)` and `(v, u, c)` are the same edge. In
   `ColoredDiGraph`, a loop adds 1 to the in-degree and 1 to the out-degree.
 - For the matrix constructor, `A` must be symmetric for `ColoredGraph`, and `A[v, v]` is the
   number of loops at `v`, not twice that.
@@ -135,7 +135,7 @@ Accessors (GC names, none exported by Graphs.jl):
 | `vertex_colors(g)::AbstractVector{Int}`, `vertex_color(g, v)` | colors; the vector aliases internal storage and must not be mutated |
 | `edge_entries(g)` | each distinct edge once, as `(; src, dst, color, multiplicity)`, sorted; `src <= dst` for `ColoredGraph` |
 | `expanded_edges(g)` | `(src, dst, color)` tuples, each repeated by its multiplicity, for drawing multigraphs |
-| `edge_multiplicity(g, u, v[, color])` | exact multiplicity (`multiplicity` is an Oscar export) |
+| `multiplicity(g, u, v[, color])` | exact multiplicity |
 | `relabel(g, p)` | the graph with vertex `p[i]` moved to position `i`, as `g[p]` in Graphs.jl |
 
 `show` has a compact form (`ColoredDiGraph(5 vertices, 7 edges, 2 colors)`) and a
@@ -184,16 +184,14 @@ Drawing multigraphs uses `expanded_edges(g)`. The `GraphsGraph` adapter goes.
 | `canonicalize!(ws, g)` | `Canonicalization` viewing `ws` |
 | `canonical_form(g)` | the canonical image, a `ColoredGraph` or `ColoredDiGraph` |
 | `canonical_form(g, c)` | the image from an existing `c`, without a second search; `g` may be a `GraphBuilder` with `c = canonicalize!(ws, g)` |
-| `automorphism_group(g)` (public) | `AutomorphismGroup` (section 4.3) |
-| `isomorphism(g, h)` (public) | `p` with `relabel(g, p) == h`, or `nothing`; `p = p_g[invperm(p_h)]` with `p_x = canonical_permutation(x)` |
+| `automorphism_group(g)` | `AutomorphismGroup` (section 4.3) |
+| `isomorphism(g, h)` | `p` with `relabel(g, p) == h`, or `nothing`; `p = p_g[invperm(p_h)]` with `p_x = canonical_permutation(x)` |
 
-`is_isomorphic(g, h)` is `public` but not exported, because NautyGraphs.jl exports it; its
-semantics match NautyGraphs.jl. The permutation is read from the result,
-`canonical_permutation(canonicalize(g))`, so there is no second way to get it. `isomorphism` is public only
-because AbstractAlgebra.jl exports it. The idiom is
-`using GraphCombinations: canonical_permutation, is_isomorphic`; an explicit import takes
-precedence over another package's export. `public` is declared with `SciMLPublic.@public` while
-compat includes Julia 1.10.
+| `is_isomorphic(g, h)` | `Bool`, with the semantics of NautyGraphs.jl |
+
+The permutation is read from the result, `canonical_permutation(canonicalize(g))`, so there is no
+second way to get it. Unexported public names are declared with `SciMLPublic.@public` while compat
+includes Julia 1.10.
 
 On a 0-vertex graph, the permutation is empty and the group order is 1.
 
@@ -241,14 +239,13 @@ colors.)
 ### 4.3 `AutomorphismGroup`
 
 ```julia
-G = automorphism_group(g)            # public; Oscar.jl exports the same name
+G = automorphism_group(g)
 group_order(G)::BigInt; group_order(Int, G); has_trivial_automorphisms(G)
-group_orbits(G)::Vector{Int}         # smallest vertex of each vertex's orbit
-group_generators(G)::Vector{Vector{Int}}   # permutations that generate the group
+orbits(G)::Vector{Int}               # smallest vertex of each vertex's orbit
+generators(G)::Vector{Vector{Int}}   # permutations that generate the group
 ```
 
-`group_generators` reports a generating set, as nauty's `userautomproc` does. The `group_`
-prefix avoids Oscar's `orbits` and `generators`. On a 0-vertex graph the group has order 1, no
+`generators` reports a generating set, as nauty's `userautomproc` does. On a 0-vertex graph the group has order 1, no
 orbits and no generators.
 
 No current kernel records a generating set: the general route keeps at most 64 automorphisms and
@@ -307,7 +304,7 @@ source_port_color, target_vertex_color, target_port_color]` for `PortMatching`. 
 the columns of `source_ports` and `target_ports`.
 
 Accessors: `vertex_colors` and `allowed_pairs` on all three; `vertex_degrees` and
-`GraphCombinations.total_degree` on `DegreeHistogram` and `DegreeSequence`; `source_ports` and
+`total_degree` on `DegreeHistogram` and `DegreeSequence`; `source_ports` and
 `target_ports` on `PortMatching`.
 
 - There is no `fixed` option. A vertex with a color of its own cannot be moved by any relabeling,
@@ -457,19 +454,17 @@ Exported:
 
 - graphs: `ColoredGraph`, `ColoredDiGraph`, `GraphBuilder`, `push_vertex!`, `set_vertex_color!`,
   `num_vertices`, `num_edges`, `vertex_colors`, `vertex_color`, `edge_entries`,
-  `expanded_edges`, `edge_multiplicity`, `relabel`;
+  `expanded_edges`, `multiplicity`, `relabel`;
 - canonicalization: `canonicalize`, `canonicalize!`, `CanonicalizationWorkspace`,
-  `canonical_form`, `canonical_rank`, `has_trivial_automorphisms`, `group_order`,
-  `group_orbits`, `group_generators`;
+  `canonical_form`, `canonical_permutation`, `canonical_rank`, `has_trivial_automorphisms`,
+  `group_order`, `is_isomorphic`, `isomorphism`, `automorphism_group`, `AutomorphismGroup`,
+  `orbits`, `generators`;
 - generation: `DegreeHistogram`, `DegreeSequence`, `PortMatching`, `generate_graphs`,
   `GeneratedGraph`, `Connectivity`, `Connected`, `AnyConnectivity`, `AllPairs`,
-  `combinatoric_factor`, `symmetry_factor`, and the problem accessors `vertex_degrees`,
-  `allowed_pairs`, `source_ports`, `target_ports`.
+  `combinatoric_factor`, `symmetry_factor`, `total_degree`, and the problem accessors
+  `vertex_degrees`, `allowed_pairs`, `source_ports`, `target_ports`.
 
-Public, not exported: `canonical_permutation` (an accessor of results only), `is_isomorphic`,
-`isomorphism`,
-`automorphism_group`, `AutomorphismGroup` (NautyGraphs.jl, AbstractAlgebra.jl or Oscar.jl export
-these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
+Public, not exported: `Canonicalization`,
 `ColoredMultigraph`, `CANONICAL_FORM_VERSION`, and the port extension names: `ColoredPortState`,
 `ColoredPortEdge`, `PortRelabeling`, `port_edges` (of a state), `source_port_counts`, `target_port_counts`
 (residual counts of a state), `AbstractTransport`, `Multiplicities`, `initial_weight`,
@@ -480,7 +475,7 @@ these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
 | today | proposed |
 |---|---|
 | `allgraphs(n)` | `generate_graphs(DegreeHistogram(n), Connected)`; the second component is now the weight, and today's `S` is `symmetry_factor(p, r)`; the graph is a `ColoredGraph` whose internal vertex labels differ from today's edge lists |
-| `combinatoric_factor(n)`, `total_degree(n)` | `combinatoric_factor(p)`, `GraphCombinations.total_degree(p)` with `p = DegreeHistogram(n)` |
+| `combinatoric_factor(n)`, `total_degree(n)` | `combinatoric_factor(p)`, `total_degree(p)` with `p = DegreeHistogram(n)` |
 | `canonical_form(rep, range)` | `canonical_form(g)` with each vertex outside `range` given a color of its own; the image is no longer the lexicographically minimal edge list |
 | `GCGraph`, edge lists | `ColoredGraph` |
 | `build_graph(rep)` | `Graphs.SimpleGraph(g)` for simple graphs; `expanded_edges(g)` to draw multigraphs |
@@ -502,7 +497,7 @@ these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
 | `canonicalize_directed_components!` | `canonicalize!(ws, g)`; disconnected graphs always go by components |
 | `materialize_canonical = false`, `DirectedSparseCanonicalizationBuffer` | `canonicalize` never builds the image; `canonical_form(g, c)` builds it |
 | `canonical_graph(buf)` | `canonical_form(g, c)` |
-| `canonical_rank(buf, v)`, `original_vertex(buf, r)` | `canonical_rank(c, v)`, `GraphCombinations.canonical_permutation(c)[r]` |
+| `canonical_rank(buf, v)`, `original_vertex(buf, r)` | `canonical_rank(c, v)`, `canonical_permutation(c)[r]` |
 | `canonical_automorphism_order(buf)` | `group_order(c)`, `group_order(Int, c)`, `has_trivial_automorphisms(c)` |
 | `VertexRelabeling`, `vertex_mapping(r)[v]` | `canonical_rank(c, v)`; the whole vector is `invperm(canonical_permutation(c))` |
 | `PortRelabeling.vertex_map[v]` | `canonical_rank(witness, v)` |
