@@ -149,9 +149,9 @@ Traversal statistics returned by [`generation_statistics`](@ref).
 
 `relabeling_count` is the number of port relabelings the traversal canonicalizes over, and
 `layer_states[k]` the number of canonical states with `k - 1` placed edges. `transitions` counts the
-children, `canonicalization_calls` the canonicalizations, `merged_transitions` the children that
-joined an existing canonical state, and `pruned_transitions` the children rejected by
-[`keep`](@ref) before canonicalization (zero without a pruning rule).
+children, `canonicalization_calls` the calls to the canonicalizer, `merged_transitions` the
+children that joined an existing canonical state, and `pruned_transitions` the children rejected
+by [`keep`](@ref) before canonicalization (zero without a pruning rule).
 """
 struct PortGenerationStats
     relabeling_count::Int
