@@ -53,7 +53,11 @@ to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 ti
 multiplicities whose weighted degrees overflow `Int` in its refinement keys raise an
 `OverflowError`. As nauty, it takes singleton splitters first and, at the first two
 levels, the target cell whose neighbors split the most cells; canonical images of graphs on this
-route therefore differ from v0.5.0, while automorphism orders are unchanged.
+route therefore differ from v0.5.0, while automorphism orders are unchanged. Also as nauty, it orders
+leaves by node invariants (the cell sizes of each refined partition) before their images,
+prunes nodes whose invariants rule out both an automorphism and a better leaf, and stores up to
+64 automorphisms whose fixed points and cycle minima prune children off the first path. Unions
+of directed cycles of several lengths, which took minutes, now take well under a millisecond.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
