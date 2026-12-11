@@ -166,6 +166,15 @@ end
 function _preserves_port_compatibility(
     problem::_PortMatchingProblem, mapping::Vector{Int}
 )::Bool
+    # A relabeling must keep every vertex's port counts, or a representative could give a
+    # vertex more edges than it has ports.
+    sources, targets = problem.source_ports, problem.target_ports
+    @inbounds for vertex in eachindex(mapping), color in axes(sources, 2)
+        sources[vertex, color] == sources[mapping[vertex], color] || return false
+    end
+    @inbounds for vertex in eachindex(mapping), color in axes(targets, 2)
+        targets[vertex, color] == targets[mapping[vertex], color] || return false
+    end
     compatibility = problem.compatibility
     @inbounds for source_vertex in axes(compatibility, 1)
         for source_color in axes(compatibility, 2)
