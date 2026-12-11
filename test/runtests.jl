@@ -181,6 +181,10 @@ else
         include("generation_api.jl")
     end
 
+    @testset "matching signs" begin
+        include("matching_signs.jl")
+    end
+
     @testset "phi-four" begin
         include("phi-four.jl")
     end

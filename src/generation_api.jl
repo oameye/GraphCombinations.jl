@@ -116,14 +116,18 @@ Generation problem of all directed multigraphs that match every source port to o
 `v`. `colors` are the vertex colors, `1:C` with every value used (default all 1); relabelings
 preserve colors, so a vertex with a color of its own is fixed. `allowed` is
 [`AllPairs`](@ref)`()`, a port-color matrix `allowed[s, t]`, or an array
-`allowed[source_vertex_color, s, target_vertex_color, t]`. In a generated graph the edge of port
-colors `(s, t)` has edge color `LinearIndices((size(source_ports, 2), size(target_ports, 2)))[s, t]`.
-Invalid input raises `ArgumentError`.
+`allowed[source_vertex_color, s, target_vertex_color, t]`. `loops` says which ports of one vertex
+may be matched to each other: a port-color matrix `loops[s, t]` or an array
+`loops[vertex_color, s, t]`, by default what `allowed` gives for two vertices of that color. In a
+generated graph the edge of port colors `(s, t)` has edge color
+`LinearIndices((size(source_ports, 2), size(target_ports, 2)))[s, t]`. Invalid input raises
+`ArgumentError`.
 """
 struct PortMatching
     problem::_PortMatchingProblem
     colors::Vector{Int}
     allowed::BitArray{4}
+    loops::BitArray{3}
 end
 
 function PortMatching(
@@ -131,6 +135,7 @@ function PortMatching(
     target_ports::AbstractMatrix{<:Integer},
     colors::AbstractVector{<:Integer}=ones(Int, size(source_ports, 1)),
     allowed::Union{AllPairs,AbstractArray{Bool}}=AllPairs(),
+    loops::Union{Nothing,AbstractArray{Bool}}=nothing,
 )
     n = size(source_ports, 1)
     size(target_ports, 1) == n ||
@@ -154,12 +159,27 @@ function PortMatching(
     else
         throw(ArgumentError("allowed must be AllPairs(), a matrix or a rank-4 array."))
     end
+    loops_by_color = if isnothing(loops)
+        BitArray(by_color[k, sc, k, tc] for k in 1:num_colors, sc in 1:s, tc in 1:t)
+    elseif ndims(loops) == 2
+        size(loops) == (s, t) ||
+            throw(ArgumentError("A port-color loops matrix must be $s × $t."))
+        BitArray(loops[sc, tc] for _ in 1:num_colors, sc in 1:s, tc in 1:t)
+    elseif ndims(loops) == 3
+        size(loops) == (num_colors, s, t) || throw(
+            ArgumentError("loops must be indexed by vertex color and the two port colors."),
+        )
+        BitArray(loops)
+    else
+        throw(ArgumentError("loops must be a matrix or a rank-3 array."))
+    end
     by_vertex = BitArray(
-        by_color[c[u], sc, c[v], tc] for u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
+        u == v ? loops_by_color[c[u], sc, tc] : by_color[c[u], sc, c[v], tc] for
+        u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
     )
     # A vertex of a color of its own is fixed by every color-preserving relabeling.
     problem = _PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
-    return PortMatching(problem, c, by_color)
+    return PortMatching(problem, c, by_color, loops_by_color)
 end
 
 # --- Accessors ---
@@ -198,11 +218,20 @@ Return the admissibility of the generation problem `p`, indexed by colors.
 
 It is a `C × C` matrix for an undirected problem and an array
 `[source_vertex_color, source_port_color, target_vertex_color, target_port_color]` for a
-[`PortMatching`](@ref).
+[`PortMatching`](@ref), where it holds for two different vertices; [`allowed_loops`](@ref) gives
+the ports of one vertex.
 """
 allowed_pairs(p::DegreeSequence)::BitMatrix = copy(p.allowed)
 allowed_pairs(p::DegreeHistogram)::BitMatrix = _sequence(p).allowed
 allowed_pairs(p::PortMatching)::BitArray{4} = copy(p.allowed)
+
+"""
+    allowed_loops(p::PortMatching)
+
+Return which ports of one vertex of `p` may be matched to each other, indexed
+`[vertex_color, source_port_color, target_port_color]`.
+"""
+allowed_loops(p::PortMatching)::BitArray{3} = copy(p.loops)
 
 """
     source_ports(p::PortMatching)
