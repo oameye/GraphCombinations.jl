@@ -45,6 +45,22 @@ canonical.
 generating set. It runs the general search in a recording mode that keeps every leaf automorphism
 and the exact-twin transpositions of the first path, which together generate the group.
 
+### One generation verb
+
+`generate_graphs(problem, connectivity[, transport])` generates the classes of a
+`DegreeHistogram`, `DegreeSequence` or `PortMatching` problem. Each result holds the class's
+`canonical_form`, its weight (the number of labeled half-edge matchings in the class) and, for
+port problems, the generator's representative edges. Problem colors are `1:C` and admissibility
+is indexed by colors; a vertex with a color of its own is fixed. A `PortMatching` takes an
+`AbstractTransport{W}` that carries both a custom weight of type `W` and a pruning rule `keep`.
+The existing generators are unchanged.
+
+### Port relabelings keep the port counts
+
+The relabeling group of a colored-port problem now preserves every vertex's source and target
+port counts. Before, a representative could give a vertex more edges than it has ports
+([#242](https://github.com/oameye/GraphCombinations.jl/issues/242)).
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
