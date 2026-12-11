@@ -1,25 +1,40 @@
 # --- Colored multigraph values and their builder ---
 
 """
-    ColoredMultigraph{Directed}
+    ColoredMultigraph{Directed}(colors, edges)
+    ColoredMultigraph{Directed}(n, edges)
+    ColoredMultigraph{Directed}(A[, colors])
+    ColoredMultigraph{Directed}(b::GraphBuilder)
 
-Immutable multigraph with integer vertex colors and integer edge colors. Use the aliases
-[`ColoredGraph`](@ref) and [`ColoredDiGraph`](@ref).
+Immutable multigraph with integer vertex colors and integer edge colors.
 
-    ColoredMultigraph{D}(colors::AbstractVector{<:Integer}, edges)
-    ColoredMultigraph{D}(n::Integer, edges)
-    ColoredMultigraph{D}(A::AbstractMatrix{<:Integer}[, colors])
-    ColoredMultigraph{D}(b::GraphBuilder)
-
-`edges` holds `u => v`, `(u, v)` or `(u, v, edge_color)`; the edge color defaults to 1. A repeated
-`(u, v, edge_color)` is a multiplicity. With `n`, every vertex has color 1. A matrix entry `A[u, v]`
-is the multiplicity of `u -> v` (edge color 1); for an undirected graph `A` must be symmetric and
-`A[v, v]` is the number of loops at `v`.
+Use the aliases [`ColoredGraph`](@ref) (`Directed = false`) and [`ColoredDiGraph`](@ref)
+(`Directed = true`). `edges` holds `u => v`, `(u, v)` or `(u, v, edge_color)`; the edge color
+defaults to 1, and a repeated `(u, v, edge_color)` adds to its multiplicity. With `n`, every vertex
+has color 1. A matrix entry `A[u, v]` is the multiplicity of `u -> v` with edge color 1; for an
+undirected graph `A` must be symmetric and `A[v, v]` counts the loops at `v`. A
+[`GraphBuilder`](@ref) gives a snapshot of its contents. Invalid input raises `ArgumentError`.
 
 In an undirected graph `(u, v, c)` and `(v, u, c)` are the same edge, and a loop adds 2 to the
-degree of its vertex and 1 to `num_edges`. `==` and `hash` compare the vertex colors and the edge
-multiset (labeled equality, not isomorphism). `isless` orders graphs by vertex count, then vertex
-colors, then the sorted [`edge_entries`](@ref).
+degree of its vertex and 1 to [`num_edges`](@ref). `==` and `hash` compare the vertex colors and
+the edge multiset: labeled equality, not isomorphism. `isless` orders graphs by vertex count, then
+vertex colors, then the sorted [`edge_entries`](@ref).
+
+`ColoredGraph(p, edges)` for a [`DegreeSequence`](@ref) or [`DegreeHistogram`](@ref) `p`, and
+`ColoredDiGraph(p, port_edges)` for a [`PortMatching`](@ref) `p`, build the graph of one labeled
+matching of `p` and check it against `p`. With Graphs.jl loaded, `ColoredGraph(g[, colors])`
+converts an undirected `Graphs.AbstractGraph` (a directed one raises `ArgumentError`),
+`ColoredDiGraph(g[, colors])` converts any graph, an undirected edge giving both directions, and
+`Graphs.SimpleGraph` and `Graphs.SimpleDiGraph` convert back a graph without multi-edges whose
+edges all have color 1.
+
+# Examples
+```jldoctest
+julia> g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3, (3, 3, 2)]);
+
+julia> num_edges(g), multiplicity(g, 3, 3)
+(3, 1)
+```
 """
 struct ColoredMultigraph{Directed}
     colors::Vector{Int}
@@ -34,14 +49,18 @@ end
 """
     ColoredGraph
 
-Undirected [`ColoredMultigraph`](@ref).
+Undirected [`ColoredMultigraph`](@ref), the alias of `ColoredMultigraph{false}`.
+
+See also [`ColoredDiGraph`](@ref).
 """
 const ColoredGraph = ColoredMultigraph{false}
 
 """
     ColoredDiGraph
 
-Directed [`ColoredMultigraph`](@ref).
+Directed [`ColoredMultigraph`](@ref), the alias of `ColoredMultigraph{true}`.
+
+See also [`ColoredGraph`](@ref).
 """
 const ColoredDiGraph = ColoredMultigraph{true}
 
@@ -155,28 +174,32 @@ end
 """
     num_vertices(g)
 
-Number of vertices.
+Return the number of vertices of the graph `g`.
 """
 num_vertices(g::ColoredMultigraph)::Int = length(g.colors)
 
 """
     num_edges(g)
 
-Number of edges, counted with multiplicity.
+Return the number of edges of the graph `g`, counted with multiplicity.
+
+A loop counts once.
 """
 num_edges(g::ColoredMultigraph)::Int = g.num_edges
 
 """
     vertex_colors(g)
 
-The vertex colors. The vector aliases the graph's storage and must not be mutated.
+Return the vertex colors of the graph `g`.
+
+The vector aliases the graph's storage and must not be mutated.
 """
 vertex_colors(g::ColoredMultigraph)::Vector{Int} = g.colors
 
 """
     vertex_color(g, v)
 
-The color of vertex `v`.
+Return the color of vertex `v` of the graph `g`.
 """
 vertex_color(g::ColoredMultigraph, v::Integer)::Int = g.colors[v]
 
@@ -185,8 +208,18 @@ const EdgeEntry = @NamedTuple{src::Int, dst::Int, color::Int, multiplicity::Int}
 """
     edge_entries(g)
 
-Each distinct edge once, as `(; src, dst, color, multiplicity)`, sorted by `(src, dst, color)`. In
-a `ColoredGraph`, `src <= dst`.
+Return each distinct edge of the graph `g` once, as `(; src, dst, color, multiplicity)`.
+
+The entries are sorted by `(src, dst, color)`. In a [`ColoredGraph`](@ref), `src <= dst`.
+
+# Examples
+```jldoctest
+julia> edge_entries(ColoredGraph(2, [2 => 1, 1 => 2]))
+1-element Vector{@NamedTuple{src::Int64, dst::Int64, color::Int64, multiplicity::Int64}}:
+ (src = 1, dst = 2, color = 1, multiplicity = 2)
+```
+
+See also [`expanded_edges`](@ref).
 """
 function edge_entries(g::ColoredMultigraph)::Vector{EdgeEntry}
     entries = Vector{EdgeEntry}(undef, length(g.targets))
@@ -204,7 +237,10 @@ end
 """
     expanded_edges(g)
 
-`(src, dst, edge_color)` tuples, each repeated by its multiplicity.
+Return the edges of the graph `g` as `(src, dst, edge_color)` tuples, each repeated by its
+multiplicity.
+
+The order is that of [`edge_entries`](@ref).
 """
 function expanded_edges(g::ColoredMultigraph)::Vector{NTuple{3,Int}}
     edges = NTuple{3,Int}[]
@@ -218,7 +254,9 @@ end
 """
     multiplicity(g, u, v[, edge_color])
 
-Number of edges from `u` to `v`, of one edge color or of all.
+Return the number of edges from `u` to `v` in the graph `g`, of one edge color or of all.
+
+In a [`ColoredGraph`](@ref) the order of `u` and `v` does not matter.
 """
 function multiplicity(g::ColoredMultigraph, u::Integer, v::Integer)::Int
     src, dst = _is_directed(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
@@ -244,7 +282,20 @@ end
 """
     relabel(g, p)
 
-The graph with old vertex `p[i]` at position `i`, as `g[p]` in Graphs.jl.
+Return the graph `g` with old vertex `p[i]` at position `i`.
+
+This is `g[p]` in Graphs.jl: colors and edges move with their vertices. `p` is a permutation of the
+vertices; a wrong length raises `ArgumentError`.
+
+# Examples
+```jldoctest
+julia> g = ColoredGraph([1, 2], [1 => 2]);
+
+julia> vertex_colors(relabel(g, [2, 1]))
+2-element Vector{Int64}:
+ 2
+ 1
+```
 """
 function relabel(g::ColoredMultigraph{D}, p::AbstractVector{<:Integer}) where {D}
     n = num_vertices(g)
@@ -324,10 +375,27 @@ end
 """
     GraphBuilder{G}()
 
-Mutable input for hot loops, with `G` either `ColoredGraph` or `ColoredDiGraph`. Storage grows and
-is kept across `empty!`. Add vertices with [`push_vertex!`](@ref), edges with `push!` (`u => v`,
-`(u, v)` or `(u, v, edge_color)`; an edge naming a vertex not yet pushed raises `ArgumentError`),
-and change a color with [`set_vertex_color!`](@ref). `G(b)` takes a snapshot as a value.
+Create an empty mutable graph input, where `G` is [`ColoredGraph`](@ref) or
+[`ColoredDiGraph`](@ref).
+
+A builder serves hot loops: its storage grows and is kept across `empty!`, and
+[`canonicalize!`](@ref) reads it without building a graph. Add vertices with
+[`push_vertex!`](@ref) and edges with `push!(b, edge)`, where `edge` is `u => v`, `(u, v)` or
+`(u, v, edge_color)`; an edge that names a vertex not yet pushed raises `ArgumentError`. Change a
+color with [`set_vertex_color!`](@ref). `G(b)` takes a snapshot as an immutable graph.
+
+# Examples
+```jldoctest
+julia> b = GraphBuilder{ColoredGraph}();
+
+julia> push_vertex!(b), push_vertex!(b, 2)
+(1, 2)
+
+julia> push!(b, 1 => 2);
+
+julia> ColoredGraph(b) == ColoredGraph([1, 2], [1 => 2])
+true
+```
 """
 struct GraphBuilder{G<:ColoredMultigraph}
     colors::Vector{Int}
@@ -349,7 +417,7 @@ end
 """
     push_vertex!(b, color = 1)
 
-Add a vertex of the given color to the builder `b` and return it.
+Add a vertex of color `color` to the builder `b` and return its index.
 """
 function push_vertex!(b::GraphBuilder, color::Integer=1)::Int
     push!(b.colors, color)

@@ -1,6 +1,11 @@
 """
-GraphCombinations.jl provides exact generation, canonicalization, symmetry reduction, and
-combinatorial utilities for undirected multigraph problems.
+    GraphCombinations
+
+Canonical forms, automorphism groups and isomorphism-free generation of colored multigraphs.
+
+Graphs are [`ColoredGraph`](@ref)s and [`ColoredDiGraph`](@ref)s. [`canonicalize`](@ref) labels
+them canonically, and [`generate_graphs`](@ref) enumerates the classes of a
+[`DegreeHistogram`](@ref), a [`DegreeSequence`](@ref) or a [`PortMatching`](@ref).
 """
 module GraphCombinations
 

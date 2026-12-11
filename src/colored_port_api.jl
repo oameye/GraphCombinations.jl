@@ -1,8 +1,10 @@
 """
     ColoredPortEdge
 
-Directed colored edge in a generated port matching. `source_color` and `target_color` are opaque
-integer labels whose meaning is owned by the caller.
+Directed edge of a port matching, with the fields `source`, `target`, `source_color` and
+`target_color`.
+
+The port colors are opaque integer labels whose meaning belongs to the caller.
 """
 const ColoredPortEdge = _PortEdge
 
@@ -55,11 +57,12 @@ function ColoredPortProblem(
 end
 
 """
-    ColoredPortState(edges, source_ports, target_ports)
+    ColoredPortState
 
-Read-only view of a partial colored-port matching state. Consumers may inspect this object in
-pruning and weight-transport policies, while its traversal-owned arrays are exposed only through
-non-mutating array views.
+Read-only view of a partial port matching, as a transport sees it.
+
+Read it with [`port_edges`](@ref), [`source_port_counts`](@ref) and [`target_port_counts`](@ref);
+the views cannot mutate the traversal's arrays.
 """
 struct ColoredPortState
     _state::_PortMatchingState
@@ -79,21 +82,37 @@ function ColoredPortState(
     )
 end
 
-"""Return a read-only view of the completed colored edges of a partial colored-port state."""
+"""
+    port_edges(state)
+
+Return a read-only view of the placed [`ColoredPortEdge`](@ref)s of the partial port matching
+`state`.
+"""
 port_edges(state::ColoredPortState) = _ReadOnlyArray(state._state.edges)
 
-"""Return a read-only view of the residual source-port counts of a partial colored-port state."""
+"""
+    source_port_counts(state)
+
+Return a read-only view of the free source ports of the partial port matching `state`, one row per
+vertex and one column per source port color.
+"""
 source_port_counts(state::ColoredPortState) = _ReadOnlyArray(state._state.source_ports)
 
-"""Return a read-only view of the residual target-port counts of a partial colored-port state."""
+"""
+    target_port_counts(state)
+
+Return a read-only view of the free target ports of the partial port matching `state`, one row per
+vertex and one column per target port color.
+"""
 target_port_counts(state::ColoredPortState) = _ReadOnlyArray(state._state.target_ports)
 
 """
     PortRelabeling
 
-Domain-neutral vertex relabeling witness. `vertex_map[v]` is the canonical vertex label assigned
-to original vertex `v`. Fixed external vertices map to themselves. The mapping is exposed as a
-read-only vector.
+Vertex relabeling that maps a raw port state to its canonical state.
+
+Read it with [`canonical_rank`](@ref) and [`canonical_permutation`](@ref). Fixed vertices map to
+themselves.
 """
 struct PortRelabeling
     vertex_map::_ReadOnlyArray{Int,1,Vector{Int}}
@@ -126,9 +145,13 @@ Base.:(==)(a::WeightedPortCompletion, b::WeightedPortCompletion) = isequal(a, b)
 """
     PortGenerationStats
 
-Search statistics for weighted colored-port generation. `relabeling_count` is the number of
-port relabelings the traversal canonicalizes over. `pruned_transitions` is zero for the ordinary
-traversal and counts children rejected before canonicalization for a pruned traversal.
+Traversal statistics returned by [`generation_statistics`](@ref).
+
+`relabeling_count` is the number of port relabelings the traversal canonicalizes over, and
+`layer_states[k]` the number of canonical states with `k - 1` placed edges. `transitions` counts the
+children, `canonicalization_calls` the canonicalizations, `merged_transitions` the children that
+joined an existing canonical state, and `pruned_transitions` the children rejected by
+[`keep`](@ref) before canonicalization (zero without a pruning rule).
 """
 struct PortGenerationStats
     relabeling_count::Int
@@ -336,7 +359,7 @@ function generate_weighted_with_stats(
     return _generate_weighted_with_stats(problem, policy, transport)
 end
 
-"""Run weighted generation and return only its traversal statistics."""
+# Runs weighted generation and returns only its traversal statistics.
 function generation_statistics(
     problem::ColoredPortProblem;
     policy=AcceptAllPortPolicy(),

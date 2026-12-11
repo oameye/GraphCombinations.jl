@@ -129,11 +129,8 @@ function _canonical_form_inplace_permutations(
     return current_canonical
 end
 
-"""
-    canonical_form(graph::GraphRep, internal_indices::UnitRange{Int})::GraphRep
-
-Return the lexicographically smallest representation under permutations of `internal_indices`.
-"""
+# The lexicographically smallest representation of `graph` under permutations of
+# `internal_indices`.
 function canonical_form(graph::GraphRep, internal_indices::UnitRange{Int})::GraphRep
     return _canonical_form_inplace_permutations(graph, internal_indices)
 end
@@ -203,5 +200,5 @@ function _is_connected_graph_rep(graph::GraphRep, num_vertices::Int)::Bool
     end
 end
 
-"""Calculate the total degree from `n[k] = number of degree-k vertices`."""
+# The total degree from `n[k] = number of degree-k vertices`.
 total_degree(n::AbstractVector{<:Integer}) = sum(k * nk for (k, nk) in enumerate(n))

@@ -27,10 +27,11 @@ ComponentScratch() = ComponentScratch((Int[] for _ in 1:18)...)
 """
     CanonicalizationWorkspace()
 
-Reusable search storage for [`canonicalize!`](@ref). It is cheap to create: the kernels are built
-on first use and grow with the largest graph seen. One workspace serves directed and undirected
-graphs, with or without edge colors and multi-edges. A workspace, and every `Canonicalization` it
-returns, belongs to one task.
+Create reusable search storage for [`canonicalize!`](@ref).
+
+Creation is cheap: the kernels are built on first use and grow with the largest graph seen. One
+workspace serves directed and undirected graphs, with or without edge colors and multi-edges. A
+workspace, and every [`Canonicalization`](@ref) it returns, belongs to one task.
 """
 mutable struct CanonicalizationWorkspace
     capacity::Int
@@ -76,8 +77,10 @@ end
 """
     Canonicalization
 
-Result of [`canonicalize`](@ref): a canonical labeling and the automorphism group order. Read it
-with [`canonical_permutation`](@ref), [`canonical_rank`](@ref), [`group_order`](@ref) and
+Result of [`canonicalize`](@ref) and [`canonicalize!`](@ref): a canonical labeling of a graph and
+the order of its automorphism group.
+
+Read it with [`canonical_permutation`](@ref), [`canonical_rank`](@ref), [`group_order`](@ref) and
 [`has_trivial_automorphisms`](@ref). A result of `canonicalize!` views its workspace and is valid
 until the next call on it; `copy` detaches it.
 """
@@ -97,24 +100,40 @@ end
 """
     canonical_permutation(c)
 
-`p[i]` is the original vertex at canonical position `i`, so `relabel(g, p)` is the canonical
-form. Canonical positions are grouped by increasing vertex color.
+Return the original vertex at each canonical position of the [`Canonicalization`](@ref) `c`.
+
+`relabel(g, canonical_permutation(c))` is the canonical form of the canonicalized graph `g`.
+Canonical positions are grouped by increasing vertex color.
+
+See also [`canonical_rank`](@ref), [`relabel`](@ref).
 """
 canonical_permutation(c::Canonicalization) = c.permutation
 
 """
     canonical_rank(c, v)
 
-The canonical position of original vertex `v`; the inverse of [`canonical_permutation`](@ref).
+Return the canonical position of original vertex `v` under the [`Canonicalization`](@ref) `c`.
+
+It inverts [`canonical_permutation`](@ref): `canonical_permutation(c)[canonical_rank(c, v)] == v`.
 """
 canonical_rank(c::Canonicalization, v::Integer)::Int = c.rank[v]
 
 """
-    group_order(c)
-    group_order(Int, c)
+    group_order(x)
+    group_order(Int, x)
 
-Order of the automorphism group of the canonicalized graph, as a `BigInt`, or as an `Int`
-(`OverflowError` if it does not fit). The order is exact for every graph.
+Return the order of the automorphism group recorded in `x`, as a `BigInt` or as an `Int`.
+
+`x` is a [`Canonicalization`](@ref) or an [`AutomorphismGroup`](@ref). The order is exact for every
+graph; `group_order(Int, x)` raises `OverflowError` when it exceeds `typemax(Int)`.
+
+# Examples
+```jldoctest
+julia> K6 = ColoredGraph(6, [i => j for i in 1:6 for j in (i + 1):6]);
+
+julia> group_order(canonicalize(K6))
+720
+```
 """
 function group_order(c::Canonicalization)::BigInt
     return iszero(c.order) ? prod(BigInt, c.factors) : BigInt(c.order)
@@ -126,9 +145,10 @@ function group_order(::Type{Int}, c::Canonicalization)::Int
 end
 
 """
-    has_trivial_automorphisms(c)
+    has_trivial_automorphisms(x)
 
-Whether the identity is the only automorphism of the canonicalized graph.
+Return whether the identity is the only automorphism recorded in `x`, a
+[`Canonicalization`](@ref) or an [`AutomorphismGroup`](@ref).
 """
 has_trivial_automorphisms(c::Canonicalization)::Bool = isone(c.order)
 
@@ -442,8 +462,14 @@ end
 """
     canonicalize!(ws, g)
 
-Canonicalize `g` (a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref)) with the workspace
-`ws`. The result views `ws` and is valid until the next call on it. The builder is not mutated.
+Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
+
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
+result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
+workspace canonicalizes a builder of one edge color without allocating; a builder with several
+edge colors is first converted to a graph.
+
+See also [`CanonicalizationWorkspace`](@ref).
 """
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph)
     return _run_kernel!(ws, _load_entries!(ws, g))
@@ -459,8 +485,22 @@ end
 """
     canonicalize(g)
 
-Canonical labeling and automorphism group order of `g`, as a [`Canonicalization`](@ref). The
-kernel is chosen from isomorphism invariants of `g`, so the result is canonical.
+Return the canonical labeling of the graph `g` and the order of its automorphism group, as a
+[`Canonicalization`](@ref).
+
+Isomorphisms preserve vertex colors and edge colors, and edges count with multiplicity. The kernel
+is chosen from isomorphism invariants of `g`, so isomorphic graphs get the same
+[`canonical_form`](@ref). A disconnected graph is canonicalized component by component, with
+canonical positions still grouped by vertex color. Each call allocates its storage; loops use
+[`canonicalize!`](@ref).
+
+# Examples
+```jldoctest
+julia> g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3]);
+
+julia> group_order(canonicalize(g))
+2
+```
 """
 function canonicalize(g::Union{ColoredMultigraph,GraphBuilder})
     return copy(canonicalize!(CanonicalizationWorkspace(), g))
@@ -470,8 +510,11 @@ end
     canonical_form(g)
     canonical_form(g, c)
 
-The canonical image of `g`, a `ColoredGraph` or `ColoredDiGraph`. With a `Canonicalization` `c`
-of `g`, the image is built without a second search.
+Return the canonical image of the graph `g`, a graph of the same type.
+
+Two graphs are isomorphic exactly when their canonical forms are equal. With a
+[`Canonicalization`](@ref) `c` of `g`, the image is built without a second search; `g` may then
+also be a [`GraphBuilder`](@ref).
 """
 canonical_form(g::ColoredMultigraph) = canonical_form(g, canonicalize(g))
 function canonical_form(g::ColoredMultigraph, c::Canonicalization)
@@ -485,7 +528,9 @@ canonical_form(b::GraphBuilder{G}) where {G} = canonical_form(G(b))
 """
     is_isomorphic(g, h)
 
-Whether `g` and `h` are isomorphic, preserving vertex and edge colors.
+Return whether the graphs `g` and `h` are isomorphic, preserving vertex and edge colors.
+
+See also [`isomorphism`](@ref).
 """
 function is_isomorphic(g::ColoredMultigraph{D}, h::ColoredMultigraph{D})::Bool where {D}
     num_vertices(g) == num_vertices(h) && num_edges(g) == num_edges(h) || return false
@@ -496,7 +541,22 @@ end
 """
     isomorphism(g, h)
 
-A permutation `p` with `relabel(g, p) == h`, or `nothing` if `g` and `h` are not isomorphic.
+Return a permutation `p` with `relabel(g, p) == h`, or `nothing` if the graphs `g` and `h` are not
+isomorphic.
+
+Isomorphisms preserve vertex and edge colors.
+
+# Examples
+```jldoctest
+julia> g, h = ColoredGraph([1, 2], [1 => 2]), ColoredGraph([2, 1], [1 => 2]);
+
+julia> isomorphism(g, h)
+2-element Vector{Int64}:
+ 2
+ 1
+```
+
+See also [`is_isomorphic`](@ref), [`relabel`](@ref).
 """
 function isomorphism(g::ColoredMultigraph{D}, h::ColoredMultigraph{D}) where {D}
     num_vertices(g) == num_vertices(h) || return nothing
@@ -510,8 +570,10 @@ end
 """
     AutomorphismGroup
 
-Result of [`automorphism_group`](@ref): read it with [`group_order`](@ref),
-[`has_trivial_automorphisms`](@ref), [`orbits`](@ref) and [`generators`](@ref).
+Result of [`automorphism_group`](@ref): the automorphism group of a graph.
+
+Read it with [`group_order`](@ref), [`has_trivial_automorphisms`](@ref), [`orbits`](@ref) and
+[`generators`](@ref).
 """
 struct AutomorphismGroup
     order::Int
@@ -523,8 +585,19 @@ end
 """
     automorphism_group(g)
 
-The automorphism group of `g`, preserving vertex and edge colors: its exact order, the orbits of
-the vertices and a generating set.
+Return the automorphism group of the graph `g` as an [`AutomorphismGroup`](@ref).
+
+Automorphisms preserve vertex and edge colors. The group holds its exact order, the orbits of the
+vertices and a generating set. It always runs the general search, so for the order alone
+[`canonicalize`](@ref) is faster.
+
+# Examples
+```jldoctest
+julia> G = automorphism_group(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]));
+
+julia> group_order(G), orbits(G)
+(8, [1, 1, 1, 1])
+```
 """
 function automorphism_group(g::ColoredMultigraph)
     ws = CanonicalizationWorkspace()
@@ -579,14 +652,16 @@ has_trivial_automorphisms(G::AutomorphismGroup)::Bool = isone(G.order)
 """
     orbits(G)
 
-For each vertex, the smallest vertex of its orbit under the automorphism group `G`.
+Return, for each vertex, the smallest vertex of its orbit under the automorphism group `G`.
 """
 orbits(G::AutomorphismGroup) = G.orbits
 
 """
     generators(G)
 
-Permutations that generate the automorphism group `G`, each as images: `p[v]` is the image of
-vertex `v`. The identity group has none.
+Return permutations that generate the automorphism group `G`.
+
+Each permutation lists images: `p[v]` is the image of vertex `v`. The identity group has no
+generators.
 """
 generators(G::AutomorphismGroup) = G.generators

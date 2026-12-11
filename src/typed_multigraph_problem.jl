@@ -232,7 +232,7 @@ end
 
 vertex_degrees(problem::TypedMultigraphProblem)::Vector{Int} = copy(problem._degrees)
 
-"""Return a copy of the opaque vertex colors/types."""
+# A copy of the opaque vertex colors/types.
 vertex_colors(problem::TypedMultigraphProblem)::Vector{Int} = copy(problem._vertex_colors)
 
 """Return a copy of the symmetric pair-local edge-admissibility matrix."""

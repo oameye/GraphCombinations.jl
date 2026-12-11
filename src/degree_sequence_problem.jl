@@ -25,7 +25,7 @@ function DegreeSequenceProblem(
     return DegreeSequenceProblem(normalized, fixed)
 end
 
-"""Return a copy of the prescribed vertex degrees."""
+# A copy of the prescribed vertex degrees.
 vertex_degrees(problem::DegreeSequenceProblem)::Vector{Int} = copy(problem._degrees)
 
 """Return the number of individually fixed prefix vertices."""

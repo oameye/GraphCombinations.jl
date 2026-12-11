@@ -191,7 +191,10 @@ else
 
     @testset "Doctests" begin
         using Documenter
-        Documenter.doctest(GraphCombinations)
+        DocMeta.setdocmeta!(
+            GraphCombinations, :DocTestSetup, :(using GraphCombinations); recursive=true
+        )
+        Documenter.doctest(GraphCombinations; manual=false)
     end
 end
 

@@ -1044,7 +1044,7 @@ function canonicalize_directed!(
     return buffer
 end
 
-"""Return the canonical rank of one old vertex from the active in-place result."""
+# The canonical rank of one old vertex from the active in-place result.
 @inline function canonical_rank(
     buffer::DirectedCanonicalizationBuffer, old_vertex::Integer
 )::Int
