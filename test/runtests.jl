@@ -1,9 +1,4 @@
-using Preferences: set_preferences!
-
 const STATIC_ANALYSIS = "static" in ARGS
-set_preferences!(
-    "GraphCombinations", "dispatch_doctor_mode" => (STATIC_ANALYSIS ? "disable" : "error")
-)
 
 using Test, GraphCombinations
 
@@ -184,5 +179,20 @@ else
     @testset "Doctests" begin
         using Documenter
         Documenter.doctest(GraphCombinations)
+    end
+end
+
+# The suite is the workload: StrictModeTest proves every method it compiled type-stable.
+if !STATIC_ANALYSIS
+    using StrictMode: nfailures
+    using StrictModeTest: test_compiled
+    @testset "StrictMode type stability" begin
+        for mod in (
+            GraphCombinations,
+            GraphCombinations.DirectedLevelwise,
+            GraphCombinations.DirectedRecursive,
+        )
+            @test nfailures(test_compiled(mod; guarantees=(:typestable,))) == 0
+        end
     end
 end

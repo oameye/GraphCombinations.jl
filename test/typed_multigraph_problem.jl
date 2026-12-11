@@ -77,8 +77,12 @@ function _brute_typed_results(problem::TypedMultigraphProblem)
     mappings = _brute_typed_mappings(degrees, colors, allowed, fixed_vertex_count(problem))
     topologies = Dict{Vector{Pair{Int,Int}},Int}()
 
-    GCTyped._foreach_labeled_multigraph(degrees) do graph
-        all(allowed[edge.first, edge.second] for edge in graph) || return nothing
+    # Collect first: assertions inside the generator's callback would make its specialization
+    # type-unstable.
+    labeled = Vector{Pair{Int,Int}}[]
+    GCTyped._foreach_labeled_multigraph(graph -> push!(labeled, copy(graph)), degrees)
+    for graph in labeled
+        all(allowed[edge.first, edge.second] for edge in graph) || continue
         candidates = [_brute_mapped_graph(graph, mapping) for mapping in mappings]
         best = first(candidates)
         for candidate in @view candidates[2:end]
@@ -90,7 +94,6 @@ function _brute_typed_results(problem::TypedMultigraphProblem)
         else
             topologies[best] = automorphism_order
         end
-        return nothing
     end
 
     results = Tuple{Vector{Pair{Int,Int}},BigInt}[]

@@ -79,7 +79,11 @@ end
         partition_to_reference = Dict{GC.GraphRep,GC.GraphRep}()
         reference_to_partition = Dict{GC.GraphRep,GC.GraphRep}()
         degrees = GC._vertex_degrees(n)
-        GC._foreach_labeled_multigraph(degrees) do graph
+        # Collect first: assertions inside the generator's callback would make its
+        # specialization type-unstable.
+        labeled = GC.GraphRep[]
+        GC._foreach_labeled_multigraph(graph -> push!(labeled, copy(graph)), degrees)
+        for graph in labeled
             reference = ReferenceGC.canonical_form_reference(graph, internal_indices)
             canonicalization = GC._canonicalize_with_automorphisms(graph, internal_indices)
             partition = GC._partition_canonicalize(graph, degrees, n[1])
@@ -108,7 +112,6 @@ end
             end
 
             canonical_checks[] += 1
-            return nothing
         end
         @test canonical_checks[] == GC._count_labeled_multigraphs(n)
         @test length(partition_to_reference) == length(reference_to_partition)
