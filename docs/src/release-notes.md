@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Julia 1.12 and StrictMode
+
+GraphCombinations requires Julia 1.12. DispatchDoctor is no longer a dependency: the test suite
+now proves every method it compiles type-stable with StrictModeTest, and the test dependencies
+live in `test/Project.toml`.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
