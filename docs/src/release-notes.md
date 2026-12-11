@@ -47,7 +47,9 @@ parent's. Above 64 vertices it now takes 0.26 to 0.94 times the time of prepared
 `densenauty` on cycles of 80 and 100 vertices, the 7-cube, rook 9x9 and Paley 73, where it was up
 to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster. Edge
 multiplicities whose weighted degrees overflow `Int` in its refinement keys raise an
-`OverflowError`.
+`OverflowError`. As nauty, it takes singleton splitters first and, at the first two
+levels, the target cell whose neighbors split the most cells; canonical images of graphs on this
+route therefore differ from v0.5.0, while automorphism orders are unchanged.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
