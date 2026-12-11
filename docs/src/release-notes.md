@@ -46,7 +46,7 @@ removed. The port extension names (`ColoredPortEdge`, `ColoredPortState`, `PortR
 | `WeightedPortCompletion` | `GeneratedGraph`; `r.port_edges`, `r.weight` |
 | `AcceptAllPortPolicy()`, `MultiplicityPortTransport()` | `Multiplicities()` |
 | `PortGenerationStats` | the second value of `generation_statistics` |
-| `generation_statistics(p; policy, transport)` | `last(GraphCombinations.generation_statistics(p, AnyConnectivity, transport))` |
+| `generation_statistics(p; policy, transport)` | `last(GraphCombinations.generation_statistics(p, AnyConnectivity, transport))`; the field `automorphisms` becomes `relabeling_count` |
 | `canonical_relabeling(problem, state)`, `relabel_port_state` | the witness passed to the transport replaces them |
 | `generate_weighted_with_stats` | `GraphCombinations.generation_statistics(p, AnyConnectivity, transport)` |
 | `initial_port_weight`, `transport_port_weight` | `initial_weight`, `transport_weight`; the weight type is the parameter of `AbstractTransport{W}` |

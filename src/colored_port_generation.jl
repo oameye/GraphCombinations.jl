@@ -211,6 +211,7 @@ end
 
 struct _PortCanonicalizationAction
     mapping::Vector{Int}
+    inverse::Vector{Int}
     source_counts::Vector{Int}
     target_counts::Vector{Int}
 end
@@ -229,7 +230,9 @@ function _port_canonicalization_actions(
         else
             _vertex_block_coordinate_action(mapping, num_target_colors)
         end
-        actions[i] = _PortCanonicalizationAction(mapping, source_counts, target_counts)
+        actions[i] = _PortCanonicalizationAction(
+            mapping, invperm(mapping), source_counts, target_counts
+        )
     end
     return actions
 end
@@ -379,12 +382,12 @@ function _canonicalize_port_state(
     state::_PortMatchingState,
     actions::Vector{_PortCanonicalizationAction},
     workspace::_PortCanonicalizationWorkspace,
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int}}
+)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
     first_action = first(actions)
     best_key = _mapped_port_key(state, first_action)
-    best_mapping = first_action.mapping
+    best = first_action
     length(actions) == 1 &&
-        return best_key, _state_from_port_key(state, best_key), best_mapping
+        return best_key, _state_from_port_key(state, best_key), best.mapping, best.inverse
 
     _prepare_port_workspace!(workspace, state)
     @inbounds for i in 2:length(actions)
@@ -400,10 +403,10 @@ function _canonicalize_port_state(
             copyto!(best_key.edges, workspace.edges)
             copyto!(best_key.source_ports, workspace.source_ports)
             copyto!(best_key.target_ports, workspace.target_ports)
-            best_mapping = action.mapping
+            best = action
         end
     end
-    return best_key, _state_from_port_key(state, best_key), best_mapping
+    return best_key, _state_from_port_key(state, best_key), best.mapping, best.inverse
 end
 
 function _canonicalize_port_state(
@@ -415,7 +418,7 @@ end
 
 function _canonicalize_port_state(
     state::_PortMatchingState, actions::Vector{_PortCanonicalizationAction}
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int}}
+)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
     workspace = _PortCanonicalizationWorkspace(state)
     return _canonicalize_port_state(state, actions, workspace)
 end
@@ -427,7 +430,7 @@ have identical remaining matching spaces as well as isomorphic completed edges.
 """
 function _canonicalize_port_state(
     problem::_PortMatchingProblem, state::_PortMatchingState
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int}}
+)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
     automorphisms = _port_automorphisms(problem)
     actions = _port_canonicalization_actions(problem, automorphisms)
     return _canonicalize_port_state(state, actions)
@@ -520,11 +523,11 @@ function _weighted_port_matchings_with_stats(
         _PortEdge[], copy(problem.source_ports), copy(problem.target_ports)
     )
     workspace = _PortCanonicalizationWorkspace(initial)
-    initial_key, initial_state, initial_mapping = _canonicalize_port_state(
+    initial_key, initial_state, initial_mapping, initial_inverse = _canonicalize_port_state(
         initial, actions, workspace
     )
     initial_weight = _initial_port_weight(
-        transport, initial, initial_state, initial_mapping
+        transport, initial, initial_state, initial_mapping, initial_inverse
     )
     states = Dict(initial_key => _WeightedPortState{BigInt}(initial_state, initial_weight))
     layer_states = Int[1]
@@ -564,12 +567,18 @@ function _weighted_port_matchings_with_stats(
                         _PortEdge(source_vertex, target_vertex, source_color, target_color),
                     )
                     child = _PortMatchingState(child_edges, child_sources, child_targets)
-                    key, canonical, mapping = _canonicalize_port_state(
+                    key, canonical, mapping, inverse = _canonicalize_port_state(
                         child, actions, workspace
                     )
                     canonicalization_calls += 1
                     child_weight = _transport_port_weight(
-                        transport, weighted.weight, multiplicity, child, canonical, mapping
+                        transport,
+                        weighted.weight,
+                        multiplicity,
+                        child,
+                        canonical,
+                        mapping,
+                        inverse,
                     )
                     merged_transitions += Int(
                         _accumulate_port_state!(next_states, key, canonical, child_weight)

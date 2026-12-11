@@ -41,11 +41,11 @@ function _weighted_port_matchings_pruned_with_stats(
         _PortEdge[], copy(problem.source_ports), copy(problem.target_ports)
     )
     workspace = _PortCanonicalizationWorkspace(initial)
-    initial_key, initial_state, initial_mapping = _canonicalize_port_state(
+    initial_key, initial_state, initial_mapping, initial_inverse = _canonicalize_port_state(
         initial, actions, workspace
     )
     initial_weight = _initial_port_weight(
-        transport, initial, initial_state, initial_mapping
+        transport, initial, initial_state, initial_mapping, initial_inverse
     )
     states = Dict(initial_key => _WeightedPortState{W}(initial_state, initial_weight))
     layer_states = Int[1]
@@ -91,12 +91,18 @@ function _weighted_port_matchings_pruned_with_stats(
                         continue
                     end
 
-                    key, canonical, mapping = _canonicalize_port_state(
+                    key, canonical, mapping, inverse = _canonicalize_port_state(
                         child, actions, workspace
                     )
                     canonicalization_calls += 1
                     child_weight = _transport_port_weight(
-                        transport, weighted.weight, multiplicity, child, canonical, mapping
+                        transport,
+                        weighted.weight,
+                        multiplicity,
+                        child,
+                        canonical,
+                        mapping,
+                        inverse,
                     )
                     merged_transitions += Int(
                         _accumulate_port_state!(next_states, key, canonical, child_weight)

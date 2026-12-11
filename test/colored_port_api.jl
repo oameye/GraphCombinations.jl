@@ -52,12 +52,12 @@ end
     @test completions == with_stats
     @test [(result.edges, result.weight) for result in completions] == internal
     @test sum(result -> result.weight, completions) == factorial(big(3))
-    @test stats.automorphisms == factorial(3)
+    @test stats.relabeling_count == factorial(3)
     @test stats.pruned_transitions == 0
     @test stats.canonicalization_calls == stats.transitions + 1
 
     stats_only = @inferred GC.generation_statistics(problem)
-    @test stats_only.automorphisms == stats.automorphisms
+    @test stats_only.relabeling_count == stats.relabeling_count
     @test stats_only.layer_states == stats.layer_states
     @test stats_only.transitions == stats.transitions
     @test stats_only.canonicalization_calls == stats.canonicalization_calls
@@ -137,7 +137,7 @@ end
 
     recording = RecordingPortTransport(0, false, true)
     @test_throws ErrorException GC._transport_port_weight(
-        recording, big(1), 1, state._state, state._state, [1]
+        recording, big(1), 1, state._state, state._state, [1], [1]
     )
 end
 

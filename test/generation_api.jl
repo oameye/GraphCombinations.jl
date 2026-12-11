@@ -155,3 +155,20 @@ end
     @test sort(p) == 1:2
     @test all(v -> p[canonical_rank(witness, v)] == v, 1:2)
 end
+
+# Checks inside the traversal that the witness's permutation inverts its ranks without
+# allocating, then counts like `Multiplicities`.
+struct CheckedWitness <: GC.AbstractTransport{Int} end
+function GC.transport_weight(::CheckedWitness, parent::Int, multiplicity::Int, _, _, _, w)
+    p = canonical_permutation(w)
+    all(v -> p[canonical_rank(w, v)] == v, eachindex(p)) || error("not an inverse")
+    iszero(@allocated canonical_permutation(w)) || error("canonical_permutation allocates")
+    return parent * multiplicity
+end
+
+@testset "witness permutation inside a transport" begin
+    p = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
+    plain = generate_graphs(p, AnyConnectivity)
+    checked = generate_graphs(p, AnyConnectivity, CheckedWitness())
+    @test [(r.graph, r.weight) for r in checked] == [(r.graph, Int(r.weight)) for r in plain]
+end

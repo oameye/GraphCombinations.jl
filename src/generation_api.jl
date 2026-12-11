@@ -407,12 +407,13 @@ keep(::AbstractTransport, state, added_edge) = true
     raw::_PortMatchingState,
     canonical::_PortMatchingState,
     mapping::Vector{Int},
+    inverse::Vector{Int},
 )::W where {W}
     return initial_weight(
         transport,
         ColoredPortState(raw),
         ColoredPortState(canonical),
-        _port_relabeling_view(mapping),
+        _port_relabeling_view(mapping, inverse),
     )
 end
 
@@ -423,6 +424,7 @@ end
     raw_child::_PortMatchingState,
     canonical_child::_PortMatchingState,
     mapping::Vector{Int},
+    inverse::Vector{Int},
 )::W where {W}
     return transport_weight(
         transport,
@@ -431,7 +433,7 @@ end
         last(raw_child.edges),
         ColoredPortState(raw_child),
         ColoredPortState(canonical_child),
-        _port_relabeling_view(mapping),
+        _port_relabeling_view(mapping, inverse),
     )
 end
 
@@ -444,6 +446,7 @@ end
     raw_child::_PortMatchingState,
     canonical_child::_PortMatchingState,
     mapping::Vector{Int},
+    inverse::Vector{Int},
 )::BigInt
     return transport_weight(
         transport,
@@ -452,7 +455,7 @@ end
         last(raw_child.edges),
         ColoredPortState(raw_child),
         ColoredPortState(canonical_child),
-        _port_relabeling_view(mapping),
+        _port_relabeling_view(mapping, inverse),
     )
 end
 
@@ -476,7 +479,7 @@ canonical_rank(w::PortRelabeling, v::Integer)::Int = w.vertex_map[v]
 
 The original vertex at each canonical label; the inverse of `canonical_rank`.
 """
-canonical_permutation(w::PortRelabeling)::Vector{Int} = invperm(w.vertex_map._parent)
+canonical_permutation(w::PortRelabeling) = w.inverse
 
 function _port_matchings(p::PortMatching, ::Multiplicities)
     return _weighted_port_matchings_compact_with_stats(p.problem)

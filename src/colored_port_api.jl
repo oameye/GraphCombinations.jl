@@ -97,14 +97,16 @@ read-only vector.
 """
 struct PortRelabeling
     vertex_map::_ReadOnlyArray{Int,1,Vector{Int}}
+    inverse::_ReadOnlyArray{Int,1,Vector{Int}}
 end
 
 function PortRelabeling(vertex_map::AbstractVector{<:Integer})
-    return PortRelabeling(_ReadOnlyArray(collect(Int, vertex_map)))
+    map = collect(Int, vertex_map)
+    return PortRelabeling(_ReadOnlyArray(map), _ReadOnlyArray(invperm(map)))
 end
 
-@inline _port_relabeling_view(vertex_map::Vector{Int}) =
-    PortRelabeling(_ReadOnlyArray(vertex_map))
+@inline _port_relabeling_view(vertex_map::Vector{Int}, inverse::Vector{Int}) =
+    PortRelabeling(_ReadOnlyArray(vertex_map), _ReadOnlyArray(inverse))
 
 """
     WeightedPortCompletion
@@ -124,11 +126,12 @@ Base.:(==)(a::WeightedPortCompletion, b::WeightedPortCompletion) = isequal(a, b)
 """
     PortGenerationStats
 
-Search statistics for weighted colored-port generation. `pruned_transitions` is zero for the
-ordinary traversal and counts children rejected before canonicalization for a pruned traversal.
+Search statistics for weighted colored-port generation. `relabeling_count` is the number of
+port relabelings the traversal canonicalizes over. `pruned_transitions` is zero for the ordinary
+traversal and counts children rejected before canonicalization for a pruned traversal.
 """
 struct PortGenerationStats
-    automorphisms::Int
+    relabeling_count::Int
     layer_states::Vector{Int}
     transitions::Int
     canonicalization_calls::Int
@@ -227,12 +230,13 @@ end
     raw_state::_PortMatchingState,
     canonical_state::_PortMatchingState,
     mapping::Vector{Int},
+    inverse::Vector{Int},
 )::BigInt
     return initial_port_weight(
         transport,
         ColoredPortState(raw_state),
         ColoredPortState(canonical_state),
-        _port_relabeling_view(mapping),
+        _port_relabeling_view(mapping, inverse),
     )
 end
 
@@ -243,6 +247,7 @@ end
     raw_child::_PortMatchingState,
     canonical_child::_PortMatchingState,
     mapping::Vector{Int},
+    inverse::Vector{Int},
 )::BigInt
     isempty(raw_child.edges) &&
         error("Internal error: a transported child must contain the added edge.")
@@ -253,7 +258,7 @@ end
         last(raw_child.edges),
         ColoredPortState(raw_child),
         ColoredPortState(canonical_child),
-        _port_relabeling_view(mapping),
+        _port_relabeling_view(mapping, inverse),
     )
 end
 
@@ -352,7 +357,7 @@ function canonical_relabeling(
     problem::ColoredPortProblem, state::ColoredPortState
 )::Tuple{ColoredPortState,PortRelabeling}
     _, canonical, mapping = _canonicalize_port_state(problem._problem, state._state)
-    return ColoredPortState(canonical), _port_relabeling_view(copy(mapping))
+    return ColoredPortState(canonical), PortRelabeling(mapping)
 end
 
 """Apply a `PortRelabeling` to a partial colored-port state."""
