@@ -31,6 +31,7 @@ Port matchings accept a transport, a type that says how a weight moves along the
 ```@docs
 AbstractTransport
 Multiplicities
+AbstractMultiplicities
 transport_weight
 initial_weight
 keep
@@ -47,6 +48,15 @@ GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
 
 m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 [(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, SignedNoLoops())]
+```
+
+A rule that only prunes keeps the faster traversal of `Multiplicities` when its type subtypes `AbstractMultiplicities`. The 3-cycle is again the only class without a loop, now with its two labeled matchings:
+
+```@example weights
+struct NoLoops <: GC.AbstractMultiplicities end
+GC.keep(::NoLoops, _, edge) = edge.source != edge.target
+
+[(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, NoLoops())]
 ```
 
 ## Signs of anticommuting fields
