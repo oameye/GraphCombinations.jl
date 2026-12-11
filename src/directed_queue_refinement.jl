@@ -23,6 +23,9 @@ mutable struct DirectedSparseRows
     bits::Bool
     words::Int
     edges_per_vertex::Int
+    # A refinement key is `out_count * key_scale + in_count`: `key_scale` exceeds every in-count,
+    # so keys order as the pairs (out_count, in_count).
+    key_scale::Int
     out_bits::Vector{UInt64}
     in_bits::Vector{UInt64}
 end
@@ -43,6 +46,7 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         false,
         0,
         0,
+        1,
         zeros(UInt64, n * cld(n, 64)),
         zeros(UInt64, n * cld(n, 64)),
     )
@@ -66,8 +70,7 @@ struct DirectedQueueRefinementScratch
     queued::Vector{UInt64}
     cursor::Vector{Int}
     splitter::Vector{Int}
-    out_keys::Vector{Int}
-    in_keys::Vector{Int}
+    keys::Vector{Int}
     touched::Vector{Int}
     touched_cells::Vector{Int}
     # Touched members of a cell, by its start.
@@ -94,7 +97,6 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(UInt64, cld(n, 64)),
-        zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -222,12 +224,27 @@ function _directed_rows_complete!(
         rows.symmetric = symmetric
     end
     max_degree = 0
+    max_out_weight = 0
+    max_in_weight = 0
     @inbounds for vertex in 1:n
         degree =
             rows.out_offsets[vertex + 1] - rows.out_offsets[vertex] +
             rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
         max_degree = max(max_degree, degree)
+        out_weight = 0
+        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+            out_weight = Base.checked_add(out_weight, rows.out_weights[edge])
+        end
+        in_weight = 0
+        for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
+            in_weight = Base.checked_add(in_weight, rows.in_weights[edge])
+        end
+        max_out_weight = max(max_out_weight, out_weight)
+        max_in_weight = max(max_in_weight, in_weight)
     end
+    # Symmetric graphs accumulate only out-counts.
+    rows.key_scale = rows.symmetric ? 1 : max_in_weight + 1
+    Base.checked_add(Base.checked_mul(max_out_weight, rows.key_scale), max_in_weight)
     rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
     if rows.bits && !out_bits_ready
@@ -276,19 +293,13 @@ end
 @inline function _directed_queue_key_less(
     scratch::DirectedQueueRefinementScratch, left::Int, right::Int
 )::Bool
-    @inbounds begin
-        left_out = scratch.out_keys[left]
-        right_out = scratch.out_keys[right]
-        left_out == right_out || return left_out < right_out
-        return scratch.in_keys[left] < scratch.in_keys[right]
-    end
+    @inbounds return scratch.keys[left] < scratch.keys[right]
 end
 
 @inline function _directed_queue_key_equal(
     scratch::DirectedQueueRefinementScratch, left::Int, right::Int
 )::Bool
-    @inbounds return scratch.out_keys[left] == scratch.out_keys[right] &&
-                     scratch.in_keys[left] == scratch.in_keys[right]
+    @inbounds return scratch.keys[left] == scratch.keys[right]
 end
 
 @inline function _directed_queue_is_queued(
@@ -389,6 +400,7 @@ end
     end
     touched_count = 0
     symmetric = rows.symmetric
+    scale = rows.key_scale
     n = rows.num_vertices
     words = rows.words
     if rows.bits && splitter_size * rows.edges_per_vertex > n * words
@@ -419,8 +431,7 @@ end
             iszero(out_key) && iszero(in_key) && continue
             touched_count += 1
             scratch.touched[touched_count] = vertex
-            scratch.out_keys[vertex] = out_key
-            scratch.in_keys[vertex] = in_key
+            scratch.keys[vertex] = out_key * scale + in_key
         end
         return touched_count
     end
@@ -429,20 +440,20 @@ end
         if !symmetric
             for edge in rows.out_offsets[member]:(rows.out_offsets[member + 1] - 1)
                 target = rows.out_targets[edge]
-                if iszero(scratch.out_keys[target]) && iszero(scratch.in_keys[target])
+                if iszero(scratch.keys[target])
                     touched_count += 1
                     scratch.touched[touched_count] = target
                 end
-                scratch.in_keys[target] += rows.out_weights[edge]
+                scratch.keys[target] += rows.out_weights[edge]
             end
         end
         for edge in rows.in_offsets[member]:(rows.in_offsets[member + 1] - 1)
             source = rows.in_sources[edge]
-            if iszero(scratch.out_keys[source]) && iszero(scratch.in_keys[source])
+            if iszero(scratch.keys[source])
                 touched_count += 1
                 scratch.touched[touched_count] = source
             end
-            scratch.out_keys[source] += rows.in_weights[edge]
+            scratch.keys[source] += rows.in_weights[edge] * scale
         end
     end
     return touched_count
@@ -502,7 +513,7 @@ function _directed_queue_split_touched!(
             front = start
             for position in start:stop
                 vertex = scratch.lab[position]
-                if iszero(scratch.out_keys[vertex]) && iszero(scratch.in_keys[vertex])
+                if iszero(scratch.keys[vertex])
                     scratch.lab[position] = scratch.lab[front]
                     scratch.lab[front] = vertex
                     front += 1
@@ -585,7 +596,7 @@ function _directed_queue_split_whole!(
         touched_start = start
         for position in start:stop
             vertex = scratch.lab[position]
-            if iszero(scratch.out_keys[vertex]) && iszero(scratch.in_keys[vertex])
+            if iszero(scratch.keys[vertex])
                 scratch.lab[position] = scratch.lab[touched_start]
                 scratch.lab[touched_start] = vertex
                 touched_start += 1
@@ -636,8 +647,7 @@ function _directed_queue_split!(
     end
     @inbounds for index in 1:touched_count
         vertex = scratch.touched[index]
-        scratch.out_keys[vertex] = 0
-        scratch.in_keys[vertex] = 0
+        scratch.keys[vertex] = 0
     end
     return new_cells
 end
