@@ -466,13 +466,26 @@ abstract type AbstractTransport{W} end
 _port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
 
 """
+    AbstractMultiplicities
+
+Supertype of transports whose weight is the number of labeled half-edge matchings, of type
+`BigInt`, and that only add a pruning rule.
+
+A subtype defines [`keep`](@ref) and takes the faster traversal of [`Multiplicities`](@ref). Its
+[`initial_weight`](@ref) and [`transport_weight`](@ref) are fixed, and the state that `keep` sees
+is reused for the next child, so `keep` must not store it.
+"""
+abstract type AbstractMultiplicities <: AbstractTransport{BigInt} end
+
+"""
     Multiplicities()
 
 The default transport: the weight of a class is its number of labeled half-edge matchings.
 
-Its weight type is `BigInt`, and it takes a faster traversal than any custom transport.
+Its weight type is `BigInt`, and it takes a faster traversal than any custom transport that is not
+an [`AbstractMultiplicities`](@ref).
 """
-struct Multiplicities <: AbstractTransport{BigInt} end
+struct Multiplicities <: AbstractMultiplicities end
 
 """
     initial_weight(t, raw, canonical, witness)
@@ -498,7 +511,7 @@ in `parent_weight`.
 function transport_weight end
 
 function transport_weight(
-    ::Multiplicities, parent_weight::BigInt, target_multiplicity::Int, _, _, _, _
+    ::AbstractMultiplicities, parent_weight::BigInt, target_multiplicity::Int, _, _, _, _
 )::BigInt
     return parent_weight * target_multiplicity
 end
@@ -597,6 +610,11 @@ canonical_permutation(w::PortRelabeling) = w.inverse
 
 function _port_matchings(p::PortMatching, ::Multiplicities)
     return _weighted_port_matchings_compact_with_stats(p.problem)
+end
+
+function _port_matchings(p::PortMatching, t::AbstractMultiplicities)
+    keep_child = _CompactKeep(_TransportKeep(t), p.problem)
+    return _weighted_port_matchings_compact_with_stats(p.problem, keep_child)
 end
 
 function _port_matchings(p::PortMatching, t::AbstractTransport)

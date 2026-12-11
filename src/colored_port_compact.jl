@@ -282,6 +282,45 @@ function _accumulate_compact_port_state!(
     return true
 end
 
+struct _CompactKeepAll end
+
+@inline (::_CompactKeepAll)(::Vector{Int}, ::Int, ::_CompactPortLayout)::Bool = true
+
+"""
+Hands a raw compact child to a pruning rule as a `_PortMatchingState`. The buffer is reused for
+every child, so the rule sees it only during the call.
+"""
+struct _CompactKeep{F}
+    keep_child::F
+    state::_PortMatchingState
+end
+
+function _CompactKeep(keep_child::F, problem::_PortMatchingProblem) where {F}
+    state = _PortMatchingState(
+        ColoredPortEdge[], similar(problem.source_ports), similar(problem.target_ports)
+    )
+    return _CompactKeep{F}(keep_child, state)
+end
+
+function (k::_CompactKeep)(
+    child::Vector{Int}, num_edges::Int, layout::_CompactPortLayout
+)::Bool
+    state = k.state
+    resize!(state.edges, num_edges)
+    @inbounds for i in 1:num_edges
+        state.edges[i] = _compact_port_edge(layout, child[i])
+    end
+    copyto!(state.source_ports, 1, child, num_edges + 1, layout.source_length)
+    copyto!(
+        state.target_ports,
+        1,
+        child,
+        num_edges + layout.source_length + 1,
+        layout.target_length,
+    )
+    return k.keep_child(state)
+end
+
 """
 Exact weighted colored-port traversal for the default multiplicity transport with compact states,
 compiled actions and reusable scratch. Same results and statistics as
@@ -290,6 +329,25 @@ compiled actions and reusable scratch. Same results and statistics as
 function _weighted_port_matchings_compact_with_stats(
     problem::_PortMatchingProblem
 )::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PortGenerationStats}
+    results, stats = _weighted_port_matchings_compact_with_stats(problem, _CompactKeepAll())
+    return results,
+    _PortGenerationStats(
+        stats.automorphisms,
+        stats.layer_states,
+        stats.transitions,
+        stats.canonicalization_calls,
+        stats.merged_transitions,
+    )
+end
+
+"""
+The compact multiplicity traversal with the pruning rule `keep_child`, called on each raw child
+before canonicalization. Same results and statistics as
+`_weighted_port_matchings_pruned_with_stats(problem, keep_child)`.
+"""
+function _weighted_port_matchings_compact_with_stats(
+    problem::_PortMatchingProblem, keep_child::F
+)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PrunedPortGenerationStats} where {F}
     layout = _CompactPortLayout(problem)
     actions = _CompactPortActions(problem, layout)
     num_actions = length(actions.count_actions)
@@ -307,6 +365,7 @@ function _weighted_port_matchings_compact_with_stats(
     transitions = 0
     canonicalization_calls = 1
     merged_transitions = 0
+    pruned_transitions = 0
     num_edges = 0
     target_offset = layout.source_length
 
@@ -349,6 +408,11 @@ function _weighted_port_matchings_compact_with_stats(
                     layout, source.vertex, target_vertex, source.color, target_color
                 )
                 child[target_slot] -= 1
+                if !keep_child(child, child_edges, layout)
+                    pruned_transitions += 1
+                    child[target_slot] += 1
+                    continue
+                end
                 canonical = _canonicalize_compact_port_state!(
                     workspace, child, child_edges, actions, layout
                 )
@@ -371,12 +435,13 @@ function _weighted_port_matchings_compact_with_stats(
         weights, next_weights = next_weights, weights
         num_edges = child_edges
         if isempty(states)
-            stats = _PortGenerationStats(
+            stats = _PrunedPortGenerationStats(
                 num_actions,
                 layer_states,
                 transitions,
                 canonicalization_calls,
                 merged_transitions,
+                pruned_transitions,
             )
             return Tuple{Vector{ColoredPortEdge},BigInt}[], stats
         end
@@ -391,8 +456,13 @@ function _weighted_port_matchings_compact_with_stats(
         iszero(weight) || push!(results, (edges, weight))
     end
     sort!(results; lt=(a, b) -> _lexless_port_edges(first(a), first(b)))
-    stats = _PortGenerationStats(
-        num_actions, layer_states, transitions, canonicalization_calls, merged_transitions
+    stats = _PrunedPortGenerationStats(
+        num_actions,
+        layer_states,
+        transitions,
+        canonicalization_calls,
+        merged_transitions,
+        pruned_transitions,
     )
     return results, stats
 end

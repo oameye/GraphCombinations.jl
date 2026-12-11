@@ -185,6 +185,10 @@ else
         include("matching_signs.jl")
     end
 
+    @testset "pruned multiplicities" begin
+        include("pruned_multiplicities.jl")
+    end
+
     @testset "phi-four" begin
         include("phi-four.jl")
     end

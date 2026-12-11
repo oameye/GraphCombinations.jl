@@ -7,6 +7,8 @@
 - `MatchingSigns`, a transport that weights every class of a `PortMatching` by the signed number of
   its labeled matchings. It is the sign of Wick's theorem for anticommuting fields, and classes
   whose signs cancel are dropped.
+- `AbstractMultiplicities`, the supertype of transports that weight by multiplicity and only add
+  a `keep` rule. They take the faster traversal of `Multiplicities` instead of the general one.
 - `PortMatching` takes a fifth argument `loops` that says which ports of one vertex may be matched
   to each other, separately from the pairs of two vertices. `allowed_loops` returns it.
 
