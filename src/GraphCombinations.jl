@@ -21,6 +21,7 @@ using DispatchDoctor: @stable
     include("directed_levelwise/DirectedLevelwise.jl")
     include("directed_recursive/DirectedRecursive.jl")
     include("directed_selector.jl")
+    include("directed_sparse_canonical.jl")
     include("directed_components.jl")
     include("directed_relations.jl")
     include("directed_relation_packed.jl")
@@ -51,6 +52,7 @@ export allgraphs,
     DirectedGCGraph,
     DirectedGCGraphBuffer,
     DirectedSparseGCGraph,
+    DirectedSparseCanonicalizationBuffer,
     DirectedCanonicalizationResult,
     DirectedCanonicalizationWorkspace,
     DirectedCanonicalizationBuffer,

@@ -30,7 +30,11 @@ rows. `canonicalize_directed_simple!` gives it the same result as the dense `Dir
 the same edges. On graphs that leave the one-word kernels it never stores or scans the
 `num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 0.86 times the
 time of prepared nauty_jll `densenauty`, and 0.58 times with `materialize_canonical=false`, where
-dense input takes 1.55 times.
+dense input takes 1.55 times. `DirectedSparseCanonicalizationBuffer(capacity, edge_capacity)` receives the canonical image of
+sparse input as sorted sparse rows, written in time and memory linear in the number of edges;
+`canonical_graph` returns it as a `DirectedSparseGCGraph`, which compares and hashes by value.
+On a random graph with 1000 vertices and 5000 edges it takes 93 µs and a 109 KiB buffer, where
+the dense image takes 167 µs and 7.8 MiB.
 
 ### Faster general route
 
@@ -45,7 +49,24 @@ an automorphism; it splits only touched cells on graphs of low degree, counts la
 and tests twins by neighbor bits on simple graphs, and derives each child's partition from its
 parent's. Above 64 vertices it now takes 0.26 to 0.94 times the time of prepared nauty_jll
 `densenauty` on cycles of 80 and 100 vertices, the 7-cube, rook 9x9 and Paley 73, where it was up
-to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster.
+to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster. Edge
+multiplicities whose weighted degrees overflow `Int` in its refinement keys raise an
+`OverflowError`. As nauty, it takes singleton splitters first and, at the first two
+levels, the target cell whose neighbors split the most cells; canonical images of graphs on this
+route therefore differ from v0.5.0, while automorphism orders are unchanged. Also as nauty, it orders
+leaves by node invariants (the cell sizes of each refined partition) before their images,
+prunes nodes whose invariants rule out both an automorphism and a better leaf, and stores up to
+64 automorphisms whose fixed points and cycle minima prune children off the first path. Unions
+of directed cycles of several lengths, which took minutes, now take well under a millisecond.
+The search of `canonicalize_directed!` prunes by the stored automorphisms too; it keeps ordering
+leaves by image alone, so its images and witnesses are unchanged, and on those unions it takes
+half a second instead of minutes. A splitter no longer counts neighbors in singleton cells:
+a random digraph with 100 vertices takes 0.83 times its previous time, rook 9x9 0.89 times.
+
+`DirectedSimpleCanonicalizationWorkspace(1000)` takes 52 MiB instead of 892 MiB: its levelwise
+storage is capped at 64 vertices, the only graphs that kernel runs on, and storage for dense
+input grows on its first use. Sparse input with at most 64 vertices builds the packed rows
+directly instead of passing through the workspace matrix.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with

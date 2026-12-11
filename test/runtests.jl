@@ -137,6 +137,10 @@ else
         include("directed_relation_packed.jl")
     end
 
+    @testset "directed general route" begin
+        include("directed_general_route.jl")
+    end
+
     @testset "Wick reference oracle" begin
         include("reference_oracle.jl")
     end

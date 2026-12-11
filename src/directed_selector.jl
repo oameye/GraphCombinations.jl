@@ -1,7 +1,7 @@
 # --- Deterministic structural kernel selection for simple directed graphs ---
 
 """
-    DirectedSimpleCanonicalizationWorkspace(capacity; frontier_capacity=max(256, 16 * capacity))
+    DirectedSimpleCanonicalizationWorkspace(capacity; frontier_capacity=max(256, 16 * min(capacity, 64)))
 
 Reusable workspace for `canonicalize_directed_simple!` on graphs with at most `capacity`
 vertices. It holds both one-word kernels: the recursive stabilizer kernel and the levelwise
@@ -17,11 +17,14 @@ struct DirectedSimpleCanonicalizationWorkspace
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
-    capacity::Integer; frontier_capacity::Integer=max(256, 16 * max(Int(capacity), 1))
+    capacity::Integer; frontier_capacity::Integer=max(256, 16 * clamp(Int(capacity), 1, 64))
 )
+    # The levelwise kernel runs only on graphs with at most 64 vertices.
     return DirectedSimpleCanonicalizationWorkspace(
         DirectedRecursive.PackedRecursiveStabilizerWorkspace(capacity),
-        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(capacity; frontier_capacity),
+        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(
+            min(Int(capacity), 64); frontier_capacity
+        ),
         DirectedQueueRefinementScratch(capacity),
         zeros(Int, min(Int(capacity), 64)^2),
     )
@@ -70,7 +73,29 @@ function canonicalize_directed_simple!(
             buffer, general, workspace.queue, graph, vertex_colors
         )
     end
-    root = if _directed_has_loop(graph)
+    return _canonicalize_directed_simple_packed!(
+        Returns(nothing), buffer, workspace, graph, vertex_colors, _directed_has_loop(graph)
+    )
+end
+
+# The one-word kernels on prepared packed rows. Only the recursive kernel, which every graph
+# with a loop takes, reads the graph's matrix: `fill_matrix!()` writes it first.
+function _canonicalize_directed_simple_packed!(
+    fill_matrix!::F,
+    buffer::DirectedCanonicalizationBuffer,
+    workspace::DirectedSimpleCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+    has_loop::Bool,
+)::DirectedCanonicalizationBuffer where {F}
+    recursive = workspace.recursive
+    general = recursive.packed.workspace
+    root = if has_loop
+        fill_matrix!()
+        # The recursive kernel's own root step: a discrete root is its only leaf.
+        DirectedRecursive.recursive_discrete_root!(
+            buffer, recursive, graph, vertex_colors
+        ) && return buffer
         -1
     else
         DirectedRecursive.recursive_root_class(recursive, graph, vertex_colors)
@@ -86,6 +111,7 @@ function canonicalize_directed_simple!(
         )
         return buffer
     elseif root < 0
+        has_loop || fill_matrix!()
         return DirectedRecursive.canonicalize_recursive_prepared!(
             buffer, recursive, graph, vertex_colors
         )
@@ -131,16 +157,42 @@ function canonicalize_directed_simple!(
             buffer, general, workspace.queue, graph.rows, graph, vertex_colors
         )
     end
+    length(vertex_colors) == n ||
+        throw(ArgumentError("vertex_colors must have one entry per vertex."))
     dense = workspace.dense
     rows = graph.rows
-    fill!(view(dense, 1:(n * n)), 0)
-    @inbounds for source in 1:n
-        offset = (source - 1) * n
-        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            dense[offset + rows.out_targets[edge]] = rows.out_weights[edge]
-        end
+    matrix = DirectedGCGraph(n, dense)
+    _check_directed_workspace_capacity(buffer, general, matrix)
+    # The packed rows come from the sparse rows; the matrix is written only if the recursive
+    # kernel runs.
+    packed = workspace.recursive.packed
+    has_loop = false
+    @inbounds for vertex in 1:n
+        packed.in_rows[vertex] = 0
     end
-    return canonicalize_directed_simple!(
-        buffer, workspace, DirectedGCGraph(n, dense), vertex_colors
+    @inbounds for source in 1:n
+        row = UInt64(0)
+        source_bit = _packed_directed_vertex_bit(source)
+        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+            target = rows.out_targets[edge]
+            has_loop |= target == source
+            row |= _packed_directed_vertex_bit(target)
+            packed.in_rows[target] |= source_bit
+        end
+        packed.out_rows[source] = row
+    end
+    fill_matrix! =
+        () -> begin
+            fill!(view(dense, 1:(n * n)), 0)
+            @inbounds for source in 1:n
+                offset = (source - 1) * n
+                for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                    dense[offset + rows.out_targets[edge]] = rows.out_weights[edge]
+                end
+            end
+            return nothing
+        end
+    return _canonicalize_directed_simple_packed!(
+        fill_matrix!, buffer, workspace, matrix, vertex_colors, has_loop
     )
 end

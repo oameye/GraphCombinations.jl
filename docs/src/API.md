@@ -60,6 +60,7 @@ DirectedCanonicalizationWorkspace
 DirectedSimpleCanonicalizationWorkspace
 DirectedComponentCanonicalizationWorkspace
 DirectedCanonicalizationBuffer
+DirectedSparseCanonicalizationBuffer
 ```
 
 ### Canonicalization and results
