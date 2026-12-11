@@ -90,7 +90,7 @@ for p in matchings, connectivity in (Connected, AnyConnectivity)
     vertex_colors(p), allowed_pairs(p), source_ports(p), target_ports(p)
 end
 
-struct TrimNoLoops <: GC.AbstractMultiplicities end
+struct TrimNoLoops end
 GC.keep(::TrimNoLoops, state, edge) = edge.source != edge.target
 
 signed = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
@@ -104,7 +104,7 @@ for connectivity in (Connected, AnyConnectivity)
             [(1, 2), (3, 2), (1, 1), (2, 1)], [(3, 2), (1, 1), (3, 1), (2, 2)]
         ),
     )
-    generate_graphs(looped, connectivity, TrimNoLoops())
-    GC.generation_statistics(looped, connectivity, TrimNoLoops())
+    generate_graphs(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
+    GC.generation_statistics(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
 end
 allowed_loops(looped), allowed_loops(signed)

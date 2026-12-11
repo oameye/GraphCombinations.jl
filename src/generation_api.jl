@@ -468,26 +468,28 @@ abstract type AbstractTransport{W} end
 _port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
 
 """
-    AbstractMultiplicities
-
-Supertype of transports whose weight is the number of labeled half-edge matchings, of type
-`BigInt`, and that only add a pruning rule.
-
-A subtype defines [`keep`](@ref) and takes the faster traversal of [`Multiplicities`](@ref). Its
-[`initial_weight`](@ref) and [`transport_weight`](@ref) are fixed, and the state that `keep` sees
-is reused for the next child, so `keep` must not store it.
-"""
-abstract type AbstractMultiplicities <: AbstractTransport{BigInt} end
-
-"""
     Multiplicities()
 
 The default transport: the weight of a class is its number of labeled half-edge matchings.
 
-Its weight type is `BigInt`, and it takes a faster traversal than any custom transport that is not
-an [`AbstractMultiplicities`](@ref).
+Its weight type is `BigInt`, and it takes a faster traversal than a custom transport. A pruning
+rule keeps that traversal through [`PrunedMultiplicities`](@ref).
 """
-struct Multiplicities <: AbstractMultiplicities end
+struct Multiplicities <: AbstractTransport{BigInt} end
+
+"""
+    PrunedMultiplicities(rule)
+
+The weights of [`Multiplicities`](@ref) with the pruning rule `rule`, on the same faster
+traversal.
+
+The type of `rule` defines [`keep`](@ref)`(rule, state, added_edge)`. The state that `keep` sees is
+reused for the next child, so `keep` must not store it. A transport with other weights subtypes
+[`AbstractTransport`](@ref) instead.
+"""
+struct PrunedMultiplicities{R} <: AbstractTransport{BigInt}
+    rule::R
+end
 
 """
     initial_weight(t, raw, canonical, witness)
@@ -513,7 +515,13 @@ in `parent_weight`.
 function transport_weight end
 
 function transport_weight(
-    ::AbstractMultiplicities, parent_weight::BigInt, target_multiplicity::Int, _, _, _, _
+    ::Union{Multiplicities,PrunedMultiplicities},
+    parent_weight::BigInt,
+    target_multiplicity::Int,
+    _,
+    _,
+    _,
+    _,
 )::BigInt
     return parent_weight * target_multiplicity
 end
@@ -522,12 +530,14 @@ end
     keep(t, state, added_edge)
 
 Return whether the transport `t` keeps the raw child `state`, reached by adding `added_edge`;
-`true` by default.
+`true` by default. `t` may also be the rule of a [`PrunedMultiplicities`](@ref), which has no
+default.
 
 The rule must be invariant under the problem's relabelings and monotone: a rejected state has no
 kept extension. Rejected states are not canonicalized.
 """
 keep(::AbstractTransport, state, added_edge) = true
+keep(t::PrunedMultiplicities, state, added_edge) = keep(t.rule, state, added_edge)
 
 @inline function _initial_port_weight(
     transport::AbstractTransport{W},
@@ -614,7 +624,7 @@ function _port_matchings(p::PortMatching, ::Multiplicities)
     return _weighted_port_matchings_compact_with_stats(p.problem)
 end
 
-function _port_matchings(p::PortMatching, t::AbstractMultiplicities)
+function _port_matchings(p::PortMatching, t::PrunedMultiplicities)
     keep_child = _CompactKeep(_TransportKeep(t), p.problem)
     return _weighted_port_matchings_compact_with_stats(p.problem, keep_child)
 end
