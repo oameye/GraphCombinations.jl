@@ -32,7 +32,7 @@ function _brute_port_matchings(problem)
     isempty(permutation) && return weights
 
     while true
-        edges = GC._PortEdge[]
+        edges = GC.ColoredPortEdge[]
         valid = true
         for i in eachindex(sources)
             source_vertex, source_color, _ = sources[i]
@@ -45,7 +45,9 @@ function _brute_port_matchings(problem)
             end
             push!(
                 edges,
-                GC._PortEdge(source_vertex, target_vertex, source_color, target_color),
+                GC.ColoredPortEdge(
+                    source_vertex, target_vertex, source_color, target_color
+                ),
             )
         end
         if valid
@@ -91,14 +93,16 @@ end
     @test isbitstype(GC._PortSourceCursor)
 
     state = GC._PortMatchingState(
-        GC._PortEdge[], reshape([0, 1, 0, 0], 2, 2), zeros(Int, 2, 2)
+        GC.ColoredPortEdge[], reshape([0, 1, 0, 0], 2, 2), zeros(Int, 2, 2)
     )
     source = @inferred GC._first_remaining_source(state)
     @test source.found
     @test source.vertex == 2
     @test source.color == 1
 
-    empty_state = GC._PortMatchingState(GC._PortEdge[], zeros(Int, 2, 2), zeros(Int, 2, 2))
+    empty_state = GC._PortMatchingState(
+        GC.ColoredPortEdge[], zeros(Int, 2, 2), zeros(Int, 2, 2)
+    )
     empty_source = @inferred GC._first_remaining_source(empty_state)
     @test !empty_source.found
     @test empty_source.vertex == 0
@@ -110,10 +114,10 @@ end
         [9, 1, 1], zeros(Int, 3, 1), zeros(Int, 3, 1), trues(1, 1), 1
     )
     state_a = GC._PortMatchingState(
-        [GC._PortEdge(1, 2, 1, 1)], reshape([0, 0, 1], 3, 1), reshape([0, 1, 0], 3, 1)
+        [GC.ColoredPortEdge(1, 2, 1, 1)], reshape([0, 0, 1], 3, 1), reshape([0, 1, 0], 3, 1)
     )
     state_b = GC._PortMatchingState(
-        [GC._PortEdge(1, 3, 1, 1)], reshape([0, 1, 0], 3, 1), reshape([0, 0, 1], 3, 1)
+        [GC.ColoredPortEdge(1, 3, 1, 1)], reshape([0, 1, 0], 3, 1), reshape([0, 0, 1], 3, 1)
     )
     key_a, canonical_a, _ = @inferred GC._canonicalize_port_state(problem, state_a)
     key_b, canonical_b, _ = @inferred GC._canonicalize_port_state(problem, state_b)
@@ -126,10 +130,10 @@ end
         [1, 1, 1], zeros(Int, 3, 1), zeros(Int, 3, 1), trues(1, 1), 2
     )
     fixed_a = GC._PortMatchingState(
-        [GC._PortEdge(1, 3, 1, 1)], zeros(Int, 3, 1), zeros(Int, 3, 1)
+        [GC.ColoredPortEdge(1, 3, 1, 1)], zeros(Int, 3, 1), zeros(Int, 3, 1)
     )
     fixed_b = GC._PortMatchingState(
-        [GC._PortEdge(2, 3, 1, 1)], zeros(Int, 3, 1), zeros(Int, 3, 1)
+        [GC.ColoredPortEdge(2, 3, 1, 1)], zeros(Int, 3, 1), zeros(Int, 3, 1)
     )
     fixed_key_a, _, fixed_map_a = @inferred GC._canonicalize_port_state(
         fixed_problem, fixed_a
@@ -145,10 +149,10 @@ end
         [1, 2], zeros(Int, 2, 1), zeros(Int, 2, 1), trues(1, 1), 0
     )
     residual_a = GC._PortMatchingState(
-        GC._PortEdge[], reshape([1, 0], 2, 1), reshape([0, 1], 2, 1)
+        GC.ColoredPortEdge[], reshape([1, 0], 2, 1), reshape([0, 1], 2, 1)
     )
     residual_b = GC._PortMatchingState(
-        GC._PortEdge[], reshape([0, 1], 2, 1), reshape([1, 0], 2, 1)
+        GC.ColoredPortEdge[], reshape([0, 1], 2, 1), reshape([1, 0], 2, 1)
     )
     residual_key_a, _, _ = @inferred GC._canonicalize_port_state(
         residual_problem, residual_a

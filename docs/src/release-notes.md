@@ -44,6 +44,7 @@ removed. The port extension names (`ColoredPortEdge`, `ColoredPortState`, `PortR
 | `ColoredPortProblem(colors, sources, targets, allowed, k)` | `PortMatching(sources, targets, colors, allowed)`, the first `k` vertices with colors of their own |
 | `generate_weighted(p; policy, transport)` | `generate_graphs(p, AnyConnectivity, transport)`; the policy becomes a `keep` method of the transport and also receives the added edge |
 | `WeightedPortCompletion` | `GeneratedGraph`; `r.port_edges`, `r.weight` |
+| `edge.source_color`, `edge.target_color` of a port edge | `edge.source_port_color`, `edge.target_port_color` of a `ColoredPortEdge` |
 | `AcceptAllPortPolicy()`, `MultiplicityPortTransport()` | `Multiplicities()` |
 | `PortGenerationStats` | the second value of `generation_statistics` |
 | `generation_statistics(p; policy, transport)` | `last(GraphCombinations.generation_statistics(p, AnyConnectivity, transport))`; the field `automorphisms` becomes `relabeling_count` |

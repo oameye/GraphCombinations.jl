@@ -1,13 +1,3 @@
-"""
-    ColoredPortEdge
-
-Directed edge of a port matching, with the fields `source`, `target`, `source_color` and
-`target_color`.
-
-The port colors are opaque integer labels whose meaning belongs to the caller.
-"""
-const ColoredPortEdge = _PortEdge
-
 struct _ReadOnlyArray{T,N,A<:AbstractArray{T,N}} <: AbstractArray{T,N}
     _parent::A
 end
@@ -294,7 +284,7 @@ end
 end
 
 function _public_port_results(
-    results::Vector{Tuple{Vector{_PortEdge},BigInt}}
+    results::Vector{Tuple{Vector{ColoredPortEdge},BigInt}}
 )::Vector{WeightedPortCompletion}
     completions = WeightedPortCompletion[]
     sizehint!(completions, length(results))

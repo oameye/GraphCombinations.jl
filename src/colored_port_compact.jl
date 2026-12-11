@@ -4,7 +4,7 @@
 #
 #     [e₁ ≤ … ≤ eₘ | residual source counts | residual target counts]
 #
-# where `eᵢ` are edge indices ordered like `isless(::_PortEdge, ::_PortEdge)` and the count blocks
+# where `eᵢ` are edge indices ordered like `isless(::ColoredPortEdge, ::ColoredPortEdge)` and the count blocks
 # use the vertex-fast layout of `_PortStateKey`. The order on these vectors is therefore the order
 # on `_PortStateKey`, and the traversal returns the same canonical completions, weights and
 # statistics as `_weighted_port_matchings_with_stats`, which remains the independent oracle.
@@ -44,11 +44,11 @@ end
     ) * layout.num_target_colors + target_color
 end
 
-function _compact_port_edge(layout::_CompactPortLayout, index::Int)::_PortEdge
+function _compact_port_edge(layout::_CompactPortLayout, index::Int)::ColoredPortEdge
     rest, target_color = divrem(index - 1, layout.num_target_colors)
     rest, source_color = divrem(rest, layout.num_source_colors)
     source_vertex, target_vertex = divrem(rest, layout.num_vertices)
-    return _PortEdge(
+    return ColoredPortEdge(
         source_vertex + 1, target_vertex + 1, source_color + 1, target_color + 1
     )
 end
@@ -289,7 +289,7 @@ compiled actions and reusable scratch. Same results and statistics as
 """
 function _weighted_port_matchings_compact_with_stats(
     problem::_PortMatchingProblem
-)::Tuple{Vector{Tuple{Vector{_PortEdge},BigInt}},_PortGenerationStats}
+)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PortGenerationStats}
     layout = _CompactPortLayout(problem)
     actions = _CompactPortActions(problem, layout)
     num_actions = length(actions.count_actions)
@@ -378,11 +378,11 @@ function _weighted_port_matchings_compact_with_stats(
                 canonicalization_calls,
                 merged_transitions,
             )
-            return Tuple{Vector{_PortEdge},BigInt}[], stats
+            return Tuple{Vector{ColoredPortEdge},BigInt}[], stats
         end
     end
 
-    results = Tuple{Vector{_PortEdge},BigInt}[]
+    results = Tuple{Vector{ColoredPortEdge},BigInt}[]
     sizehint!(results, length(states))
     for (key, weight) in zip(states, weights)
         all(iszero, view(key, (num_edges + target_offset + 1):length(key))) ||

@@ -122,7 +122,7 @@ end
     @test length(results) == 2 && statistics.transitions > 0
     @test source_ports(p) == reshape([1, 1], 2, 1) &&
         target_ports(p) == reshape([1, 1], 2, 1)
-    @test_throws ArgumentError ColoredDiGraph(p, [GC._PortEdge(1, 1, 1, 1)])
+    @test_throws ArgumentError ColoredDiGraph(p, [GC.ColoredPortEdge(1, 1, 1, 1)])
 end
 
 struct SignedNoLoops <: GC.AbstractTransport{Int} end
@@ -147,7 +147,7 @@ end
     )
     state = GC.ColoredPortState(
         GC._PortMatchingState(
-            [GC._PortEdge(2, 2, 1, 1)], reshape([1, 0], 2, 1), reshape([1, 0], 2, 1)
+            [GC.ColoredPortEdge(2, 2, 1, 1)], reshape([1, 0], 2, 1), reshape([1, 0], 2, 1)
         ),
     )
     _, witness = canonical_relabeling(problem, state)
