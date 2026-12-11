@@ -56,4 +56,48 @@ end
 
 gen_distances(graph::GraphsGraph; inc=0.25) = GC.gen_distances(graph.graph; inc)
 
+# --- Conversions between ColoredMultigraph and Graphs.jl ---
+
+function _graph_edges(g::Graphs.AbstractGraph)
+    return Pair{Int,Int}[Int(Graphs.src(e)) => Int(Graphs.dst(e)) for e in Graphs.edges(g)]
+end
+
+function GC.ColoredGraph(
+    g::Graphs.AbstractGraph, colors::AbstractVector{<:Integer}=ones(Int, Graphs.nv(g))
+)
+    Graphs.is_directed(g) &&
+        throw(ArgumentError("A directed Graphs.jl graph cannot become a ColoredGraph."))
+    return GC.ColoredGraph(colors, _graph_edges(g))
+end
+
+function GC.ColoredDiGraph(
+    g::Graphs.AbstractGraph, colors::AbstractVector{<:Integer}=ones(Int, Graphs.nv(g))
+)
+    edges = _graph_edges(g)
+    Graphs.is_directed(g) || append!(edges, [v => u for (u, v) in edges if u != v])
+    return GC.ColoredDiGraph(colors, edges)
+end
+
+function _simple_edges(g::GC.ColoredMultigraph)
+    entries = GC.edge_entries(g)
+    all(e -> e.multiplicity == 1 && e.color == 1, entries) || throw(
+        ArgumentError(
+            "Only graphs without multi-edges and with edge color 1 convert to Graphs.jl.",
+        ),
+    )
+    return entries
+end
+
+function Graphs.SimpleGraph(g::GC.ColoredGraph)
+    simple = Graphs.SimpleGraph(GC.num_vertices(g))
+    foreach(e -> Graphs.add_edge!(simple, e.src, e.dst), _simple_edges(g))
+    return simple
+end
+
+function Graphs.SimpleDiGraph(g::GC.ColoredDiGraph)
+    simple = Graphs.SimpleDiGraph(GC.num_vertices(g))
+    foreach(e -> Graphs.add_edge!(simple, e.src, e.dst), _simple_edges(g))
+    return simple
+end
+
 end

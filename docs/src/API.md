@@ -13,6 +13,24 @@ Depth = 2:3
 GraphCombinations
 ```
 
+## Colored graphs
+
+```@docs
+GraphCombinations.ColoredMultigraph
+ColoredGraph
+ColoredDiGraph
+GraphBuilder
+push_vertex!
+set_vertex_color!
+num_vertices
+num_edges
+vertex_color
+edge_entries
+expanded_edges
+multiplicity
+relabel
+```
+
 ## Scalar graph generation
 
 ```@docs

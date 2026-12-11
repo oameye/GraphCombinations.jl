@@ -5,6 +5,7 @@ combinatorial utilities for undirected multigraph problems.
 module GraphCombinations
 
 include("utils.jl")
+include("colored_graph.jl")
 include("canonical_actions.jl")
 include("native_graph.jl")
 include("relabeling_group.jl")
@@ -39,6 +40,18 @@ include("typed_native_multiplicity_reduction.jl")
 include("typed_native_dispatch.jl")
 include("generation.jl")
 
+export ColoredGraph,
+    ColoredDiGraph,
+    GraphBuilder,
+    push_vertex!,
+    set_vertex_color!,
+    num_vertices,
+    num_edges,
+    vertex_color,
+    edge_entries,
+    expanded_edges,
+    multiplicity,
+    relabel
 export allgraphs,
     combinatoric_factor,
     build_graph,

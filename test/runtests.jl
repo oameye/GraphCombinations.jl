@@ -36,6 +36,10 @@ else
         include("GraphsExt.jl")
     end
 
+    @testset "colored graphs" begin
+        include("colored_graph.jl")
+    end
+
     @testset "native connectivity" begin
         include("native_connectivity.jl")
     end

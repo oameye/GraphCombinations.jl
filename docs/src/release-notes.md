@@ -8,6 +8,13 @@ GraphCombinations requires Julia 1.12. DispatchDoctor is no longer a dependency:
 now proves every method it compiles type-stable with StrictModeTest, and the test dependencies
 live in `test/Project.toml`.
 
+### Colored graph values
+
+`ColoredGraph` and `ColoredDiGraph` are immutable multigraphs with integer vertex and edge colors,
+compared and hashed by value. `GraphBuilder` fills one in a hot loop without reallocating, and the
+Graphs.jl extension converts both ways. They are the first part of the API redesign in
+`docs/design/api.md`; the existing types and verbs are unchanged.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
