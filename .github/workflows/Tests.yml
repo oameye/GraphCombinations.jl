@@ -68,6 +68,7 @@ jobs:
         if: ${{ matrix.version == '1.13' }}
         run: >-
           julia --project=. -e 'using Test, GraphCombinations;
+          include("test/internal_names.jl");
           include("test/directed_canonicalization.jl");
           include("test/directed_workspace.jl");
           include("test/directed_levelwise.jl");
