@@ -17,65 +17,72 @@ function pipeline_stages!(SUITE)
 
     # `corr` is globally memoized. Clear its cache in setup so this benchmark measures the
     # actual Wick-pairing generation cost rather than a lookup from a previous sample.
-    SUITE["Pipeline"]["Wick pairings cold"] = @benchmarkable ReferenceGC.corr($points2) setup = (ReferenceGC.clear_corr_cache!()) evals =
-        1 seconds = 10
+    SUITE["Pipeline stages"]["Wick pairings"]["cold"] = @benchmarkable ReferenceGC.corr(
+        $points2
+    ) setup = (ReferenceGC.clear_corr_cache!()) evals = 1 seconds = 10
 
     # Populate the cache immediately before each sample to isolate memoized lookup overhead.
-    SUITE["Pipeline"]["Wick pairings cached"] = @benchmarkable ReferenceGC.corr($points2) setup =
-        begin
-            ReferenceGC.clear_corr_cache!()
-            ReferenceGC.corr($points2)
-        end evals = 1 seconds = 10
+    SUITE["Pipeline stages"]["Wick pairings"]["cached"] = @benchmarkable ReferenceGC.corr(
+        $points2
+    ) setup = begin
+        ReferenceGC.clear_corr_cache!()
+        ReferenceGC.corr($points2)
+    end evals = 1 seconds = 10
 
-    SUITE["Pipeline"]["connected filter"] = @benchmarkable ReferenceGC.filter_graphs(
+    SUITE["Pipeline stages"]["Reduction"]["connected filter"] = @benchmarkable ReferenceGC.filter_graphs(
         $pairings2, $num_vertices2
     ) seconds = 10
 
-    SUITE["Pipeline"]["canonical form"] = @benchmarkable GC.canonical_form(
+    SUITE["Pipeline stages"]["Reduction"]["canonical form"] = @benchmarkable GC.canonical_form(
         $representative2, $internal_indices2
     ) seconds = 10
 
-    SUITE["Pipeline"]["isomorphism reduction"] = @benchmarkable ReferenceGC.reduce_isomorphic_graphs(
+    SUITE["Pipeline stages"]["Reduction"]["isomorphism reduction"] = @benchmarkable ReferenceGC.reduce_isomorphic_graphs(
         $connected2, $internal_indices2
     ) seconds = 10
 
     # End-to-end production measurement. The historical Phi^4 benchmarks remain untouched and
     # now naturally track the direct production implementation as well.
-    SUITE["Pipeline"]["allgraphs production"] = @benchmarkable allgraphs($vertices2) evals =
-        1 seconds = 10
+    SUITE["Phi^4 generation"]["allgraphs"]["2 loops, single evaluation"] = @benchmarkable allgraphs(
+        $vertices2
+    ) evals = 1 seconds = 10
 
     # Isolate direct candidate-space growth from complete topology reduction costs.
-    SUITE["Direct"]["labeled candidates - 2 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Phi^4 generation"]["Labeled candidate count"]["2 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices2
     ) seconds = 10
-    SUITE["Direct"]["labeled candidates - 3 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Phi^4 generation"]["Labeled candidate count"]["3 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices3
     ) seconds = 10
-    SUITE["Direct"]["labeled candidates - 4 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Phi^4 generation"]["Labeled candidate count"]["4 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices4
     ) seconds = 10
-    SUITE["Direct"]["labeled candidates - 5 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Phi^4 generation"]["Labeled candidate count"]["5 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices5
     ) seconds = 10
-    SUITE["Direct"]["allgraphs - 2 loops"] = @benchmarkable GC._allgraphs_direct($vertices2) seconds =
-        10
-    SUITE["Direct"]["allgraphs - 3 loops"] = @benchmarkable GC._allgraphs_direct($vertices3) seconds =
-        10
-    SUITE["Direct"]["allgraphs - 4 loops"] = @benchmarkable GC._allgraphs_direct($vertices4) seconds =
-        10
-    SUITE["Direct"]["allgraphs - 5 loops"] = @benchmarkable GC._allgraphs_direct($vertices5) seconds =
-        10
+    SUITE["Phi^4 generation"]["Direct enumeration"]["2 loops"] = @benchmarkable GC._allgraphs_direct(
+        $vertices2
+    ) seconds = 10
+    SUITE["Phi^4 generation"]["Direct enumeration"]["3 loops"] = @benchmarkable GC._allgraphs_direct(
+        $vertices3
+    ) seconds = 10
+    SUITE["Phi^4 generation"]["Direct enumeration"]["4 loops"] = @benchmarkable GC._allgraphs_direct(
+        $vertices4
+    ) seconds = 10
+    SUITE["Phi^4 generation"]["Direct enumeration"]["5 loops"] = @benchmarkable GC._allgraphs_direct(
+        $vertices5
+    ) seconds = 10
 
     # Quotient partial states only after a complete multiplicity row has been fixed. This keeps the
     # efficient residual-degree recursion while measuring whether early exact isomorphism reduction
     # pays for its partition-canonicalization overhead.
-    SUITE["RowReduced"]["allgraphs - 3 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["3 loops"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices3
     ) seconds = 10
-    SUITE["RowReduced"]["allgraphs - 4 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["4 loops"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices4
     ) seconds = 10
-    SUITE["RowReduced"]["allgraphs - 5 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["5 loops"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices5
     ) seconds = 10
 
@@ -145,49 +152,49 @@ function pipeline_stages!(SUITE)
     canonical_indices5 = 3:7
     mixed_indices = 3:6
 
-    SUITE["Canonical"]["reference - 2 internal"] = @benchmarkable ReferenceGC.canonical_form_reference(
+    SUITE["Canonical form"]["2 internal vertices"]["reference"] = @benchmarkable ReferenceGC.canonical_form_reference(
         $canonical2, $canonical_indices2
     ) seconds = 10
-    SUITE["Canonical"]["scratch - 2 internal"] = @benchmarkable ReferenceGC.canonical_form_scratch(
+    SUITE["Canonical form"]["2 internal vertices"]["scratch"] = @benchmarkable ReferenceGC.canonical_form_scratch(
         $canonical2, $canonical_indices2
     ) seconds = 10
-    SUITE["Canonical"]["in-place - 2 internal"] = @benchmarkable GC._canonical_form_inplace_permutations(
+    SUITE["Canonical form"]["2 internal vertices"]["in-place"] = @benchmarkable GC._canonical_form_inplace_permutations(
         $canonical2, $canonical_indices2
     ) seconds = 10
-    SUITE["Canonical"]["reference - 3 internal"] = @benchmarkable ReferenceGC.canonical_form_reference(
+    SUITE["Canonical form"]["3 internal vertices"]["reference"] = @benchmarkable ReferenceGC.canonical_form_reference(
         $canonical3, $canonical_indices3
     ) seconds = 10
-    SUITE["Canonical"]["scratch - 3 internal"] = @benchmarkable ReferenceGC.canonical_form_scratch(
+    SUITE["Canonical form"]["3 internal vertices"]["scratch"] = @benchmarkable ReferenceGC.canonical_form_scratch(
         $canonical3, $canonical_indices3
     ) seconds = 10
-    SUITE["Canonical"]["in-place - 3 internal"] = @benchmarkable GC._canonical_form_inplace_permutations(
+    SUITE["Canonical form"]["3 internal vertices"]["in-place"] = @benchmarkable GC._canonical_form_inplace_permutations(
         $canonical3, $canonical_indices3
     ) seconds = 10
-    SUITE["Canonical"]["matrix - 3 internal"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
+    SUITE["Canonical form"]["3 internal vertices"]["matrix"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
         $canonical3, $canonical_indices3
     ) seconds = 10
-    SUITE["Canonical"]["reference - 4 internal"] = @benchmarkable ReferenceGC.canonical_form_reference(
+    SUITE["Canonical form"]["4 internal vertices"]["reference"] = @benchmarkable ReferenceGC.canonical_form_reference(
         $canonical4, $canonical_indices4
     ) seconds = 10
-    SUITE["Canonical"]["scratch - 4 internal"] = @benchmarkable ReferenceGC.canonical_form_scratch(
+    SUITE["Canonical form"]["4 internal vertices"]["scratch"] = @benchmarkable ReferenceGC.canonical_form_scratch(
         $canonical4, $canonical_indices4
     ) seconds = 10
-    SUITE["Canonical"]["in-place - 4 internal"] = @benchmarkable GC._canonical_form_inplace_permutations(
+    SUITE["Canonical form"]["4 internal vertices"]["in-place"] = @benchmarkable GC._canonical_form_inplace_permutations(
         $canonical4, $canonical_indices4
     ) seconds = 10
-    SUITE["Canonical"]["matrix - 4 internal"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
+    SUITE["Canonical form"]["4 internal vertices"]["matrix"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
         $canonical4, $canonical_indices4
     ) seconds = 10
-    SUITE["Canonical"]["reference - 5 internal"] = @benchmarkable ReferenceGC.canonical_form_reference(
+    SUITE["Canonical form"]["5 internal vertices"]["reference"] = @benchmarkable ReferenceGC.canonical_form_reference(
         $canonical5, $canonical_indices5
     ) seconds = 10
-    SUITE["Canonical"]["scratch - 5 internal"] = @benchmarkable ReferenceGC.canonical_form_scratch(
+    SUITE["Canonical form"]["5 internal vertices"]["scratch"] = @benchmarkable ReferenceGC.canonical_form_scratch(
         $canonical5, $canonical_indices5
     ) seconds = 10
-    SUITE["Canonical"]["in-place - 5 internal"] = @benchmarkable GC._canonical_form_inplace_permutations(
+    SUITE["Canonical form"]["5 internal vertices"]["in-place"] = @benchmarkable GC._canonical_form_inplace_permutations(
         $canonical5, $canonical_indices5
     ) seconds = 10
-    SUITE["Canonical"]["matrix - 5 internal"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
+    SUITE["Canonical form"]["5 internal vertices"]["matrix"] = @benchmarkable GC._canonical_form_multiplicity_permutations(
         $canonical5, $canonical_indices5
     ) seconds = 10
 
@@ -195,16 +202,16 @@ function pipeline_stages!(SUITE)
     # The first phi^4 representative is fully individualized by refinement; the symmetric example
     # leaves one 3-vertex cell (3! candidates), and the mixed-valence example demonstrates the
     # degree-partition gain against the full 4! legacy search.
-    SUITE["Canonical"]["partition key - 5 internal"] = @benchmarkable GC._partition_canonicalize(
+    SUITE["Canonical form"]["5 internal vertices"]["partition key"] = @benchmarkable GC._partition_canonicalize(
         $canonical5, $degrees5, 2
     ) seconds = 10
-    SUITE["Canonical"]["partition key symmetric - 5 internal"] = @benchmarkable GC._partition_canonicalize(
+    SUITE["Canonical form"]["5 internal vertices, symmetric"]["partition key"] = @benchmarkable GC._partition_canonicalize(
         $symmetric5, $degrees5, 2
     ) seconds = 10
-    SUITE["Canonical"]["in-place mixed - 4 internal"] = @benchmarkable GC._canonical_form_inplace_permutations(
+    SUITE["Canonical form"]["4 internal vertices, mixed valence"]["in-place"] = @benchmarkable GC._canonical_form_inplace_permutations(
         $mixed_graph, $mixed_indices
     ) seconds = 10
-    SUITE["Canonical"]["partition key mixed - 4 internal"] = @benchmarkable GC._partition_canonicalize(
+    SUITE["Canonical form"]["4 internal vertices, mixed valence"]["partition key"] = @benchmarkable GC._partition_canonicalize(
         $mixed_graph, $mixed_degrees, 2
     ) seconds = 10
 
