@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## v0.7.0
+
+GraphCombinations v0.7.0 replaces `AbstractMultiplicities` with `PrunedMultiplicities(rule)`, so a
+pruning rule no longer subtypes a transport whose weights are fixed. Generation also allocates far
+less: the canonical forms of the results share one workspace.
 
 ### Breaking
 
