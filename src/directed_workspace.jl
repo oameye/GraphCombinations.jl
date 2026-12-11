@@ -57,6 +57,9 @@ mutable struct DirectedCanonicalizationWorkspace
     # per depth, and their number.
     applicable::Vector{Int}
     applicable_count::Vector{Int}
+    # The members of each depth's target cell in increasing order, `length(colors)` slots per
+    # depth.
+    target_members::Vector{Int}
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -97,6 +100,7 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(Int, n + 2),
         zeros(Int, _DIRECTED_STORED_GENERATORS * (n + 2)),
         zeros(Int, n + 2),
+        zeros(Int, n * (n + 1)),
         0,
         false,
         0,
@@ -637,6 +641,25 @@ function _directed_update_allowed!(
     return nothing
 end
 
+# Lists the target cell of `depth` in increasing order in `target_members` and returns its
+# size.
+function _directed_target_members!(
+    ::Any,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    depth::Int,
+    target_color::Int,
+)::Int where {G}
+    base = (depth - 1) * length(workspace.colors)
+    count = 0
+    @inbounds for vertex in 1:(graph.num_vertices)
+        workspace.color_stack[vertex, depth] == target_color || continue
+        count += 1
+        workspace.target_members[base + count] = vertex
+    end
+    return count
+end
+
 # Whether a search orders leaves by node codes first and prunes children by automorphisms off
 # the first path too. The reference kernel orders leaves by image alone and prunes only on the
 # first path: the one-word kernels are certified against its images and witnesses.
@@ -744,8 +767,10 @@ function _search_directed_partition_workspace!(
             @inbounds workspace.allowed_count[depth] = workspace.allowed_count[depth - 1]
         end
     end
-    @inbounds for chosen_vertex in 1:n
-        workspace.color_stack[chosen_vertex, depth] == target_color || continue
+    members = (depth - 1) * length(workspace.colors)
+    member_count = _directed_target_members!(refine!, workspace, graph, depth, target_color)
+    @inbounds for member in 1:member_count
+        chosen_vertex = workspace.target_members[members + member]
         # Off the first path, the orbits of the automorphisms found below this node prune.
         if full && !on_first_path
             workspace.local_ready[depth] &&
@@ -765,8 +790,8 @@ function _search_directed_partition_workspace!(
             continue
 
         has_earlier_twin = false
-        for earlier_vertex in 1:(chosen_vertex - 1)
-            workspace.color_stack[earlier_vertex, depth] == target_color || continue
+        for earlier in 1:(member - 1)
+            earlier_vertex = workspace.target_members[members + earlier]
             if _directed_twins(refine!, graph, chosen_vertex, earlier_vertex)
                 has_earlier_twin = true
                 on_first_path &&

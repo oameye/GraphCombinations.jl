@@ -800,6 +800,7 @@ function _directed_queue_refine!(
         vertex = scratch.lab[position]
         if scratch.vertex_start[vertex] == position
             rank += 1
+            scratch.splitter[rank] = position
             size = scratch.cell_end[position] - position + 1
             code = (code ⊻ UInt64(size)) * 0x100000001b3
             if 1 < size < target_size
@@ -862,6 +863,42 @@ struct _DirectedQueueRefine
 end
 
 _directed_full_pruning(::_DirectedQueueRefine)::Bool = true
+
+# The target cell is a range of the refined order, whose cell starts by color are in
+# `splitter`; bits over its members list them in increasing order.
+function _directed_target_members!(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    depth::Int,
+    target_color::Int,
+)::Int where {G}
+    scratch = refine.scratch
+    n = graph.num_vertices
+    words = cld(n, 64)
+    bits = scratch.splitter_bits
+    start = scratch.splitter[target_color]
+    stop = scratch.cell_end[start]
+    @inbounds for word in 1:words
+        bits[word] = UInt64(0)
+    end
+    @inbounds for position in start:stop
+        vertex = scratch.lab[position]
+        bits[((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63)
+    end
+    base = (depth - 1) * length(workspace.colors)
+    count = 0
+    @inbounds for word in 1:words
+        mask = bits[word]
+        while !iszero(mask)
+            count += 1
+            workspace.target_members[base + count] =
+                ((word - 1) << 6) + trailing_zeros(mask) + 1
+            mask &= mask - UInt64(1)
+        end
+    end
+    return count
+end
 
 function _directed_node_code(
     refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
