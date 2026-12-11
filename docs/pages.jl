@@ -12,7 +12,8 @@ pages = [
     "Examples" => ["Feynman diagrams" => "examples/phi_four_topologies.md"],
     "Comparison with nauty" => "comparison.md",
     "Developer manual" => [
-        "Contributing" => "dev/contributing.md", "Building on the package" => "dev/extending.md"
+        "Contributing" => "dev/contributing.md",
+        "Building on the package" => "dev/extending.md",
     ],
     "References" => "references.md",
     "Changelog" => "release-notes.md",
