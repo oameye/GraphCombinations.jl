@@ -582,29 +582,47 @@ function _directed_queue_split_whole!(
         scratch.cell_marked[start] = false
         stop = scratch.cell_end[start]
         start == stop && continue
-        first_vertex = scratch.lab[start]
-        uniform = true
-        for position in (start + 1):stop
-            uniform &= _directed_queue_key_equal(
-                scratch, first_vertex, scratch.lab[position]
-            )
-        end
-        uniform && continue
-
-        # Untouched members have the smallest key, zero: they go first, and only the touched
-        # members are sorted. The order within a key class is irrelevant.
+        # One pass moves the untouched members, key zero, to the front and finds the range
+        # of the touched keys.
         touched_start = start
+        smallest = typemax(Int)
+        largest = 0
         for position in start:stop
             vertex = scratch.lab[position]
-            if iszero(scratch.keys[vertex])
+            key = scratch.keys[vertex]
+            if iszero(key)
                 scratch.lab[position] = scratch.lab[touched_start]
                 scratch.lab[touched_start] = vertex
                 touched_start += 1
+            else
+                smallest = min(smallest, key)
+                largest = max(largest, key)
             end
+        end
+        smallest == largest && touched_start == start && continue
+        was_queued = _directed_queue_is_queued(scratch, start)
+        if smallest == largest
+            # Two fragments: the untouched members and the touched ones.
+            for position in touched_start:stop
+                scratch.vertex_start[scratch.lab[position]] = touched_start
+            end
+            scratch.cell_end[start] = touched_start - 1
+            scratch.cell_end[touched_start] = stop
+            new_cells += 1
+            _directed_queue_set_queued!(scratch, touched_start, true)
+            _directed_queue_set_queued!(scratch, start, true)
+            if !was_queued
+                untouched_size = touched_start - start
+                _directed_queue_set_queued!(
+                    scratch,
+                    untouched_size >= stop - touched_start + 1 ? start : touched_start,
+                    false,
+                )
+            end
+            continue
         end
         _directed_queue_sort_cell!(scratch, touched_start, stop)
 
-        was_queued = _directed_queue_is_queued(scratch, start)
         largest_start = start
         largest_size = 0
         fragment_start = start
