@@ -556,7 +556,13 @@ function _directed_queue_split_touched!(
                 scratch.position[scratch.lab[position]] = position
             end
         end
-        _directed_queue_sort_cell!(scratch, touched_start, stop)
+        # The sort is stable: touched members of one key class keep their order unsorted.
+        first_key = scratch.keys[scratch.lab[touched_start]]
+        uniform = true
+        for position in (touched_start + 1):stop
+            uniform &= scratch.keys[scratch.lab[position]] == first_key
+        end
+        uniform || _directed_queue_sort_cell!(scratch, touched_start, stop)
         for position in touched_start:stop
             scratch.position[scratch.lab[position]] = position
         end
