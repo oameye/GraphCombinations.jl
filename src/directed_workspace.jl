@@ -1,5 +1,7 @@
 # --- Reusable production storage for directed canonicalization ---
 
+const _DIRECTED_STORED_GENERATORS = 64
+
 """
     DirectedCanonicalizationWorkspace(capacity)
 
@@ -8,8 +10,6 @@ Reusable flat scratch storage for repeated exact directed canonicalization of gr
 including one color column per possible search depth, flat refinement signatures,
 ordering/count buffers, both witness orientations, and search counters.
 """
-const _DIRECTED_STORED_GENERATORS = 64
-
 mutable struct DirectedCanonicalizationWorkspace
     colors::Vector{Int}
     color_stack::Matrix{Int}
