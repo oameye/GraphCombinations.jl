@@ -44,4 +44,4 @@ tadpole = ColoredGraph(vertex_colors(r.graph), [1 => 3, 2 => 3, 3 => 3])
 canonical_form(tadpole) == r.graph
 ```
 
-The rest of the manual takes these steps apart. [Graphs and builders](@ref) introduces the graph values, [Canonical forms and isomorphism](@ref) and [Automorphism groups](@ref) the symmetry machinery, and [Generating graphs](@ref) and [Weights and transports](@ref) the enumeration. [Workspaces and performance](@ref) shows how to use all of it in a hot loop.
+The rest of the manual takes these steps apart. [Graphs and builders](@ref) introduces the graph values, [Canonical forms and isomorphism](@ref) and [Automorphism groups](automorphisms.md) the symmetry machinery, and [Generating graphs](@ref) and [Weights and transports](@ref) the enumeration. [Workspaces and performance](@ref) shows how to use all of it in a hot loop.

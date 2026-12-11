@@ -1,3 +1,7 @@
+```@meta
+CurrentModule = GraphCombinations
+```
+
 # Contributing
 
 ```@contents

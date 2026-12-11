@@ -36,7 +36,7 @@ initial_weight
 keep
 ```
 
-We give every edge a factor ``-1`` and forbid loops. The loop-free classes survive, and each weight is its multiplicity times ``(-1)^3``, one sign for each of the three edges:
+We give every edge a factor ``-1`` and forbid loops. Of the three classes of the three-vertex matching in [Generating graphs](@ref), only the 3-cycle has no loop. It survives with its two labeled matchings and one sign for each of its three edges:
 
 ```@example weights
 import GraphCombinations as GC
@@ -45,8 +45,8 @@ struct SignedNoLoops <: GC.AbstractTransport{Int} end
 GC.transport_weight(::SignedNoLoops, parent::Int, multiplicity::Int, _, _, _, _) = -parent * multiplicity
 GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
 
-m = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
-[(r.weight, r.port_edges) for r in generate_graphs(m, AnyConnectivity, SignedNoLoops())]
+m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+[(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, SignedNoLoops())]
 ```
 
 A transport sees the partial matchings through read-only views, and the relabeling that took a raw state to its canonical one.
