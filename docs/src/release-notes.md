@@ -17,8 +17,40 @@ the canonical image is written from them.
 On the hard corpus `canonicalize_directed_simple!` is 2.7 to 8.6 times faster than v0.5.0 on
 hypercube Q5, the cycle, directed-cycle unions, and the rook, Shrikhande, Paley, Petersen, and
 triangular graphs, 3.1 times on the asymmetric graph, 1.8 times on K6,6, and unchanged on
-complete and empty graphs. It is now faster than prepared Nauty on every graph of the hard
-corpus, 0.63 to 0.91 times its time on the graphs where v0.5.0 was 2.1 to 5.5 times slower.
+complete and empty graphs. It is now faster than prepared `densenauty` from nauty_jll (a generic
+build, run in digraph mode) on every graph of the hard corpus, 0.63 to 0.91 times its time on the
+graphs where v0.5.0 was 2.1 to 5.5 times slower. Against the fastest of a natively built
+densenauty, sparsenauty and Traces it takes 0.36 to 1.9 times their time, and 0.03 times in the
+median on the KeldyshContraction graphs (`benchmarks/nauty`).
+
+### Sparse input
+
+`DirectedSparseGCGraph(edges, num_vertices)` stores a directed multigraph as sparse weighted
+rows. `canonicalize_directed_simple!` gives it the same result as the dense `DirectedGCGraph` of
+the same edges. On graphs that leave the one-word kernels it never stores or scans the
+`num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 0.86 times the
+time of prepared nauty_jll `densenauty`, and 0.58 times with `materialize_canonical=false`, where
+dense input takes 1.55 times.
+
+### Faster general route
+
+The general search of `canonicalize_directed!` now prunes by automorphisms as nauty does: leaves
+equivalent to the first or the best leaf end their subtree, children on the first path are
+pruned by orbits, and the automorphism order is the product of the first path's orbit sizes. Its
+images and automorphism orders are unchanged, and its search sizes equal nauty's on the hard
+corpus: hypercube Q5 takes 21 nodes instead of 6593, and the 8-edge matching is 2500 times
+faster. For graphs with repeated edges or more than 64 vertices, `canonicalize_directed_simple!`
+runs the same search with splitter-queue refinement over sparse rows and tests leaf equality as
+an automorphism; it splits only touched cells on graphs of low degree, counts large splitters
+and tests twins by neighbor bits on simple graphs, and derives each child's partition from its
+parent's. Above 64 vertices it now takes 0.26 to 0.94 times the time of prepared nauty_jll
+`densenauty` on cycles of 80 and 100 vertices, the 7-cube, rook 9x9 and Paley 73, where it was up
+to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster.
+
+The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
+114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
+all ancestor nodes (perfect matching of 7 edges: 5.1 ms to 92 µs). Images and automorphism
+orders of both are unchanged.
 
 The canonical images of `canonicalize_directed_simple!` change on some graphs. They remain
 canonical, and witnesses and automorphism orders are exact; do not compare images across

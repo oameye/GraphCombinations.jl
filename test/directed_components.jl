@@ -164,7 +164,7 @@ end
             ones(Int, 70),
         ),
     )
-    general = DirectedComponentCanonicalizationWorkspace(70)
+    general = DirectedComponentCanonicalizationWorkspace(70, Val(:general))
     expected = DirectedCanonicalizationBuffer(70)
     buffer = DirectedCanonicalizationBuffer(70)
     for kernel in (Val(:recursive), Val(:levelwise))

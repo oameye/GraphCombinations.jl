@@ -302,28 +302,44 @@ end
     end
 end
 
-@testset "simple entry routes unsupported graphs to the general kernel" begin
+@testset "simple entry routes unsupported graphs to the general search" begin
     capacity = 70
     workspace = DirectedSimpleCanonicalizationWorkspace(capacity)
     general_workspace = DirectedCanonicalizationWorkspace(capacity)
     simple = DirectedCanonicalizationBuffer(capacity)
+    relabeled = DirectedCanonicalizationBuffer(capacity)
     general = DirectedCanonicalizationBuffer(capacity)
-    # Graphs and whether they are routed to the general kernel.
+    # Edge lists and vertex counts: over 64 vertices, repeated edges, a loop, Paley 13.
     cases = (
-        (DirectedGCGraph([v => mod1(v + 1, 70) for v in 1:70], 70), true),
-        (DirectedGCGraph([1 => 2, 1 => 2, 2 => 3], 3), true),
-        (DirectedGCGraph([1 => 1, 1 => 2, 2 => 3, 3 => 1], 3), true),
-        (levelwise_paley(13), false),
-        (DirectedGCGraph([v => mod1(v + 1, 65) for v in 1:65], 65), true),
+        ([v => mod1(v + 1, 70) for v in 1:70], 70),
+        ([1 => 2, 1 => 2, 2 => 3], 3),
+        ([1 => 1, 1 => 2, 2 => 3, 3 => 1], 3),
+        (
+            [
+                i => j for i in 1:13 for
+                j in 1:13 if i != j && mod(j - i, 13) in (1, 3, 4, 9, 10, 12)
+            ],
+            13,
+        ),
+        ([v => mod1(v + 1, 65) for v in 1:65], 65),
     )
     # One workspace serves packed and routed graphs alternately.
-    for _ in 1:2, (graph, routed) in cases
-        n = graph.num_vertices
+    for _ in 1:2, (edges, n) in cases
+        graph = DirectedGCGraph(edges, n)
         colors = ones(Int, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
         @test canonicalize_directed_simple!(simple, workspace, graph, colors) === simple
         @test canonical_automorphism_order(simple) == canonical_automorphism_order(general)
-        routed && @test levelwise_agrees(simple, general, n)
+        @test levelwise_witness_reconstructs(simple, edges, n)
+        mapping = [mod1(v * 7 + 3, n) for v in 1:n]
+        isperm(mapping) || (mapping = reverse(1:n))
+        canonicalize_directed_simple!(
+            relabeled,
+            workspace,
+            DirectedGCGraph(levelwise_relabel(edges, mapping), n),
+            colors,
+        )
+        @test canonical_graph(relabeled) == canonical_graph(simple)
     end
     @test canonical_automorphism_order(simple) == 65
 
@@ -377,4 +393,39 @@ end
         canonicalize_directed_simple!(buffer, workspace, graph, colors)
     end
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+end
+
+@testset "sparse input canonicalizes as the dense graph" begin
+    cases = (
+        ([1 => 2, 2 => 3, 3 => 1, 1 => 2], 3, [1, 1, 1]),
+        ([(1, 2), (2, 1), (2, 2), (3, 1)], 4, [1, 2, 1, 1]),
+        (
+            vcat(
+                [i => mod1(i + 1, 70) for i in 1:70], [mod1(i + 1, 70) => i for i in 1:70]
+            ),
+            70,
+            ones(Int, 70),
+        ),
+        ([i => mod1(3i, 67) for i in 1:67], 67, vcat([2], ones(Int, 66))),
+        (vcat([i => mod1(i + 1, 66) for i in 1:66], [1 => 2]), 66, ones(Int, 66)),
+        (Pair{Int,Int}[], 0, Int[]),
+    )
+    for (edges, n, colors) in cases
+        dense = DirectedCanonicalizationBuffer(n)
+        sparse = DirectedCanonicalizationBuffer(n)
+        workspace = DirectedSimpleCanonicalizationWorkspace(n)
+        canonicalize_directed_simple!(
+            dense,
+            workspace,
+            DirectedGCGraph([first(e) => last(e) for e in edges], n),
+            colors,
+        )
+        canonicalize_directed_simple!(
+            sparse, workspace, DirectedSparseGCGraph(edges, n), colors
+        )
+        @test canonical_graph(sparse) == canonical_graph(dense)
+        @test sparse.old_to_canonical[1:n] == dense.old_to_canonical[1:n]
+        @test canonical_automorphism_order(sparse) == canonical_automorphism_order(dense)
+    end
+    @test_throws ArgumentError DirectedSparseGCGraph([1 => 3], 2)
 end
