@@ -1,7 +1,7 @@
 name = "GraphCombinations"
 uuid = "d653b97f-30d3-4d96-b482-58626fc91258"
 authors = ["Orjan Ameye <orjan.ameye@hotmail.com>"]
-version = "0.6.0"
+version = "0.6.1"
 
 [weakdeps]
 Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"

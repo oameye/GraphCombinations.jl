@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## v0.6.1
+
+GraphCombinations v0.6.1 adds what a diagram engine needs to generate Wick contractions without
+copying matching logic: the signs of anticommuting fields, separate admissibility for the ports of
+one vertex, and pruning rules on the fast traversal.
 
 ### Added
 
