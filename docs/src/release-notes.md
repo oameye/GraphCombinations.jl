@@ -30,7 +30,11 @@ rows. `canonicalize_directed_simple!` gives it the same result as the dense `Dir
 the same edges. On graphs that leave the one-word kernels it never stores or scans the
 `num_vertices^2` multiplicity matrix: on a random graph with 100 vertices it takes 0.86 times the
 time of prepared nauty_jll `densenauty`, and 0.58 times with `materialize_canonical=false`, where
-dense input takes 1.55 times.
+dense input takes 1.55 times. `DirectedSparseCanonicalizationBuffer(capacity, edge_capacity)` receives the canonical image of
+sparse input as sorted sparse rows, written in time and memory linear in the number of edges;
+`canonical_graph` returns it as a `DirectedSparseGCGraph`, which compares and hashes by value.
+On a random graph with 1000 vertices and 5000 edges it takes 93 µs and a 109 KiB buffer, where
+the dense image takes 167 µs and 7.8 MiB.
 
 ### Faster general route
 

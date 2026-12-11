@@ -438,3 +438,84 @@ end
         ones(Int, 3),
     )
 end
+
+function _sparse_test_matrix(edges, n)
+    multiplicities = zeros(Int, n * n)
+    for (source, target) in edges
+        multiplicities[(source - 1) * n + target] += 1
+    end
+    return multiplicities
+end
+
+@testset "sparse canonical image" begin
+    capacity = 70
+    workspace = DirectedSimpleCanonicalizationWorkspace(capacity)
+    sparse_buffer = DirectedSparseCanonicalizationBuffer(capacity, capacity^2)
+    dense_buffer = DirectedCanonicalizationBuffer(capacity)
+    cases = (
+        (Pair{Int,Int}[], 0, Int[]),
+        ([1 => 1, 1 => 2, 1 => 2, 3 => 1], 3, [1, 1, 2]),
+        ([i => mod1(i + 1, 12) for i in 1:12], 12, ones(Int, 12)),
+        (
+            vcat(
+                [i => mod1(i + 1, 67) for i in 1:67], [mod1(i + 1, 67) => i for i in 1:67]
+            ),
+            67,
+            ones(Int, 67),
+        ),
+        ([i => mod1(i + 1, 70) for i in 1:70], 70, [isodd(i) ? 1 : 2 for i in 1:70]),
+    )
+    for (edges, n, colors) in cases, mapping in (collect(1:n), reverse(collect(1:n)))
+        relabeled = [mapping[source] => mapping[target] for (source, target) in edges]
+        relabeled_colors = zeros(Int, n)
+        for vertex in 1:n
+            relabeled_colors[mapping[vertex]] = colors[vertex]
+        end
+        canonicalize_directed_simple!(
+            sparse_buffer, workspace, DirectedSparseGCGraph(relabeled, n), relabeled_colors
+        )
+        canonicalize_directed_simple!(
+            dense_buffer,
+            workspace,
+            DirectedGCGraph(n, _sparse_test_matrix(relabeled, n)),
+            relabeled_colors,
+        )
+        image = canonical_graph(sparse_buffer)
+        dense_image = canonical_graph(dense_buffer)
+        @test _sparse_test_matrix(
+            [
+                source => target for source in 1:n for edge in
+                image.rows.out_offsets[source]:(image.rows.out_offsets[source + 1] - 1) for
+                target in fill(image.rows.out_targets[edge], image.rows.out_weights[edge])
+            ],
+            n,
+        ) == dense_image.multiplicities
+        @test canonical_automorphism_order(sparse_buffer) ==
+            canonical_automorphism_order(dense_buffer)
+        @test all(
+            original_vertex(sparse_buffer, canonical_rank(sparse_buffer, vertex)) == vertex
+            for vertex in 1:n
+        )
+        reference = canonicalize_directed_simple!(
+            DirectedSparseCanonicalizationBuffer(n, max(length(edges), 1)),
+            DirectedSimpleCanonicalizationWorkspace(max(n, 1)),
+            DirectedSparseGCGraph(edges, n),
+            colors,
+        )
+        @test canonical_graph(reference) == image
+        @test hash(canonical_graph(reference)) == hash(image)
+    end
+    graph = DirectedSparseGCGraph([1 => 2, 2 => 3, 3 => 1], 3)
+    colors = ones(Int, 3)
+    canonicalize_directed_simple!(sparse_buffer, workspace, graph, colors)
+    allocated = @allocated canonicalize_directed_simple!(
+        sparse_buffer, workspace, graph, colors
+    )
+    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+    @test_throws ArgumentError canonicalize_directed_simple!(
+        DirectedSparseCanonicalizationBuffer(3, 2), workspace, graph, colors
+    )
+    @test_throws ArgumentError canonicalize_directed_simple!(
+        DirectedSparseCanonicalizationBuffer(2, 9), workspace, graph, colors
+    )
+end
