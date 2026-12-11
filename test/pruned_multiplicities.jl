@@ -11,8 +11,8 @@ function simple_child(state, edge)
     return count(e -> e.source == edge.source && e.target == edge.target, edges) == 1
 end
 
-struct FastSimple <: GC.AbstractMultiplicities end
-GC.keep(::FastSimple, state, edge) = simple_child(state, edge)
+struct Simple end
+GC.keep(::Simple, state, edge) = simple_child(state, edge)
 
 # The same rule and weight through the general traversal.
 struct GeneralSimple <: GC.AbstractTransport{BigInt} end
@@ -37,7 +37,9 @@ GC.keep(::GeneralSimple, state, edge) = simple_child(state, edge)
         allowed = rand(rng, Bool, k, nc, k, nc)
         problem = PortMatching(sources, targets, colors, allowed)
         for connectivity in (AnyConnectivity, Connected)
-            fast, fast_stats = GC.generation_statistics(problem, connectivity, FastSimple())
+            fast, fast_stats = GC.generation_statistics(
+                problem, connectivity, GC.PrunedMultiplicities(Simple())
+            )
             general, general_stats = GC.generation_statistics(
                 problem, connectivity, GeneralSimple()
             )
@@ -51,5 +53,7 @@ GC.keep(::GeneralSimple, state, edge) = simple_child(state, edge)
     end
     @test pruned > 0
     problem = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-    @test only(generate_graphs(problem, AnyConnectivity, FastSimple())).weight == 2
+    @test only(
+        generate_graphs(problem, AnyConnectivity, GC.PrunedMultiplicities(Simple()))
+    ).weight == 2
 end

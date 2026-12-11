@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Breaking
+
+- `AbstractMultiplicities` is replaced by `PrunedMultiplicities(rule)`. A pruning rule is now its
+  own type that defines `keep(rule, state, added_edge)`, so a weight-fixed transport is never
+  subtyped and a user-defined `transport_weight` can no longer be silently ignored.
+
 ### Changed
 
 - `generate_graphs` and `generation_statistics` reuse one canonicalization workspace for all
