@@ -395,13 +395,15 @@ end
 function _undirected_results(p, colors::Vector{Int}, raw)
     factor = combinatoric_factor(p)
     results = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+    ws = CanonicalizationWorkspace()
     for (edges, S) in raw
         weight, remainder = divrem(factor, S)
         iszero(remainder) ||
             error("Internal error: S does not divide the combinatoric factor.")
+        g = ColoredGraph(colors, edges)
         push!(
             results,
-            GeneratedGraph(canonical_form(ColoredGraph(colors, edges)), weight, nothing),
+            GeneratedGraph(canonical_form(g, canonicalize!(ws, g)), weight, nothing),
         )
     end
     return sort!(results; by=r -> r.graph)
@@ -627,11 +629,14 @@ function _port_results(
     raw::Vector{Tuple{Vector{ColoredPortEdge},W}},
 ) where {W}
     results = GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}[]
+    ws = CanonicalizationWorkspace()
     for (edges, weight) in raw
         iszero(weight) && continue
         g = _port_graph(p, edges)
         connectivity == Connected && !_weakly_connected(g) && continue
-        push!(results, GeneratedGraph(canonical_form(g), weight, edges))
+        push!(
+            results, GeneratedGraph(canonical_form(g, canonicalize!(ws, g)), weight, edges)
+        )
     end
     return sort!(results; by=r -> r.graph)
 end
