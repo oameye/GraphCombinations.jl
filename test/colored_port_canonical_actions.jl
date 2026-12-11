@@ -8,7 +8,9 @@ const GCPortActions = GraphCombinations
         [9, 1, 1], [0 0; 1 2; 1 2], reshape([0, 3, 3], 3, 1), trues(2, 1), 1
     )
     state = GCPortActions._PortMatchingState(
-        [GCPortActions._PortEdge(1, 3, 1, 1)], [0 0; 1 2; 1 1], reshape([0, 2, 3], 3, 1)
+        [GCPortActions.ColoredPortEdge(1, 3, 1, 1)],
+        [0 0; 1 2; 1 1],
+        reshape([0, 2, 3], 3, 1),
     )
 
     automorphisms = @inferred GCPortActions._port_automorphisms(problem)

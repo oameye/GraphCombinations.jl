@@ -262,7 +262,10 @@ function _port_graph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     colors = LinearIndices((size(sources, 2), size(targets, 2)))
     return ColoredDiGraph(
         p.colors,
-        [(e.source, e.target, colors[e.source_color, e.target_color]) for e in edges],
+        [
+            (e.source, e.target, colors[e.source_port_color, e.target_port_color]) for
+            e in edges
+        ],
     )
 end
 
@@ -271,10 +274,11 @@ function ColoredDiGraph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     for e in edges
         1 <= e.source <= size(sources, 1) && 1 <= e.target <= size(targets, 1) ||
             throw(ArgumentError("The edge $e names a vertex outside the problem."))
-        sources[e.source, e.source_color] += 1
-        targets[e.target, e.target_color] += 1
-        p.problem.compatibility[e.source, e.source_color, e.target, e.target_color] ||
-            throw(ArgumentError("The edge $e is not allowed."))
+        sources[e.source, e.source_port_color] += 1
+        targets[e.target, e.target_port_color] += 1
+        p.problem.compatibility[
+            e.source, e.source_port_color, e.target, e.target_port_color
+        ] || throw(ArgumentError("The edge $e is not allowed."))
     end
     sources == p.problem.source_ports && targets == p.problem.target_ports ||
         throw(ArgumentError("The edges do not use every port exactly once."))

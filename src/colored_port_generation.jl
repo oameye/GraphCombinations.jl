@@ -1,36 +1,43 @@
 # --- Weighted colored port matching ---
 
 """
-Internal directed edge used by the colored-port matching generator.
+    ColoredPortEdge(source, target, source_port_color, target_port_color)
 
-`source_color` and `target_color` are opaque integer port colors. Their physical meaning is
-owned by the caller; the generator only preserves them under vertex relabeling.
+Directed edge of a port matching, from vertex `source` to vertex `target`.
+
+The edge leaves through a source port of color `source_port_color` and enters through a target
+port of color `target_port_color`, the columns of [`source_ports`](@ref) and
+[`target_ports`](@ref). Its fields carry these names and are public.
 """
-struct _PortEdge
+struct ColoredPortEdge
     source::Int
     target::Int
-    source_color::Int
-    target_color::Int
+    source_port_color::Int
+    target_port_color::Int
 end
 
-function Base.isequal(a::_PortEdge, b::_PortEdge)
+function Base.isequal(a::ColoredPortEdge, b::ColoredPortEdge)
     return a.source == b.source &&
            a.target == b.target &&
-           a.source_color == b.source_color &&
-           a.target_color == b.target_color
+           a.source_port_color == b.source_port_color &&
+           a.target_port_color == b.target_port_color
 end
-Base.:(==)(a::_PortEdge, b::_PortEdge) = isequal(a, b)
-function Base.hash(edge::_PortEdge, h::UInt)
+Base.:(==)(a::ColoredPortEdge, b::ColoredPortEdge) = isequal(a, b)
+function Base.hash(edge::ColoredPortEdge, h::UInt)
     return hash(
-        edge.target_color,
-        hash(edge.source_color, hash(edge.target, hash(edge.source, hash(_PortEdge, h)))),
+        edge.target_port_color,
+        hash(
+            edge.source_port_color,
+            hash(edge.target, hash(edge.source, hash(ColoredPortEdge, h))),
+        ),
     )
 end
-function Base.isless(a::_PortEdge, b::_PortEdge)
+function Base.isless(a::ColoredPortEdge, b::ColoredPortEdge)
     a.source == b.source || return a.source < b.source
     a.target == b.target || return a.target < b.target
-    a.source_color == b.source_color || return a.source_color < b.source_color
-    return a.target_color < b.target_color
+    a.source_port_color == b.source_port_color ||
+        return a.source_port_color < b.source_port_color
+    return a.target_port_color < b.target_port_color
 end
 
 """
@@ -117,7 +124,7 @@ function _PortMatchingProblem(
 end
 
 struct _PortMatchingState
-    edges::Vector{_PortEdge}
+    edges::Vector{ColoredPortEdge}
     source_ports::Matrix{Int}
     target_ports::Matrix{Int}
 end
@@ -129,7 +136,7 @@ struct _PortSourceCursor
 end
 
 struct _PortStateKey
-    edges::Vector{_PortEdge}
+    edges::Vector{ColoredPortEdge}
     source_ports::Vector{Int}
     target_ports::Vector{Int}
 end
@@ -146,7 +153,7 @@ function Base.hash(key::_PortStateKey, h::UInt)
     )
 end
 
-function _lexless_port_edges(a::Vector{_PortEdge}, b::Vector{_PortEdge})::Bool
+function _lexless_port_edges(a::Vector{ColoredPortEdge}, b::Vector{ColoredPortEdge})::Bool
     @inbounds for i in eachindex(a, b)
         isequal(a[i], b[i]) && continue
         return isless(a[i], b[i])
@@ -237,7 +244,7 @@ function _port_canonicalization_actions(
     return actions
 end
 
-@inline function _insertion_sort_port_edges!(edges::Vector{_PortEdge})::Nothing
+@inline function _insertion_sort_port_edges!(edges::Vector{ColoredPortEdge})::Nothing
     @inbounds for i in 2:length(edges)
         value = edges[i]
         j = i - 1
@@ -251,12 +258,15 @@ end
 end
 
 function _write_mapped_port_edges!(
-    destination::Vector{_PortEdge}, state::_PortMatchingState, mapping::Vector{Int}
+    destination::Vector{ColoredPortEdge}, state::_PortMatchingState, mapping::Vector{Int}
 )::Nothing
     @inbounds for i in eachindex(state.edges)
         edge = state.edges[i]
-        destination[i] = _PortEdge(
-            mapping[edge.source], mapping[edge.target], edge.source_color, edge.target_color
+        destination[i] = ColoredPortEdge(
+            mapping[edge.source],
+            mapping[edge.target],
+            edge.source_port_color,
+            edge.target_port_color,
         )
     end
     _insertion_sort_port_edges!(destination)
@@ -277,7 +287,7 @@ function _write_mapped_port_counts!(
 end
 
 function _mapped_port_key(state::_PortMatchingState, mapping::Vector{Int})::_PortStateKey
-    edges = Vector{_PortEdge}(undef, length(state.edges))
+    edges = Vector{ColoredPortEdge}(undef, length(state.edges))
     source_ports = Vector{Int}(undef, length(state.source_ports))
     target_ports = Vector{Int}(undef, length(state.target_ports))
     _write_mapped_port_edges!(edges, state, mapping)
@@ -289,7 +299,7 @@ end
 function _mapped_port_key(
     state::_PortMatchingState, action::_PortCanonicalizationAction
 )::_PortStateKey
-    edges = Vector{_PortEdge}(undef, length(state.edges))
+    edges = Vector{ColoredPortEdge}(undef, length(state.edges))
     source_ports = Vector{Int}(undef, length(state.source_ports))
     target_ports = Vector{Int}(undef, length(state.target_ports))
     _write_mapped_port_edges!(edges, state, action.mapping)
@@ -316,14 +326,14 @@ function _mapped_port_state(
 end
 
 mutable struct _PortCanonicalizationWorkspace
-    edges::Vector{_PortEdge}
+    edges::Vector{ColoredPortEdge}
     source_ports::Vector{Int}
     target_ports::Vector{Int}
 end
 
 function _PortCanonicalizationWorkspace(state::_PortMatchingState)
     return _PortCanonicalizationWorkspace(
-        Vector{_PortEdge}(undef, length(state.edges)),
+        Vector{ColoredPortEdge}(undef, length(state.edges)),
         Vector{Int}(undef, length(state.source_ports)),
         Vector{Int}(undef, length(state.target_ports)),
     )
@@ -510,17 +520,17 @@ active whether or not the automorphism group is trivial.
 """
 function _weighted_port_matchings_with_stats(
     problem::_PortMatchingProblem
-)::Tuple{Vector{Tuple{Vector{_PortEdge},BigInt}},_PortGenerationStats}
+)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PortGenerationStats}
     return _weighted_port_matchings_with_stats(problem, _MultiplicityPortTransport())
 end
 
 function _weighted_port_matchings_with_stats(
     problem::_PortMatchingProblem, transport::T
-)::Tuple{Vector{Tuple{Vector{_PortEdge},BigInt}},_PortGenerationStats} where {T}
+)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PortGenerationStats} where {T}
     automorphisms = _port_automorphisms(problem)
     actions = _port_canonicalization_actions(problem, automorphisms)
     initial = _PortMatchingState(
-        _PortEdge[], copy(problem.source_ports), copy(problem.target_ports)
+        ColoredPortEdge[], copy(problem.source_ports), copy(problem.target_ports)
     )
     workspace = _PortCanonicalizationWorkspace(initial)
     initial_key, initial_state, initial_mapping, initial_inverse = _canonicalize_port_state(
@@ -564,7 +574,9 @@ function _weighted_port_matchings_with_stats(
                     child_targets[target_vertex, target_color] -= 1
                     push!(
                         child_edges,
-                        _PortEdge(source_vertex, target_vertex, source_color, target_color),
+                        ColoredPortEdge(
+                            source_vertex, target_vertex, source_color, target_color
+                        ),
                     )
                     child = _PortMatchingState(child_edges, child_sources, child_targets)
                     key, canonical, mapping, inverse = _canonicalize_port_state(
@@ -596,12 +608,12 @@ function _weighted_port_matchings_with_stats(
                 canonicalization_calls,
                 merged_transitions,
             )
-            return Tuple{Vector{_PortEdge},BigInt}[], stats
+            return Tuple{Vector{ColoredPortEdge},BigInt}[], stats
         end
         states = next_states
     end
 
-    results = Tuple{Vector{_PortEdge},BigInt}[]
+    results = Tuple{Vector{ColoredPortEdge},BigInt}[]
     sizehint!(results, length(states))
     for weighted in values(states)
         iszero(sum(weighted.state.target_ports)) ||
@@ -621,13 +633,13 @@ end
 
 function _weighted_port_matchings(
     problem::_PortMatchingProblem
-)::Vector{Tuple{Vector{_PortEdge},BigInt}}
+)::Vector{Tuple{Vector{ColoredPortEdge},BigInt}}
     return _weighted_port_matchings(problem, _MultiplicityPortTransport())
 end
 
 function _weighted_port_matchings(
     problem::_PortMatchingProblem, transport::T
-)::Vector{Tuple{Vector{_PortEdge},BigInt}} where {T}
+)::Vector{Tuple{Vector{ColoredPortEdge},BigInt}} where {T}
     results, _ = _weighted_port_matchings_with_stats(problem, transport)
     return results
 end

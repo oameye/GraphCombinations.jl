@@ -23,7 +23,7 @@ GraphCombinations backend does not assign any domain-specific meaning to the pre
 """
 function _weighted_port_matchings_pruned_with_stats(
     problem::_PortMatchingProblem, keep_child::F
-)::Tuple{Vector{Tuple{Vector{_PortEdge},BigInt}},_PrunedPortGenerationStats} where {F}
+)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PrunedPortGenerationStats} where {F}
     return _weighted_port_matchings_pruned_with_stats(
         problem, keep_child, _MultiplicityPortTransport()
     )
@@ -32,13 +32,13 @@ end
 function _weighted_port_matchings_pruned_with_stats(
     problem::_PortMatchingProblem, keep_child::F, transport::T
 )::Tuple{
-    Vector{Tuple{Vector{_PortEdge},_port_weight_type(T)}},_PrunedPortGenerationStats
+    Vector{Tuple{Vector{ColoredPortEdge},_port_weight_type(T)}},_PrunedPortGenerationStats
 } where {F,T}
     W = _port_weight_type(T)
     automorphisms = _port_automorphisms(problem)
     actions = _port_canonicalization_actions(problem, automorphisms)
     initial = _PortMatchingState(
-        _PortEdge[], copy(problem.source_ports), copy(problem.target_ports)
+        ColoredPortEdge[], copy(problem.source_ports), copy(problem.target_ports)
     )
     workspace = _PortCanonicalizationWorkspace(initial)
     initial_key, initial_state, initial_mapping, initial_inverse = _canonicalize_port_state(
@@ -83,7 +83,9 @@ function _weighted_port_matchings_pruned_with_stats(
                     child_targets[target_vertex, target_color] -= 1
                     push!(
                         child_edges,
-                        _PortEdge(source_vertex, target_vertex, source_color, target_color),
+                        ColoredPortEdge(
+                            source_vertex, target_vertex, source_color, target_color
+                        ),
                     )
                     child = _PortMatchingState(child_edges, child_sources, child_targets)
                     if !keep_child(child)
@@ -121,12 +123,12 @@ function _weighted_port_matchings_pruned_with_stats(
                 merged_transitions,
                 pruned_transitions,
             )
-            return Tuple{Vector{_PortEdge},W}[], stats
+            return Tuple{Vector{ColoredPortEdge},W}[], stats
         end
         states = next_states
     end
 
-    results = Tuple{Vector{_PortEdge},W}[]
+    results = Tuple{Vector{ColoredPortEdge},W}[]
     sizehint!(results, length(states))
     for weighted in values(states)
         iszero(sum(weighted.state.target_ports)) ||
