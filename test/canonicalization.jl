@@ -161,3 +161,96 @@ end
     @test group_order(Int, canonicalize!(ws, b)) == 2
     @test_allocated_zero canonicalize!(ws, b)
 end
+
+# The order of the group the permutations generate, by closure (small groups only).
+function _closure_order(generators, n)
+    identity = collect(1:n)
+    seen = Set([identity])
+    frontier = [identity]
+    while !isempty(frontier)
+        element = pop!(frontier)
+        for g in generators
+            product = g[element]
+            product in seen && continue
+            push!(seen, product)
+            push!(frontier, product)
+            length(seen) > 50_000 && error("group too large for closure")
+        end
+    end
+    return length(seen)
+end
+
+function _check_group(g)
+    G = automorphism_group(g)
+    n = num_vertices(g)
+    @test group_order(G) == group_order(canonicalize(g))
+    for p in generators(G)
+        @test relabel(g, p) == g
+    end
+    if group_order(G) <= 50_000
+        @test _closure_order(generators(G), n) == group_order(G)
+    end
+    # Orbits: the smallest vertex reachable through the generators.
+    for v in 1:n
+        reached = Set([v])
+        frontier = [v]
+        while !isempty(frontier)
+            w = pop!(frontier)
+            for p in generators(G)
+                p[w] in reached || (push!(reached, p[w]); push!(frontier, p[w]))
+            end
+        end
+        @test orbits(G)[v] == minimum(reached)
+    end
+    return G
+end
+
+@testset "automorphism groups" begin
+    petersen = ColoredGraph(
+        10,
+        [
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 5,
+            5 => 1,
+            1 => 6,
+            2 => 7,
+            3 => 8,
+            4 => 9,
+            5 => 10,
+            6 => 8,
+            8 => 10,
+            10 => 7,
+            7 => 9,
+            9 => 6,
+        ],
+    )
+    @test group_order(_check_group(petersen)) == 120
+    cube = ColoredGraph(
+        8, [i => j for i in 1:8 for j in 1:8 if i < j && count_ones((i - 1) ⊻ (j - 1)) == 1]
+    )
+    @test group_order(_check_group(cube)) == 48
+    @test group_order(
+        _check_group(ColoredGraph(6, [i => j for i in 1:6 for j in (i + 1):6]))
+    ) == 720
+    @test group_order(
+        _check_group(ColoredDiGraph(6, [i => mod1(i + 1, 6) for i in 1:6]))
+    ) == 6
+    triangles = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 1, 4 => 5, 5 => 6, 6 => 4])
+    @test group_order(_check_group(triangles)) == 72
+    @test orbits(_check_group(ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]))) == [1, 2, 1]
+    @test group_order(_check_group(ColoredGraph(3, [(1, 2, 1), (2, 3, 2)]))) == 1
+    @test isempty(generators(automorphism_group(ColoredGraph(3, [(1, 2, 1), (2, 3, 2)]))))
+    @test group_order(_check_group(ColoredGraph(4, [1 => 2, 1 => 2, 3 => 4, 3 => 4]))) == 8
+    rng = Random.Xoshiro(13)
+    for G in (ColoredGraph, ColoredDiGraph), _ in 1:15
+        _check_group(_random_graph(rng, G, 10, 9, 2, 2))
+    end
+    # Beyond Int: the generators still give the orbits and are automorphisms.
+    empty21 = _check_group(ColoredGraph(21, []))
+    @test group_order(empty21) == factorial(big(21))
+    @test all(==(1), orbits(empty21))
+    E = automorphism_group(ColoredGraph(0, []))
+    @test group_order(E) == 1 && isempty(orbits(E)) && isempty(generators(E))
+end

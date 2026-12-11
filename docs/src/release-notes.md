@@ -39,6 +39,12 @@ low-colored vertices keep the first positions. Identical components contribute `
 group order. Connectivity is an isomorphism invariant, so the choice of route keeps the form
 canonical.
 
+### Automorphism groups
+
+`automorphism_group(g)` returns the exact order, the orbits (smallest vertex of each) and a
+generating set. It runs the general search in a recording mode that keeps every leaf automorphism
+and the exact-twin transpositions of the first path, which together generate the group.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only

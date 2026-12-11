@@ -504,3 +504,89 @@ function isomorphism(g::ColoredMultigraph{D}, h::ColoredMultigraph{D}) where {D}
     canonical_form(g, cg) == canonical_form(h, ch) || return nothing
     return canonical_permutation(cg)[invperm(canonical_permutation(ch))]
 end
+
+# --- Automorphism groups ---
+
+"""
+    AutomorphismGroup
+
+Result of [`automorphism_group`](@ref): read it with [`group_order`](@ref),
+[`has_trivial_automorphisms`](@ref), [`orbits`](@ref) and [`generators`](@ref).
+"""
+struct AutomorphismGroup
+    order::Int
+    factors::Vector{Int}
+    orbits::Vector{Int}
+    generators::Vector{Vector{Int}}
+end
+
+"""
+    automorphism_group(g)
+
+The automorphism group of `g`, preserving vertex and edge colors: its exact order, the orbits of
+the vertices and a generating set.
+"""
+function automorphism_group(g::ColoredMultigraph)
+    ws = CanonicalizationWorkspace()
+    n = _load_entries!(ws, g)
+    total = length(ws.colors)
+    total == 0 && return AutomorphismGroup(1, Int[], Int[], Vector{Int}[])
+    _reserve!(ws, total)
+    kernel, buffer = ws.kernels[1], ws.buffers[1]
+    general = kernel.recursive.packed.workspace
+    general.recording = true
+    empty!(general.recorded)
+    try
+        if total <= 64
+            dense = ws.dense
+            fill!(view(dense, 1:(total * total)), 0)
+            for index in eachindex(ws.sources)
+                dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
+            end
+            graph = DirectedGCGraph(total, dense)
+            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, ws.colors)
+        else
+            sparse = DirectedSparseGCGraph(Pair{Int,Int}.(ws.sources, ws.targets), total)
+            _canonicalize_directed_queue!(
+                buffer, general, kernel.queue, sparse.rows, sparse, ws.colors
+            )
+        end
+    finally
+        general.recording = false
+    end
+    # Subdivision vertices have colors above every vertex color, so automorphisms map original
+    # vertices among themselves; generators are restricted to them.
+    generators = Vector{Int}[]
+    for offset in 0:total:(length(general.recorded) - 1)
+        image = general.recorded[(offset + 1):(offset + n)]
+        image == 1:n || image in generators || push!(generators, image)
+    end
+    orbits = Int[_directed_orbit_root(general, v) for v in 1:n]
+    factors = collect(view(general.order_factors, 1:(total + 1)))
+    return AutomorphismGroup(_directed_reported_order(general), factors, orbits, generators)
+end
+
+function group_order(G::AutomorphismGroup)::BigInt
+    return iszero(G.order) ? prod(BigInt, G.factors) : BigInt(G.order)
+end
+function group_order(::Type{Int}, G::AutomorphismGroup)::Int
+    iszero(G.order) &&
+        throw(OverflowError("the automorphism group order does not fit in an Int"))
+    return G.order
+end
+has_trivial_automorphisms(G::AutomorphismGroup)::Bool = isone(G.order)
+
+"""
+    orbits(G)
+
+For each vertex, the smallest vertex of its orbit under the automorphism group `G`.
+"""
+orbits(G::AutomorphismGroup) = G.orbits
+
+"""
+    generators(G)
+
+Permutations that generate the automorphism group `G`, each as images: `p[v]` is the image of
+vertex `v`. The identity group has none.
+"""
+generators(G::AutomorphismGroup) = G.generators
