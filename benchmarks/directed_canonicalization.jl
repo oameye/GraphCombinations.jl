@@ -168,8 +168,8 @@ function directed_canonicalization!(SUITE)
             workspace = GC.DirectedCanonicalizationWorkspace(num_vertices)
             buffer = GC.DirectedCanonicalizationBuffer(num_vertices)
             GC.canonicalize_directed!(buffer, workspace, graph, colors)
-            label = "$family cycle n=$num_vertices"
-            SUITE["Directed canonicalization"]["scaling"][label] = @benchmarkable GC.canonicalize_directed!(
+            case = "workspace warmed, $family cycle scaling"
+            SUITE["Directed canonicalization"][case]["n=$num_vertices"] = @benchmarkable GC.canonicalize_directed!(
                 $buffer, $workspace, $graph, $colors
             ) seconds = 5
         end

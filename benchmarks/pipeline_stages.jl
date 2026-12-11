@@ -17,72 +17,72 @@ function pipeline_stages!(SUITE)
 
     # `corr` is globally memoized. Clear its cache in setup so this benchmark measures the
     # actual Wick-pairing generation cost rather than a lookup from a previous sample.
-    SUITE["Pipeline stages"]["Wick pairings"]["cold"] = @benchmarkable ReferenceGC.corr(
+    SUITE["Feynman graph generation"]["Reference pipeline, 2 loops"]["Wick pairings, cold"] = @benchmarkable ReferenceGC.corr(
         $points2
     ) setup = (ReferenceGC.clear_corr_cache!()) evals = 1 seconds = 10
 
     # Populate the cache immediately before each sample to isolate memoized lookup overhead.
-    SUITE["Pipeline stages"]["Wick pairings"]["cached"] = @benchmarkable ReferenceGC.corr(
+    SUITE["Feynman graph generation"]["Reference pipeline, 2 loops"]["Wick pairings, cached"] = @benchmarkable ReferenceGC.corr(
         $points2
     ) setup = begin
         ReferenceGC.clear_corr_cache!()
         ReferenceGC.corr($points2)
     end evals = 1 seconds = 10
 
-    SUITE["Pipeline stages"]["Reduction"]["connected filter"] = @benchmarkable ReferenceGC.filter_graphs(
+    SUITE["Feynman graph generation"]["Reference pipeline, 2 loops"]["connected filter"] = @benchmarkable ReferenceGC.filter_graphs(
         $pairings2, $num_vertices2
     ) seconds = 10
 
-    SUITE["Pipeline stages"]["Reduction"]["canonical form"] = @benchmarkable GC.canonical_form(
+    SUITE["Canonical form"]["2 internal vertices"]["production"] = @benchmarkable GC.canonical_form(
         $representative2, $internal_indices2
     ) seconds = 10
 
-    SUITE["Pipeline stages"]["Reduction"]["isomorphism reduction"] = @benchmarkable ReferenceGC.reduce_isomorphic_graphs(
+    SUITE["Feynman graph generation"]["Reference pipeline, 2 loops"]["isomorphism reduction"] = @benchmarkable ReferenceGC.reduce_isomorphic_graphs(
         $connected2, $internal_indices2
     ) seconds = 10
 
     # End-to-end production measurement. The historical Phi^4 benchmarks remain untouched and
     # now naturally track the direct production implementation as well.
-    SUITE["Phi^4 generation"]["allgraphs"]["2 loops, single evaluation"] = @benchmarkable allgraphs(
+    SUITE["Feynman graph generation"]["2 loops"]["production, single evaluation"] = @benchmarkable allgraphs(
         $vertices2
     ) evals = 1 seconds = 10
 
     # Isolate direct candidate-space growth from complete topology reduction costs.
-    SUITE["Phi^4 generation"]["Labeled candidate count"]["2 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Feynman graph generation"]["Labeled candidate count"]["2 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices2
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Labeled candidate count"]["3 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Feynman graph generation"]["Labeled candidate count"]["3 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices3
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Labeled candidate count"]["4 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Feynman graph generation"]["Labeled candidate count"]["4 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices4
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Labeled candidate count"]["5 loops"] = @benchmarkable GC._count_labeled_multigraphs(
+    SUITE["Feynman graph generation"]["Labeled candidate count"]["5 loops"] = @benchmarkable GC._count_labeled_multigraphs(
         $vertices5
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Direct enumeration"]["2 loops"] = @benchmarkable GC._allgraphs_direct(
+    SUITE["Feynman graph generation"]["2 loops"]["direct"] = @benchmarkable GC._allgraphs_direct(
         $vertices2
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Direct enumeration"]["3 loops"] = @benchmarkable GC._allgraphs_direct(
+    SUITE["Feynman graph generation"]["3 loops"]["direct"] = @benchmarkable GC._allgraphs_direct(
         $vertices3
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Direct enumeration"]["4 loops"] = @benchmarkable GC._allgraphs_direct(
+    SUITE["Feynman graph generation"]["4 loops"]["direct"] = @benchmarkable GC._allgraphs_direct(
         $vertices4
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Direct enumeration"]["5 loops"] = @benchmarkable GC._allgraphs_direct(
+    SUITE["Feynman graph generation"]["5 loops"]["direct"] = @benchmarkable GC._allgraphs_direct(
         $vertices5
     ) seconds = 10
 
     # Quotient partial states only after a complete multiplicity row has been fixed. This keeps the
     # efficient residual-degree recursion while measuring whether early exact isomorphism reduction
     # pays for its partition-canonicalization overhead.
-    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["3 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Feynman graph generation"]["3 loops"]["row-reduced"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices3
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["4 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Feynman graph generation"]["4 loops"]["row-reduced"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices4
     ) seconds = 10
-    SUITE["Phi^4 generation"]["Row-reduced enumeration"]["5 loops"] = @benchmarkable GC._allgraphs_row_reduced(
+    SUITE["Feynman graph generation"]["5 loops"]["row-reduced"] = @benchmarkable GC._allgraphs_row_reduced(
         $vertices5
     ) seconds = 10
 
