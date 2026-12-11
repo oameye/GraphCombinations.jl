@@ -1,5 +1,15 @@
 # Release notes
 
+## Unreleased
+
+### Added
+
+- `MatchingSigns`, a transport that weights every class of a `PortMatching` by the signed number of
+  its labeled matchings. It is the sign of Wick's theorem for anticommuting fields, and classes
+  whose signs cancel are dropped.
+- `PortMatching` takes a fifth argument `loops` that says which ports of one vertex may be matched
+  to each other, separately from the pairs of two vertices. `allowed_loops` returns it.
+
 ## v0.6.0
 
 GraphCombinations v0.6.0 replaces the public API. Graphs are values of one type, `ColoredGraph` or

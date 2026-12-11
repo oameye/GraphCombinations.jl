@@ -46,6 +46,7 @@ include("typed_native_dispatch.jl")
 include("generation.jl")
 include("canonicalization.jl")
 include("generation_api.jl")
+include("matching_signs.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -88,6 +89,7 @@ export DegreeHistogram,
     total_degree,
     vertex_degrees,
     allowed_pairs,
+    allowed_loops,
     source_ports,
     target_ports
 public Canonicalization, ColoredMultigraph
@@ -100,6 +102,7 @@ public ColoredPortState,
     target_port_counts,
     AbstractTransport,
     Multiplicities,
+    MatchingSigns,
     initial_weight,
     transport_weight,
     keep,

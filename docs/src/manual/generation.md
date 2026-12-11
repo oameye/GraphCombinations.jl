@@ -40,6 +40,7 @@ vertex_colors(::DegreeSequence)
 vertex_degrees(::DegreeSequence)
 total_degree(::DegreeSequence)
 allowed_pairs
+allowed_loops
 ```
 
 A histogram is a degree sequence with a fixed coloring, so the two give the same graphs:

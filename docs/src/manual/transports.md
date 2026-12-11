@@ -49,6 +49,23 @@ m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 [(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, SignedNoLoops())]
 ```
 
+## Signs of anticommuting fields
+
+Wick's theorem for anticommuting fields gives every pairing the sign of the permutation that brings the paired fields next to each other. `MatchingSigns` carries that sign through the generation, so the weight of a class is the signed number of its labeled matchings and classes that cancel disappear.
+
+```@docs
+MatchingSigns
+```
+
+The 2-cycle on two vertices and the pair of loops each consist of one labeled matching, of opposite signs:
+
+```@example weights
+c = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
+[(r.weight, r.graph) for r in generate_graphs(c, AnyConnectivity, GC.MatchingSigns(c))]
+```
+
+## Writing a transport
+
 A transport sees the partial matchings through read-only views, and the relabeling that took a raw state to its canonical one.
 
 ```@docs
