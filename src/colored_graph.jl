@@ -363,7 +363,7 @@ end
 function Base.show(io::IO, ::MIME"text/plain", g::ColoredMultigraph{D}) where {D}
     show(io, g)
     arrow = D ? " -> " : " -- "
-    print(io, "\n  vertex colors: ", g.colors)
+    print(io, "\n  vertex colors: [", join(g.colors, ", "), "]")
     for e in edge_entries(g)
         print(io, "\n  ", e.src, arrow, e.dst)
         e.color == 1 || print(io, " (edge color ", e.color, ")")

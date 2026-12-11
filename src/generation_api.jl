@@ -24,7 +24,9 @@ function _check_problem_colors(colors::Vector{Int}, n::Int)::Int
     isempty(colors) && return 0
     num_colors = maximum(colors)
     sort!(unique(colors)) == 1:num_colors || throw(
-        ArgumentError("Problem colors must be 1:C with every value used; got $colors.")
+        ArgumentError(
+            "Problem colors must be 1:C with every value used; got [$(join(colors, ", "))].",
+        ),
     )
     return num_colors
 end
@@ -247,8 +249,11 @@ function _check_degrees(p::DegreeSequence, g::ColoredGraph)
         p.allowed[p.colors[e.src], p.colors[e.dst]] ||
             throw(ArgumentError("The edge $(e.src) -- $(e.dst) is not allowed."))
     end
-    degrees == p.degrees ||
-        throw(ArgumentError("The degrees $degrees do not match $(p.degrees)."))
+    degrees == p.degrees || throw(
+        ArgumentError(
+            "The degrees [$(join(degrees, ", "))] do not match [$(join(p.degrees, ", "))].",
+        ),
+    )
     return g
 end
 
@@ -272,13 +277,16 @@ end
 function ColoredDiGraph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     sources, targets = zero(p.problem.source_ports), zero(p.problem.target_ports)
     for e in edges
-        1 <= e.source <= size(sources, 1) && 1 <= e.target <= size(targets, 1) ||
-            throw(ArgumentError("The edge $e names a vertex outside the problem."))
+        1 <= e.source <= size(sources, 1) && 1 <= e.target <= size(targets, 1) || throw(
+            ArgumentError(
+                "The edge $(e.source) -> $(e.target) names a vertex outside the problem.",
+            ),
+        )
         sources[e.source, e.source_port_color] += 1
         targets[e.target, e.target_port_color] += 1
         p.problem.compatibility[
             e.source, e.source_port_color, e.target, e.target_port_color
-        ] || throw(ArgumentError("The edge $e is not allowed."))
+        ] || throw(ArgumentError("The edge $(e.source) -> $(e.target) is not allowed."))
     end
     sources == p.problem.source_ports && targets == p.problem.target_ports ||
         throw(ArgumentError("The edges do not use every port exactly once."))
