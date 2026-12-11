@@ -70,18 +70,26 @@ function canonicalize_directed_simple!(
     end
     if iszero(root)
         # The refined root partition is discrete: it is the only leaf of every kernel.
-        @inbounds for vertex in 1:(graph.num_vertices)
-            general.best_inverse_mapping[general.color_stack[vertex, 1]] = vertex
+        @inbounds for position in 1:(graph.num_vertices)
+            general.best_inverse_mapping[position] =
+                trailing_zeros(recursive.packed.start_masks[position]) + 1
         end
-        _write_directed_buffer!(buffer, graph, general.best_inverse_mapping, 1)
+        _write_directed_buffer_packed!(
+            buffer, recursive.packed, graph, general.best_inverse_mapping, 1
+        )
         return buffer
     elseif root < 0
         return DirectedRecursive.canonicalize_recursive_prepared!(
             buffer, recursive, graph, vertex_colors
         )
     end
-    return DirectedLevelwise.canonicalize_levelwise_incremental!(
-        buffer, workspace.levelwise, graph, vertex_colors
+    # A loop-free simple graph: the levelwise kernel reuses the prepared rows.
+    levelwise = workspace.levelwise
+    DirectedLevelwise.levelwise_copy_rows!(
+        levelwise.orbit.base, recursive.packed, graph.num_vertices
+    )
+    return DirectedLevelwise.levelwise_search_prepared!(
+        buffer, levelwise, graph, vertex_colors
     )
 end
 

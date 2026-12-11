@@ -74,9 +74,7 @@ function levelwise_witness_reconstructs(buffer, edges, n::Int)::Bool
     return DirectedGCGraph(levelwise_relabel(edges, ranks), n) == canonical_graph(buffer)
 end
 
-@testset "$label agrees exhaustively with the general kernel" for (label, make, run!) in
-                                                                  LEVELWISE_ENTRIES
-
+@testset "$label is exhaustively canonical" for (label, make, run!) in LEVELWISE_ENTRIES
     n = 3
     simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
@@ -116,18 +114,32 @@ end
     @test mismatches == 0
     @test relabeling_failures == 0
 
-    # All 4096 loop-free graphs on four vertices.
+    # All 4096 loop-free graphs on four vertices. Invariance under a transposition and a
+    # 4-cycle on every graph is invariance under every relabelling.
     n = 4
     simple_workspace = make(n)
     general_workspace = DirectedCanonicalizationWorkspace(n)
     simple = DirectedCanonicalizationBuffer(n)
+    relabeled = DirectedCanonicalizationBuffer(n)
     general = DirectedCanonicalizationBuffer(n)
     mismatches = 0
     for mask in 0:(2 ^ 12 - 1), colors in ([1, 1, 1, 1], [1, 1, 2, 2])
-        graph = DirectedGCGraph(levelwise_edges_from_mask(n, mask; loops=false), n)
+        edges = levelwise_edges_from_mask(n, mask; loops=false)
+        graph = DirectedGCGraph(edges, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
         run!(simple, simple_workspace, graph, colors)
-        levelwise_agrees(simple, general, n) || (mismatches += 1)
+        canonical_automorphism_order(simple) == canonical_automorphism_order(general) ||
+            (mismatches += 1)
+        levelwise_witness_reconstructs(simple, edges, n) || (mismatches += 1)
+        for mapping in ([2, 1, 3, 4], [2, 3, 4, 1])
+            run!(
+                relabeled,
+                simple_workspace,
+                DirectedGCGraph(levelwise_relabel(edges, mapping), n),
+                levelwise_relabel_colors(colors, mapping),
+            )
+            canonical_graph(relabeled) == canonical_graph(simple) || (mismatches += 1)
+        end
     end
     @test mismatches == 0
 end
@@ -157,12 +169,22 @@ end
         colors = ones(Int, n)
         general = DirectedCanonicalizationBuffer(n)
         canonicalize_directed!(general, DirectedCanonicalizationWorkspace(n), graph, colors)
+        edges = [
+            s => t for s in 1:n for t in 1:n if graph.multiplicities[(s - 1) * n + t] > 0
+        ]
+        stride = first(a for a in 2:n if gcd(a, n) == 1)
+        mapping = [mod(stride * (v - 1), n) + 1 for v in 1:n]
+        relabeled = DirectedGCGraph(levelwise_relabel(edges, mapping), n)
         for frontier_capacity in (1, 256)
             workspace = make(n; frontier_capacity)
             simple = DirectedCanonicalizationBuffer(n)
             run!(simple, workspace, graph, colors)
-            @test levelwise_agrees(simple, general, n)
+            image = DirectedCanonicalizationBuffer(n)
+            run!(image, workspace, relabeled, colors)
+            @test canonical_graph(simple) == canonical_graph(image)
             @test canonical_automorphism_order(simple) == order
+            @test canonical_automorphism_order(general) == order
+            @test levelwise_witness_reconstructs(simple, edges, n)
         end
     end
 end
@@ -189,7 +211,7 @@ function levelwise_circulant_union(copies::Int, m::Int, steps, shift, bidirected
     return unique(filter(e -> first(e) != last(e), edges))
 end
 
-@testset "$label is exact on symmetric circulant unions" for (
+@testset "$label is canonical on symmetric circulant unions" for (
         label, workspace_of, canonicalize!
     ) in LEVELWISE_ENTRIES
 
@@ -227,13 +249,6 @@ end
         @test canonical_automorphism_order(result) ==
             canonical_automorphism_order(components)
         @test levelwise_witness_reconstructs(result, edges, n)
-        if n <= 10
-            general = DirectedCanonicalizationBuffer(n)
-            canonicalize_directed!(
-                general, DirectedCanonicalizationWorkspace(n), graph, colors
-            )
-            @test levelwise_agrees(result, general, n)
-        end
         cases += 1
     end
     @test cases == 3 * 4 * 3 * 3 * 2 * 2
@@ -293,20 +308,22 @@ end
     general_workspace = DirectedCanonicalizationWorkspace(capacity)
     simple = DirectedCanonicalizationBuffer(capacity)
     general = DirectedCanonicalizationBuffer(capacity)
+    # Graphs and whether they are routed to the general kernel.
     cases = (
-        DirectedGCGraph([v => mod1(v + 1, 70) for v in 1:70], 70),
-        DirectedGCGraph([1 => 2, 1 => 2, 2 => 3], 3),
-        DirectedGCGraph([1 => 1, 1 => 2, 2 => 3, 3 => 1], 3),
-        levelwise_paley(13),
-        DirectedGCGraph([v => mod1(v + 1, 65) for v in 1:65], 65),
+        (DirectedGCGraph([v => mod1(v + 1, 70) for v in 1:70], 70), true),
+        (DirectedGCGraph([1 => 2, 1 => 2, 2 => 3], 3), true),
+        (DirectedGCGraph([1 => 1, 1 => 2, 2 => 3, 3 => 1], 3), true),
+        (levelwise_paley(13), false),
+        (DirectedGCGraph([v => mod1(v + 1, 65) for v in 1:65], 65), true),
     )
     # One workspace serves packed and routed graphs alternately.
-    for _ in 1:2, graph in cases
+    for _ in 1:2, (graph, routed) in cases
         n = graph.num_vertices
         colors = ones(Int, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
         @test canonicalize_directed_simple!(simple, workspace, graph, colors) === simple
-        @test levelwise_agrees(simple, general, n)
+        @test canonical_automorphism_order(simple) == canonical_automorphism_order(general)
+        routed && @test levelwise_agrees(simple, general, n)
     end
     @test canonical_automorphism_order(simple) == 65
 
@@ -328,12 +345,18 @@ end
     colors = fill(1, 12)
     petersen_like = [(v, mod1(v + 1, 10)) for v in 1:10]
     small = [(1, 2), (2, 3), (3, 1)]
-    expected_large = canonicalize_directed(
-        DirectedGCGraph([a => b for (a, b) in petersen_like], 10), ones(Int, 10)
-    )
-    expected_small = canonicalize_directed(
-        DirectedGCGraph([a => b for (a, b) in small], 3), ones(Int, 3)
-    )
+    function fresh(edges, n)
+        expected = DirectedCanonicalizationBuffer(n)
+        canonicalize_directed_simple!(
+            expected,
+            DirectedSimpleCanonicalizationWorkspace(n),
+            DirectedGCGraph([a => b for (a, b) in edges], n),
+            ones(Int, n),
+        )
+        return expected
+    end
+    expected_large = fresh(petersen_like, 10)
+    expected_small = fresh(small, 3)
 
     for (edges, n, expected) in (
         (petersen_like, 10, expected_large),

@@ -16,6 +16,14 @@ mutable struct PackedLevelwiseOrbitWorkspace
     # path, so the child inherits the leaf without a new descent.
     parent_inverses::Vector{Int}
     parent_path_known::Vector{Bool}
+    # Automorphisms found so far, `word` images each, and the root's first path: the start-form
+    # partition before each individualization, its target cell start, and the leaf.
+    known_generators::Vector{Int}
+    known_generator_count::Int
+    path_starts::Vector{UInt64}
+    path_masks::Vector{UInt64}
+    path_targets::Vector{Int}
+    first_leaf::Vector{Int}
     generators::Int
     generator_unions::Int
     orbit_path_skips::Int
@@ -26,6 +34,7 @@ function PackedLevelwiseOrbitWorkspace(
 )
     n = Int(capacity)
     frontier = Int(frontier_capacity)
+    word = clamp(n, 1, 64)
     return PackedLevelwiseOrbitWorkspace(
         PackedLevelwiseWorkspace(n; frontier_capacity=frontier),
         zeros(Int, frontier),
@@ -38,6 +47,12 @@ function PackedLevelwiseOrbitWorkspace(
         zeros(Int, max(n, 1)),
         zeros(Int, max(n, 1) * frontier),
         falses(frontier),
+        zeros(Int, word * word),
+        0,
+        zeros(UInt64, word + 1),
+        zeros(UInt64, word * (word + 1)),
+        zeros(Int, word + 1),
+        zeros(Int, word),
         0,
         0,
         0,

@@ -14,6 +14,15 @@ mutable struct PackedDirectedCanonicalizationWorkspace
     out_rows::Vector{UInt64}
     in_rows::Vector{UInt64}
     cell_masks::Vector{UInt64}
+    # Ordered partition during refinement: bit `p` of `cell_starts` marks a cell starting at
+    # position `p + 1`; `start_masks[start]` holds its members and `vertex_start[v]` its start.
+    # A cell's rank is the number of starts before it plus one.
+    cell_starts::UInt64
+    start_masks::Vector{UInt64}
+    vertex_start::Vector{Int}
+    # Fragments of the cell being split, in ascending key order.
+    fragment_keys::Vector{Int}
+    fragment_masks::Vector{UInt64}
     active_masks::Vector{UInt64}
     next_active_masks::Vector{UInt64}
     splitter_keys::Vector{Int}
@@ -41,6 +50,11 @@ function PackedDirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(UInt64, word_capacity),
         zeros(UInt64, word_capacity),
         zeros(UInt64, word_capacity),
+        UInt64(0),
+        zeros(UInt64, word_capacity),
+        zeros(Int, word_capacity),
+        zeros(Int, word_capacity),
+        zeros(UInt64, word_capacity),
         zeros(UInt64, word_capacity),
         zeros(UInt64, word_capacity),
         Vector{Int}(undef, word_capacity),
@@ -60,7 +74,8 @@ function PackedDirectedCanonicalizationWorkspace(capacity::Integer)
     )
 end
 
-@inline _packed_directed_vertex_bit(vertex::Int)::UInt64 = UInt64(1) << (vertex - 1)
+# Bit of `vertex` in `1:64`; the masked shift count compiles to a single shift.
+@inline _packed_directed_vertex_bit(vertex::Int)::UInt64 = UInt64(1) << ((vertex - 1) & 63)
 
 function _prepare_packed_directed_rows!(
     packed::PackedDirectedCanonicalizationWorkspace, graph::DirectedGCGraph
@@ -69,30 +84,27 @@ function _prepare_packed_directed_rows!(
     n <= 64 || return false
     length(packed.out_rows) >= n || return false
 
-    # Branch-free row scan, then in-rows from the set bits of the out-rows.
+    # One branch-free, vectorized scan builds the out-rows and the in-rows.
     repeated = false
+    @inbounds for target in 1:n
+        packed.in_rows[target] = 0
+    end
     @inbounds for source in 1:n
         offset = (source - 1) * n
+        source_shift = (source - 1) & 63
         row = UInt64(0)
-        for target in 1:n
+        row_repeated = false
+        @simd for target in 1:n
             multiplicity = graph.multiplicities[offset + target]
-            repeated |= multiplicity > 1
-            row |= UInt64(!iszero(multiplicity)) << (target - 1)
+            row_repeated |= multiplicity > 1
+            edge = UInt64(!iszero(multiplicity))
+            row |= edge << ((target - 1) & 63)
+            packed.in_rows[target] |= edge << source_shift
         end
+        repeated |= row_repeated
         packed.out_rows[source] = row
-        packed.in_rows[source] = 0
     end
-    repeated && return false
-    @inbounds for source in 1:n
-        source_bit = _packed_directed_vertex_bit(source)
-        remaining = packed.out_rows[source]
-        while !iszero(remaining)
-            target = trailing_zeros(remaining) + 1
-            packed.in_rows[target] |= source_bit
-            remaining &= remaining - UInt64(1)
-        end
-    end
-    return true
+    return !repeated
 end
 
 function _packed_directed_workspace_build_cell_masks!(
@@ -268,6 +280,273 @@ function _packed_directed_workspace_refine_splitter!(
         packed.cell_masks[color] = packed.next_active_masks[color]
     end
     return split_members, next_color
+end
+
+# Loads the ordered partition in `color_stack[:, depth]` (dense ranks) into start form and
+# leaves the rank-indexed cell masks in `cell_masks`. Returns the number of cells.
+function _packed_directed_cells_from_stack!(
+    packed::PackedDirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
+)::Int
+    num_colors = _packed_directed_workspace_build_cell_masks!(packed, graph, depth)
+    starts = UInt64(0)
+    start = 1
+    @inbounds for color in 1:num_colors
+        mask = packed.cell_masks[color]
+        starts |= _packed_directed_vertex_bit(start)
+        packed.start_masks[start] = mask
+        members = mask
+        while !iszero(members)
+            packed.vertex_start[trailing_zeros(members) + 1] = start
+            members &= members - UInt64(1)
+        end
+        start += count_ones(mask)
+    end
+    packed.cell_starts = starts
+    return num_colors
+end
+
+# Writes the start-form partition back as dense ranks to `color_stack[:, depth]` and
+# `cell_masks`, which must hold the partition loaded with starts `initial_starts`. Cells
+# before the first split cell keep their ranks and are not rewritten. Returns the number of
+# cells.
+function _packed_directed_cells_to_stack!(
+    packed::PackedDirectedCanonicalizationWorkspace, depth::Int, initial_starts::UInt64
+)::Int
+    starts = packed.cell_starts
+    changed = starts & ~initial_starts
+    iszero(changed) && return count_ones(starts)
+    below_first = _packed_directed_vertex_bit(trailing_zeros(changed) + 1) - UInt64(1)
+    first_split = 64 - leading_zeros(initial_starts & below_first)
+    kept = _packed_directed_vertex_bit(first_split) - UInt64(1)
+    color_stack = packed.workspace.color_stack
+    rank = count_ones(starts & kept)
+    remaining = starts & ~kept
+    @inbounds while !iszero(remaining)
+        start = trailing_zeros(remaining) + 1
+        remaining &= remaining - UInt64(1)
+        rank += 1
+        mask = packed.start_masks[start]
+        packed.cell_masks[rank] = mask
+        members = mask
+        while !iszero(members)
+            color_stack[trailing_zeros(members) + 1, depth] = rank
+            members &= members - UInt64(1)
+        end
+    end
+    return rank
+end
+
+# Rank of the cell starting at `start` among the starts in `starts`.
+@inline function _packed_directed_rank(starts::UInt64, start::Int)::Int
+    return count_ones(starts & (_packed_directed_vertex_bit(start) - UInt64(1))) + 1
+end
+
+# Appends the members of `mask` to the fragments after `fragments`, grouped by splitter key in
+# ascending key order. Returns the new number of fragments.
+function _packed_directed_sorted_fragments!(
+    packed::PackedDirectedCanonicalizationWorkspace, mask::UInt64, fragments::Int
+)::Int
+    order = packed.workspace.order
+    count = 0
+    @inbounds while !iszero(mask)
+        vertex = trailing_zeros(mask) + 1
+        mask &= mask - UInt64(1)
+        key = packed.splitter_keys[vertex]
+        index = count
+        while index > 0 && packed.splitter_keys[order[index]] > key
+            order[index + 1] = order[index]
+            index -= 1
+        end
+        order[index + 1] = vertex
+        count += 1
+    end
+    previous_key = -1
+    @inbounds for index in 1:count
+        vertex = order[index]
+        key = packed.splitter_keys[vertex]
+        if key != previous_key
+            fragments += 1
+            packed.fragment_keys[fragments] = key
+            packed.fragment_masks[fragments] = 0
+            previous_key = key
+        end
+        packed.fragment_masks[fragments] |= _packed_directed_vertex_bit(vertex)
+    end
+    return fragments
+end
+
+# No record of a split, for refinements without a trace.
+@inline _packed_directed_no_record(_::Int, _::Int, _::Int, _::Int)::Nothing = nothing
+
+# One splitter application in start form. Cells split by their members' splitter keys, in
+# ascending key order, exactly as a rebuild of the whole rank-ordered partition would, but
+# only the touched cells are visited. For each split cell, its fragments are left in
+# `fragment_keys` and `fragment_masks` and `record(old_rank, size, new_rank, fragments)` is
+# called: `old_rank` is the cell's rank before this step and `new_rank` its rank after the
+# splits of earlier cells in this step. Returns the union of the split cells' masks.
+@inline function _packed_directed_split_step!(
+    record::F,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    splitter_mask::UInt64,
+)::UInt64 where {F}
+    n = graph.num_vertices
+    packed.active_splitter_steps += 1
+
+    touched_vertices = _packed_directed_touched_vertices(packed, splitter_mask)
+    iszero(touched_vertices) && return UInt64(0)
+    iszero(splitter_mask & (splitter_mask - UInt64(1))) &&
+        return _packed_directed_singleton_split_step!(
+            record, packed, n, trailing_zeros(splitter_mask) + 1, touched_vertices
+        )
+
+    touched_starts = UInt64(0)
+    remaining = touched_vertices
+    @inbounds while !iszero(remaining)
+        vertex = trailing_zeros(remaining) + 1
+        packed.splitter_keys[vertex] = _packed_directed_splitter_key(
+            packed, vertex, splitter_mask, n
+        )
+        touched_starts |= _packed_directed_vertex_bit(packed.vertex_start[vertex])
+        remaining &= remaining - UInt64(1)
+    end
+
+    old_starts = packed.cell_starts
+    split_members = UInt64(0)
+    @inbounds while !iszero(touched_starts)
+        start = trailing_zeros(touched_starts) + 1
+        touched_starts &= touched_starts - UInt64(1)
+        cell_mask = packed.start_masks[start]
+        touched_cell = cell_mask & touched_vertices
+
+        # Untouched members have key 0; the cell splits when its keys are not all equal.
+        minimum_key = touched_cell == cell_mask ? typemax(Int) : 0
+        maximum_key = 0
+        members = touched_cell
+        while !iszero(members)
+            key = packed.splitter_keys[trailing_zeros(members) + 1]
+            minimum_key = min(minimum_key, key)
+            maximum_key = max(maximum_key, key)
+            members &= members - UInt64(1)
+        end
+        minimum_key == maximum_key && continue
+
+        split_members |= cell_mask
+        packed.active_cell_splits += 1
+        _packed_directed_zero_untouched_keys!(packed, cell_mask, touched_vertices)
+
+        # Fragments in ascending key order: the minimum-key fragment, then either the
+        # maximum-key rest or, when the rest holds more keys, the rest sorted by key.
+        low = UInt64(0)
+        two_keys = true
+        members = cell_mask
+        while !iszero(members)
+            vertex = trailing_zeros(members) + 1
+            key = packed.splitter_keys[vertex]
+            low |= ifelse(
+                key == minimum_key, _packed_directed_vertex_bit(vertex), UInt64(0)
+            )
+            two_keys &= (key == minimum_key) | (key == maximum_key)
+            members &= members - UInt64(1)
+        end
+        packed.fragment_keys[1] = minimum_key
+        packed.fragment_masks[1] = low
+        fragments = 1
+        if two_keys
+            fragments = 2
+            packed.fragment_keys[2] = maximum_key
+            packed.fragment_masks[2] = cell_mask & ~low
+        else
+            fragments = _packed_directed_sorted_fragments!(
+                packed, cell_mask & ~low, fragments
+            )
+        end
+        _packed_directed_apply_fragments!(record, packed, old_starts, start, fragments)
+    end
+    return split_members
+end
+
+# Records the split of the cell starting at `start` into the `fragments` fragments in
+# `fragment_masks` and replaces it by them in the start-form partition.
+@inline function _packed_directed_apply_fragments!(
+    record::F,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    old_starts::UInt64,
+    start::Int,
+    fragments::Int,
+)::Nothing where {F}
+    count = 0
+    @inbounds for index in 1:fragments
+        count += count_ones(packed.fragment_masks[index])
+    end
+    record(
+        _packed_directed_rank(old_starts, start),
+        count,
+        _packed_directed_rank(packed.cell_starts, start),
+        fragments,
+    )
+    fragment_start = start
+    @inbounds for index in 1:fragments
+        fragment = packed.fragment_masks[index]
+        index > 1 && (packed.cell_starts |= _packed_directed_vertex_bit(fragment_start))
+        packed.start_masks[fragment_start] = fragment
+        members = fragment
+        while !iszero(members)
+            packed.vertex_start[trailing_zeros(members) + 1] = fragment_start
+            members &= members - UInt64(1)
+        end
+        fragment_start += count_ones(fragment)
+    end
+    return nothing
+end
+
+# `_packed_directed_split_step!` for a one-vertex splitter `splitter`: a member's key only
+# records whether it has an edge to and from the splitter, so each touched cell splits into at
+# most four fragments, found by masks, in the same key order.
+@inline function _packed_directed_singleton_split_step!(
+    record::F,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    n::Int,
+    splitter::Int,
+    touched_vertices::UInt64,
+)::UInt64 where {F}
+    @inbounds begin
+        to_splitter = packed.in_rows[splitter]
+        from_splitter = packed.out_rows[splitter]
+    end
+    touched_starts = UInt64(0)
+    remaining = touched_vertices
+    @inbounds while !iszero(remaining)
+        touched_starts |= _packed_directed_vertex_bit(
+            packed.vertex_start[trailing_zeros(remaining) + 1]
+        )
+        remaining &= remaining - UInt64(1)
+    end
+
+    old_starts = packed.cell_starts
+    split_members = UInt64(0)
+    @inbounds while !iszero(touched_starts)
+        start = trailing_zeros(touched_starts) + 1
+        touched_starts &= touched_starts - UInt64(1)
+        cell_mask = packed.start_masks[start]
+        fragments = 0
+        for (mask, key) in (
+            (cell_mask & ~to_splitter & ~from_splitter, 0),
+            (cell_mask & ~to_splitter & from_splitter, 1),
+            (cell_mask & to_splitter & ~from_splitter, n + 1),
+            (cell_mask & to_splitter & from_splitter, n + 2),
+        )
+            iszero(mask) && continue
+            fragments += 1
+            packed.fragment_keys[fragments] = key
+            packed.fragment_masks[fragments] = mask
+        end
+        fragments > 1 || continue
+        split_members |= cell_mask
+        packed.active_cell_splits += 1
+        _packed_directed_apply_fragments!(record, packed, old_starts, start, fragments)
+    end
+    return split_members
 end
 
 function _packed_directed_workspace_refine!(
@@ -659,4 +938,117 @@ function canonicalize_directed_packed!(
     return canonicalize_directed_packed!(
         buffer, packed, _directed_graph_view(graph), active_colors
     )
+end
+
+# Equitable refinement of the start-form partition in `packed` with a splitter queue: cells
+# whose starts are in `queued` are applied one at a time, lowest start first. A split cell
+# queues all its fragments if it was itself queued and all but its first largest fragment
+# otherwise, since the partition is already equitable with respect to the whole cell. Every
+# choice depends only on the ordered partition, so the result is isomorphism-equivariant.
+# `before_step(start)` is called before each splitter is applied and `record` is passed on to
+# `_packed_directed_split_step!`.
+function _packed_directed_refine_queue!(
+    before_step::B,
+    record::R,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    queued::UInt64,
+)::Nothing where {B,R}
+    n = graph.num_vertices
+    # A discrete partition is equitable: the queued splitters cannot split it.
+    @inbounds while !iszero(queued) && count_ones(packed.cell_starts) < n
+        start = trailing_zeros(queued) + 1
+        queued &= queued - UInt64(1)
+        before_step(start)
+        before = packed.cell_starts
+        split = _packed_directed_split_step!(
+            record, packed, graph, packed.start_masks[start]
+        )
+        iszero(split) && continue
+
+        new_starts = packed.cell_starts & ~before
+        while !iszero(new_starts)
+            first_new = trailing_zeros(new_starts) + 1
+            below = before & (_packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_start = 64 - leading_zeros(below)
+            above = before & ~(_packed_directed_vertex_bit(first_new) - UInt64(1))
+            cell_end = iszero(above) ? n + 1 : trailing_zeros(above) + 1
+            below_end = if cell_end > 64
+                typemax(UInt64)
+            else
+                _packed_directed_vertex_bit(cell_end) - UInt64(1)
+            end
+            span = below_end & ~(_packed_directed_vertex_bit(cell_start) - UInt64(1))
+            fragments = packed.cell_starts & span
+            new_starts &= ~fragments
+            if !iszero(queued & _packed_directed_vertex_bit(cell_start))
+                queued |= fragments
+            else
+                largest = 0
+                largest_size = 0
+                remaining = fragments
+                while !iszero(remaining)
+                    fragment = trailing_zeros(remaining) + 1
+                    remaining &= remaining - UInt64(1)
+                    size = count_ones(packed.start_masks[fragment])
+                    if size > largest_size
+                        largest = fragment
+                        largest_size = size
+                    end
+                end
+                queued |= fragments & ~_packed_directed_vertex_bit(largest)
+            end
+        end
+    end
+    return nothing
+end
+
+# Equitable refinement of the ordered partition in `color_stack[:, depth]` with every cell
+# queued, written back as dense ranks. Its cells are those of any equitable refinement
+# schedule; their order is this schedule's.
+function _packed_directed_refine_root!(
+    packed::PackedDirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
+)::Nothing
+    iszero(graph.num_vertices) && return nothing
+    _packed_directed_cells_from_stack!(packed, graph, depth)
+    initial_starts = packed.cell_starts
+    _packed_directed_refine_queue!(
+        _ -> nothing, _packed_directed_no_record, packed, graph, initial_starts
+    )
+    _packed_directed_cells_to_stack!(packed, depth, initial_starts)
+    return nothing
+end
+
+# `_write_directed_buffer!` for a simple graph whose rows are in `packed`: the canonical image
+# is written from the rows, one entry per edge, instead of read from the multiplicity matrix.
+function _write_directed_buffer_packed!(
+    buffer::DirectedCanonicalizationBuffer,
+    packed::PackedDirectedCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    best_inverse_mapping::Vector{Int},
+    automorphism_order::Int,
+)::Nothing
+    n = graph.num_vertices
+    iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
+    @inbounds for canonical_vertex in 1:n
+        buffer.old_to_canonical[best_inverse_mapping[canonical_vertex]] = canonical_vertex
+    end
+    multiplicities = buffer.canonical_multiplicities
+    if !isempty(multiplicities)
+        @inbounds for slot in 1:(n * n)
+            multiplicities[slot] = 0
+        end
+        @inbounds for canonical_source in 1:n
+            offset = (canonical_source - 1) * n
+            row = packed.out_rows[best_inverse_mapping[canonical_source]]
+            while !iszero(row)
+                multiplicities[offset + buffer.old_to_canonical[trailing_zeros(row) + 1]] =
+                    1
+                row &= row - UInt64(1)
+            end
+        end
+    end
+    buffer.automorphism_order = automorphism_order
+    buffer.num_vertices = n
+    return nothing
 end

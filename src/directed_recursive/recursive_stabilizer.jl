@@ -329,7 +329,7 @@ end
     recursive_root_class(candidate, graph, vertex_colors)
 
 Refine the root partition of a loop-free graph and classify it. Return `0` when it is discrete,
-leaving it in `color_stack[:, 1]`. Return `-1` when every non-singleton cell is a class of mutual
+leaving it in start form in `candidate.packed`. Return `-1` when every non-singleton cell is a class of mutual
 exact twins, that is, a module inducing a complete or an empty subgraph. Twins stay twins under
 refinement, so the recursive kernel then seeds every sibling of a first child and searches
 linearly many nodes. Return `1` otherwise. Requires prepared packed rows.
@@ -342,16 +342,32 @@ function recursive_root_class(
     packed = candidate.packed
     workspace = packed.workspace
     n = graph.num_vertices
+    iszero(n) && return 0
+    GC._reset_directed_workspace_search!(workspace)
+    uniform = true
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
+        uniform &= vertex_colors[vertex] == vertex_colors[1]
     end
-    GC._reset_directed_workspace_search!(workspace)
-    GC._directed_workspace_initialize_colors!(workspace, n)
-    GC._packed_directed_workspace_refine!(packed, graph, 1)
-    iszero(GC._directed_workspace_target_color!(workspace, graph, 1)) && return 0
-    num_colors = GC._packed_directed_workspace_build_cell_masks!(packed, graph, 1)
-    @inbounds for color in 1:num_colors
-        cell = packed.cell_masks[color]
+    if uniform
+        # One cell: no sorting of colors is needed.
+        packed.cell_starts = UInt64(1)
+        packed.start_masks[1] = n == 64 ? typemax(UInt64) : (UInt64(1) << n) - UInt64(1)
+        @inbounds for vertex in 1:n
+            packed.vertex_start[vertex] = 1
+        end
+    else
+        GC._directed_workspace_initialize_colors!(workspace, n)
+        GC._packed_directed_cells_from_stack!(packed, graph, 1)
+    end
+    GC._packed_directed_refine_queue!(
+        _ -> nothing, GC._packed_directed_no_record, packed, graph, packed.cell_starts
+    )
+    count_ones(packed.cell_starts) == n && return 0
+    starts = packed.cell_starts
+    @inbounds while !iszero(starts)
+        cell = packed.start_masks[trailing_zeros(starts) + 1]
+        starts &= starts - UInt64(1)
         count_ones(cell) > 1 || continue
         first = trailing_zeros(cell) + 1
         complete = !iszero(packed.out_rows[first] & cell)

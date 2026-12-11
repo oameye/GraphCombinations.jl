@@ -258,6 +258,8 @@ function levelwise_finalize!(
     end
 
     has_best || error("levelwise search produced no canonical leaf")
-    GC._write_directed_buffer!(buffer, graph, candidate.best_inverse, automorphism_order)
+    GC._write_directed_buffer_packed!(
+        buffer, candidate.traced.packed, graph, candidate.best_inverse, automorphism_order
+    )
     return buffer
 end
