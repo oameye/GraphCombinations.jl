@@ -125,6 +125,10 @@ else
         include("directed_hard_corpus.jl")
     end
 
+    @testset "directed general route" begin
+        include("directed_general_route.jl")
+    end
+
     @testset "native directed relations" begin
         include("directed_relations.jl")
     end
