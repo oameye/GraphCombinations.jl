@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### Removed: the previous API
+
+Only the new API is exported. The previous graph types, generators and canonicalization entry
+points are no longer exported or documented; they remain as internals for now and will be
+removed. The port extension names (`ColoredPortEdge`, `ColoredPortState`, `PortRelabeling`,
+`PortGenerationStats`, `port_edges`, `source_port_counts`, `target_port_counts`,
+`AbstractTransport`, `Multiplicities`, `initial_weight`, `transport_weight`, `keep` and
+`generation_statistics`) are public but not exported, so they are written with the
+`GraphCombinations.` prefix. Migration:
+
+| previous | new |
+|---|---|
+| `allgraphs(n)` | `generate_graphs(DegreeHistogram(n), Connected)`; the second component is now the weight, and the previous `S` is `symmetry_factor(p, r)`; the graph is a `ColoredGraph` whose internal vertex labels differ from the previous edge lists |
+| `combinatoric_factor(n)`, `total_degree(n)` | `combinatoric_factor(p)`, `total_degree(p)` with `p = DegreeHistogram(n)` |
+| `canonical_form(rep, range)` | `canonical_form(g)` with each vertex outside `range` given a color of its own; the image is no longer the lexicographically minimal edge list |
+| `GCGraph`, edge lists | `ColoredGraph` |
+| `build_graph(rep)` | `Graphs.SimpleGraph(g)` for simple graphs; `expanded_edges(g)` to draw multigraphs |
+| `generate_multigraphs(p)` | `generate_graphs(p, Connected)`; weight instead of `S`, as for `allgraphs` |
+| `vertex_degrees`, `vertex_colors` | same names on the new problems |
+| `num_fixed`, `fixed_vertex_count` | give each fixed vertex a color of its own, and extend a color-pair `allowed` by one row and column per new color |
+| `DegreeSequenceProblem(d; num_fixed = k)` | `DegreeSequence(d, colors)` with the first `k` vertices given colors of their own |
+| `TypedMultigraphProblem(d, colors; num_fixed, allowed)` | `DegreeSequence(d, colors′, color_allowed)` |
+| `edge_admissibility`, vertex-pair `allowed` | `allowed_pairs`, a color-pair matrix; give a vertex its own color to restrict it alone |
+| `DirectedGCGraph`, `DirectedSparseGCGraph` | `ColoredDiGraph` |
+| `DirectedRelationGraph(edges, n, r)` with `(rel, u, v)` | `ColoredDiGraph(n, [(u, v, rel) for (rel, u, v) in edges])`; the tuple order changes and unused relation indices are not represented |
+| `DirectedGCGraphBuffer`, `load_directed_graph!` | `GraphBuilder`, `empty!`, `push!` |
+| `canonicalize_directed(g, colors)` | `canonicalize(g)`; different images, and polynomial on twins |
+| `canonicalize_directed!`, `canonicalize_directed_simple!`, `canonicalize_directed_relations!` | `canonicalize!(ws, g)`; images change for `canonicalize_directed!` callers |
+| `DirectedCanonicalizationWorkspace`, `DirectedSimpleCanonicalizationWorkspace`, `DirectedComponentCanonicalizationWorkspace`, `DirectedRelationCanonicalizationWorkspace`, `PackedDirectedRelationCanonicalizationWorkspace` | `CanonicalizationWorkspace()` |
+| `DirectedCanonicalizationResult`, `DirectedRelationCanonicalizationResult`, `DirectedCanonicalizationBuffer`, `DirectedRelationCanonicalizationBuffer` | `Canonicalization` |
+| `DirectedRelationGraphBuffer`, `load_directed_relations!` | `GraphBuilder` |
+| `canonicalize_directed_relations` | `canonicalize` |
+| `canonicalize_directed_components!` | `canonicalize!(ws, g)`; disconnected graphs always go by components |
+| `materialize_canonical = false`, `DirectedSparseCanonicalizationBuffer` | `canonicalize` never builds the image; `canonical_form(g, c)` builds it |
+| `canonical_graph(buf)` | `canonical_form(g, c)` |
+| `canonical_rank(buf, v)`, `original_vertex(buf, r)` | `canonical_rank(c, v)`, `canonical_permutation(c)[r]` |
+| `canonical_automorphism_order(buf)` | `group_order(c)`, `group_order(Int, c)`, `has_trivial_automorphisms(c)` |
+| `VertexRelabeling`, `vertex_mapping(r)[v]` | `canonical_rank(c, v)`; the whole vector is `invperm(canonical_permutation(c))` |
+| `PortRelabeling.vertex_map[v]` | `canonical_rank(witness, v)` |
+| `ColoredPortProblem(colors, sources, targets, allowed, k)` | `PortMatching(sources, targets, colors, allowed)`, the first `k` vertices with colors of their own |
+| `generate_weighted(p; policy, transport)` | `generate_graphs(p, AnyConnectivity, transport)`; the policy becomes a `keep` method of the transport and also receives the added edge |
+| `WeightedPortCompletion` | `GeneratedGraph`; `r.port_edges`, `r.weight` |
+| `AcceptAllPortPolicy()`, `MultiplicityPortTransport()` | `Multiplicities()` |
+| `PortGenerationStats` | the second value of `generation_statistics` |
+| `generation_statistics(p; policy, transport)` | `last(GraphCombinations.generation_statistics(p, AnyConnectivity, transport))` |
+| `canonical_relabeling(problem, state)`, `relabel_port_state` | the witness passed to the transport replaces them |
+| `generate_weighted_with_stats` | `GraphCombinations.generation_statistics(p, AnyConnectivity, transport)` |
+| `initial_port_weight`, `transport_port_weight` | `initial_weight`, `transport_weight`; the weight type is the parameter of `AbstractTransport{W}` |
+
 ### Julia 1.12 and StrictMode
 
 GraphCombinations requires Julia 1.12. DispatchDoctor is no longer a dependency: the test suite
@@ -13,7 +62,7 @@ live in `test/Project.toml`.
 `ColoredGraph` and `ColoredDiGraph` are immutable multigraphs with integer vertex and edge colors,
 compared and hashed by value. `GraphBuilder` fills one in a hot loop without reallocating, and the
 Graphs.jl extension converts both ways. They are the first part of the API redesign in
-`docs/design/api.md`; the existing types and verbs are unchanged.
+`docs/design/api.md`.
 
 ### One canonicalization verb
 
@@ -53,7 +102,6 @@ and the exact-twin transpositions of the first path, which together generate the
 port problems, the generator's representative edges. Problem colors are `1:C` and admissibility
 is indexed by colors; a vertex with a color of its own is fixed. A `PortMatching` takes an
 `AbstractTransport{W}` that carries both a custom weight of type `W` and a pruning rule `keep`.
-The existing generators are unchanged.
 
 ### Port relabelings keep the port counts
 

@@ -15,7 +15,7 @@ The input vertex specification is not modified.
 ## Example
 For input `n = [2, 0, 0, 2]`:
 ```jldoctest
-julia> using GraphCombinations
+julia> using GraphCombinations: allgraphs
 
 julia> sort(allgraphs([2, 0, 0, 2]); by=first)
 3-element Vector{Tuple{Vector{Pair{Int64, Int64}}, BigInt}}:

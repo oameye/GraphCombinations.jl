@@ -133,11 +133,28 @@ end
 
 # --- Accessors ---
 
+"""
+    vertex_colors(p)
+
+The color of each vertex of a generation problem.
+"""
 vertex_colors(p::DegreeSequence)::Vector{Int} = copy(p.colors)
 vertex_colors(p::DegreeHistogram)::Vector{Int} = _sequence(p).colors
 vertex_colors(p::PortMatching)::Vector{Int} = copy(p.colors)
+
+"""
+    vertex_degrees(p)
+
+The degree of each vertex of an undirected generation problem.
+"""
 vertex_degrees(p::DegreeSequence)::Vector{Int} = copy(p.degrees)
 vertex_degrees(p::DegreeHistogram)::Vector{Int} = _sequence(p).degrees
+
+"""
+    total_degree(p)
+
+The sum of the vertex degrees of an undirected generation problem, twice its number of edges.
+"""
 total_degree(p::DegreeSequence)::Int = sum(p.degrees; init=0)
 total_degree(p::DegreeHistogram)::Int = total_degree(_sequence(p))
 

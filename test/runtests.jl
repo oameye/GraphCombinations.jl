@@ -1,6 +1,7 @@
 const STATIC_ANALYSIS = "static" in ARGS
 
 using Test, GraphCombinations
+include("internal_names.jl")
 
 if STATIC_ANALYSIS
     @testset "Code linting" begin

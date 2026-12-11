@@ -1,5 +1,6 @@
 using BenchmarkTools
 using GraphCombinations
+using GraphCombinations: allgraphs
 
 include(joinpath(@__DIR__, "..", "reference", "ReferenceGraphCombinations.jl"))
 const ReferenceGC = ReferenceGraphCombinations
