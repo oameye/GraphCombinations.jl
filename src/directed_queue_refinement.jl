@@ -93,8 +93,9 @@ end
 function DirectedQueueRefinementScratch(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
+    # The rows serve only dense input; their edge storage grows when that first needs it.
     return DirectedQueueRefinementScratch(
-        DirectedSparseRows(n, n * n),
+        DirectedSparseRows(n, 0),
         zeros(Int, n),
         zeros(Int, n * (n + 1)),
         zeros(Int, n),
@@ -125,6 +126,11 @@ function _directed_queue_prepare!(
 )::Nothing
     n = graph.num_vertices
     multiplicities = graph.multiplicities
+    if length(rows.out_targets) < n * n
+        for edges in (rows.out_targets, rows.out_weights, rows.in_sources, rows.in_weights)
+            resize!(edges, n * n)
+        end
+    end
     rows.num_vertices = n
     @inbounds for vertex in 1:(n + 1)
         rows.in_offsets[vertex] = 0

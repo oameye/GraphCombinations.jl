@@ -1,7 +1,7 @@
 # --- Deterministic structural kernel selection for simple directed graphs ---
 
 """
-    DirectedSimpleCanonicalizationWorkspace(capacity; frontier_capacity=max(256, 16 * capacity))
+    DirectedSimpleCanonicalizationWorkspace(capacity; frontier_capacity=max(256, 16 * min(capacity, 64)))
 
 Reusable workspace for `canonicalize_directed_simple!` on graphs with at most `capacity`
 vertices. It holds both one-word kernels: the recursive stabilizer kernel and the levelwise
@@ -17,11 +17,14 @@ struct DirectedSimpleCanonicalizationWorkspace
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
-    capacity::Integer; frontier_capacity::Integer=max(256, 16 * max(Int(capacity), 1))
+    capacity::Integer; frontier_capacity::Integer=max(256, 16 * clamp(Int(capacity), 1, 64))
 )
+    # The levelwise kernel runs only on graphs with at most 64 vertices.
     return DirectedSimpleCanonicalizationWorkspace(
         DirectedRecursive.PackedRecursiveStabilizerWorkspace(capacity),
-        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(capacity; frontier_capacity),
+        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(
+            min(Int(capacity), 64); frontier_capacity
+        ),
         DirectedQueueRefinementScratch(capacity),
         zeros(Int, min(Int(capacity), 64)^2),
     )
@@ -90,7 +93,9 @@ function _canonicalize_directed_simple_packed!(
     root = if has_loop
         fill_matrix!()
         # The recursive kernel's own root step: a discrete root is its only leaf.
-        DirectedRecursive.recursive_discrete_root!(buffer, recursive, graph, vertex_colors) && return buffer
+        DirectedRecursive.recursive_discrete_root!(
+            buffer, recursive, graph, vertex_colors
+        ) && return buffer
         -1
     else
         DirectedRecursive.recursive_root_class(recursive, graph, vertex_colors)
