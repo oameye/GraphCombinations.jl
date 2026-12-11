@@ -19,9 +19,18 @@ We will compute al possible feynman diagram topologies for the first orders of t
 using GraphCombinations, GraphMakie, CairoMakie
 import GraphMakie.NetworkLayout as NL
 import GraphCombinations as GC
+````
+
+`generate_graphs` returns each topology as a `ColoredGraph`. To draw it with GraphMakie we
+turn its edges, each repeated by its multiplicity, into a Graphs.jl multigraph adapter.
+
+````@example phi_four_topologies
+function drawable(graph)
+    return GC.build_graph([src => dst for (src, dst, _) in expanded_edges(graph)])
+end
 
 function pltkwargs(g)
-    (;
+    return (;
         layout=NL.Align(NL.Spring()),
         curve_distance=GC.gen_distances(g),
         curve_distance_usage=true,
@@ -33,15 +42,22 @@ end
 As discussed above the diagrams to first order will have 2 external legs (degree 1) and 1 interaction vertex with degree 4.
 
 ````@example phi_four_topologies
-n1 = [2, 0, 0, 1]
-topologies_order1 = allgraphs(n1)
+p1 = DegreeHistogram([2, 0, 0, 1])
+topologies_order1 = generate_graphs(p1, Connected)
 ````
 
 Only one topology is possible for the first order.
 
+Each result holds the canonical graph and its weight, the number of Wick contractions that
+give this topology. The symmetry factor follows from the weight.
+
 ````@example phi_four_topologies
-graph, symmetry_factor = first(topologies_order1)
-g = build_graph(graph)
+r = first(topologies_order1)
+symmetry_factor(p1, r)
+````
+
+````@example phi_four_topologies
+g = drawable(r.graph)
 f, ax, p = graphplot(g; pltkwargs(g)...)
 hidedecorations!(ax);
 hidespines!(ax);
@@ -54,8 +70,8 @@ f
 In second order the graphs will have to 2 external legs (degree 1) and 2 interaction vertices of degree 4.
 
 ````@example phi_four_topologies
-n2 = [2, 0, 0, 2]
-topologies_order2 = allgraphs(n2)
+p2 = DegreeHistogram([2, 0, 0, 2])
+topologies_order2 = generate_graphs(p2, Connected)
 ````
 
 Hence, if we need to draw all diagrams to second order, we need to consider all three topologies.
@@ -64,8 +80,7 @@ Hence, if we need to draw all diagrams to second order, we need to consider all 
 f = Figure(; size=(500, 500))
 axs = map(i -> Axis(f[i, 1]), 1:3)
 for (i, ax) in pairs(axs)
-    graph, symmetry_factor = topologies_order2[i]
-    g = build_graph(graph)
+    g = drawable(topologies_order2[i].graph)
     graphplot!(ax, g; pltkwargs(g)...)
     hidedecorations!(ax)
     hidespines!(ax)
@@ -77,8 +92,8 @@ f
 ## Third Order
 
 ````@example phi_four_topologies
-n3 = [2, 0, 0, 3]
-topologies_order3 = allgraphs(n3)
+p3 = DegreeHistogram([2, 0, 0, 3])
+topologies_order3 = generate_graphs(p3, Connected)
 ````
 
 For third order, we find 10 diagrams and that is why you will not easy find third order calculation in field theory :p .
@@ -88,8 +103,7 @@ f = Figure(; size=(500, 500))
 axs_idx = [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3), (4, 1)]
 axs = map(i -> Axis(f[i...]), axs_idx)
 for (i, ax) in pairs(axs)
-    graph, symmetry_factor = topologies_order3[i]
-    g = build_graph(graph)
+    g = drawable(topologies_order3[i].graph)
     graphplot!(ax, g; pltkwargs(g)...)
     hidedecorations!(ax)
     hidespines!(ax)
