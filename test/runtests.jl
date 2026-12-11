@@ -125,6 +125,10 @@ else
         include("directed_hard_corpus.jl")
     end
 
+    @testset "KeldyshContraction graph fixture" begin
+        include("directed_kc_fixture.jl")
+    end
+
     @testset "native directed relations" begin
         include("directed_relations.jl")
     end
