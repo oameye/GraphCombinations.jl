@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797029216934,
+  "lastUpdate": 1797029761059,
   "repoUrl": "https://github.com/oameye/GraphCombinations.jl",
   "entries": {
     "Benchmark Results": [
@@ -22882,6 +22882,1020 @@ window.BENCHMARK_DATA = {
           {
             "name": "Typed multigraph generation/Generate: loopless n5/production",
             "value": 46185.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=48336\nallocs=606\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "orjan.ameye@hotmail.com",
+            "name": "Orjan Ameye",
+            "username": "oameye"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6a8bb22a3ed54303c98f70ebccf0992db5f1716b",
+          "message": "release: v0.7.0 (#268)",
+          "timestamp": "2026-12-11T23:42:43+01:00",
+          "tree_id": "4daaf9897093e11707a04bb96afd3f78a754b738",
+          "url": "https://github.com/oameye/GraphCombinations.jl/commit/6a8bb22a3ed54303c98f70ebccf0992db5f1716b"
+        },
+        "date": 1797029760209,
+        "tool": "julia",
+        "benches": [
+          {
+            "name": "Canonical form/2 internal vertices/in-place",
+            "value": 306.6229946524064,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=480\nallocs=7\nparams={\"evals\":935,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/2 internal vertices/production",
+            "value": 307.31436170212766,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=480\nallocs=7\nparams={\"evals\":940,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/2 internal vertices/reference",
+            "value": 2262.773885350319,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3328\nallocs=54\nparams={\"evals\":157,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/2 internal vertices/scratch",
+            "value": 1477.894871794872,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=2064\nallocs=42\nparams={\"evals\":195,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/3 internal vertices/in-place",
+            "value": 488.43134715025906,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=576\nallocs=7\nparams={\"evals\":386,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/3 internal vertices/matrix",
+            "value": 477.297256097561,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=688\nallocs=10\nparams={\"evals\":656,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/3 internal vertices/reference",
+            "value": 5187.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=8064\nallocs=116\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/3 internal vertices/scratch",
+            "value": 2497.25,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3632\nallocs=76\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices/in-place",
+            "value": 1098.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=688\nallocs=7\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices/matrix",
+            "value": 858.4769230769231,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=880\nallocs=10\nparams={\"evals\":195,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices/reference",
+            "value": 19512,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=31216\nallocs=389\nparams={\"evals\":4,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices/scratch",
+            "value": 8376.4375,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=11456\nallocs=223\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices, mixed valence/in-place",
+            "value": 1070.171052631579,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=592\nallocs=7\nparams={\"evals\":76,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/4 internal vertices, mixed valence/partition key",
+            "value": 4506.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=6496\nallocs=138\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices/in-place",
+            "value": 6684.2,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=784\nallocs=7\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices/matrix",
+            "value": 2190,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=1024\nallocs=10\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices/partition key",
+            "value": 5764.222222222223,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=8512\nallocs=174\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices/reference",
+            "value": 116306,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=185856\nallocs=2069\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices/scratch",
+            "value": 52139,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=78576\nallocs=1231\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Canonical form/5 internal vertices, symmetric/partition key",
+            "value": 4332.55,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=6288\nallocs=107\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Colored port generation/order 4/compact",
+            "value": 473764,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=272960\nallocs=4392\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Colored port generation/order 4/generic",
+            "value": 2189907,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=1790936\nallocs=17161\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Colored port generation/order 4/production",
+            "value": 471021,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=274480\nallocs=4394\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Colored port generation/order 5/compact",
+            "value": 8455405,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=1670928\nallocs=25048\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Colored port generation/order 5/generic",
+            "value": 45745229,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=12425176\nallocs=99493\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Connectivity/connected/Graphs adapter",
+            "value": 398.4087136929461,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=528\nallocs=4\nparams={\"evals\":723,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Connectivity/connected/native",
+            "value": 70.5476923076923,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":975,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Connectivity/disconnected/Graphs adapter",
+            "value": 302.4205658324265,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=448\nallocs=4\nparams={\"evals\":919,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Connectivity/disconnected/native",
+            "value": 22.20962888665998,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":997,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/almost discrete colors/certified allocating",
+            "value": 3972,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=6736\nallocs=89\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/almost discrete colors/workspace setup + run",
+            "value": 5844.333333333333,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=17824\nallocs=73\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/almost discrete colors/workspace warmed",
+            "value": 387.7401960784314,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":204,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/bidirectional cycle/certified allocating",
+            "value": 64217,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=96464\nallocs=1591\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/bidirectional cycle/workspace setup + run",
+            "value": 7286.714285714285,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=15728\nallocs=73\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/bidirectional cycle/workspace warmed",
+            "value": 2407,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/directed cycle/certified allocating",
+            "value": 30326,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=49760\nallocs=807\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/directed cycle/workspace setup + run",
+            "value": 6477.25,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=15728\nallocs=73\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/directed cycle/workspace warmed",
+            "value": 1606.4,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/disconnected colored/certified allocating",
+            "value": 21913,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=32480\nallocs=593\nparams={\"evals\":4,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/disconnected colored/workspace setup + run",
+            "value": 4969.666666666667,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=12032\nallocs=73\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/disconnected colored/workspace warmed",
+            "value": 973.45,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":20,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/fixed center/certified allocating",
+            "value": 2598899,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3663456\nallocs=59219\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/fixed center/workspace setup + run",
+            "value": 6493.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=15728\nallocs=73\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/fixed center/workspace warmed",
+            "value": 1355,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/high symmetry/certified allocating",
+            "value": 2287560,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3230288\nallocs=54241\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/high symmetry/workspace setup + run",
+            "value": 5645.222222222223,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=13904\nallocs=73\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/high symmetry/workspace warmed",
+            "value": 1144.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/loops and multiplicity/certified allocating",
+            "value": 2173.4851190476193,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3376\nallocs=64\nparams={\"evals\":168,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/loops and multiplicity/workspace setup + run",
+            "value": 3665.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=10464\nallocs=73\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/loops and multiplicity/workspace warmed",
+            "value": 211.26941362916006,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":631,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/many small unresolved cells/certified allocating",
+            "value": 471306,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=803392\nallocs=9177\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/many small unresolved cells/workspace setup + run",
+            "value": 10241.333333333332,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=26840\nallocs=74\nparams={\"evals\":6,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/many small unresolved cells/workspace warmed",
+            "value": 2608.4444444444443,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/subdivision style/certified allocating",
+            "value": 12088.285714285714,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=19712\nallocs=249\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/subdivision style/workspace setup + run",
+            "value": 7763.888888888889,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=22368\nallocs=73\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/subdivision style/workspace warmed",
+            "value": 1082.6,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/tiny colored/certified allocating",
+            "value": 2230.2735294117647,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=3440\nallocs=64\nparams={\"evals\":170,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/tiny colored/workspace setup + run",
+            "value": 3734.1,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=10464\nallocs=73\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/tiny colored/workspace warmed",
+            "value": 213.3402555910543,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":626,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, bidirectional cycle scaling/n=3",
+            "value": 287.4136690647482,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":278,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, bidirectional cycle scaling/n=5",
+            "value": 1453.2,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, bidirectional cycle scaling/n=7",
+            "value": 2427,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, bidirectional cycle scaling/n=9",
+            "value": 4308,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, directed cycle scaling/n=3",
+            "value": 437.76,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":200,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, directed cycle scaling/n=5",
+            "value": 880.4090909090909,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":44,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, directed cycle scaling/n=7",
+            "value": 1589.4,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed canonicalization/workspace warmed, directed cycle scaling/n=9",
+            "value": 2657.3333333333335,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/components recursive",
+            "value": 2073.1111111111113,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/general",
+            "value": 2915.4444444444443,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/levelwise",
+            "value": 913.1451612903226,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":62,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/recursive",
+            "value": 1675.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/selected",
+            "value": 601.1263736263736,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":182,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/complete-9/components recursive",
+            "value": 2635.1111111111113,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/complete-9/general",
+            "value": 2503.777777777778,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/complete-9/levelwise",
+            "value": 1445.2,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/complete-9/recursive",
+            "value": 2511.5555555555557,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/complete-9/selected",
+            "value": 2569.4444444444443,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/components recursive",
+            "value": 16124,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/general",
+            "value": 127312,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/levelwise",
+            "value": 4054.714285714286,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/recursive",
+            "value": 14502,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/selected",
+            "value": 4290.714285714285,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/directed-c7x4/components recursive",
+            "value": 4884.428571428572,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/directed-c7x4/levelwise",
+            "value": 6507.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/directed-c7x4/recursive",
+            "value": 137257,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/directed-c7x4/selected",
+            "value": 6529.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/empty-9/components recursive",
+            "value": 1089.6,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/empty-9/general",
+            "value": 2479.3333333333335,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/empty-9/levelwise",
+            "value": 1367,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/empty-9/recursive",
+            "value": 1738.6,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/empty-9/selected",
+            "value": 1772.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/hypercube-5/components recursive",
+            "value": 116701,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/hypercube-5/levelwise",
+            "value": 6758.2,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/hypercube-5/recursive",
+            "value": 109045,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/hypercube-5/selected",
+            "value": 6980.4,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/components recursive",
+            "value": 6860.4,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/general",
+            "value": 8833.333333333334,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":3,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/levelwise",
+            "value": 2246.777777777778,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/recursive",
+            "value": 6774.2,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/selected",
+            "value": 2313.4444444444443,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":9,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/paley-13/components recursive",
+            "value": 7326,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":4,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/paley-13/general",
+            "value": 9764,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/paley-13/levelwise",
+            "value": 1818.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/paley-13/recursive",
+            "value": 7152.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":5,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/paley-13/selected",
+            "value": 1899.9,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/petersen/components recursive",
+            "value": 12499,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/petersen/general",
+            "value": 8486.333333333334,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":3,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/petersen/levelwise",
+            "value": 1741.6,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/petersen/recursive",
+            "value": 12249,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/petersen/selected",
+            "value": 1796.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/rook-4/components recursive",
+            "value": 70497,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/rook-4/general",
+            "value": 27652,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/rook-4/levelwise",
+            "value": 3878.714285714286,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/rook-4/recursive",
+            "value": 71568,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/rook-4/selected",
+            "value": 3942.125,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/shrikhande/components recursive",
+            "value": 17877,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/shrikhande/general",
+            "value": 18578,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/shrikhande/levelwise",
+            "value": 3060.875,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/shrikhande/recursive",
+            "value": 17567,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/shrikhande/selected",
+            "value": 3129.625,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/components recursive",
+            "value": 32974.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/general",
+            "value": 20461,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/levelwise",
+            "value": 3510.375,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/recursive",
+            "value": 32929,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/selected",
+            "value": 3510.375,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=0\nallocs=0\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":2,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/2 loops/direct",
+            "value": 9917.857142857143,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=12528\nallocs=246\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/2 loops/production",
+            "value": 10198.666666666666,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=13232\nallocs=271\nparams={\"evals\":6,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/2 loops/production, single evaluation",
+            "value": 5889,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=13232\nallocs=271\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/3 loops/direct",
+            "value": 69735,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=75936\nallocs=1263\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/3 loops/production",
+            "value": 70446,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=76640\nallocs=1288\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/3 loops/row-reduced",
+            "value": 234473,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=311504\nallocs=6741\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/4 loops/direct",
+            "value": 2281169,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=953512\nallocs=11432\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/4 loops/row-reduced",
+            "value": 1748631,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=2250752\nallocs=46663\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/5 loops/direct",
+            "value": 123312412,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=155049064\nallocs=3076086\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/5 loops/row-reduced",
+            "value": 14132137,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=17883328\nallocs=361201\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Labeled candidate count/2 loops",
+            "value": 1544.3266666666666,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=1952\nallocs=25\nparams={\"evals\":150,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Labeled candidate count/3 loops",
+            "value": 11963,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=14544\nallocs=110\nparams={\"evals\":6,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Labeled candidate count/4 loops",
+            "value": 186076,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=234144\nallocs=1340\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Labeled candidate count/5 loops",
+            "value": 4344315,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=5503152\nallocs=26466\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Reference pipeline, 2 loops/Wick pairings, cached",
+            "value": 211,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=192\nallocs=5\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Reference pipeline, 2 loops/Wick pairings, cold",
+            "value": 176246,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=329360\nallocs=5820\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Reference pipeline, 2 loops/connected filter",
+            "value": 137377,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=213568\nallocs=2313\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Feynman graph generation/Reference pipeline, 2 loops/isomorphism reduction",
+            "value": 284950,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=369200\nallocs=5382\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Canonicalize: cycle n6/edge-list",
+            "value": 18878,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=320\nallocs=4\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Canonicalize: cycle n6/matrix",
+            "value": 9634,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=768\nallocs=8\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Canonicalize: cycle n6/triangular",
+            "value": 4682.857142857143,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=384\nallocs=4\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Construct: n6 problems/admissibility-refined",
+            "value": 46290,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=64288\nallocs=1510\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Construct: n6 problems/degree-split",
+            "value": 3842.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=5280\nallocs=113\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Construct: n6 problems/loopless",
+            "value": 3156.8,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=4288\nallocs=86\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Construct: n6 problems/mixed-color",
+            "value": 4446.7,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=6272\nallocs=132\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: bipartite n8/native",
+            "value": 378961,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=361624\nallocs=2540\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: bipartite n8/packed",
+            "value": 406183,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=388040\nallocs=2685\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: bipartite n8/production",
+            "value": 377098.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=361624\nallocs=2540\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: bipartite n8/row-reduced",
+            "value": 403072.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=397096\nallocs=2818\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: fixed species n6/native",
+            "value": 18828,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=23904\nallocs=395\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: fixed species n6/packed",
+            "value": 30997,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=39648\nallocs=536\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: fixed species n6/production",
+            "value": 19139,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=23904\nallocs=395\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: fixed species n6/row-reduced",
+            "value": 34663,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=45008\nallocs=651\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: identity group n6/native",
+            "value": 207307.5,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=211704\nallocs=3587\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: identity group n6/production",
+            "value": 157182,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=188800\nallocs=3970\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loop subset n6/native",
+            "value": 65539,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=37208\nallocs=451\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loop subset n6/packed",
+            "value": 94383,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=75352\nallocs=792\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loop subset n6/production",
+            "value": 65308,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=37208\nallocs=451\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loop subset n6/row-reduced",
+            "value": 103235,
+            "unit": "ns",
+            "extra": "gctime=0\nmemory=91736\nallocs=1093\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loopless n5/production",
+            "value": 38769,
             "unit": "ns",
             "extra": "gctime=0\nmemory=48336\nallocs=606\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":5,\"time_tolerance\":0.05}"
           }
