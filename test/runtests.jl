@@ -32,6 +32,10 @@ else
     include(joinpath(@__DIR__, "..", "reference", "ReferenceGraphCombinations.jl"))
     const ReferenceGC = ReferenceGraphCombinations
 
+    @testset "colored graphs" begin
+        include("colored_graph.jl")
+    end
+
     @testset "Graphs extension" begin
         include("GraphsExt.jl")
     end
