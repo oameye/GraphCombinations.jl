@@ -1,7 +1,7 @@
 # GraphCombinations.jl interface and API redesign
 
-Status: draft 5. Three review rounds (ecosystem, downstream, semantics; then a cold read), then
-maintainer decisions (section 8). Target: the next
+Status: draft 6. Three review rounds (ecosystem, downstream, semantics; then a cold read),
+maintainer decisions (section 8), then a pass removing every keyword and symbol option. Target: the next
 breaking release (v0.6.0), so that downstream code migrates once.
 
 ## 1. Why
@@ -52,6 +52,10 @@ NautyGraphs.jl and Graphs.jl. Where GC goes further than they do, it says so.
    so that canonical forms can be dictionary keys. Mutation goes through a builder.
 3. **One way to say each thing.** One graph type, one result type per task, one verb per task.
    The allocation-free form of a verb is the same name with `!` and a workspace.
+   **No keyword arguments and no symbol options.** Data are positional; a choice between
+   behaviors is an enum value, and a user-supplied behavior is a subtype with methods. Vertex
+   colors carry everything that distinguishes vertices, so fixed vertices, per-vertex
+   restrictions and external legs need no options of their own.
 4. **Coexist with the ecosystem.** GC exports no name that Graphs.jl, NautyGraphs.jl,
    AbstractAlgebra.jl or Oscar.jl exports (section 6.1, checked against each package's exports
    before release), so loading them together causes no ambiguity. Graphs.jl stays a weak
@@ -72,7 +76,7 @@ NautyGraphs.jl and Graphs.jl. Where GC goes further than they do, it says so.
 9. **Cheap one-shot calls, allocation-free repeated calls.** A workspace is cheap to create (it
    allocates a kernel's storage only when that kernel first runs) and grows on demand.
 10. **Canonical forms are versioned.** `GraphCombinations.CANONICAL_FORM_VERSION::Int` identifies
-    the convention of `canonical_form`, of `components = true` and of the edge-color encoding.
+    the convention of `canonical_form`, including component ordering and the edge-color encoding.
     Any change to kernel selection, refinement order, target-cell choice or leaf order bumps it,
     is a breaking release, and is listed in the release notes.
 11. **Predictable errors.** Invalid input raises `ArgumentError` with the offending value;
@@ -91,9 +95,10 @@ struct ColoredMultigraph{Directed} ... end
 const ColoredGraph = ColoredMultigraph{false}
 const ColoredDiGraph = ColoredMultigraph{true}
 
-ColoredMultigraph{D}(n, edges; vertex_colors = ones(Int, n), duplicates = :count)
-ColoredMultigraph{D}(A::AbstractMatrix{<:Integer}; vertex_colors = ones(Int, size(A, 1)))
-ColoredMultigraph{D}(b::GraphBuilder)                       # snapshot of a builder
+ColoredMultigraph{D}(colors::AbstractVector{<:Integer}, edges)   # n = length(colors)
+ColoredMultigraph{D}(n::Integer, edges)                           # all vertices color 1
+ColoredMultigraph{D}(A::AbstractMatrix{<:Integer}[, colors])      # entries are multiplicities
+ColoredMultigraph{D}(b::GraphBuilder)                             # snapshot of a builder
 ColoredGraph(p::Union{DegreeHistogram,DegreeSequence}, edges)        # colors as in 5.1
 ColoredDiGraph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
 ```
@@ -107,8 +112,7 @@ and `DirectedRelationGraph`.
 - `edges` holds `Pair{Int,Int}`, `Tuple{Int,Int}`, or `Tuple{Int,Int,Int}` whose third entry is
   the edge color (default 1). A vertex pair may carry several colors, each with its own
   multiplicity, unlike edge labels in nauty or Sage.
-- `duplicates`: a repeated `(u, v, color)` is a multiplicity (`:count`) or counted once
-  (`:merge`, as `NautyDiGraph` does).
+- A repeated `(u, v, color)` is a multiplicity. Callers who want it once pass `unique(edges)`.
 - Loops are allowed. In `ColoredGraph`, a loop adds 2 to the degree of its vertex and 1 to
   `num_edges` and to `edge_multiplicity(g, v, v)`; `(u, v, c)` and `(v, u, c)` are the same edge. In
   `ColoredDiGraph`, a loop adds 1 to the in-degree and 1 to the out-degree.
@@ -139,9 +143,9 @@ Accessors (GC names, none exported by Graphs.jl):
 ### 3.2 `GraphBuilder` for hot loops
 
 ```julia
-b = GraphBuilder{ColoredDiGraph}(; duplicates = :count)   # storage grows and is kept
+b = GraphBuilder{ColoredDiGraph}()       # storage grows and is kept
 empty!(b)
-v = push_vertex!(b, color = 1)           # returns the new vertex
+v = push_vertex!(b, color)               # returns the new vertex; push_vertex!(b) uses color 1
 set_vertex_color!(b, v, color)           # colors known only after all vertices are pushed
 push!(b, u => v); push!(b, (u, v, color))
 c = canonicalize!(ws, b)                 # reads b without mutating it
@@ -159,11 +163,11 @@ so generic algorithms such as `adjacency_matrix`, `degree` or flows would silent
 multiplicities and colors. Keeping Graphs.jl a weak dependency also keeps load time low (`using
 Graphs` takes about 9 times as long as `using GraphCombinations`). The extension provides
 
-- `ColoredGraph(g::AbstractGraph; vertex_colors)` and `ColoredDiGraph(g::AbstractGraph; ...)`;
+- `ColoredGraph(g::AbstractGraph[, colors])` and `ColoredDiGraph(g::AbstractGraph[, colors])`;
 - `Graphs.SimpleGraph(g)` and `Graphs.SimpleDiGraph(g)`, which throw `ArgumentError` on
   multi-edges or edge colors other than 1.
 
-Verbs take GC graphs only: `canonicalize(ColoredGraph(g; vertex_colors))`. Overloading every verb
+Verbs take GC graphs only: `canonicalize(ColoredGraph(g, colors))`. Overloading every verb
 on `AbstractGraph` would double the methods for one conversion call.
 
 Drawing multigraphs uses `expanded_edges(g)`. The `GraphsGraph` adapter goes.
@@ -174,15 +178,16 @@ Drawing multigraphs uses `expanded_edges(g)`. The `GraphsGraph` adapter goes.
 
 | verb | returns |
 |---|---|
-| `canonicalize(g; components = false)` | `Canonicalization` |
-| `canonicalize!(ws, g; components = false)` | `Canonicalization` viewing `ws` |
-| `canonical_form(g; components = false)` | the canonical image, a `ColoredGraph` or `ColoredDiGraph` |
+| `canonicalize(g)` | `Canonicalization` |
+| `canonicalize!(ws, g)` | `Canonicalization` viewing `ws` |
+| `canonical_form(g)` | the canonical image, a `ColoredGraph` or `ColoredDiGraph` |
 | `canonical_form(g, c)` | the image from an existing `c`, without a second search |
 | `automorphism_group(g)` (public) | `AutomorphismGroup` (section 4.3) |
 | `isomorphism(g, h)` (public) | `p` with `relabel(g, p) == h`, or `nothing`; `p = p_g[invperm(p_h)]` with `p_x = canonical_permutation(x)` |
 
-`canonical_permutation(g)` and `is_isomorphic(g, h)` are `public` but not exported, because
-NautyGraphs.jl exports both; their semantics match NautyGraphs.jl. `isomorphism` is public only
+`is_isomorphic(g, h)` is `public` but not exported, because NautyGraphs.jl exports it; its
+semantics match NautyGraphs.jl. The permutation is read from the result,
+`canonical_permutation(canonicalize(g))`, so there is no second way to get it. `isomorphism` is public only
 because AbstractAlgebra.jl exports it. The idiom is
 `using GraphCombinations: canonical_permutation, is_isomorphic`; an explicit import takes
 precedence over another package's export. `public` is declared with `SciMLPublic.@public` while
@@ -222,11 +227,11 @@ next call on it; a struct field holding it must be parametric or hold `copy(c)`.
 `canonical_permutation`, `canonical_rank`, `has_trivial_automorphisms` and `group_order(Int, c)`
 do not allocate.
 
-`components = true` canonicalizes weakly connected components separately and orders them by
-their exact certificates. On connected graphs it equals the default form; on disconnected graphs
-it is a different, equally complete canonical form. It is a property of the form, so it is an
-option of `canonicalize` and `canonical_form`, not a separate function. Component decomposition
-for edge-colored graphs is new code.
+Disconnected graphs are always canonicalized component by component: weakly connected
+components are canonicalized separately and ordered by their exact certificates. Connectivity is
+an isomorphism invariant, so this is kernel selection under principle 1, not an option, and it
+replaces `canonicalize_directed_components!`. Component decomposition for edge-colored graphs is
+new code.
 
 ### 4.3 `AutomorphismGroup`
 
@@ -286,19 +291,21 @@ Problems are immutable values with accessors.
 
 | problem | replaces | produces |
 |---|---|---|
-| `DegreeHistogram(counts)` | `allgraphs` input | `ColoredGraph`; `counts[k]` vertices of degree `k`; the degree-1 vertices are external and fixed |
-| `DegreeSequence(degrees; fixed = 0, vertex_colors = ones, allowed = all)` | `DegreeSequenceProblem`, `TypedMultigraphProblem` | `ColoredGraph` |
-| `PortMatching(source_ports, target_ports; vertex_colors = ones, allowed = all, fixed = 0)` | `ColoredPortProblem` | `ColoredDiGraph` |
+| `DegreeHistogram(counts)` | `allgraphs` input | `ColoredGraph`; `counts[k]` vertices of degree `k` |
+| `DegreeSequence(degrees[, colors[, allowed]])` | `DegreeSequenceProblem`, `TypedMultigraphProblem` | `ColoredGraph` |
+| `PortMatching(source_ports, target_ports[, colors[, allowed]])` | `ColoredPortProblem` | `ColoredDiGraph` |
 
-Accessors: `vertex_degrees`, `vertex_colors`, `allowed_pairs`, `fixed_vertex_count` on all three,
-and `source_ports`, `target_ports` on `PortMatching`.
+`colors` defaults to all 1 and `allowed` to `AllPairs()`. Accessors: `vertex_degrees`,
+`vertex_colors`, `allowed_pairs` on all three, and `source_ports`, `target_ports` on
+`PortMatching`.
 
-- `fixed = k` fixes each of the first `k` vertices individually. In generated graphs, fixed vertex
-  `i` has color `i - k` (at most 0) and the other vertices keep their problem color (1 for
-  `DegreeHistogram`), so `canonical_form` keeps fixed vertices apart and puts them first
-  (principle 6). `ColoredGraph(p, edges)` and `ColoredDiGraph(p, port_edges)` build a graph with
-  exactly these colors.
-- `allowed` is a function of colors: a symmetric color-pair matrix for `DegreeSequence`, and
+- There is no `fixed` option. A vertex with a color of its own cannot be moved by any relabeling,
+  so it is fixed; generated graphs carry the problem's colors unchanged, and `canonical_form`
+  keeps such vertices apart (principle 6). `DegreeHistogram` gives its `k` degree-1 (external)
+  vertices the colors `1, ..., k` and every other vertex color `k + 1`, which reproduces today's
+  `allgraphs`. `ColoredGraph(p, edges)` and `ColoredDiGraph(p, port_edges)` build a graph with the
+  problem's colors.
+- `allowed` is `AllPairs()` or a function of colors: a symmetric color-pair matrix for `DegreeSequence`, and
   either a port-color matrix or a rank-4 array over vertex colors and port colors for
   `PortMatching`. A per-vertex restriction is expressed by giving that vertex its own color.
   Today `TypedMultigraphProblem` takes a vertex-pair matrix; with it, two classes of the problem
@@ -309,7 +316,7 @@ and `source_ports`, `target_ports` on `PortMatching`.
 - The edge color of a port pair `(s, t)` in a generated `ColoredDiGraph` is
   `LinearIndices((size(source_ports, 2), size(target_ports, 2)))[s, t]`.
 - Vertex labels in `port_edges` and in statistics refer to the input order. (Today
-  `TypedMultigraphProblem` reorders non-fixed vertices internally; the new code maps back.)
+  `TypedMultigraphProblem` reorders vertices internally; the new code maps back.)
 - A problem with no half-edges yields one graph (all vertices isolated) of weight 1, and the
   0-vertex graph counts as connected. Ports and all-zero degree sequences already do this today;
   `allgraphs([0])`, `DegreeSequenceProblem(Int[])` and empty typed problems yield nothing and
@@ -318,7 +325,8 @@ and `source_ports`, `target_ports` on `PortMatching`.
 ### 5.2 One verb
 
 ```julia
-results = generate_graphs(problem; connected::Bool)   # Vector{GeneratedGraph{G,W,R}}
+@enum Connectivity Connected AnyConnectivity
+results = generate_graphs(problem, Connected)   # Vector{GeneratedGraph{G,W,R}}
 for (graph, weight) in results ... end
 ```
 
@@ -333,9 +341,9 @@ destructures as `(graph, weight)`, and, for `PortMatching`, `port_edges(r)::Vect
   the generator's order. Weights computed by a transport are defined relative to this labeling.
   `canonicalize(ColoredDiGraph(problem, port_edges(r)))` maps between the representative and
   `graph`.
-- `connected` is required: there is no default that suits every problem (today the undirected
-  generators filter by default and the port generator has no filter). Connectivity is weak
-  connectivity.
+- The `Connectivity` argument is required: there is no default that suits every problem (today
+  the undirected generators filter by default and the port generator has no filter).
+  Connectivity is weak connectivity.
 - Results are computed in full and returned sorted by `graph` (the `isless` of section 3.1). Sorting needs all of them. The
   undirected generators know each class's weight when it is first found and could stream in
   discovery order later; the port generator merges weights across each layer, so a class is final
@@ -344,7 +352,7 @@ destructures as `(graph, weight)`, and, for `PortMatching`, `port_edges(r)::Vect
 ### 5.3 Weights
 
 `weight` is the number of perfect matchings of labeled half-edges whose graph lies in the class.
-`W == BigInt` for undirected problems and for `MultiplicityTransport`, and
+`W == BigInt` for undirected problems and for `Multiplicities()`, and
 `combinatoric_factor` returns `BigInt`.
 Summed over all classes without the connectivity filter, it gives the number of admissible
 labeled matchings: `(D - 1)!!` for `DegreeHistogram` and for `DegreeSequence` without forbidden
@@ -354,8 +362,8 @@ For undirected problems, `weight = combinatoric_factor(problem) / S`, where
 
 - `S = |Aut_problem(graph)| · ∏ₑ mₑ! · 2^(number of loops, with multiplicity)` is the symmetry
   factor that `allgraphs` and `generate_multigraphs` return today;
-- `combinatoric_factor(problem) = |G_problem| · ∏ᵥ dᵥ!`, with `G_problem` the relabelings that fix
-  the fixed vertices and preserve colors and degrees (`allowed` depends on colors only).
+- `combinatoric_factor(problem) = |G_problem| · ∏ᵥ dᵥ!`, with `G_problem` the relabelings that
+  preserve colors and degrees (`allowed` depends on colors only).
 
 For `DegreeHistogram` this reduces to today's `combinatoric_factor(n)`. With several colors the
 group is smaller than the product of factorials of the degree classes. `symmetry_factor(problem,
@@ -366,47 +374,46 @@ also preserve `source_ports` and `target_ports`. Today it does not, and a repres
 violate the input port counts (vertex colors `[1, 1, 2]`, sources `[1, 2, 0]`: vertex 1 is
 returned with two out-edges). Restricting `G_problem` is a bug fix and a behavior change.
 
-### 5.4 `PortMatching` extension points
+### 5.4 Custom weights and pruning for `PortMatching`
 
 ```julia
-generate_graphs(problem::PortMatching;
-    connected::Bool, keep = Returns(true), transport = MultiplicityTransport(),
-    statistics::Union{Nothing,GenerationStatistics} = nothing)
+generate_graphs(problem::PortMatching, connectivity, transport::AbstractTransport = Multiplicities())
 ```
 
-- `keep(state, added_edge)::Bool` sees each raw child state before canonicalization.
-  `port_edges(state)` ends with `added_edge`; the parent's edges are `port_edges(state)[1:end-1]`
-  in the parent's raw order. `keep` must be invariant under the problem's relabelings and
-  monotone (a rejected state has no kept extension): it may read colors, ports and edges, not
-  vertex labels. `true` keeps the state.
-  `keep = Returns(true)` keeps today's compact default traversal.
-- `transport` carries custom weights through three methods:
+A transport is one user type that carries both the weight and the pruning rule:
 
-  ```julia
-  weight_type(::Type{T})::Type
-  initial_weight(t, raw::ColoredPortState, canonical::ColoredPortState, witness::PortRelabeling)
-  transport_weight(t, parent_weight, target_multiplicity::Int, added_edge::ColoredPortEdge,
-                   raw_child::ColoredPortState, canonical_child::ColoredPortState,
-                   witness::PortRelabeling)
-  ```
+```julia
+abstract type AbstractTransport{W} end     # W is the weight type
+initial_weight(t, raw::ColoredPortState, canonical::ColoredPortState, witness::PortRelabeling)::W
+transport_weight(t, parent_weight::W, target_multiplicity::Int, added_edge::ColoredPortEdge,
+                 raw_child::ColoredPortState, canonical_child::ColoredPortState,
+                 witness::PortRelabeling)::W
+keep(t, state::ColoredPortState, added_edge::ColoredPortEdge)::Bool = true   # optional
+```
 
-  `initial_weight` is called once, on the empty state. `transport_weight` is called for each
+- `initial_weight` is called once, on the empty state. `transport_weight` is called for each
   transition: `parent_weight` is relative to the canonical parent's labeling,
   `target_multiplicity` is the number of free target ports the edge could have used, and
   `witness` maps `raw_child` to `canonical_child`. `transport_weight` must be additive in
   `parent_weight`, because GC sums the weights of transitions into the same canonical state and
-  drops intermediate states whose sum is zero.
-  `W = weight_type(typeof(transport))` is the element weight type, so the result type is
-  concrete. For `W <: Base.BitInteger`, GC accumulates with checked addition; the transport is
-  responsible for checked products.
+  drops intermediate states whose sum is zero. For `W <: Base.BitInteger`, GC accumulates with
+  checked addition; the transport is responsible for checked products. `W` is a type parameter,
+  so the result type is concrete without a separate trait.
+- `keep` sees each raw child state before canonicalization. `port_edges(state)` ends with
+  `added_edge`; the parent's edges are `port_edges(state)[1:end-1]` in the parent's raw order.
+  `keep` must be invariant under the problem's relabelings and monotone (a rejected state has no
+  kept extension): it may read colors, ports and edges, not vertex labels. A transport that does
+  not define `keep` uses today's compact default traversal.
 - `witness::PortRelabeling` exposes `canonical_rank(witness, v)::Int`, the canonical label of
   original vertex `v` (today's `PortRelabeling.vertex_map[v]`), and
   `canonical_permutation(witness)`, its inverse as a view; neither allocates. This is the
   direction KC's fermion signs depend on.
-- `statistics`, if given, is overwritten during the run (today's `PortGenerationStats`; an
-  explicit exception to the `!` rule, so that the result type does not depend on a keyword).
-  `GenerationStatistics()` constructs an empty record, read with `layer_states`, `transitions`,
-  `canonicalization_calls`, `merged_transitions` and `pruned_transitions`.
+- `Multiplicities() <: AbstractTransport{BigInt}` is the default and gives the weights of 5.3.
+
+Run statistics (today's `PortGenerationStats`) come from a separate public, unexported verb,
+`generation_statistics(problem, connectivity[, transport])`, which returns `(results,
+statistics)`; `statistics` is read with `layer_states`, `transitions`, `canonicalization_calls`,
+`merged_transitions` and `pruned_transitions`.
 
 Port canonicalization keeps its own mechanism (a lexicographic minimum over the problem's
 relabelings, independent of `CANONICAL_FORM_VERSION`); its witness is `PortRelabeling`, not
@@ -433,45 +440,48 @@ Exported:
   `canonical_form`, `canonical_rank`, `has_trivial_automorphisms`, `group_order`,
   `group_orbits`, `group_generators`;
 - generation: `DegreeHistogram`, `DegreeSequence`, `PortMatching`, `generate_graphs`,
-  `GeneratedGraph`, `combinatoric_factor`, `symmetry_factor`, and the problem accessors
-  `vertex_degrees`, `allowed_pairs`, `fixed_vertex_count`, `source_ports`, `target_ports`.
+  `GeneratedGraph`, `Connectivity`, `Connected`, `AnyConnectivity`, `AllPairs`,
+  `combinatoric_factor`, `symmetry_factor`, and the problem accessors `vertex_degrees`,
+  `allowed_pairs`, `source_ports`, `target_ports`.
 
-Public, not exported: `canonical_permutation`, `is_isomorphic`, `isomorphism`,
+Public, not exported: `canonical_permutation` (an accessor of results only), `is_isomorphic`,
+`isomorphism`,
 `automorphism_group`, `AutomorphismGroup` (NautyGraphs.jl, AbstractAlgebra.jl or Oscar.jl export
 these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
 `ColoredMultigraph`, `CANONICAL_FORM_VERSION`, and the port extension names: `ColoredPortState`,
 `ColoredPortEdge`, `PortRelabeling`, `port_edges`, `source_port_counts`, `target_port_counts`
-(residual counts of a state), `MultiplicityTransport`, `weight_type`, `initial_weight`,
-`transport_weight`, `GenerationStatistics` and its accessors.
+(residual counts of a state), `AbstractTransport`, `Multiplicities`, `initial_weight`,
+`transport_weight`, `keep`, `generation_statistics` and the statistics accessors.
 
 ## 7. Migration
 
 | today | proposed |
 |---|---|
-| `allgraphs(n)` | `generate_graphs(DegreeHistogram(n))`; the second component is now the weight, and today's `S` is `symmetry_factor(p, r)` |
+| `allgraphs(n)` | `generate_graphs(DegreeHistogram(n), Connected)`; the second component is now the weight, and today's `S` is `symmetry_factor(p, r)` |
 | `combinatoric_factor(n)`, `total_degree(n)` | `combinatoric_factor(p)`, `GraphCombinations.total_degree(p)` with `p = DegreeHistogram(n)` |
-| `canonical_form(rep, range)` | `canonical_form(g)` with each vertex outside `range` given its own color; the image is no longer the lexicographically minimal edge list |
+| `canonical_form(rep, range)` | `canonical_form(g)` with each vertex outside `range` given a color of its own; the image is no longer the lexicographically minimal edge list |
 | `GCGraph`, edge lists | `ColoredGraph` |
 | `build_graph(rep)` | `Graphs.SimpleGraph(g)` for simple graphs; `expanded_edges(g)` to draw multigraphs |
-| `generate_multigraphs(p)` | `generate_graphs(p)`; weight instead of `S`, as for `allgraphs` |
-| `vertex_degrees`, `vertex_colors`, `fixed_vertex_count` | same names on the new problems |
+| `generate_multigraphs(p)` | `generate_graphs(p, Connected)`; weight instead of `S`, as for `allgraphs` |
+| `vertex_degrees`, `vertex_colors` | same names on the new problems |
+| `num_fixed`, `fixed_vertex_count` | give each fixed vertex a color of its own |
 | `edge_admissibility`, vertex-pair `allowed` | `allowed_pairs`, a color-pair matrix; give a vertex its own color to restrict it alone |
 | `DirectedGCGraph`, `DirectedSparseGCGraph` | `ColoredDiGraph` |
 | `DirectedRelationGraph(edges, n, r)` with `(rel, u, v)` | `ColoredDiGraph(n, [(u, v, rel) for (rel, u, v) in edges])`; the tuple order changes and unused relation indices are not represented |
 | `DirectedGCGraphBuffer`, `load_directed_graph!` | `GraphBuilder`, `empty!`, `push!` |
 | `canonicalize_directed(g, colors)` | `canonicalize(g)`; different images, and polynomial on twins |
 | `canonicalize_directed!`, `canonicalize_directed_simple!`, `canonicalize_directed_relations!` | `canonicalize!(ws, g)`; images change for `canonicalize_directed!` callers |
-| `canonicalize_directed_components!` | `canonicalize!(ws, g; components = true)` |
+| `canonicalize_directed_components!` | `canonicalize!(ws, g)`; disconnected graphs always go by components |
 | `materialize_canonical = false`, `DirectedSparseCanonicalizationBuffer` | `canonicalize` never builds the image; `canonical_form(g, c)` builds it |
 | `canonical_graph(buf)` | `canonical_form(g, c)` |
 | `canonical_rank(buf, v)`, `original_vertex(buf, r)` | `canonical_rank(c, v)`, `GraphCombinations.canonical_permutation(c)[r]` |
 | `canonical_automorphism_order(buf)` | `group_order(c)`, `group_order(Int, c)`, `has_trivial_automorphisms(c)` |
 | `VertexRelabeling`, `vertex_mapping(r)[v]` | `canonical_rank(c, v)`; the whole vector is `invperm(canonical_permutation(c))` |
 | `PortRelabeling.vertex_map[v]` | `canonical_rank(witness, v)` |
-| `ColoredPortProblem(colors, sources, targets, allowed, k)` | `PortMatching(sources, targets; vertex_colors = colors, allowed, fixed = k)` |
-| `generate_weighted(p; policy, transport)` | `generate_graphs(p; connected = false, keep, transport)`; `keep` also receives the added edge |
-| `generate_weighted_with_stats`, `generation_statistics` | `generate_graphs(p; statistics = s)` |
-| `initial_port_weight`, `transport_port_weight` | `initial_weight`, `transport_weight`, `weight_type` |
+| `ColoredPortProblem(colors, sources, targets, allowed, k)` | `PortMatching(sources, targets, colors, allowed)`, the first `k` vertices with colors of their own |
+| `generate_weighted(p; policy, transport)` | `generate_graphs(p, AnyConnectivity, transport)`; the policy becomes a `keep` method of the transport and also receives the added edge |
+| `generate_weighted_with_stats` | `GraphCombinations.generation_statistics(p, AnyConnectivity, transport)` |
+| `initial_port_weight`, `transport_port_weight` | `initial_weight`, `transport_weight`; the weight type is the parameter of `AbstractTransport{W}` |
 
 ## 8. Decided questions
 
@@ -486,9 +496,12 @@ Items 1, 5, 6 and 7 were decided by the maintainer after the review rounds.
 5. **`allowed`** depends on colors only (section 5.1). A vertex-pair matrix lets two classes
    share one canonical form, which contradicts item 1; a vertex with its own color expresses any
    per-vertex restriction.
-6. **`connected`** is a required keyword (section 5.2).
+6. **Connectivity** is a required argument, an enum value (section 5.2).
 7. **Automorphism groups** with orbits and generators are part of the redesign (section 4.3).
 8. **Deferred:** verbs on `AbstractGraph` (section 3.3).
+9. **No keywords, no symbols** (principle 3). Fixed vertices are colors, components are automatic,
+   duplicates are multiplicities, connectivity is an enum, and weights and pruning are one
+   transport type.
 
 ## 9. Acceptance gates
 
