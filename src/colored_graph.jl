@@ -343,17 +343,19 @@ function Base.isless(a::ColoredMultigraph{D}, b::ColoredMultigraph{D}) where {D}
     return length(entries_a) < length(entries_b)
 end
 
+_count(n::Int, word::String) = string(n, " ", word, isone(n) ? "" : "s")
+
 function Base.show(io::IO, g::ColoredMultigraph{D}) where {D}
     print(
         io,
         D ? "ColoredDiGraph" : "ColoredGraph",
         "(",
         num_vertices(g),
-        " vertices, ",
-        num_edges(g),
-        " edges, ",
-        length(unique(g.colors)),
-        " colors)",
+        isone(num_vertices(g)) ? " vertex, " : " vertices, ",
+        _count(num_edges(g), "edge"),
+        ", ",
+        _count(length(unique(g.colors)), "color"),
+        ")",
     )
     return nothing
 end

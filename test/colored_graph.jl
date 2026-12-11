@@ -79,6 +79,8 @@ end
 @testset "show" begin
     g = ColoredDiGraph([1, 2], [(1, 2), (1, 2), (2, 1, 2)])
     @test sprint(show, g) == "ColoredDiGraph(2 vertices, 3 edges, 2 colors)"
+    @test sprint(show, ColoredGraph(1, Pair{Int,Int}[])) ==
+        "ColoredGraph(1 vertex, 0 edges, 1 color)"
     @test occursin("1 -> 2 ×2", sprint(show, MIME"text/plain"(), g))
     @test occursin("(edge color 2)", sprint(show, MIME"text/plain"(), g))
 end

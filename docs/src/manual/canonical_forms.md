@@ -24,7 +24,7 @@ scrambled = relabel(cycle, [4, 1, 6, 3, 5, 2])
 canonical_form(cycle) == canonical_form(scrambled)
 ```
 
-The canonical permutation is the relabeling that produces the form, so reusing it avoids a second search:
+Reusing the canonical permutation avoids a second search:
 
 ```@example canon
 c = canonicalize(scrambled)
