@@ -71,6 +71,8 @@ function canonicalize_directed_simple!(
         )
     end
     root = if _directed_has_loop(graph)
+        # The recursive kernel's own root step: a discrete root is its only leaf.
+        DirectedRecursive.recursive_discrete_root!(buffer, recursive, graph, vertex_colors) && return buffer
         -1
     else
         DirectedRecursive.recursive_root_class(recursive, graph, vertex_colors)

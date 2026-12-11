@@ -441,6 +441,31 @@ end
 Recursive stabilizer search on a graph whose packed rows are already prepared in
 `candidate.packed` and whose sizes the caller has checked.
 """
+# The root step of `canonicalize_recursive_prepared!`: refines the colors and, if the result
+# is discrete, writes its only leaf to `buffer` and returns true. Otherwise returns false.
+function recursive_discrete_root!(
+    buffer::GC.DirectedCanonicalizationBuffer,
+    candidate::PackedRecursiveStabilizerWorkspace,
+    graph::GC.DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::Bool
+    packed = candidate.packed
+    workspace = packed.workspace
+    n = graph.num_vertices
+    @inbounds for vertex in 1:n
+        workspace.colors[vertex] = Int(vertex_colors[vertex])
+    end
+    GC._reset_directed_workspace_search!(workspace)
+    GC._directed_workspace_initialize_colors!(workspace, n)
+    GC._packed_directed_workspace_refine!(packed, graph, 1)
+    iszero(GC._directed_workspace_target_color!(workspace, graph, 1)) || return false
+    @inbounds for vertex in 1:n
+        workspace.best_inverse_mapping[workspace.color_stack[vertex, 1]] = vertex
+    end
+    GC._write_directed_buffer!(buffer, graph, workspace.best_inverse_mapping, 1)
+    return true
+end
+
 function canonicalize_recursive_prepared!(
     buffer::GC.DirectedCanonicalizationBuffer,
     candidate::PackedRecursiveStabilizerWorkspace,
