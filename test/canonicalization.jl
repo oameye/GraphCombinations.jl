@@ -136,3 +136,28 @@ end
         @test canonical_form(relabel(matching, Random.randperm(rng, 42))) == form
     end
 end
+
+@testset "disconnected graphs go by components" begin
+    triangle_pair = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 1, 4 => 5, 5 => 6, 6 => 4])
+    @test group_order(canonicalize(triangle_pair)) == 72
+    mixed = ColoredGraph([2, 1, 1, 2, 1], [1 => 2, 4 => 5])
+    form = canonical_form(mixed)
+    @test vertex_colors(form) == [1, 1, 1, 2, 2]
+    @test group_order(canonicalize(mixed)) == 2
+    rng = Random.Xoshiro(5)
+    for _ in 1:20
+        g = _random_graph(rng, ColoredDiGraph, 15, 6, 2, 2)
+        _check_canonical(rng, g)
+    end
+    # Many identical components and isolated vertices.
+    stars = ColoredGraph(40, [(5k + 1) => (5k + j) for k in 0:7 for j in 2:5])
+    @test group_order(canonicalize(stars)) == factorial(big(4))^8 * factorial(big(8))
+    ws = CanonicalizationWorkspace()
+    b = GraphBuilder{ColoredGraph}()
+    foreach(c -> push_vertex!(b, c), [1, 2, 1, 2, 3])
+    push!(b, 1 => 2)
+    push!(b, 3 => 4)
+    canonicalize!(ws, b)
+    @test group_order(Int, canonicalize!(ws, b)) == 2
+    @test_allocated_zero canonicalize!(ws, b)
+end

@@ -1,5 +1,29 @@
 # --- Canonicalization of colored multigraphs ---
 
+# Scratch for canonicalizing the weak components of a disconnected graph separately.
+struct ComponentScratch
+    parent::Vector{Int}         # union-find over vertices
+    component::Vector{Int}      # component of each vertex
+    vertex_offsets::Vector{Int} # vertices of component c: vertices[vertex_offsets[c]:...]
+    vertices::Vector{Int}
+    local_index::Vector{Int}    # position of a vertex within its component
+    edge_offsets::Vector{Int}
+    edges::Vector{Int}
+    colors::Vector{Int}         # one component's kernel input
+    sources::Vector{Int}
+    targets::Vector{Int}
+    canonical::Vector{Int}      # each component's vertices in canonical order
+    certificate_offsets::Vector{Int}
+    certificates::Vector{Int}
+    order::Vector{Int}          # components sorted by certificate
+    factors::Vector{Int}
+    permutation::Vector{Int}
+    rank::Vector{Int}
+    position::Vector{Int}
+end
+
+ComponentScratch() = ComponentScratch((Int[] for _ in 1:18)...)
+
 """
     CanonicalizationWorkspace()
 
@@ -17,6 +41,7 @@ mutable struct CanonicalizationWorkspace
     colors::Vector{Int}
     sources::Vector{Int}
     targets::Vector{Int}
+    components::ComponentScratch
 end
 
 function CanonicalizationWorkspace()
@@ -28,6 +53,7 @@ function CanonicalizationWorkspace()
         Int[],
         Int[],
         Int[],
+        ComponentScratch(),
     )
 end
 
@@ -163,6 +189,40 @@ function _load_builder!(
     return length(b.colors)
 end
 
+# Runs the selected kernel on a directed multigraph given by edge lists into the buffer. The
+# fast kernels keep the group order in one `Int`. Their intermediate counts are orders of
+# subgroups of the automorphism group, or partial sums of its positive leaf counts, so they
+# overflow exactly when the group order exceeds `typemax(Int)`: an isomorphism invariant. Such
+# graphs take the general route, which keeps the order as factors.
+function _kernel!(
+    ws::CanonicalizationWorkspace,
+    colors::Vector{Int},
+    sources::Vector{Int},
+    targets::Vector{Int},
+    total::Int,
+)
+    kernel, buffer = ws.kernels[1], ws.buffers[1]
+    if total <= 64
+        dense = ws.dense
+        fill!(view(dense, 1:(total * total)), 0)
+        @inbounds for index in eachindex(sources)
+            dense[_directed_slot(sources[index], targets[index], total)] += 1
+        end
+        graph = DirectedGCGraph(total, dense)
+        try
+            canonicalize_directed_simple!(buffer, kernel, graph, colors)
+        catch error
+            error isa OverflowError || rethrow()
+            general = kernel.recursive.packed.workspace
+            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, colors)
+        end
+    else
+        graph = DirectedSparseGCGraph(Pair{Int,Int}.(sources, targets), total)
+        canonicalize_directed_simple!(buffer, kernel, graph, colors)
+    end
+    return nothing
+end
+
 function _run_kernel!(ws::CanonicalizationWorkspace, n::Int)
     total = length(ws.colors)
     if total == 0
@@ -170,35 +230,206 @@ function _run_kernel!(ws::CanonicalizationWorkspace, n::Int)
         return Canonicalization(empty, empty, 1, empty)
     end
     _reserve!(ws, total)
-    kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
-    # The fast kernels keep the group order in one `Int`. Their intermediate counts are orders
-    # of subgroups of the automorphism group, or partial sums of its positive leaf counts, so
-    # they overflow exactly when the group order exceeds `typemax(Int)`: an isomorphism
-    # invariant. Such graphs take the general route, which keeps the order as factors.
-    if total <= 64
-        dense = ws.dense
-        fill!(view(dense, 1:(total * total)), 0)
-        @inbounds for index in eachindex(ws.sources)
-            dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
-        end
-        graph = DirectedGCGraph(total, dense)
-        try
-            canonicalize_directed_simple!(buffer, kernel, graph, ws.colors)
-        catch error
-            error isa OverflowError || rethrow()
-            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, ws.colors)
-        end
-    else
-        graph = DirectedSparseGCGraph(Pair{Int,Int}.(ws.sources, ws.targets), total)
-        canonicalize_directed_simple!(buffer, kernel, graph, ws.colors)
-    end
+    _weak_components!(ws.components, ws.sources, ws.targets, total) == 1 ||
+        return _canonicalize_components!(ws, n, total)
+    _kernel!(ws, ws.colors, ws.sources, ws.targets, total)
+    buffer = ws.buffers[1]
+    general = ws.kernels[1].recursive.packed.workspace
     return Canonicalization(
         view(buffer.canonical_to_old, 1:n),
         view(buffer.old_to_canonical, 1:n),
         buffer.automorphism_order,
         view(general.order_factors, 1:(total + 1)),
     )
+end
+
+# --- Disconnected graphs ---
+
+function _find_root(parent::Vector{Int}, v::Int)
+    @inbounds while parent[v] != v
+        parent[v] = parent[parent[v]]
+        v = parent[v]
+    end
+    return v
+end
+
+# Labels the weak components (numbered by smallest vertex) and returns their number.
+function _weak_components!(cs::ComponentScratch, sources, targets, total::Int)::Int
+    parent, component = cs.parent, cs.component
+    resize!(parent, total)
+    resize!(component, total)
+    @inbounds for v in 1:total
+        parent[v] = v
+    end
+    @inbounds for index in eachindex(sources)
+        a, b = _find_root(parent, sources[index]), _find_root(parent, targets[index])
+        a == b || (parent[max(a, b)] = min(a, b))
+    end
+    count = 0
+    @inbounds for v in 1:total
+        root = _find_root(parent, v)
+        component[v] = root == v ? (count += 1) : component[root]
+    end
+    return count
+end
+
+# Groups `items` (vertices or edge indices) by the component `key(item)` into `flat`, with the
+# items of component `c` at `flat[offsets[c]:(offsets[c + 1] - 1)]` in increasing order.
+function _group_by_component!(offsets, flat, items, key::F, count::Int) where {F}
+    resize!(offsets, count + 1)
+    fill!(offsets, 0)
+    for item in items
+        offsets[key(item) + 1] += 1
+    end
+    offsets[1] = 1
+    for c in 1:count
+        offsets[c + 1] += offsets[c]
+    end
+    resize!(flat, length(items))
+    for item in items
+        c = key(item)
+        flat[offsets[c]] = item
+        offsets[c] += 1
+    end
+    for c in count:-1:1
+        offsets[c + 1] = offsets[c]
+    end
+    offsets[1] = 1
+    return nothing
+end
+
+# Canonicalizes each weak component on its own and orders the components by exact certificates
+# (size, colors in canonical order, sorted canonical edges). Canonical positions are then
+# assigned color by color and, within one color, by component order, so principle 6 holds and
+# isomorphic graphs get the same image. A run of `k` identical components contributes the
+# factors `2, ..., k` to the group order.
+function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total::Int)
+    cs = ws.components
+    component, colors = cs.component, ws.colors
+    count = maximum(component)
+    _group_by_component!(cs.vertex_offsets, cs.vertices, 1:total, v -> component[v], count)
+    _group_by_component!(
+        cs.edge_offsets,
+        cs.edges,
+        eachindex(ws.sources),
+        e -> component[ws.sources[e]],
+        count,
+    )
+    resize!(cs.local_index, total)
+    for c in 1:count, i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+        cs.local_index[cs.vertices[i]] = i - cs.vertex_offsets[c] + 1
+    end
+    resize!(cs.canonical, total)
+    resize!(cs.certificate_offsets, count + 1)
+    empty!(cs.certificates)
+    empty!(cs.factors)
+    buffer = ws.buffers[1]
+    general = ws.kernels[1].recursive.packed.workspace
+    for c in 1:count
+        first_vertex = cs.vertex_offsets[c]
+        size = cs.vertex_offsets[c + 1] - first_vertex
+        edge_range = cs.edge_offsets[c]:(cs.edge_offsets[c + 1] - 1)
+        if size == 1
+            cs.canonical[first_vertex] = cs.vertices[first_vertex]
+        else
+            resize!(cs.colors, size)
+            for i in 1:size
+                cs.colors[i] = colors[cs.vertices[first_vertex + i - 1]]
+            end
+            resize!(cs.sources, length(edge_range))
+            resize!(cs.targets, length(edge_range))
+            for (k, e) in enumerate(edge_range)
+                cs.sources[k] = cs.local_index[ws.sources[cs.edges[e]]]
+                cs.targets[k] = cs.local_index[ws.targets[cs.edges[e]]]
+            end
+            _kernel!(ws, cs.colors, cs.sources, cs.targets, size)
+            for i in 1:size
+                cs.canonical[first_vertex + i - 1] = cs.vertices[first_vertex + buffer.canonical_to_old[i] - 1]
+            end
+            if iszero(buffer.automorphism_order)
+                append!(cs.factors, view(general.order_factors, 1:(size + 1)))
+            else
+                push!(cs.factors, buffer.automorphism_order)
+            end
+        end
+        # The certificate: size, colors in canonical order, sorted canonical edge codes.
+        certificates = cs.certificates
+        cs.certificate_offsets[c] = length(certificates) + 1
+        push!(certificates, size)
+        for i in 1:size
+            push!(certificates, colors[cs.canonical[first_vertex + i - 1]])
+        end
+        for i in 1:size
+            cs.local_index[cs.canonical[first_vertex + i - 1]] = i
+        end
+        push!(certificates, length(edge_range))
+        first_edge = length(certificates) + 1
+        for e in edge_range
+            source = cs.local_index[ws.sources[cs.edges[e]]]
+            target = cs.local_index[ws.targets[cs.edges[e]]]
+            push!(certificates, (source - 1) * size + target)
+        end
+        sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
+    end
+    cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
+    resize!(cs.order, count)
+    for c in 1:count
+        cs.order[c] = c
+    end
+    sort!(cs.order; alg=QuickSort, lt=(a, b) -> _certificate_less(cs, a, b))
+    run = 1
+    for i in 2:count
+        run = _certificate_equal(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+        run > 1 && push!(cs.factors, run)
+    end
+    order = 1
+    for factor in cs.factors
+        order, overflowed = Base.mul_with_overflow(order, factor)
+        overflowed && (order=0; break)
+    end
+    # Concatenate the components in order, then sort stably by color.
+    resize!(cs.permutation, total)
+    resize!(cs.position, total)
+    resize!(cs.rank, total)
+    k = 0
+    for c in cs.order, i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+        k += 1
+        cs.permutation[k] = cs.canonical[i]
+        cs.position[cs.canonical[i]] = k
+    end
+    position = cs.position
+    sort!(
+        cs.permutation;
+        alg=QuickSort,
+        lt=(a, b) -> (colors[a], position[a]) < (colors[b], position[b]),
+    )
+    for i in 1:total
+        cs.rank[cs.permutation[i]] = i
+    end
+    return Canonicalization(
+        view(cs.permutation, 1:n),
+        view(cs.rank, 1:n),
+        order,
+        view(cs.factors, 1:length(cs.factors)),
+    )
+end
+
+function _certificate_range(cs::ComponentScratch, c::Int)
+    return cs.certificate_offsets[c]:(cs.certificate_offsets[c + 1] - 1)
+end
+
+function _certificate_less(cs::ComponentScratch, a::Int, b::Int)::Bool
+    ra, rb = _certificate_range(cs, a), _certificate_range(cs, b)
+    length(ra) == length(rb) || return length(ra) < length(rb)
+    for (i, j) in zip(ra, rb)
+        x, y = cs.certificates[i], cs.certificates[j]
+        x == y || return x < y
+    end
+    return false
+end
+
+function _certificate_equal(cs::ComponentScratch, a::Int, b::Int)::Bool
+    return !_certificate_less(cs, a, b) && !_certificate_less(cs, b, a)
 end
 
 # --- Verbs ---
