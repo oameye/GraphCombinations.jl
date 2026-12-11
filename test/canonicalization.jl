@@ -1,6 +1,7 @@
 using Test
 using GraphCombinations
 using Random: Random
+using StrictModeTest: @test_allocated_zero
 
 function _random_graph(rng, ::Type{G}, n, m, num_colors, num_edge_colors) where {G}
     colors = rand(rng, 1:num_colors, n)
@@ -93,7 +94,7 @@ end
     @test !is_isomorphic(ColoredGraph(2, [1 => 1]), ColoredGraph(2, [1 => 2]))
 end
 
-@testset "builder agrees with the graph" begin
+@testset "builder agrees with the graph and does not allocate" begin
     rng = Random.Xoshiro(3)
     ws = CanonicalizationWorkspace()
     b = GraphBuilder{ColoredDiGraph}()
@@ -111,4 +112,6 @@ end
     push!(colored, (1, 2, 1))
     push!(colored, (2, 3, 2))
     @test group_order(canonicalize(colored)) == 1
+    canonicalize!(ws, b)
+    @test_allocated_zero canonicalize!(ws, b)
 end
