@@ -173,3 +173,15 @@ end
     @test stats.pruned_transitions > 0
     @test stats.canonicalization_calls < stats.transitions + 1
 end
+
+@testset "representatives keep the input port counts (#242)" begin
+    problem = ColoredPortProblem(
+        [1, 1, 2], reshape([1, 2, 0], 3, 1), reshape([0, 0, 3], 3, 1), trues(1, 1)
+    )
+    results = generate_weighted(problem)
+    @test length(results) == 1
+    out_degrees = zeros(Int, 3)
+    foreach(edge -> out_degrees[edge.source] += 1, only(results).edges)
+    @test out_degrees == [1, 2, 0]
+    @test only(results).weight == 6
+end

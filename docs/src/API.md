@@ -134,6 +134,29 @@ canonicalize_directed_relations!
 DirectedRelationCanonicalizationResult
 ```
 
+## Generation
+
+```@docs
+DegreeHistogram
+DegreeSequence
+PortMatching
+AllPairs
+Connectivity
+generate_graphs
+GeneratedGraph
+symmetry_factor
+allowed_pairs
+source_ports
+target_ports
+GraphCombinations.AbstractTransport
+GraphCombinations.Multiplicities
+GraphCombinations.initial_weight
+GraphCombinations.transport_weight
+GraphCombinations.keep
+canonical_rank(::PortRelabeling, ::Integer)
+canonical_permutation(::PortRelabeling)
+```
+
 ## Weighted colored-port generation
 
 ### Types

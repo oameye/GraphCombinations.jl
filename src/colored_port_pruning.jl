@@ -31,7 +31,10 @@ end
 
 function _weighted_port_matchings_pruned_with_stats(
     problem::_PortMatchingProblem, keep_child::F, transport::T
-)::Tuple{Vector{Tuple{Vector{_PortEdge},BigInt}},_PrunedPortGenerationStats} where {F,T}
+)::Tuple{
+    Vector{Tuple{Vector{_PortEdge},_port_weight_type(T)}},_PrunedPortGenerationStats
+} where {F,T}
+    W = _port_weight_type(T)
     automorphisms = _port_automorphisms(problem)
     actions = _port_canonicalization_actions(problem, automorphisms)
     initial = _PortMatchingState(
@@ -44,7 +47,7 @@ function _weighted_port_matchings_pruned_with_stats(
     initial_weight = _initial_port_weight(
         transport, initial, initial_state, initial_mapping
     )
-    states = Dict(initial_key => _WeightedPortState(initial_state, initial_weight))
+    states = Dict(initial_key => _WeightedPortState{W}(initial_state, initial_weight))
     layer_states = Int[1]
     transitions = 0
     canonicalization_calls = 1
@@ -56,7 +59,7 @@ function _weighted_port_matchings_pruned_with_stats(
         first_source = _first_remaining_source(first_state)
         first_source.found || break
 
-        next_states = Dict{_PortStateKey,_WeightedPortState}()
+        next_states = Dict{_PortStateKey,_WeightedPortState{W}}()
         for weighted in values(states)
             state = weighted.state
             source = _first_remaining_source(state)
@@ -112,12 +115,12 @@ function _weighted_port_matchings_pruned_with_stats(
                 merged_transitions,
                 pruned_transitions,
             )
-            return Tuple{Vector{_PortEdge},BigInt}[], stats
+            return Tuple{Vector{_PortEdge},W}[], stats
         end
         states = next_states
     end
 
-    results = Tuple{Vector{_PortEdge},BigInt}[]
+    results = Tuple{Vector{_PortEdge},W}[]
     sizehint!(results, length(states))
     for weighted in values(states)
         iszero(sum(weighted.state.target_ports)) ||

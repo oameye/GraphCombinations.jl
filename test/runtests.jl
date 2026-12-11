@@ -176,6 +176,10 @@ else
         include("colored_port_api.jl")
     end
 
+    @testset "generation API" begin
+        include("generation_api.jl")
+    end
+
     @testset "phi-four" begin
         include("phi-four.jl")
     end
@@ -201,7 +205,9 @@ if !STATIC_ANALYSIS
             GraphCombinations.DirectedRecursive,
         )
             # `isomorphism` returns a permutation or `nothing`, as `findfirst` does.
-            exempt = mod === GraphCombinations ? (isomorphism,) : ()
+            # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
+            # constant; `indexed_iterate` on a runtime index cannot be.
+            exempt = mod === GraphCombinations ? (isomorphism, Base.indexed_iterate) : ()
             @test nfailures(test_compiled(mod; guarantees=(:typestable,), exempt)) == 0
         end
     end

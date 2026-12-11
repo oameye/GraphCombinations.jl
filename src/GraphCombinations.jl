@@ -40,6 +40,7 @@ include("typed_native_multiplicity_reduction.jl")
 include("typed_native_dispatch.jl")
 include("generation.jl")
 include("canonicalization.jl")
+include("generation_api.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -64,7 +65,21 @@ export ColoredGraph,
     automorphism_group,
     AutomorphismGroup,
     orbits,
-    generators
+    generators,
+    DegreeHistogram,
+    DegreeSequence,
+    PortMatching,
+    AllPairs,
+    allowed_pairs,
+    source_ports,
+    target_ports,
+    Connectivity,
+    Connected,
+    AnyConnectivity,
+    generate_graphs,
+    GeneratedGraph,
+    symmetry_factor
+public AbstractTransport, Multiplicities, initial_weight, transport_weight, keep
 export allgraphs,
     combinatoric_factor,
     build_graph,
