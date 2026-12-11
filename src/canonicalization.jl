@@ -257,15 +257,20 @@ end
 function _weak_components!(cs::ComponentScratch, sources, targets, total::Int)::Int
     parent, component = cs.parent, cs.component
     resize!(parent, total)
-    resize!(component, total)
     @inbounds for v in 1:total
         parent[v] = v
     end
+    # A connected graph is known after `total - 1` successful unions; the labels are then unused.
+    unions = 0
     @inbounds for index in eachindex(sources)
         a, b = _find_root(parent, sources[index]), _find_root(parent, targets[index])
-        a == b || (parent[max(a, b)] = min(a, b))
+        a == b && continue
+        parent[max(a, b)] = min(a, b)
+        (unions += 1) == total - 1 && return 1
     end
+    total == 1 && return 1
     count = 0
+    resize!(component, total)
     @inbounds for v in 1:total
         root = _find_root(parent, v)
         component[v] = root == v ? (count += 1) : component[root]
