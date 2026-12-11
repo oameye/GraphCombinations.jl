@@ -31,6 +31,20 @@ multiplicity
 relabel
 ```
 
+## Canonicalization
+
+```@docs
+canonicalize
+canonicalize!
+CanonicalizationWorkspace
+GraphCombinations.Canonicalization
+canonical_permutation
+group_order
+has_trivial_automorphisms
+is_isomorphic
+isomorphism
+```
+
 ## Scalar graph generation
 
 ```@docs

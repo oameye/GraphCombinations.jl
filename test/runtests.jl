@@ -40,6 +40,10 @@ else
         include("colored_graph.jl")
     end
 
+    @testset "canonicalization" begin
+        include("canonicalization.jl")
+    end
+
     @testset "native connectivity" begin
         include("native_connectivity.jl")
     end

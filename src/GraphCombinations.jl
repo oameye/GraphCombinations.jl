@@ -39,6 +39,7 @@ include("typed_packed_row_state_reduction.jl")
 include("typed_native_multiplicity_reduction.jl")
 include("typed_native_dispatch.jl")
 include("generation.jl")
+include("canonicalization.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -51,7 +52,15 @@ export ColoredGraph,
     edge_entries,
     expanded_edges,
     multiplicity,
-    relabel
+    relabel,
+    CanonicalizationWorkspace,
+    canonicalize,
+    canonicalize!,
+    canonical_permutation,
+    group_order,
+    has_trivial_automorphisms,
+    is_isomorphic,
+    isomorphism
 export allgraphs,
     combinatoric_factor,
     build_graph,
