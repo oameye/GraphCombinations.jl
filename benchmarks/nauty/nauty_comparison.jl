@@ -4,6 +4,14 @@
 
 using BenchmarkTools
 using GraphCombinations
+using GraphCombinations:
+    canonical_automorphism_order,
+    canonicalize_directed_components!,
+    canonicalize_directed_simple!,
+    DirectedCanonicalizationBuffer,
+    DirectedComponentCanonicalizationWorkspace,
+    DirectedGCGraph,
+    DirectedSimpleCanonicalizationWorkspace
 using Graphs: Graphs
 using NautyGraphs: NautyGraphs
 

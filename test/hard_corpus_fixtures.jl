@@ -2,6 +2,8 @@
 # `(name, graph, colors, order)`, where `order` is the closed-form automorphism group order or
 # `nothing` when no closed form is used.
 
+using GraphCombinations: DirectedGCGraph
+
 function _hard_bidirected(n::Int, edges::Vector{Pair{Int,Int}})::DirectedGCGraph
     directed = Pair{Int,Int}[]
     for (source, target) in edges
