@@ -18,16 +18,16 @@ function native_connectivity!(SUITE)
     disconnected = Pair{Int,Int}[1 => 2, 1 => 2, 3 => 4, 4 => 5, 5 => 6, 6 => 7]
     num_vertices = 7
 
-    SUITE["Connectivity"]["Graphs adapter connected"] = @benchmarkable Graphs.is_connected(
+    SUITE["Connectivity"]["connected"]["Graphs adapter"] = @benchmarkable Graphs.is_connected(
         GC.build_graph($connected, $num_vertices)
     ) seconds = 5
-    SUITE["Connectivity"]["native connected"] = @benchmarkable GC._is_connected_graph_rep(
+    SUITE["Connectivity"]["connected"]["native"] = @benchmarkable GC._is_connected_graph_rep(
         $connected, $num_vertices
     ) seconds = 5
-    SUITE["Connectivity"]["Graphs adapter disconnected"] = @benchmarkable Graphs.is_connected(
+    SUITE["Connectivity"]["disconnected"]["Graphs adapter"] = @benchmarkable Graphs.is_connected(
         GC.build_graph($disconnected, $num_vertices)
     ) seconds = 5
-    SUITE["Connectivity"]["native disconnected"] = @benchmarkable GC._is_connected_graph_rep(
+    SUITE["Connectivity"]["disconnected"]["native"] = @benchmarkable GC._is_connected_graph_rep(
         $disconnected, $num_vertices
     ) seconds = 5
 
