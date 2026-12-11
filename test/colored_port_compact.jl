@@ -21,8 +21,13 @@ function _compact_random_problem(rng)
     )
 end
 
+# The public statistics name the relabeling count `relabeling_count`; the engines' own records
+# keep `automorphisms`.
+_relabelings(s::GC.PortGenerationStats) = s.relabeling_count
+_relabelings(s) = s.automorphisms
+
 function _same_port_stats(a, b)::Bool
-    return a.automorphisms == b.automorphisms &&
+    return _relabelings(a) == _relabelings(b) &&
            a.layer_states == b.layer_states &&
            a.transitions == b.transitions &&
            a.canonicalization_calls == b.canonicalization_calls &&
