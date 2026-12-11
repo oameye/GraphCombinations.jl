@@ -1,6 +1,14 @@
 # Release notes
 
-## Unreleased
+## v0.6.0
+
+GraphCombinations v0.6.0 replaces the public API. Graphs are values of one type, `ColoredGraph` or
+`ColoredDiGraph`, with vertex and edge colors and multi-edges. One verb, `canonicalize`, gives
+canonical forms, isomorphisms and exact automorphism group orders, and `automorphism_group`
+returns orbits and generators. `generate_graphs` enumerates graphs with given degrees, such as
+Feynman-diagram topologies, and weights them through transports. The previous API is no longer
+exported; the migration table below maps every old name to the new one. Canonical forms stored
+with v0.5.0 must be recomputed. The package now requires Julia 1.12.
 
 ### Removed: the previous API
 
