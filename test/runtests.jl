@@ -40,6 +40,10 @@ else
         include("colored_graph.jl")
     end
 
+    @testset "canonicalization" begin
+        include("canonicalization.jl")
+    end
+
     @testset "native connectivity" begin
         include("native_connectivity.jl")
     end
@@ -196,7 +200,9 @@ if !STATIC_ANALYSIS
             GraphCombinations.DirectedLevelwise,
             GraphCombinations.DirectedRecursive,
         )
-            @test nfailures(test_compiled(mod; guarantees=(:typestable,))) == 0
+            # `isomorphism` returns a permutation or `nothing`, as `findfirst` does.
+            exempt = mod === GraphCombinations ? (isomorphism,) : ()
+            @test nfailures(test_compiled(mod; guarantees=(:typestable,), exempt)) == 0
         end
     end
 end

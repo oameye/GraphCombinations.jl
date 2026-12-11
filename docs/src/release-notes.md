@@ -15,6 +15,15 @@ compared and hashed by value. `GraphBuilder` fills one in a hot loop without rea
 Graphs.jl extension converts both ways. They are the first part of the API redesign in
 `docs/design/api.md`; the existing types and verbs are unchanged.
 
+### One canonicalization verb
+
+`canonicalize(g)` and `canonicalize!(ws, g)` canonicalize any colored graph, directed or not, with
+multi-edges, loops and edge colors, and choose the kernel themselves. `canonical_form`,
+`is_isomorphic` and `isomorphism` build on them. One `CanonicalizationWorkspace()` serves every
+graph: it builds its kernels on first use and grows with the graphs it sees. A warmed
+`canonicalize!` on a `GraphBuilder` allocates nothing. Edges of several colors are encoded by
+subdivision for now.
+
 ### Faster simple-graph canonicalization
 
 The levelwise kernel keeps its partitions as cell-start bit masks, so a splitter step visits only
