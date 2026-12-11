@@ -52,18 +52,10 @@ function allgraphs(n::AbstractVector{<:Integer}; connected=true)
     return _allgraphs_hybrid(normalized_n; connected)
 end
 
-"""
-    combinatoric_factor(n)
-
-Compute the exact combinatorial normalization used to obtain graph symmetry denominators.
-
-For `n[k]` vertices of degree `k`, the normalization is
-`(∏_{k≥2} n_k!) (∏_{k≥1} (k!)^{n_k})`.
-
-The first product counts permutations of identical internal vertices; degree-1 vertices are
-external and remain fixed. The second product counts permutations of edge endpoints at each vertex.
-Returns a `BigInt`.
-"""
+# The exact combinatorial normalization `(∏_{k≥2} n_k!) (∏_{k≥1} (k!)^{n_k})` for `n[k]` vertices
+# of degree `k`, as a `BigInt`. The first product counts permutations of identical internal
+# vertices (degree-1 vertices are external and fixed); the second counts permutations of edge
+# endpoints at each vertex.
 function combinatoric_factor(n::AbstractVector{<:Integer})
     factor = big(1)
     for (degree, count) in enumerate(n)

@@ -103,6 +103,12 @@ port problems, the generator's representative edges. Problem colors are `1:C` an
 is indexed by colors; a vertex with a color of its own is fixed. A `PortMatching` takes an
 `AbstractTransport{W}` that carries both a custom weight of type `W` and a pruning rule `keep`.
 
+### Documentation
+
+The documentation has a landing page, a manual of seven pages that embeds the docstrings in the
+text, a comparison with natively built nauty and Traces, and a developer manual. Every public
+docstring follows one style, and the docstring examples run as doctests.
+
 ### Port relabelings keep the port counts
 
 The relabeling group of a colored-port problem now preserves every vertex's source and target

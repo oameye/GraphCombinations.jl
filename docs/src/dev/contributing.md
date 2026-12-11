@@ -1,0 +1,52 @@
+```@meta
+CurrentModule = GraphCombinations
+```
+
+# Contributing
+
+```@contents
+Pages = ["contributing.md"]
+Depth = 2:3
+```
+
+## Workflow
+
+Common tasks are targets of the `Makefile`:
+
+| Command | Effect |
+| :-- | :-- |
+| `make setup` | install JuliaFormatter, Changelog and LiveServer |
+| `make test` | run the test suite |
+| `make format` | format all Julia files with JuliaFormatter |
+| `make docs` | build the documentation |
+| `make servedocs` | serve the documentation locally with live reload |
+| `make benchmarks` | run the benchmark suite |
+
+Setting `DOCS_DRAFT=true` builds the documentation without running its code, for a fast preview.
+
+## Tests
+
+The tests have their own environment in `test/Project.toml`, which `Pkg.test()` uses. They check semantics only: canonical forms are invariant under relabeling, group orders match closed forms, and generated weights match brute-force enumeration on small problems. No test times code or compares against nauty, since both depend on the machine. Tests that exercise internal kernels import them in `test/internal_names.jl`.
+
+Beyond the semantic tests, a pull request passes these gates:
+
+- **StrictMode**: after the suite has run, every method it compiled in the package is checked for type stability. A method that deliberately returns a value or `nothing` is exempted by name in `test/runtests.jl`.
+- **Static analysis**: JET, ExplicitImports and Aqua (no ambiguities, unbound type parameters,
+  stale dependencies or type piracy), run with `Pkg.test(; test_args=["static"])`.
+- **Doctests**: the examples in docstrings run as tests.
+
+## Code style
+
+The code follows the Blue style, enforced by JuliaFormatter in continuous integration; run `make format` before committing. Struct fields have concrete types and imports are explicit.
+
+The public API takes its data as positional arguments, expresses choices as enums such as [`Connectivity`](@ref), and lets users customize behavior by subtyping, as with [`AbstractTransport`](@ref). It has no keyword arguments and no symbol options.
+
+Docstrings carry the rules of the API: a signature, a one-sentence summary, a paragraph with the semantics, invariants and errors, and an example where it helps. The manual pages embed them and tell the story around them, without repeating them.
+
+## Performance changes
+
+A change made for speed is accepted on an interleaved comparison: both builds run alternately (`new old new old ...`) on one idle cluster node, and the decision is made pair by pair, with untouched cases as controls. Timings on a laptop, or from runs on different nodes, mislead too often to decide on. The benchmark suite in `benchmarks/` runs on pull requests and on every push to `main`, and `benchmarks/nauty` holds the [comparison with nauty](@ref "Comparison with nauty").
+
+## Release notes
+
+Every user-facing change gets an entry in `docs/src/release-notes.md` under the unreleased version: what changed and where it matters, not how.

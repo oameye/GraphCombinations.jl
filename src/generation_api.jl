@@ -3,15 +3,19 @@
 """
     AllPairs()
 
-Admissibility that allows every pair of colors; the default `allowed` of a problem.
+Admissibility that allows an edge between every pair of colors.
+
+It is the default `allowed` of [`DegreeSequence`](@ref) and [`PortMatching`](@ref).
 """
 struct AllPairs end
 
 """
     Connectivity
 
-`Connected` keeps only weakly connected graphs; `AnyConnectivity` keeps every graph. The 0-vertex
-graph counts as connected.
+Which graphs [`generate_graphs`](@ref) keeps: `Connected` or `AnyConnectivity`.
+
+`Connected` keeps the weakly connected graphs and `AnyConnectivity` every graph. The graph without
+vertices counts as connected.
 """
 @enum Connectivity Connected AnyConnectivity
 
@@ -28,10 +32,21 @@ end
 """
     DegreeSequence(degrees[, colors[, allowed]])
 
-All undirected multigraphs, with loops, in which vertex `v` has degree `degrees[v]` (a loop adds
-2). `colors` are `1:C` with every value used (default all 1); a vertex with a color of its own is
-fixed. `allowed` is `AllPairs()` or a symmetric `C × C` matrix: an edge `u -- v` needs
-`allowed[colors[u], colors[v]]`.
+Generation problem of all undirected multigraphs, loops included, in which vertex `v` has degree
+`degrees[v]`.
+
+A loop adds 2 to the degree of its vertex. `colors` are the vertex colors, `1:C` with every value
+used (default all 1); relabelings preserve colors, so a vertex with a color of its own is fixed.
+`allowed` is [`AllPairs`](@ref)`()` or a symmetric `C × C` matrix: an edge `u -- v` needs
+`allowed[colors[u], colors[v]]`. Invalid input raises `ArgumentError`.
+
+# Examples
+```jldoctest
+julia> p = DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3]);
+
+julia> length(generate_graphs(p, Connected))
+3
+```
 """
 struct DegreeSequence
     degrees::Vector{Int}
@@ -58,9 +73,20 @@ end
 """
     DegreeHistogram(counts)
 
-All undirected multigraphs with `counts[k]` vertices of degree `k`, the degree-1 (external)
-vertices fixed, as `allgraphs` generates. Vertices are sorted by degree; the `k` externals have the
-colors `1, ..., k` and every other vertex has color `k + 1`.
+Generation problem of all undirected multigraphs with `counts[k]` vertices of degree `k`, the
+degree-1 (external) vertices fixed.
+
+It is the [`DegreeSequence`](@ref) with the vertices sorted by degree, in which the `k` externals
+have the colors `1, ..., k` and every other vertex has color `k + 1`. Negative counts raise
+`ArgumentError`.
+
+# Examples
+```jldoctest
+julia> p = DegreeHistogram([2, 0, 0, 2]);
+
+julia> vertex_degrees(p), vertex_colors(p)
+([1, 1, 4, 4], [1, 2, 3, 3])
+```
 """
 struct DegreeHistogram
     counts::Vector{Int}
@@ -82,12 +108,15 @@ end
 """
     PortMatching(source_ports, target_ports[, colors[, allowed]])
 
-All directed multigraphs that match every source port to one target port. `source_ports[v, s]`
-and `target_ports[v, t]` count the ports of port colors `s` and `t` at vertex `v`. `colors` are the
-vertex colors (`1:C`, default all 1); a vertex with a color of its own is fixed. `allowed` is
-`AllPairs()`, a port-color matrix `allowed[s, t]`, or an array
+Generation problem of all directed multigraphs that match every source port to one target port.
+
+`source_ports[v, s]` and `target_ports[v, t]` count the ports of port colors `s` and `t` at vertex
+`v`. `colors` are the vertex colors, `1:C` with every value used (default all 1); relabelings
+preserve colors, so a vertex with a color of its own is fixed. `allowed` is
+[`AllPairs`](@ref)`()`, a port-color matrix `allowed[s, t]`, or an array
 `allowed[source_vertex_color, s, target_vertex_color, t]`. In a generated graph the edge of port
 colors `(s, t)` has edge color `LinearIndices((size(source_ports, 2), size(target_ports, 2)))[s, t]`.
+Invalid input raises `ArgumentError`.
 """
 struct PortMatching
     problem::_PortMatchingProblem
@@ -136,7 +165,7 @@ end
 """
     vertex_colors(p)
 
-The color of each vertex of a generation problem.
+Return the color of each vertex of the generation problem `p`.
 """
 vertex_colors(p::DegreeSequence)::Vector{Int} = copy(p.colors)
 vertex_colors(p::DegreeHistogram)::Vector{Int} = _sequence(p).colors
@@ -145,7 +174,7 @@ vertex_colors(p::PortMatching)::Vector{Int} = copy(p.colors)
 """
     vertex_degrees(p)
 
-The degree of each vertex of an undirected generation problem.
+Return the degree of each vertex of the undirected generation problem `p`.
 """
 vertex_degrees(p::DegreeSequence)::Vector{Int} = copy(p.degrees)
 vertex_degrees(p::DegreeHistogram)::Vector{Int} = _sequence(p).degrees
@@ -153,7 +182,9 @@ vertex_degrees(p::DegreeHistogram)::Vector{Int} = _sequence(p).degrees
 """
     total_degree(p)
 
-The sum of the vertex degrees of an undirected generation problem, twice its number of edges.
+Return the sum of the vertex degrees of the undirected generation problem `p`.
+
+It is twice the number of edges of every graph of `p`, so an odd total gives no graphs.
 """
 total_degree(p::DegreeSequence)::Int = sum(p.degrees; init=0)
 total_degree(p::DegreeHistogram)::Int = total_degree(_sequence(p))
@@ -161,9 +192,11 @@ total_degree(p::DegreeHistogram)::Int = total_degree(_sequence(p))
 """
     allowed_pairs(p)
 
-The admissibility of a problem, indexed by colors: a `C × C` matrix for undirected problems, an
-array `[source_vertex_color, source_port_color, target_vertex_color, target_port_color]` for
-`PortMatching`.
+Return the admissibility of the generation problem `p`, indexed by colors.
+
+It is a `C × C` matrix for an undirected problem and an array
+`[source_vertex_color, source_port_color, target_vertex_color, target_port_color]` for a
+[`PortMatching`](@ref).
 """
 allowed_pairs(p::DegreeSequence)::BitMatrix = copy(p.allowed)
 allowed_pairs(p::DegreeHistogram)::BitMatrix = _sequence(p).allowed
@@ -172,23 +205,26 @@ allowed_pairs(p::PortMatching)::BitArray{4} = copy(p.allowed)
 """
     source_ports(p::PortMatching)
 
-Source port counts, one row per vertex and one column per source port color.
+Return the source port counts of `p`, one row per vertex and one column per source port color.
 """
 source_ports(p::PortMatching)::Matrix{Int} = copy(p.problem.source_ports)
 
 """
     target_ports(p::PortMatching)
 
-Target port counts, one row per vertex and one column per target port color.
+Return the target port counts of `p`, one row per vertex and one column per target port color.
 """
 target_ports(p::PortMatching)::Matrix{Int} = copy(p.problem.target_ports)
 
 """
     combinatoric_factor(p)
 
-`|G_problem| · ∏ᵥ dᵥ!` for an undirected problem, where `G_problem` is the group of relabelings
-that preserve colors and degrees. A generated graph of symmetry factor `S` has weight
-`combinatoric_factor(p) / S`.
+Return `|G| ∏ᵥ dᵥ!` for the undirected generation problem `p`, as a `BigInt`.
+
+`G` is the group of relabelings that preserve colors and degrees, and `dᵥ` is the degree of vertex
+`v`. A generated graph of symmetry factor `S` has weight `combinatoric_factor(p) / S`.
+
+See also [`symmetry_factor`](@ref).
 """
 function combinatoric_factor(p::DegreeSequence)::BigInt
     classes = Dict{Tuple{Int,Int},Int}()
@@ -250,10 +286,12 @@ end
 """
     GeneratedGraph
 
-One class of a generation problem: `graph` is its `canonical_form`, `weight` the number of labeled
-half-edge matchings in the class (or a transport's weight), and for `PortMatching` `port_edges`
-lists the generator's representative, to which transport weights refer (`nothing` otherwise).
-Destructures as `(graph, weight)`.
+One class of a generation problem, as returned by [`generate_graphs`](@ref).
+
+`graph` is the class's [`canonical_form`](@ref). `weight` is the number of labeled half-edge
+matchings in the class, or the weight of a custom transport. For a [`PortMatching`](@ref),
+`port_edges` lists the generator's representative, to which transport weights refer; otherwise it
+is `nothing`. A result destructures as `(graph, weight)`.
 """
 struct GeneratedGraph{G<:ColoredMultigraph,W,R<:Union{Nothing,Vector{ColoredPortEdge}}}
     graph::G
@@ -268,7 +306,16 @@ end
 """
     symmetry_factor(p, r)
 
-The symmetry factor `S = combinatoric_factor(p) / r.weight` of a generated undirected graph.
+Return the symmetry factor `combinatoric_factor(p) / r.weight` of the graph `r` generated from the
+undirected problem `p`.
+
+# Examples
+```jldoctest
+julia> p = DegreeHistogram([2, 0, 0, 1]);
+
+julia> symmetry_factor(p, only(generate_graphs(p, Connected)))
+2
+```
 """
 function symmetry_factor(
     p::Union{DegreeSequence,DegreeHistogram}, r::GeneratedGraph
@@ -322,10 +369,20 @@ end
 """
     generate_graphs(problem, connectivity[, transport])
 
-One representative of every class of `problem` (`DegreeHistogram`, `DegreeSequence` or
-`PortMatching`), as a `Vector{GeneratedGraph}` sorted by `graph`. `connectivity` is `Connected` or
-`AnyConnectivity`. A `PortMatching` takes an `AbstractTransport` for custom weights and pruning
-(default `Multiplicities()`).
+Return one representative of every isomorphism class of graphs of `problem`, as a `Vector` of
+[`GeneratedGraph`](@ref)s sorted by `graph`.
+
+`problem` is a [`DegreeHistogram`](@ref), a [`DegreeSequence`](@ref) or a [`PortMatching`](@ref),
+and `connectivity` a [`Connectivity`](@ref). Isomorphisms preserve vertex colors. Representatives,
+their order and their weights are deterministic and exact. A `PortMatching` takes an
+[`AbstractTransport`](@ref) for custom weights and pruning, by default
+[`Multiplicities`](@ref)`()`.
+
+# Examples
+```jldoctest
+julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected))
+3
+```
 """
 function generate_graphs(p::DegreeSequence, connectivity::Connectivity)
     total_degree(p) == 0 && return _edgeless(p, connectivity)
@@ -355,11 +412,13 @@ end
 """
     AbstractTransport{W}
 
-A custom weight, of type `W`, carried through `PortMatching` generation, with an optional pruning
-rule. A subtype defines [`transport_weight`](@ref) and may define [`initial_weight`](@ref) (default
+Supertype of custom weights of type `W` carried through [`PortMatching`](@ref) generation, with an
+optional pruning rule.
+
+A subtype defines [`transport_weight`](@ref) and may define [`initial_weight`](@ref) (default
 `one(W)`) and [`keep`](@ref) (default `true`). `transport_weight` must be additive in the parent
-weight: GC sums the weights of transitions into one canonical state and drops states whose sum is
-zero. Fixed-width integer weights accumulate with overflow checks.
+weight: the generator sums the weights of all transitions into one canonical state and drops
+states whose sum is zero. Fixed-width integer weights accumulate with overflow checks.
 """
 abstract type AbstractTransport{W} end
 
@@ -368,23 +427,32 @@ _port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
 """
     Multiplicities()
 
-The default transport: the weight is the number of labeled half-edge matchings in the class.
+The default transport: the weight of a class is its number of labeled half-edge matchings.
+
+Its weight type is `BigInt`, and it takes a faster traversal than any custom transport.
 """
 struct Multiplicities <: AbstractTransport{BigInt} end
 
 """
     initial_weight(t, raw, canonical, witness)
 
-Weight of the empty state, called once; `one(W)` by default.
+Return the weight of the empty state for the transport `t`; `one(W)` by default.
+
+It is called once, with the raw and canonical empty [`ColoredPortState`](@ref)s and the
+[`PortRelabeling`](@ref) `witness` between them.
 """
 initial_weight(::AbstractTransport{W}, raw, canonical, witness) where {W} = one(W)
 
 """
     transport_weight(t, parent_weight, target_multiplicity, added_edge, raw_child, canonical_child, witness)
 
-Weight contributed to `canonical_child` by one transition. `parent_weight` refers to the canonical
-parent's labeling, `target_multiplicity` is the number of free target ports the edge could have
-used, and `witness::PortRelabeling` maps `raw_child` to `canonical_child`.
+Return the weight that one transition contributes to `canonical_child` for the transport `t`.
+
+`parent_weight` refers to the labeling of the canonical parent. `added_edge` is the
+[`ColoredPortEdge`](@ref) the transition adds, and `target_multiplicity` the number of free target
+ports it could have used. `raw_child` and `canonical_child` are [`ColoredPortState`](@ref)s, and
+the [`PortRelabeling`](@ref) `witness` maps the first to the second. The result must be additive
+in `parent_weight`.
 """
 function transport_weight end
 
@@ -397,8 +465,11 @@ end
 """
     keep(t, state, added_edge)
 
-Whether to keep a raw child state; `true` by default. It must be invariant under the problem's
-relabelings and monotone: a rejected state has no kept extension.
+Return whether the transport `t` keeps the raw child `state`, reached by adding `added_edge`;
+`true` by default.
+
+The rule must be invariant under the problem's relabelings and monotone: a rejected state has no
+kept extension. Rejected states are not canonicalized.
 """
 keep(::AbstractTransport, state, added_edge) = true
 
@@ -470,14 +541,16 @@ end
 """
     canonical_rank(witness::PortRelabeling, v)
 
-The canonical label of original vertex `v` under a port-state relabeling.
+Return the canonical label of original vertex `v` under the port relabeling `witness`.
 """
 canonical_rank(w::PortRelabeling, v::Integer)::Int = w.vertex_map[v]
 
 """
     canonical_permutation(witness::PortRelabeling)
 
-The original vertex at each canonical label; the inverse of `canonical_rank`.
+Return the original vertex at each canonical label of the port relabeling `witness`.
+
+It inverts `canonical_rank(witness, v)` and allocates nothing.
 """
 canonical_permutation(w::PortRelabeling) = w.inverse
 
@@ -516,7 +589,8 @@ end
 """
     generation_statistics(p::PortMatching, connectivity[, transport])
 
-`(results, statistics)`: the results of `generate_graphs` and the traversal's `PortGenerationStats`.
+Return `(results, statistics)`: the results of [`generate_graphs`](@ref) and the traversal's
+[`PortGenerationStats`](@ref).
 """
 function generation_statistics(
     p::PortMatching,
