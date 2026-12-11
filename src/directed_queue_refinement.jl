@@ -66,8 +66,10 @@ struct DirectedQueueRefinementScratch
     position::Vector{Int}
     vertex_start::Vector{Int}
     cell_end::Vector{Int}
-    # Bit `start` is set when the cell starting at `start` is queued.
+    # Bit `start` is set when the cell starting at `start` is queued, and in `queued_singletons`
+    # too when that cell is a singleton.
     queued::Vector{UInt64}
+    queued_singletons::Vector{UInt64}
     cursor::Vector{Int}
     splitter::Vector{Int}
     keys::Vector{Int}
@@ -96,6 +98,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
+        zeros(UInt64, cld(n, 64)),
         zeros(UInt64, cld(n, 64)),
         zeros(Int, n),
         zeros(Int, n),
@@ -321,13 +324,23 @@ end
 )::Nothing
     word = ((start - 1) >> 6) + 1
     bit = UInt64(1) << ((start - 1) & 63)
-    @inbounds scratch.queued[word] =
-        value ? scratch.queued[word] | bit : scratch.queued[word] & ~bit
+    @inbounds if value
+        scratch.queued[word] |= bit
+        scratch.cell_end[start] == start && (scratch.queued_singletons[word] |= bit)
+    else
+        scratch.queued[word] &= ~bit
+        scratch.queued_singletons[word] &= ~bit
+    end
     return nothing
 end
 
 # The lowest queued start, or 0.
+# The first queued singleton, as nauty prefers singleton splitters, else the first queued cell.
 @inline function _directed_queue_first(scratch::DirectedQueueRefinementScratch, n::Int)::Int
+    @inbounds for word in 1:cld(n, 64)
+        bits = scratch.queued_singletons[word]
+        iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
+    end
     @inbounds for word in 1:cld(n, 64)
         bits = scratch.queued[word]
         iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
@@ -715,6 +728,7 @@ function _directed_queue_refine!(
         end
         @inbounds for word in 1:cld(n, 64)
             scratch.queued[word] = UInt64(0)
+            scratch.queued_singletons[word] = UInt64(0)
         end
         @inbounds for color in 1:num_colors
             (iszero(singleton_color) || color == singleton_color) &&
@@ -745,8 +759,11 @@ function _directed_queue_refine!(
         @inbounds scratch.lab[target_start] = chosen
         @inbounds for word in 1:cld(n, 64)
             scratch.queued[word] = UInt64(0)
+            scratch.queued_singletons[word] = UInt64(0)
         end
         _directed_queue_set_queued!(scratch, target_start, true)
+        @inbounds scratch.queued_singletons[((target_start - 1) >> 6) + 1] |=
+            UInt64(1) << ((target_start - 1) & 63)
         cells = 0
         start = 1
         previous = 0
