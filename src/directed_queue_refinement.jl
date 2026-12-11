@@ -457,11 +457,14 @@ end
         end
         return touched_count
     end
+    # Members of singleton cells cannot split and are skipped.
     @inbounds for index in 1:splitter_size
         member = scratch.splitter[index]
         if !symmetric
             for edge in rows.out_offsets[member]:(rows.out_offsets[member + 1] - 1)
                 target = rows.out_targets[edge]
+                start = scratch.vertex_start[target]
+                scratch.cell_end[start] == start && continue
                 if iszero(scratch.keys[target])
                     touched_count += 1
                     scratch.touched[touched_count] = target
@@ -471,6 +474,8 @@ end
         end
         for edge in rows.in_offsets[member]:(rows.in_offsets[member + 1] - 1)
             source = rows.in_sources[edge]
+            start = scratch.vertex_start[source]
+            scratch.cell_end[start] == start && continue
             if iszero(scratch.keys[source])
                 touched_count += 1
                 scratch.touched[touched_count] = source
