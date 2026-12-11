@@ -284,7 +284,12 @@ end
 function Base.isless(a::ColoredMultigraph{D}, b::ColoredMultigraph{D}) where {D}
     num_vertices(a) == num_vertices(b) || return num_vertices(a) < num_vertices(b)
     a.colors == b.colors || return isless(a.colors, b.colors)
-    return isless(map(Tuple, edge_entries(a)), map(Tuple, edge_entries(b)))
+    entries_a, entries_b = edge_entries(a), edge_entries(b)
+    for index in 1:min(length(entries_a), length(entries_b))
+        x, y = Tuple(entries_a[index]), Tuple(entries_b[index])
+        x == y || return isless(x, y)
+    end
+    return length(entries_a) < length(entries_b)
 end
 
 function Base.show(io::IO, g::ColoredMultigraph{D}) where {D}
