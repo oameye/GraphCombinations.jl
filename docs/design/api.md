@@ -1,6 +1,7 @@
 # GraphCombinations.jl interface and API redesign
 
-Status: draft 4, after three review rounds (ecosystem, downstream, semantics; then a cold read). Target: the next
+Status: draft 5. Three review rounds (ecosystem, downstream, semantics; then a cold read), then
+maintainer decisions (section 8). Target: the next
 breaking release (v0.6.0), so that downstream code migrates once.
 
 ## 1. Why
@@ -177,6 +178,7 @@ Drawing multigraphs uses `expanded_edges(g)`. The `GraphsGraph` adapter goes.
 | `canonicalize!(ws, g; components = false)` | `Canonicalization` viewing `ws` |
 | `canonical_form(g; components = false)` | the canonical image, a `ColoredGraph` or `ColoredDiGraph` |
 | `canonical_form(g, c)` | the image from an existing `c`, without a second search |
+| `automorphism_group(g)` (public) | `AutomorphismGroup` (section 4.3) |
 | `isomorphism(g, h)` (public) | `p` with `relabel(g, p) == h`, or `nothing`; `p = p_g[invperm(p_h)]` with `p_x = canonical_permutation(x)` |
 
 `canonical_permutation(g)` and `is_isomorphic(g, h)` are `public` but not exported, because
@@ -226,15 +228,28 @@ it is a different, equally complete canonical form. It is a property of the form
 option of `canonicalize` and `canonical_form`, not a separate function. Component decomposition
 for edge-colored graphs is new code.
 
-### 4.3 Automorphism groups: deferred
+### 4.3 `AutomorphismGroup`
 
-Orbits and generators are not part of this redesign. No downstream user needs them, no current
-kernel records a generating set, and `orbits`, `generators` and `automorphism_group` are exported
-by Oscar.jl. When they are added, the plan is a `group_orbits`/`group_generators` pair computed
-by the general route recording every leaf automorphism and every transposition of exact twins in
-the target cells along the first path (twins are skipped at every node today, and twin
-transpositions compose, so these generate the group by McKay's argument), checked against
-`group_order` by Schreier-Sims in the tests.
+```julia
+G = automorphism_group(g)            # public; Oscar.jl exports the same name
+group_order(G)::BigInt; group_order(Int, G); has_trivial_automorphisms(G)
+group_orbits(G)::Vector{Int}         # smallest vertex of each vertex's orbit
+group_generators(G)::Vector{Vector{Int}}   # permutations that generate the group
+```
+
+`group_generators` reports a generating set, as nauty's `userautomproc` does. The `group_`
+prefix avoids Oscar's `orbits` and `generators`. On a 0-vertex graph the group has order 1, no
+orbits and no generators.
+
+No current kernel records a generating set: the general route keeps at most 64 automorphisms and
+skips twin transpositions, the levelwise kernel keeps at most one word of automorphisms used for
+pruning, and the recursive kernel keeps none. `automorphism_group` runs the general route in a
+recording mode that stores every leaf automorphism and every transposition of exact twins in the
+target cells along the first path. Twins are skipped at every node today and twin transpositions
+compose, so these generate the group by McKay's argument. Orbits are already maintained by the
+general route and only need exposing. This is new code and an exception to section 10; a test
+checks that the Schreier-Sims order of the generators equals `group_order` on the hard corpus and
+the KC fixture.
 
 ### 4.4 Workspaces and kernel selection
 
@@ -415,13 +430,15 @@ Exported:
   `num_vertices`, `num_edges`, `vertex_colors`, `vertex_color`, `edge_entries`,
   `expanded_edges`, `edge_multiplicity`, `relabel`;
 - canonicalization: `canonicalize`, `canonicalize!`, `CanonicalizationWorkspace`,
-  `canonical_form`, `canonical_rank`, `has_trivial_automorphisms`, `group_order`;
+  `canonical_form`, `canonical_rank`, `has_trivial_automorphisms`, `group_order`,
+  `group_orbits`, `group_generators`;
 - generation: `DegreeHistogram`, `DegreeSequence`, `PortMatching`, `generate_graphs`,
   `GeneratedGraph`, `combinatoric_factor`, `symmetry_factor`, and the problem accessors
   `vertex_degrees`, `allowed_pairs`, `fixed_vertex_count`, `source_ports`, `target_ports`.
 
-Public, not exported: `canonical_permutation`, `is_isomorphic`, `isomorphism` (NautyGraphs.jl or
-AbstractAlgebra.jl export these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
+Public, not exported: `canonical_permutation`, `is_isomorphic`, `isomorphism`,
+`automorphism_group`, `AutomorphismGroup` (NautyGraphs.jl, AbstractAlgebra.jl or Oscar.jl export
+these names), `total_degree` (AbstractAlgebra.jl), `Canonicalization`,
 `ColoredMultigraph`, `CANONICAL_FORM_VERSION`, and the port extension names: `ColoredPortState`,
 `ColoredPortEdge`, `PortRelabeling`, `port_edges`, `source_port_counts`, `target_port_counts`
 (residual counts of a state), `MultiplicityTransport`, `weight_type`, `initial_weight`,
@@ -458,15 +475,20 @@ AbstractAlgebra.jl export these names), `total_degree` (AbstractAlgebra.jl), `Ca
 
 ## 8. Decided questions
 
+Items 1, 5, 6 and 7 were decided by the maintainer after the review rounds.
+
 1. **Generated graphs** are returned in `canonical_form`, with the port representative alongside
    (section 5.2). One extra canonicalization per class is small next to the per-child
    canonicalizations of generation, and it removes two incompatible key conventions.
 2. **Verb:** `generate_graphs`. It returns representatives, not class objects.
 3. **The 64-vertex limit** stays internal.
 4. **Colors** are `Int`. Structured colors are ranked by the caller.
-5. **`allowed`** depends on colors only (section 5.1).
-6. **Deferred:** `automorphism_group`, orbits and generators (section 4.3); verbs on
-   `AbstractGraph` (section 3.3).
+5. **`allowed`** depends on colors only (section 5.1). A vertex-pair matrix lets two classes
+   share one canonical form, which contradicts item 1; a vertex with its own color expresses any
+   per-vertex restriction.
+6. **`connected`** is a required keyword (section 5.2).
+7. **Automorphism groups** with orbits and generators are part of the redesign (section 4.3).
+8. **Deferred:** verbs on `AbstractGraph` (section 3.3).
 
 ## 9. Acceptance gates
 
@@ -482,7 +504,8 @@ AbstractAlgebra.jl export these names), `total_degree` (AbstractAlgebra.jl), `Ca
 ## 10. Non-goals
 
 - New search algorithms. Exceptions, each listed above: group order as factors with a levelwise
-  bound, component decomposition with edge colors, lazily allocated workspaces, and port-count
+  bound, the recording search for automorphism generators, component decomposition with edge
+  colors, lazily allocated workspaces, and port-count
   preservation in the port relabeling group (#242).
 - Streaming generation.
 - Compatibility shims. v0.6.0 is breaking anyway; deprecations would double the surface.
