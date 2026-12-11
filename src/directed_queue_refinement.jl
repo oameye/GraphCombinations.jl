@@ -231,13 +231,19 @@ function _directed_rows_complete!(
             rows.out_offsets[vertex + 1] - rows.out_offsets[vertex] +
             rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
         max_degree = max(max_degree, degree)
-        out_weight = 0
-        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
-            out_weight = Base.checked_add(out_weight, rows.out_weights[edge])
-        end
-        in_weight = 0
-        for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
-            in_weight = Base.checked_add(in_weight, rows.in_weights[edge])
+        if simple
+            # Every weight is one: weighted degrees are degrees.
+            out_weight = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
+            in_weight = rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
+        else
+            out_weight = 0
+            for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+                out_weight = Base.checked_add(out_weight, rows.out_weights[edge])
+            end
+            in_weight = 0
+            for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
+                in_weight = Base.checked_add(in_weight, rows.in_weights[edge])
+            end
         end
         max_out_weight = max(max_out_weight, out_weight)
         max_in_weight = max(max_in_weight, in_weight)
