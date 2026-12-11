@@ -8,6 +8,8 @@ Reusable flat scratch storage for repeated exact directed canonicalization of gr
 including one color column per possible search depth, flat refinement signatures,
 ordering/count buffers, both witness orientations, and search counters.
 """
+const _DIRECTED_STORED_GENERATORS = 64
+
 mutable struct DirectedCanonicalizationWorkspace
     colors::Vector{Int}
     color_stack::Matrix{Int}
@@ -25,6 +27,36 @@ mutable struct DirectedCanonicalizationWorkspace
     best_path::Vector{Int}
     current_path::Vector{Int}
     orbit_parent::Vector{Int}
+    # Node invariants, as nauty's: the code of each depth on the first, best and current
+    # paths, whether the current path's codes equal the first path's up to a depth, and how
+    # they compare with the best path's (negative: better, as `_directed_leaf_compare`).
+    first_codes::Vector{Int}
+    best_codes::Vector{Int}
+    current_codes::Vector{Int}
+    equal_first::Vector{Bool}
+    versus_best::Vector{Int}
+    # Orbits, by depth, of the automorphisms found below the current node of that depth: they
+    # fix its path, so they prune its children (union-find whose root is the smallest vertex).
+    local_orbits::Matrix{Int}
+    # Whether the local orbits of a depth are set up for its current node, and whether that
+    # node is on the first path, whose global orbits prune instead.
+    local_ready::Vector{Bool}
+    node_on_first_path::Vector{Bool}
+    # Up to `_DIRECTED_STORED_GENERATORS` automorphisms, as nauty stores them: each one's fixed
+    # points and the smallest vertex of each of its cycles, `words` words per set. A stored
+    # automorphism that fixes a node's path prunes the children outside its cycle minima.
+    # `path_bits` holds each depth's chosen vertices above it, `allowed` each depth's children
+    # left by the stored automorphisms, and `allowed_count` how many it has applied.
+    generator_count::Int
+    generator_fixed::Vector{UInt64}
+    generator_minima::Vector{UInt64}
+    path_bits::Vector{UInt64}
+    allowed::Vector{UInt64}
+    allowed_count::Vector{Int}
+    # The stored automorphisms that fix each depth's path, `_DIRECTED_STORED_GENERATORS` slots
+    # per depth, and their number.
+    applicable::Vector{Int}
+    applicable_count::Vector{Int}
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -49,6 +81,22 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
+        zeros(Int, n + 1),
+        zeros(Int, n + 1),
+        zeros(Int, n + 1),
+        zeros(Bool, n + 1),
+        zeros(Int, n + 1),
+        zeros(Int, n, n + 1),
+        zeros(Bool, n + 1),
+        zeros(Bool, n + 1),
+        0,
+        zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
+        zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
+        zeros(UInt64, cld(n, 64) * (n + 2)),
+        zeros(UInt64, cld(n, 64) * (n + 2)),
+        zeros(Int, n + 2),
+        zeros(Int, _DIRECTED_STORED_GENERATORS * (n + 2)),
+        zeros(Int, n + 2),
         0,
         false,
         0,
@@ -404,21 +452,37 @@ function _record_directed_workspace_leaf!(
             workspace.first_path[level] = workspace.current_path[level]
             workspace.best_path[level] = workspace.current_path[level]
         end
+        @inbounds for level in 1:depth
+            workspace.first_codes[level] = workspace.current_codes[level]
+            workspace.best_codes[level] = workspace.current_codes[level]
+            workspace.equal_first[level] = true
+            workspace.versus_best[level] = 0
+        end
         workspace.has_best = true
         return depth - 1
     end
-    if iszero(
+    codes = _directed_full_pruning(refine!)
+    if (!codes || workspace.equal_first[depth]) && iszero(
         _directed_leaf_compare(
             refine!, workspace, graph, depth, workspace.first_inverse_mapping
         ),
     )
-        return _directed_workspace_automorphism!(
+        resume = _directed_workspace_automorphism!(
             workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
         )
+        codes && _directed_local_orbits_union!(
+            workspace, n, min(resume, depth - 1), workspace.first_inverse_mapping
+        )
+        return resume
     end
-    comparison = _directed_leaf_compare(
-        refine!, workspace, graph, depth, workspace.best_inverse_mapping
-    )
+    # Leaves are ordered by their node codes first, then by their images.
+    comparison = codes ? workspace.versus_best[depth] : 0
+    comparison > 0 && return depth - 1
+    if iszero(comparison)
+        comparison = _directed_leaf_compare(
+            refine!, workspace, graph, depth, workspace.best_inverse_mapping
+        )
+    end
     if comparison < 0
         @inbounds for position in 1:n
             workspace.best_inverse_mapping[position] = workspace.inverse_mapping[position]
@@ -426,10 +490,19 @@ function _record_directed_workspace_leaf!(
         @inbounds for level in 1:(depth - 1)
             workspace.best_path[level] = workspace.current_path[level]
         end
+        # The current path is now the best: its ancestors compare equal with it.
+        @inbounds for level in 1:depth
+            workspace.best_codes[level] = workspace.current_codes[level]
+            workspace.versus_best[level] = 0
+        end
     elseif iszero(comparison)
-        return _directed_workspace_automorphism!(
+        resume = _directed_workspace_automorphism!(
             workspace, n, depth, workspace.best_inverse_mapping, workspace.best_path
         )
+        codes && _directed_local_orbits_union!(
+            workspace, n, min(resume, depth - 1), workspace.best_inverse_mapping
+        )
+        return resume
     end
     return depth - 1
 end
@@ -450,6 +523,171 @@ end
 # automorphism order is the product of the orbit sizes of the first child at each level.
 # Exact twins in the target cell are skipped everywhere. Returns the depth whose node
 # continues; the minimum leaf is that of the unpruned search.
+@inline function _directed_local_root(
+    workspace::DirectedCanonicalizationWorkspace, depth::Int, vertex::Int
+)::Int
+    parent = workspace.local_orbits
+    root = vertex
+    @inbounds while parent[root, depth] != root
+        root = parent[root, depth]
+    end
+    @inbounds while parent[vertex, depth] != root
+        next = parent[vertex, depth]
+        parent[vertex, depth] = root
+        vertex = next
+    end
+    return root
+end
+
+# Adds the automorphism from the current leaf to `reference` to the local orbits of the
+# depths `1:deepest`, whose nodes' paths it fixes.
+function _directed_local_orbits_union!(
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    deepest::Int,
+    reference::Vector{Int},
+)::Nothing
+    _directed_store_generator!(workspace, n, reference)
+    @inbounds for level in 1:deepest
+        workspace.node_on_first_path[level] && continue
+        if !workspace.local_ready[level]
+            for vertex in 1:n
+                workspace.local_orbits[vertex, level] = vertex
+            end
+            workspace.local_ready[level] = true
+        end
+        for position in 1:n
+            source = workspace.inverse_mapping[position]
+            image = reference[position]
+            source == image && continue
+            left = _directed_local_root(workspace, level, source)
+            right = _directed_local_root(workspace, level, image)
+            if left < right
+                workspace.local_orbits[right, level] = left
+            elseif right < left
+                workspace.local_orbits[left, level] = right
+            end
+        end
+    end
+    return nothing
+end
+
+# Stores the automorphism from the current leaf to `reference`, while there is room: its fixed
+# points and its cycle minima. `orbit_scratch` marks visited vertices of its cycles.
+function _directed_store_generator!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
+)::Nothing
+    workspace.generator_count < _DIRECTED_STORED_GENERATORS || return nothing
+    words = cld(n, 64)
+    offset = workspace.generator_count * words
+    image = workspace.order
+    @inbounds for position in 1:n
+        image[workspace.inverse_mapping[position]] = reference[position]
+    end
+    fixed = workspace.generator_fixed
+    minima = workspace.generator_minima
+    seen = workspace.refined_colors
+    @inbounds for word in 1:words
+        fixed[offset + word] = UInt64(0)
+        minima[offset + word] = UInt64(0)
+    end
+    @inbounds for vertex in 1:n
+        seen[vertex] = 0
+    end
+    @inbounds for vertex in 1:n
+        iszero(seen[vertex]) || continue
+        image[vertex] == vertex &&
+            (fixed[offset + ((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63))
+        # Vertices are visited in increasing order: the first of a cycle is its minimum.
+        minima[offset + ((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63)
+        member = vertex
+        while iszero(seen[member])
+            seen[member] = 1
+            member = image[member]
+        end
+    end
+    workspace.generator_count += 1
+    return nothing
+end
+
+# Restricts the children left at `depth` by every stored automorphism, not yet applied, that
+# fixes the depth's path.
+function _directed_update_allowed!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int
+)::Nothing
+    words = cld(n, 64)
+    path = (depth - 1) * words
+    first_new = workspace.allowed_count[depth] + 1
+    @inbounds for generator in first_new:(workspace.generator_count)
+        offset = (generator - 1) * words
+        fixes = true
+        for word in 1:words
+            path_word = workspace.path_bits[path + word]
+            fixes &= path_word & workspace.generator_fixed[offset + word] == path_word
+        end
+        fixes || continue
+        for word in 1:words
+            workspace.allowed[path + word] &= workspace.generator_minima[offset + word]
+        end
+        count = workspace.applicable_count[depth] + 1
+        workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + count] = generator
+        workspace.applicable_count[depth] = count
+    end
+    @inbounds workspace.allowed_count[depth] = workspace.generator_count
+    return nothing
+end
+
+# Whether a search orders leaves by node codes first and prunes children by automorphisms off
+# the first path too. The reference kernel orders leaves by image alone and prunes only on the
+# first path: the one-word kernels are certified against its images and witnesses.
+_directed_full_pruning(::Any)::Bool = false
+
+# The code of the refined partition at `depth`: its cell sizes in color order, hashed.
+function _directed_node_code(
+    ::Any, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {G}
+    n = graph.num_vertices
+    counts = workspace.cell_counts
+    @inbounds for color in 1:n
+        counts[color] = 0
+    end
+    num_colors = 0
+    @inbounds for vertex in 1:n
+        color = workspace.color_stack[vertex, depth]
+        counts[color] += 1
+        num_colors = max(num_colors, color)
+    end
+    code = UInt64(num_colors)
+    @inbounds for color in 1:num_colors
+        code = (code ⊻ UInt64(counts[color])) * 0x100000001b3
+    end
+    return reinterpret(Int, code)
+end
+
+# Records the node code at `depth` and compares the current path with the first and best
+# paths. Returns false when the node can be pruned: its codes differ from the first path's,
+# so it holds no automorphism of the first leaf, and are below the best path's, so it holds
+# no better leaf.
+function _directed_node_invariant!(
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Bool where {R,G}
+    code = _directed_node_code(refine!, workspace, graph, depth)
+    @inbounds workspace.current_codes[depth] = code
+    workspace.has_best || return true
+    @inbounds begin
+        parent_first = depth == 1 || workspace.equal_first[depth - 1]
+        equal_first = parent_first && code == workspace.first_codes[depth]
+        versus = depth == 1 ? 0 : workspace.versus_best[depth - 1]
+        if iszero(versus)
+            best = workspace.best_codes[depth]
+            versus = code == best ? 0 : (code > best ? -1 : 1)
+        end
+        workspace.equal_first[depth] = equal_first
+        workspace.versus_best[depth] = versus
+    end
+    return equal_first || versus <= 0
+end
+
 function _search_directed_partition_workspace!(
     refine!::R,
     workspace::DirectedCanonicalizationWorkspace,
@@ -461,14 +699,65 @@ function _search_directed_partition_workspace!(
     workspace.search_nodes += 1
     refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_target(refine!, workspace, graph, depth)
+    _directed_full_pruning(refine!) &&
+        !_directed_node_invariant!(refine!, workspace, graph, depth) &&
+        return depth - 1
     iszero(target_color) &&
         return _record_directed_workspace_leaf!(refine!, workspace, graph, depth)
 
     n = graph.num_vertices
     child_depth = depth + 1
     first_child = 0
+    full = _directed_full_pruning(refine!)
+    words = cld(n, 64)
+    if full
+        @inbounds workspace.local_ready[depth] = false
+        @inbounds workspace.node_on_first_path[depth] = on_first_path
+        # The path bits of this depth are the parent's and its chosen vertex; every child is
+        # allowed until a stored automorphism fixing the path is applied.
+        @inbounds for word in 1:words
+            workspace.path_bits[(depth - 1) * words + word] =
+                depth == 1 ? UInt64(0) : workspace.path_bits[(depth - 2) * words + word]
+            workspace.allowed[(depth - 1) * words + word] = typemax(UInt64)
+        end
+        @inbounds workspace.applicable_count[depth] = 0
+        @inbounds workspace.allowed_count[depth] = 0
+        if depth > 1
+            chosen = workspace.current_path[depth - 1]
+            word_index = ((chosen - 1) >> 6) + 1
+            bit = UInt64(1) << ((chosen - 1) & 63)
+            @inbounds workspace.path_bits[(depth - 1) * words + word_index] |= bit
+            # A stored automorphism fixing this path fixes the parent's: of the parent's, keep
+            # those that also fix the chosen vertex.
+            @inbounds for index in 1:workspace.applicable_count[depth - 1]
+                generator = workspace.applicable[(depth - 2) * _DIRECTED_STORED_GENERATORS + index]
+                offset = (generator - 1) * words
+                iszero(workspace.generator_fixed[offset + word_index] & bit) && continue
+                for word in 1:words
+                    workspace.allowed[(depth - 1) * words + word] &= workspace.generator_minima[offset + word]
+                end
+                count = workspace.applicable_count[depth] + 1
+                workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + count] =
+                    generator
+                workspace.applicable_count[depth] = count
+            end
+            @inbounds workspace.allowed_count[depth] = workspace.allowed_count[depth - 1]
+        end
+    end
     @inbounds for chosen_vertex in 1:n
         workspace.color_stack[chosen_vertex, depth] == target_color || continue
+        # Off the first path, the orbits of the automorphisms found below this node prune.
+        if full && !on_first_path
+            workspace.local_ready[depth] &&
+                _directed_local_root(workspace, depth, chosen_vertex) != chosen_vertex &&
+                continue
+            workspace.allowed_count[depth] == workspace.generator_count ||
+                _directed_update_allowed!(workspace, n, depth)
+            iszero(
+                workspace.allowed[(depth - 1) * words + ((chosen_vertex - 1) >> 6) + 1] &
+                (UInt64(1) << ((chosen_vertex - 1) & 63)),
+            ) && continue
+        end
         # On the first path the orbits are those of automorphisms fixing this node, and an
         # orbit whose smallest vertex is smaller than this one has an explored child.
         on_first_path &&
@@ -543,6 +832,7 @@ function _reset_directed_workspace_search!(
 )::Nothing
     workspace.automorphism_order = 0
     workspace.has_best = false
+    workspace.generator_count = 0
     workspace.search_nodes = 0
     workspace.search_leaves = 0
     workspace.refinement_rounds = 0

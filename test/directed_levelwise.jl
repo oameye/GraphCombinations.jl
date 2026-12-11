@@ -464,6 +464,9 @@ end
             ones(Int, 67),
         ),
         ([i => mod1(i + 1, 70) for i in 1:70], 70, [isodd(i) ? 1 : 2 for i in 1:70]),
+        # Directed cycles of several lengths and two loops: the root cell holds orbits that
+        # are not equivalent, which node invariants and stored automorphisms prune (#240).
+        ([i => mod1(3i, 70) for i in 1:70], 70, [isodd(i) ? 1 : 2 for i in 1:70]),
     )
     for (edges, n, colors) in cases, mapping in (collect(1:n), reverse(collect(1:n)))
         relabeled = [mapping[source] => mapping[target] for (source, target) in edges]

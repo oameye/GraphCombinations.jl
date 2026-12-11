@@ -86,6 +86,8 @@ struct DirectedQueueRefinementScratch
     reference_position::Vector{Int}
     # The target cell of the last refined partition, as `_directed_workspace_target_color!`.
     target::Base.RefValue{Int}
+    # The node code of the last refined partition: its cell sizes in order, hashed.
+    code::Base.RefValue{Int}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -112,6 +114,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
+        Ref(0),
         Ref(0),
     )
 end
@@ -703,6 +706,7 @@ function _directed_queue_refine!(
 )::Nothing
     if iszero(n)
         scratch.target[] = 0
+        scratch.code[] = 0
         return nothing
     end
     color_stack = workspace.color_stack
@@ -791,11 +795,13 @@ function _directed_queue_refine!(
     rank = 0
     target = 0
     target_size = typemax(Int)
+    code = UInt64(0xcbf29ce484222325)
     @inbounds for position in 1:n
         vertex = scratch.lab[position]
         if scratch.vertex_start[vertex] == position
             rank += 1
             size = scratch.cell_end[position] - position + 1
+            code = (code ⊻ UInt64(size)) * 0x100000001b3
             if 1 < size < target_size
                 target = rank
                 target_size = size
@@ -808,6 +814,7 @@ function _directed_queue_refine!(
         target = _directed_queue_best_cell(scratch, rows, color_stack, n, depth)
     end
     scratch.target[] = target
+    scratch.code[] = reinterpret(Int, (code ⊻ UInt64(rank)) * 0x100000001b3)
     copyto!(scratch.lab_stack, (depth - 1) * capacity + 1, scratch.lab, 1, n)
     workspace.refinement_rounds += 1
     return nothing
@@ -852,6 +859,14 @@ end
 struct _DirectedQueueRefine
     scratch::DirectedQueueRefinementScratch
     rows::DirectedSparseRows
+end
+
+_directed_full_pruning(::_DirectedQueueRefine)::Bool = true
+
+function _directed_node_code(
+    refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
+)::Int where {G}
+    return refine.scratch.code[]
 end
 
 @inline function (refine::_DirectedQueueRefine)(
