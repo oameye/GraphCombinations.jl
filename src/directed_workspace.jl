@@ -65,6 +65,10 @@ mutable struct DirectedCanonicalizationWorkspace
     # The members of each depth's target cell in increasing order, `length(colors)` slots per
     # depth.
     target_members::Vector{Int}
+    # The orbit size of the first leaf's vertex at each depth of the first path, whose product
+    # is the group order, and whether that product overflows an `Int`.
+    order_factors::Vector{Int}
+    order_overflowed::Bool
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -108,6 +112,8 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(Int, _DIRECTED_STORED_GENERATORS * (n + 2)),
         zeros(Int, n + 2),
         zeros(Int, n * (n + 1)),
+        ones(Int, n + 1),
+        false,
         0,
         false,
         0,
@@ -862,11 +868,18 @@ function _search_directed_partition_workspace!(
             workspace.color_stack[vertex, depth] == target_color || continue
             orbit_size += _directed_orbit_root(workspace, vertex) == first_root
         end
-        workspace.automorphism_order = Base.Checked.checked_mul(
-            workspace.automorphism_order, orbit_size
-        )
+        workspace.order_factors[depth] = orbit_size
+        order, overflowed = Base.mul_with_overflow(workspace.automorphism_order, orbit_size)
+        workspace.automorphism_order = order
+        workspace.order_overflowed |= overflowed
     end
     return depth - 1
+end
+
+# The group order written to a buffer; 0 when it overflows an `Int`, in which case the factors
+# stay in the workspace and `canonical_automorphism_order` throws.
+@inline function _directed_reported_order(workspace::DirectedCanonicalizationWorkspace)::Int
+    return workspace.order_overflowed ? 0 : workspace.automorphism_order
 end
 
 # Starts a general search: trivial automorphism group and singleton orbits.
@@ -875,6 +888,8 @@ function _start_directed_workspace_search!(
 )::Nothing
     _reset_directed_workspace_search!(workspace)
     workspace.automorphism_order = 1
+    workspace.order_overflowed = false
+    fill!(workspace.order_factors, 1)
     @inbounds for vertex in 1:n
         workspace.orbit_parent[vertex] = vertex
     end
@@ -953,7 +968,7 @@ function canonicalize_directed!(
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(
-        buffer, graph, workspace.best_inverse_mapping, workspace.automorphism_order
+        buffer, graph, workspace.best_inverse_mapping, _directed_reported_order(workspace)
     )
     return buffer
 end
@@ -976,7 +991,7 @@ function canonicalize_directed!(
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _write_directed_buffer!(
-        buffer, graph, workspace.best_inverse_mapping, workspace.automorphism_order
+        buffer, graph, workspace.best_inverse_mapping, _directed_reported_order(workspace)
     )
     return buffer
 end
@@ -1015,5 +1030,8 @@ function canonical_graph(buffer::DirectedCanonicalizationBuffer)::DirectedGCGrap
     return DirectedGCGraph(n, multiplicities)
 end
 
-canonical_automorphism_order(buffer::DirectedCanonicalizationBuffer)::Int =
-    buffer.automorphism_order
+function canonical_automorphism_order(buffer::DirectedCanonicalizationBuffer)::Int
+    iszero(buffer.automorphism_order) &&
+        throw(OverflowError("the automorphism group order does not fit in an Int"))
+    return buffer.automorphism_order
+end

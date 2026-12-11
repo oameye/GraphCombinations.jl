@@ -1215,7 +1215,7 @@ function _canonicalize_directed_queue!(
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _directed_queue_write_buffer!(
-        buffer, rows, n, workspace.best_inverse_mapping, workspace.automorphism_order
+        buffer, rows, n, workspace.best_inverse_mapping, _directed_reported_order(workspace)
     )
     return buffer
 end

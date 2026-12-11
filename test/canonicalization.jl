@@ -115,3 +115,24 @@ end
     canonicalize!(ws, b)
     @test_allocated_zero canonicalize!(ws, b)
 end
+
+@testset "group orders beyond Int" begin
+    big(n) = factorial(BigInt(n))
+    empty21 = ColoredGraph(21, [])
+    @test group_order(canonicalize(empty21)) == big(21)
+    @test_throws OverflowError group_order(Int, canonicalize(empty21))
+    @test !has_trivial_automorphisms(canonicalize(empty21))
+    matching = ColoredGraph(42, [2i - 1 => 2i for i in 1:21])
+    @test group_order(canonicalize(matching)) == BigInt(2)^21 * big(21)
+    complete = ColoredDiGraph(25, [i => j for i in 1:25 for j in 1:25 if i != j])
+    @test group_order(canonicalize(complete)) == big(25)
+    large = ColoredGraph(80, [])
+    @test group_order(canonicalize(large)) == big(80)
+    @test group_order(copy(canonicalize!(CanonicalizationWorkspace(), empty21))) == big(21)
+    # The rerouted form is still canonical.
+    rng = Random.Xoshiro(11)
+    form = canonical_form(matching)
+    for _ in 1:3
+        @test canonical_form(relabel(matching, Random.randperm(rng, 42))) == form
+    end
+end
