@@ -46,19 +46,15 @@ Graphs.inneighbors(g::Drawable, v::Integer) = Graphs.outneighbors(g, v)
 
 # Parallel edges get curvatures spread evenly around zero.
 function curve_distances(graph; inc=0.25)
-    return [
-        d for e in edge_entries(graph) for d in (
-            if e.multiplicity == 1
-                (0.0,)
-            else
-                range(
-                -(e.multiplicity ÷ 2) * inc,
-                (e.multiplicity ÷ 2) * inc;
-                length=e.multiplicity,
-            )
-            end
+    distances = Float64[]
+    for e in edge_entries(graph)
+        m = e.multiplicity ÷ 2
+        append!(
+            distances,
+            e.multiplicity == 1 ? [0.0] : range(-m * inc, m * inc, e.multiplicity),
         )
-    ]
+    end
+    return distances
 end
 
 function draw!(ax, graph)
