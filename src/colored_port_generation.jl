@@ -443,19 +443,26 @@ function _first_remaining_source(state::_PortMatchingState)::_PortSourceCursor
     return _PortSourceCursor(false, 0, 0)
 end
 
-mutable struct _WeightedPortState
+mutable struct _WeightedPortState{W}
     state::_PortMatchingState
-    weight::BigInt
+    weight::W
 end
 
+# Fixed-width weights accumulate with overflow checks; others (BigInt, user types) with `+`.
+@inline _port_weight_add(a::W, b::W) where {W<:Base.BitInteger} = Base.checked_add(a, b)
+@inline _port_weight_add(a::W, b::W) where {W} = a + b
+
+# The weight type a transport carries: `W` for `AbstractTransport{W}`, else `BigInt`.
+_port_weight_type(::Type{T}) where {T} = BigInt
+
 function _accumulate_port_state!(
-    states::Dict{_PortStateKey,_WeightedPortState},
+    states::Dict{_PortStateKey,_WeightedPortState{W}},
     key::_PortStateKey,
     state::_PortMatchingState,
-    weight::BigInt,
-)::Bool
+    weight::W,
+)::Bool where {W}
     if haskey(states, key)
-        states[key].weight += weight
+        states[key].weight = _port_weight_add(states[key].weight, weight)
         iszero(states[key].weight) && delete!(states, key)
         return true
     end
@@ -519,7 +526,7 @@ function _weighted_port_matchings_with_stats(
     initial_weight = _initial_port_weight(
         transport, initial, initial_state, initial_mapping
     )
-    states = Dict(initial_key => _WeightedPortState(initial_state, initial_weight))
+    states = Dict(initial_key => _WeightedPortState{BigInt}(initial_state, initial_weight))
     layer_states = Int[1]
     transitions = 0
     canonicalization_calls = 1
@@ -530,7 +537,7 @@ function _weighted_port_matchings_with_stats(
         first_source = _first_remaining_source(first_state)
         first_source.found || break
 
-        next_states = Dict{_PortStateKey,_WeightedPortState}()
+        next_states = Dict{_PortStateKey,_WeightedPortState{BigInt}}()
         for weighted in values(states)
             state = weighted.state
             source = _first_remaining_source(state)
