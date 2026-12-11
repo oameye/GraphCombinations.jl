@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Changed
+
+- `generate_graphs` and `generation_statistics` reuse one canonicalization workspace for all
+  results instead of allocating one per graph. In KeldyshContraction's fourth-order Wick
+  contractions this removes about 80% of the allocation.
+
 ## v0.6.1
 
 GraphCombinations v0.6.1 adds what a diagram engine needs to generate Wick contractions without
