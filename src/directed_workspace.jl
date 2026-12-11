@@ -50,6 +50,11 @@ mutable struct DirectedCanonicalizationWorkspace
     generator_count::Int
     generator_fixed::Vector{UInt64}
     generator_minima::Vector{UInt64}
+    # The stored automorphisms as images of the vertices, `length(colors)` slots each; fixed
+    # points and cycle minima are found only for the first `generators_ready`, when a node off
+    # the first path needs them.
+    generator_images::Vector{Int}
+    generators_ready::Int
     path_bits::Vector{UInt64}
     allowed::Vector{UInt64}
     allowed_count::Vector{Int}
@@ -95,6 +100,8 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         0,
         zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
         zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
+        zeros(Int, n * _DIRECTED_STORED_GENERATORS),
+        0,
         zeros(UInt64, cld(n, 64) * (n + 2)),
         zeros(UInt64, cld(n, 64) * (n + 2)),
         zeros(Int, n + 2),
@@ -576,41 +583,54 @@ function _directed_local_orbits_union!(
     return nothing
 end
 
-# Stores the automorphism from the current leaf to `reference`, while there is room: its fixed
-# points and its cycle minima. `orbit_scratch` marks visited vertices of its cycles.
+# Stores the automorphism from the current leaf to `reference`, while there is room.
 function _directed_store_generator!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
 )::Nothing
     workspace.generator_count < _DIRECTED_STORED_GENERATORS || return nothing
-    words = cld(n, 64)
-    offset = workspace.generator_count * words
-    image = workspace.order
+    offset = workspace.generator_count * length(workspace.colors)
     @inbounds for position in 1:n
-        image[workspace.inverse_mapping[position]] = reference[position]
+        workspace.generator_images[offset + workspace.inverse_mapping[position]] = reference[position]
     end
+    workspace.generator_count += 1
+    return nothing
+end
+
+# Finds the fixed points and cycle minima of the stored automorphisms that lack them.
+# `refined_colors` marks visited vertices of their cycles.
+function _directed_ready_generators!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int
+)::Nothing
+    words = cld(n, 64)
     fixed = workspace.generator_fixed
     minima = workspace.generator_minima
     seen = workspace.refined_colors
-    @inbounds for word in 1:words
-        fixed[offset + word] = UInt64(0)
-        minima[offset + word] = UInt64(0)
-    end
-    @inbounds for vertex in 1:n
-        seen[vertex] = 0
-    end
-    @inbounds for vertex in 1:n
-        iszero(seen[vertex]) || continue
-        image[vertex] == vertex &&
-            (fixed[offset + ((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63))
-        # Vertices are visited in increasing order: the first of a cycle is its minimum.
-        minima[offset + ((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63)
-        member = vertex
-        while iszero(seen[member])
-            seen[member] = 1
-            member = image[member]
+    @inbounds for generator in (workspace.generators_ready + 1):(workspace.generator_count)
+        offset = (generator - 1) * words
+        image = (generator - 1) * length(workspace.colors)
+        for word in 1:words
+            fixed[offset + word] = UInt64(0)
+            minima[offset + word] = UInt64(0)
+        end
+        for vertex in 1:n
+            seen[vertex] = 0
+        end
+        for vertex in 1:n
+            iszero(seen[vertex]) || continue
+            workspace.generator_images[image + vertex] == vertex && (
+                fixed[offset + ((vertex - 1) >> 6) + 1] |=
+                    UInt64(1) << ((vertex - 1) & 63)
+            )
+            # Vertices are visited in increasing order: the first of a cycle is its minimum.
+            minima[offset + ((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63)
+            member = vertex
+            while iszero(seen[member])
+                seen[member] = 1
+                member = workspace.generator_images[image + member]
+            end
         end
     end
-    workspace.generator_count += 1
+    workspace.generators_ready = workspace.generator_count
     return nothing
 end
 
@@ -619,6 +639,8 @@ end
 function _directed_update_allowed!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int
 )::Nothing
+    workspace.generators_ready == workspace.generator_count ||
+        _directed_ready_generators!(workspace, n)
     words = cld(n, 64)
     path = (depth - 1) * words
     first_new = workspace.allowed_count[depth] + 1
@@ -858,6 +880,7 @@ function _reset_directed_workspace_search!(
     workspace.automorphism_order = 0
     workspace.has_best = false
     workspace.generator_count = 0
+    workspace.generators_ready = 0
     workspace.search_nodes = 0
     workspace.search_leaves = 0
     workspace.refinement_rounds = 0
