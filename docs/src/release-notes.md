@@ -45,7 +45,9 @@ an automorphism; it splits only touched cells on graphs of low degree, counts la
 and tests twins by neighbor bits on simple graphs, and derives each child's partition from its
 parent's. Above 64 vertices it now takes 0.26 to 0.94 times the time of prepared nauty_jll
 `densenauty` on cycles of 80 and 100 vertices, the 7-cube, rook 9x9 and Paley 73, where it was up
-to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster.
+to 3400 times slower; natively built sparsenauty and Traces remain 1.8 to 2.9 times faster. Edge
+multiplicities whose weighted degrees overflow `Int` in its refinement keys raise an
+`OverflowError`.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with

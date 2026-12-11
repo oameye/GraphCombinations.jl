@@ -428,4 +428,13 @@ end
         @test canonical_automorphism_order(sparse) == canonical_automorphism_order(dense)
     end
     @test_throws ArgumentError DirectedSparseGCGraph([1 => 3], 2)
+    # Refinement keys combine weighted out- and in-degrees and must fit in an Int.
+    huge = zeros(Int, 9)
+    huge[2] = huge[3] = huge[4] = typemax(Int) >> 1
+    @test_throws OverflowError canonicalize_directed_simple!(
+        DirectedCanonicalizationBuffer(3),
+        DirectedSimpleCanonicalizationWorkspace(3),
+        DirectedGCGraph(3, huge),
+        ones(Int, 3),
+    )
 end
