@@ -69,6 +69,10 @@ mutable struct DirectedCanonicalizationWorkspace
     # is the group order, and whether that product overflows an `Int`.
     order_factors::Vector{Int}
     order_overflowed::Bool
+    # In recording mode, every automorphism the search finds, as images of the vertices, `n`
+    # entries each: leaf automorphisms and exact-twin transpositions of the first path.
+    recording::Bool
+    recorded::Vector{Int}
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -114,6 +118,8 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(Int, n * (n + 1)),
         ones(Int, n + 1),
         false,
+        false,
+        Int[],
         0,
         false,
         0,
@@ -413,6 +419,7 @@ end
 function _directed_workspace_automorphism!(
     workspace::W, n::Int, depth::Int, reference::Vector{Int}, path::Vector{Int}
 )::Int where {W}
+    _directed_record_automorphism!(workspace, n, reference)
     @inbounds for position in 1:n
         _directed_orbit_union!(
             workspace, workspace.inverse_mapping[position], reference[position]
@@ -423,6 +430,34 @@ function _directed_workspace_automorphism!(
         ancestor += 1
     end
     return ancestor
+end
+
+# Appends the automorphism from the current leaf to `reference` in recording mode.
+_directed_record_automorphism!(::Any, ::Int, ::Vector{Int}) = nothing
+function _directed_record_automorphism!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
+)::Nothing
+    workspace.recording || return nothing
+    offset = length(workspace.recorded)
+    resize!(workspace.recorded, offset + n)
+    @inbounds for position in 1:n
+        workspace.recorded[offset + workspace.inverse_mapping[position]] = reference[position]
+    end
+    return nothing
+end
+
+# Appends the transposition of `a` and `b` in recording mode.
+function _directed_record_transposition!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, a::Int, b::Int
+)::Nothing
+    offset = length(workspace.recorded)
+    resize!(workspace.recorded, offset + n)
+    @inbounds for vertex in 1:n
+        workspace.recorded[offset + vertex] = vertex
+    end
+    workspace.recorded[offset + a] = b
+    workspace.recorded[offset + b] = a
+    return nothing
 end
 
 # Compares the image of the current leaf at `depth` with that of the leaf `reference`, as
@@ -803,6 +838,19 @@ function _search_directed_partition_workspace!(
     _directed_enter_node!(workspace, n, depth, on_first_path)
     members = (depth - 1) * length(workspace.colors)
     member_count = _directed_target_members!(refine!, workspace, graph, depth, target_color)
+    # Recording: the exact-twin transpositions of the first path's target cells, which the
+    # search prunes without finding them as leaves. With the leaf automorphisms they generate
+    # the group (McKay); twins are never split by refinement, so every twin pair meets here.
+    if on_first_path && workspace.recording
+        @inbounds for member in 2:member_count, earlier in 1:(member - 1)
+            a = workspace.target_members[members + earlier]
+            b = workspace.target_members[members + member]
+            if _directed_twins(refine!, graph, a, b)
+                _directed_record_transposition!(workspace, n, a, b)
+                break
+            end
+        end
+    end
     @inbounds for member in 1:member_count
         chosen_vertex = workspace.target_members[members + member]
         # Off the first path, the automorphisms found below this node and the stored ones

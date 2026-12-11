@@ -60,7 +60,11 @@ export ColoredGraph,
     group_order,
     has_trivial_automorphisms,
     is_isomorphic,
-    isomorphism
+    isomorphism,
+    automorphism_group,
+    AutomorphismGroup,
+    orbits,
+    generators
 export allgraphs,
     combinatoric_factor,
     build_graph,

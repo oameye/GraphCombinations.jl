@@ -43,6 +43,10 @@ group_order
 has_trivial_automorphisms
 is_isomorphic
 isomorphism
+automorphism_group
+AutomorphismGroup
+orbits
+generators
 ```
 
 ## Scalar graph generation
