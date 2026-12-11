@@ -803,10 +803,50 @@ function _directed_queue_refine!(
         end
         color_stack[vertex, depth] = rank
     end
+    # nauty's target cell pays only near the root: deeper, it costs more than it prunes.
+    if target != 0 && depth <= 2
+        target = _directed_queue_best_cell(scratch, rows, color_stack, n, depth)
+    end
     scratch.target[] = target
     copyto!(scratch.lab_stack, (depth - 1) * capacity + 1, scratch.lab, 1, n)
     workspace.refinement_rounds += 1
     return nothing
+end
+
+# nauty's bestcell: the color of the non-singleton cell whose first member's out-neighbors
+# split the most non-singleton cells, the first such cell on ties. `cell_touched` counts the
+# hits per cell start and is zero again on return.
+function _directed_queue_best_cell(
+    scratch::DirectedQueueRefinementScratch,
+    rows::DirectedSparseRows,
+    color_stack::Matrix{Int},
+    n::Int,
+    depth::Int,
+)::Int
+    hits = scratch.cell_touched
+    best = 0
+    best_count = -1
+    @inbounds for start in 1:n
+        vertex = scratch.lab[start]
+        scratch.vertex_start[vertex] == start || continue
+        scratch.cell_end[start] == start && continue
+        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+            hits[scratch.vertex_start[rows.out_targets[edge]]] += 1
+        end
+        count = 0
+        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+            cell = scratch.vertex_start[rows.out_targets[edge]]
+            h = hits[cell]
+            h == 0 && continue
+            0 < h < scratch.cell_end[cell] - cell + 1 && (count += 1)
+            hits[cell] = 0
+        end
+        if count > best_count
+            best_count = count
+            best = color_stack[vertex, depth]
+        end
+    end
+    return best
 end
 
 struct _DirectedQueueRefine
