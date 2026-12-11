@@ -58,6 +58,15 @@ leaves by node invariants (the cell sizes of each refined partition) before thei
 prunes nodes whose invariants rule out both an automorphism and a better leaf, and stores up to
 64 automorphisms whose fixed points and cycle minima prune children off the first path. Unions
 of directed cycles of several lengths, which took minutes, now take well under a millisecond.
+The search of `canonicalize_directed!` prunes by the stored automorphisms too; it keeps ordering
+leaves by image alone, so its images and witnesses are unchanged, and on those unions it takes
+half a second instead of minutes. A splitter no longer counts neighbors in singleton cells:
+a random digraph with 100 vertices takes 0.83 times its previous time, rook 9x9 0.89 times.
+
+`DirectedSimpleCanonicalizationWorkspace(1000)` takes 52 MiB instead of 892 MiB: its levelwise
+storage is capped at 64 vertices, the only graphs that kernel runs on, and storage for dense
+input grows on its first use. Sparse input with at most 64 vertices builds the packed rows
+directly instead of passing through the workspace matrix.
 
 The general kernel of `canonicalize_directed_relations!` prunes the same way (Q5 in one relation:
 114 ms to 0.35 ms), and the recursive stabilizer kernel shares every automorphism it finds with
