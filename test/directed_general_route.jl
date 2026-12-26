@@ -120,3 +120,32 @@ end
             canonical_automorphism_order(reference)
     end
 end
+
+@testset "packed 128-vertex boundary: loops, twins, and leaf comparison" begin
+    rng = Xoshiro(128)
+    sym_edges = bidirected([s => t for s in 1:128 for t in (s + 1):128 if rand(rng) < 0.08])
+    append!(sym_edges, [v => v for v in 1:5:128])
+    _general_route_check(sym_edges, 128, [mod1(v, 4) for v in 1:128], 1)
+
+    dir_edges = [s => t for s in 1:96 for t in 1:96 if s != t && rand(rng) < 0.12]
+    append!(dir_edges, [v => v for v in 1:4:96])
+    _general_route_check(dir_edges, 96, [mod1(v, 3) for v in 1:96], 1)
+
+    # Directed graph with 6 exact twins in the upper 64-bit word (vertices 65..70).
+    twin_edges = [i => mod1(i + 1, 64) for i in 1:64]
+    for twin in 65:70
+        push!(twin_edges, 1 => twin)
+        push!(twin_edges, twin => 2)
+    end
+    _general_route_check(twin_edges, 70, ones(Int, 70), factorial(6))
+
+    # Strongly regular rook-4 + Shrikhande shifted to 68 vertices (forces unequal leaf compare).
+    cayley(steps, offset) = [
+        offset + 4a + b + 1 => offset + 4mod(a + x, 4) + mod(b + y, 4) + 1 for a in 0:3
+        for b in 0:3 for (x, y) in steps
+    ]
+    rook = cayley([(x, 0) for x in 1:3] ∪ [(0, y) for y in 1:3], 0)
+    shrikhande = cayley([(1, 0), (3, 0), (0, 1), (0, 3), (1, 1), (3, 3)], 16)
+    tail = [i => i + 1 for i in 33:67]
+    _general_route_check(vcat(rook, shrikhande, tail), 68, ones(Int, 68), 1152 * 192)
+end

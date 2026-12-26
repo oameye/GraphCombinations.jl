@@ -101,6 +101,8 @@ struct DirectedQueueRefinementScratch
     target::Base.RefValue{Int}
     # The node code of the last refined partition: its cell sizes in order, hashed.
     code::Base.RefValue{Int}
+    # Packed 2-word refinement scratch for simple graphs with 65 <= n <= 128.
+    packed128::Packed128RefinementScratch
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -138,6 +140,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         Ref(0),
         Ref(0),
+        Packed128RefinementScratch(n),
     )
 end
 
@@ -1425,6 +1428,44 @@ function _directed_twins(
     return twins && iszero(outside)
 end
 
+function _packed128_prepare!(
+    p128::Packed128RefinementScratch, rows::DirectedSparseRows, n::Int
+)::Nothing
+    p128.symmetric = rows.symmetric
+    if rows.bits && rows.words == 2
+        @inbounds for v in 1:n
+            off = (v - 1) * 2
+            p128.out_rows[v] =
+                UInt128(rows.out_bits[off + 1]) | (UInt128(rows.out_bits[off + 2]) << 64)
+        end
+        if !rows.symmetric
+            @inbounds for v in 1:n
+                off = (v - 1) * 2
+                p128.in_rows[v] =
+                    UInt128(rows.in_bits[off + 1]) | (UInt128(rows.in_bits[off + 2]) << 64)
+            end
+        end
+    else
+        @inbounds for v in 1:n
+            m = UInt128(0)
+            for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
+                m |= _bit128(rows.out_targets[edge])
+            end
+            p128.out_rows[v] = m
+        end
+        if !rows.symmetric
+            @inbounds for v in 1:n
+                m = UInt128(0)
+                for edge in rows.in_offsets[v]:(rows.in_offsets[v + 1] - 1)
+                    m |= _bit128(rows.in_sources[edge])
+                end
+                p128.in_rows[v] = m
+            end
+        end
+    end
+    return nothing
+end
+
 """
 Exact canonicalization of any directed multigraph with the general search, refined by a
 splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
@@ -1450,9 +1491,16 @@ function _canonicalize_directed_queue!(
     end
     _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(
-        _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
-    )
+    if 65 <= n <= 128 && rows.simple
+        _packed128_prepare!(scratch.packed128, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPacked128Refine(scratch.packed128), workspace, graph, 1, true, 0
+        )
+    else
+        _search_directed_partition_workspace!(
+            _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
+        )
+    end
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
     _directed_queue_write_buffer!(
