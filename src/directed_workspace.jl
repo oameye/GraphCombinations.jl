@@ -326,25 +326,46 @@ end
 function _directed_workspace_initialize_colors!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Nothing
-    @inbounds for vertex in 1:n
-        workspace.order[vertex] = vertex
-    end
-    @inbounds for index in 2:n
-        vertex = workspace.order[index]
-        value = workspace.colors[vertex]
-        position = index - 1
-        while position >= 1 && value < workspace.colors[workspace.order[position]]
-            workspace.order[position + 1] = workspace.order[position]
-            position -= 1
+    iszero(n) && return nothing
+    colors = workspace.colors
+    first_color = @inbounds colors[1]
+    uniform = true
+    @inbounds for vertex in 2:n
+        if colors[vertex] != first_color
+            uniform = false
+            break
         end
-        workspace.order[position + 1] = vertex
+    end
+    if uniform
+        @inbounds for vertex in 1:n
+            workspace.color_stack[vertex, 1] = 1
+        end
+        return nothing
+    end
+    order = workspace.order
+    @inbounds for vertex in 1:n
+        order[vertex] = vertex
+    end
+    if n <= 32
+        @inbounds for index in 2:n
+            vertex = order[index]
+            value = colors[vertex]
+            position = index - 1
+            while position >= 1 && value < colors[order[position]]
+                order[position + 1] = order[position]
+                position -= 1
+            end
+            order[position + 1] = vertex
+        end
+    else
+        sort!(view(order, 1:n); alg=QuickSort, lt=(a, b) -> @inbounds colors[a] < colors[b])
     end
 
     next_color = 0
     previous_value = 0
     @inbounds for index in 1:n
-        vertex = workspace.order[index]
-        value = workspace.colors[vertex]
+        vertex = order[index]
+        value = colors[vertex]
         if index == 1 || value != previous_value
             next_color += 1
             previous_value = value
@@ -506,9 +527,10 @@ function _directed_workspace_automorphism!(
 )::Int where {W}
     _directed_record_automorphism!(workspace, n, reference)
     @inbounds for position in 1:n
-        _directed_orbit_union!(
-            workspace, workspace.inverse_mapping[position], reference[position]
-        )
+        s = workspace.inverse_mapping[position]
+        t = reference[position]
+        s == t && continue
+        _directed_orbit_union!(workspace, s, t)
     end
     ancestor = 1
     @inbounds while ancestor < depth && workspace.current_path[ancestor] == path[ancestor]
