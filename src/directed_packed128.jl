@@ -791,9 +791,7 @@ function _packed128_refine!(
                 cs_now = p128.cell_starts
                 trace =
                     (
-                        trace ⊻
-                        UInt64(start) ⊻
-                        (cs_now % UInt64) ⊻
+                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
             end
@@ -808,9 +806,7 @@ function _packed128_refine!(
                 cs_now = p128.cell_starts
                 trace =
                     (
-                        trace ⊻
-                        UInt64(start) ⊻
-                        (cs_now % UInt64) ⊻
+                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
             end

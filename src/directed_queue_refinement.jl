@@ -1342,8 +1342,7 @@ function _directed_queue_refine!(
         delta = _directed_queue_split!(scratch, rows, start)
         cells += delta
         if delta > 0
-            trace =
-                (trace ⊻ scratch.round_hash[] ⊻ UInt64(start)) * 0x100000001b3
+            trace = (trace ⊻ scratch.round_hash[] ⊻ UInt64(start)) * 0x100000001b3
         end
     end
     scratch.num_cells[] = cells

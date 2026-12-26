@@ -666,9 +666,7 @@ function _directed_leaf_pool_match_or_store!(
             resume = _directed_workspace_automorphism!(
                 workspace, n, depth, scratch_inv, scratch_path
             )
-            _directed_local_orbits_union!(
-                workspace, n, min(resume, depth - 1), scratch_inv
-            )
+            _directed_local_orbits_union!(workspace, n, min(resume, depth - 1), scratch_inv)
             return resume
         end
     end
