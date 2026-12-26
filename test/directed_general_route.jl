@@ -123,9 +123,7 @@ end
 
 @testset "packed 128-vertex boundary: loops, twins, and leaf comparison" begin
     rng = Xoshiro(128)
-    sym_edges = bidirected([
-        s => t for s in 1:128 for t in (s + 1):128 if rand(rng) < 0.08
-    ])
+    sym_edges = bidirected([s => t for s in 1:128 for t in (s + 1):128 if rand(rng) < 0.08])
     append!(sym_edges, [v => v for v in 1:5:128])
     _general_route_check(sym_edges, 128, [mod1(v, 4) for v in 1:128], 1)
 

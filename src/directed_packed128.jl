@@ -952,10 +952,7 @@ end
 end
 
 function _packed128_is_automorphism(
-    p128::Packed128RefinementScratch,
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
+    p128::Packed128RefinementScratch, current::Vector{Int}, reference::Vector{Int}, n::Int
 )::Bool
     perm = p128.perm
     perm_bit = p128.frag_masks
