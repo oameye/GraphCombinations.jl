@@ -15,6 +15,7 @@ struct DirectedSimpleCanonicalizationWorkspace
     queue::Vector{DirectedQueueRefinementScratch}
     packed64::Vector{Packed64RefinementScratch}
     packed128::Vector{Packed128RefinementScratch}
+    packed256::Vector{Packed256RefinementScratch}
     # Multiplicity matrix of a sparse input graph with at most 64 vertices (allocated lazily).
     dense::Vector{Int}
 end
@@ -31,6 +32,7 @@ function DirectedSimpleCanonicalizationWorkspace(
         DirectedQueueRefinementScratch[],
         Packed64RefinementScratch[],
         Packed128RefinementScratch[],
+        Packed256RefinementScratch[],
         Int[],
     )
 end
@@ -74,6 +76,15 @@ end
         push!(workspace.packed128, Packed128RefinementScratch(workspace.capacity))
     end
     return @inbounds workspace.packed128[1]
+end
+
+@inline function _ensure_packed256!(
+    workspace::DirectedSimpleCanonicalizationWorkspace
+)::Packed256RefinementScratch
+    if isempty(workspace.packed256)
+        push!(workspace.packed256, Packed256RefinementScratch(workspace.capacity))
+    end
+    return @inbounds workspace.packed256[1]
 end
 
 @inline function _directed_has_loop(graph::DirectedGCGraph)::Bool

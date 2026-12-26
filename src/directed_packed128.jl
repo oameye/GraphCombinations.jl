@@ -796,7 +796,7 @@ function _packed128_split_multi!(
         end
     end
 
-    if sz <= 8
+    if sz * p128.max_out_degree <= 2 * n
         nbrs = UInt128(0)
         symmetric = p128.symmetric
         lo = splitter % UInt64
