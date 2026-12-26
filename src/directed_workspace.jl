@@ -485,15 +485,52 @@ end
     return _directed_workspace_exact_twins(graph, left, right)
 end
 
+# Writes `workspace.inverse_mapping[1:n]` from the discrete partition at `depth`.
+@inline function _directed_leaf_inverse!(
+    ::Any, workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int
+)::Nothing
+    @inbounds for vertex in 1:n
+        canonical_vertex = workspace.color_stack[vertex, depth]
+        workspace.inverse_mapping[canonical_vertex] = vertex
+    end
+    return nothing
+end
+
+# Prepares child depth `child_depth` by individualizing `chosen_vertex` in `target_color`.
+@inline function _directed_prepare_child!(
+    ::Any,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    depth::Int,
+    child_depth::Int,
+    target_color::Int,
+    chosen_vertex::Int,
+)::Nothing
+    @inbounds for vertex in 1:n
+        color = workspace.color_stack[vertex, depth]
+        workspace.color_stack[vertex, child_depth] = if color < target_color
+            color
+        elseif color > target_color
+            color + 1
+        elseif vertex == chosen_vertex
+            target_color
+        else
+            target_color + 1
+        end
+    end
+    return nothing
+end
+
+# Restores parent partition state after child `child_depth` returns.
+@inline _directed_restore_parent!(::Any, ::DirectedCanonicalizationWorkspace, ::Int) =
+    nothing
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
 )::Int where {R,G}
     n = graph.num_vertices
-    @inbounds for vertex in 1:n
-        canonical_vertex = workspace.color_stack[vertex, depth]
-        workspace.inverse_mapping[canonical_vertex] = vertex
-    end
+    _directed_leaf_inverse!(refine!, workspace, n, depth)
     workspace.search_leaves += 1
     if !workspace.has_best
         @inbounds for position in 1:n
@@ -884,18 +921,9 @@ function _search_directed_partition_workspace!(
         end
         has_earlier_twin && continue
 
-        for vertex in 1:n
-            color = workspace.color_stack[vertex, depth]
-            workspace.color_stack[vertex, child_depth] = if color < target_color
-                color
-            elseif color > target_color
-                color + 1
-            elseif vertex == chosen_vertex
-                target_color
-            else
-                target_color + 1
-            end
-        end
+        _directed_prepare_child!(
+            refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
+        )
         workspace.current_path[depth] = chosen_vertex
         iszero(first_child) && (first_child = chosen_vertex)
         resume = _search_directed_partition_workspace!(
@@ -906,14 +934,15 @@ function _search_directed_partition_workspace!(
             on_first_path && chosen_vertex == first_child,
             target_color,
         )
+        _directed_restore_parent!(refine!, workspace, child_depth)
         resume < depth && return resume
     end
 
     if on_first_path
         first_root = _directed_orbit_root(workspace, first_child)
         orbit_size = 0
-        @inbounds for vertex in 1:n
-            workspace.color_stack[vertex, depth] == target_color || continue
+        @inbounds for member in 1:member_count
+            vertex = workspace.target_members[members + member]
             orbit_size += _directed_orbit_root(workspace, vertex) == first_root
         end
         workspace.order_factors[depth] = orbit_size

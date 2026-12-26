@@ -15,6 +15,8 @@ mutable struct DirectedSparseRows
     in_weights::Vector{Int}
     # The in-rows equal the out-rows: in-keys then equal out-keys and are not accumulated.
     symmetric::Bool
+    # Every edge has multiplicity 1.
+    simple::Bool
     # Every vertex has at most `num_vertices / 16` edges in and out: splits then handle only
     # the touched members of a cell.
     low_degree::Bool
@@ -43,6 +45,7 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         zeros(Int, m),
         true,
         true,
+        true,
         false,
         0,
         0,
@@ -61,15 +64,25 @@ struct DirectedQueueRefinementScratch
     rows::DirectedSparseRows
     # `lab[position]` is a vertex; the cell starting at `start` ends at `cell_end[start]`.
     lab::Vector{Int}
-    # The refined `lab` of each depth, `length(lab)` entries per depth.
-    lab_stack::Vector{Int}
+    # Undo log of splits `(undo_start[k], undo_mid[k], undo_stop[k])` along the active DFS path:
+    # vertices in `undo_mid[k]:undo_stop[k]` moved out of cell `undo_start[k]`.
+    undo_start::Vector{Int}
+    undo_mid::Vector{Int}
+    undo_stop::Vector{Int}
+    undo_mark::Vector{Int}
+    cells_stack::Vector{Int}
+    undo_top::Base.RefValue{Int}
+    num_cells::Base.RefValue{Int}
     position::Vector{Int}
     vertex_start::Vector{Int}
     cell_end::Vector{Int}
     # Bit `start` is set when the cell starting at `start` is queued, and in `queued_singletons`
-    # too when that cell is a singleton.
+    # too when that cell is a singleton. For `n <= 4096`, bit `w` of each summary word marks
+    # whether word `w` is nonzero so `_directed_queue_first` runs in O(1).
     queued::Vector{UInt64}
     queued_singletons::Vector{UInt64}
+    queued_summary::Base.RefValue{UInt64}
+    queued_singletons_summary::Base.RefValue{UInt64}
     cursor::Vector{Int}
     splitter::Vector{Int}
     keys::Vector{Int}
@@ -97,12 +110,20 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     return DirectedQueueRefinementScratch(
         DirectedSparseRows(n, 0),
         zeros(Int, n),
-        zeros(Int, n * (n + 1)),
+        zeros(Int, max(n, 1)),
+        zeros(Int, max(n, 1)),
+        zeros(Int, max(n, 1)),
+        zeros(Int, n + 2),
+        zeros(Int, n + 2),
+        Ref(0),
+        Ref(0),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
         zeros(UInt64, cld(n, 64)),
         zeros(UInt64, cld(n, 64)),
+        Ref(UInt64(0)),
+        Ref(UInt64(0)),
         zeros(Int, n),
         zeros(Int, n),
         zeros(Int, n),
@@ -263,6 +284,7 @@ function _directed_rows_complete!(
     # Symmetric graphs accumulate only out-counts.
     rows.key_scale = rows.symmetric ? 1 : max_in_weight + 1
     Base.checked_add(Base.checked_mul(max_out_weight, rows.key_scale), max_in_weight)
+    rows.simple = simple
     rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
     if rows.bits && !out_bits_ready
@@ -335,10 +357,22 @@ end
     bit = UInt64(1) << ((start - 1) & 63)
     @inbounds if value
         scratch.queued[word] |= bit
-        scratch.cell_end[start] == start && (scratch.queued_singletons[word] |= bit)
+        word <= 64 && (scratch.queued_summary[] |= UInt64(1) << (word - 1))
+        if scratch.cell_end[start] == start
+            scratch.queued_singletons[word] |= bit
+            word <= 64 && (scratch.queued_singletons_summary[] |= UInt64(1) << (word - 1))
+        end
     else
-        scratch.queued[word] &= ~bit
-        scratch.queued_singletons[word] &= ~bit
+        q = scratch.queued[word] & ~bit
+        scratch.queued[word] = q
+        if word <= 64 && iszero(q)
+            scratch.queued_summary[] &= ~(UInt64(1) << (word - 1))
+        end
+        s = scratch.queued_singletons[word] & ~bit
+        scratch.queued_singletons[word] = s
+        if word <= 64 && iszero(s)
+            scratch.queued_singletons_summary[] &= ~(UInt64(1) << (word - 1))
+        end
     end
     return nothing
 end
@@ -346,6 +380,21 @@ end
 # The lowest queued start, or 0.
 # The first queued singleton, as nauty prefers singleton splitters, else the first queued cell.
 @inline function _directed_queue_first(scratch::DirectedQueueRefinementScratch, n::Int)::Int
+    if n <= 4096
+        ss = scratch.queued_singletons_summary[]
+        if !iszero(ss)
+            word = trailing_zeros(ss) + 1
+            bits = @inbounds scratch.queued_singletons[word]
+            return ((word - 1) << 6) + trailing_zeros(bits) + 1
+        end
+        qs = scratch.queued_summary[]
+        if !iszero(qs)
+            word = trailing_zeros(qs) + 1
+            bits = @inbounds scratch.queued[word]
+            return ((word - 1) << 6) + trailing_zeros(bits) + 1
+        end
+        return 0
+    end
     @inbounds for word in 1:cld(n, 64)
         bits = scratch.queued_singletons[word]
         iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
@@ -492,6 +541,17 @@ end
     return touched_count
 end
 
+@inline function _directed_queue_record_split!(
+    scratch::DirectedQueueRefinementScratch, start::Int, mid::Int, stop::Int
+)::Nothing
+    top = scratch.undo_top[] + 1
+    @inbounds scratch.undo_start[top] = start
+    @inbounds scratch.undo_mid[top] = mid
+    @inbounds scratch.undo_stop[top] = stop
+    scratch.undo_top[] = top
+    return nothing
+end
+
 # The split of the touched cells on a graph of low degree.
 function _directed_queue_split_touched!(
     scratch::DirectedQueueRefinementScratch, touched_count::Int
@@ -597,6 +657,7 @@ function _directed_queue_split_touched!(
             end
         end
         was_queued || _directed_queue_set_queued!(scratch, largest_start, false)
+        _directed_queue_record_split!(scratch, start, scratch.cell_end[start] + 1, stop)
     end
     return new_cells
 end
@@ -642,6 +703,7 @@ function _directed_queue_split_whole!(
         was_queued = _directed_queue_is_queued(scratch, start)
         if smallest == largest
             # Two fragments: the untouched members and the touched ones.
+            _directed_queue_record_split!(scratch, start, touched_start, stop)
             for position in touched_start:stop
                 scratch.vertex_start[scratch.lab[position]] = touched_start
             end
@@ -685,6 +747,102 @@ function _directed_queue_split_whole!(
             end
         end
         was_queued || _directed_queue_set_queued!(scratch, largest_start, false)
+        _directed_queue_record_split!(scratch, start, scratch.cell_end[start] + 1, stop)
+    end
+    return new_cells
+end
+
+# Fast singleton splitter for simple symmetric low-degree graphs: every neighbor of `v` has
+# key 1 and non-neighbors have key 0, so each hit cell splits in O(hits) via `position` without
+# touching `keys` or sorting.
+function _directed_queue_split_singleton_sym_low!(
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
+)::Int
+    v = @inbounds scratch.lab[splitter_start]
+    cell_count = 0
+    touched_count = 0
+    @inbounds for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
+        u = rows.out_targets[edge]
+        cstart = scratch.vertex_start[u]
+        cstop = scratch.cell_end[cstart]
+        cstart == cstop && continue
+        cnt = scratch.cell_touched[cstart]
+        if iszero(cnt)
+            cell_count += 1
+            scratch.touched_cells[cell_count] = cstart
+            scratch.cursor[cstart] = cstop
+        end
+        scratch.cell_touched[cstart] = cnt + 1
+        touched_count += 1
+        scratch.touched[touched_count] = u
+    end
+    iszero(cell_count) && return 0
+    if touched_count == 1
+        @inbounds begin
+            u = scratch.touched[1]
+            cstart = scratch.vertex_start[u]
+            scratch.cell_touched[cstart] = 0
+            cstop = scratch.cell_end[cstart]
+            from = scratch.position[u]
+            if from != cstop
+                other = scratch.lab[cstop]
+                scratch.lab[from] = other
+                scratch.position[other] = from
+                scratch.lab[cstop] = u
+                scratch.position[u] = cstop
+            end
+            was_queued = _directed_queue_is_queued(scratch, cstart)
+            scratch.vertex_start[u] = cstop
+            scratch.cell_end[cstart] = cstop - 1
+            scratch.cell_end[cstop] = cstop
+            _directed_queue_record_split!(scratch, cstart, cstop, cstop)
+            _directed_queue_set_queued!(scratch, cstop, true)
+            was_queued &&
+                cstop - 1 == cstart &&
+                _directed_queue_set_queued!(scratch, cstart, true)
+        end
+        return 1
+    end
+    @inbounds for i in 1:touched_count
+        u = scratch.touched[i]
+        cstart = scratch.vertex_start[u]
+        cnt = scratch.cell_touched[cstart]
+        cstop = scratch.cell_end[cstart]
+        cnt == cstop - cstart + 1 && continue
+        back = scratch.cursor[cstart]
+        from = scratch.position[u]
+        other = scratch.lab[back]
+        scratch.lab[from] = other
+        scratch.position[other] = from
+        scratch.lab[back] = u
+        scratch.position[u] = back
+        scratch.cursor[cstart] = back - 1
+    end
+    new_cells = 0
+    @inbounds for ci in 1:cell_count
+        cstart = scratch.touched_cells[ci]
+        cnt = scratch.cell_touched[cstart]
+        scratch.cell_touched[cstart] = 0
+        cstop = scratch.cell_end[cstart]
+        size = cstop - cstart + 1
+        cnt == size && continue
+        mid = cstop - cnt + 1
+        for pos in mid:cstop
+            scratch.vertex_start[scratch.lab[pos]] = mid
+        end
+        was_queued = _directed_queue_is_queued(scratch, cstart)
+        scratch.cell_end[cstart] = mid - 1
+        scratch.cell_end[mid] = cstop
+        _directed_queue_record_split!(scratch, cstart, mid, cstop)
+        new_cells += 1
+        if was_queued
+            mid - 1 == cstart && _directed_queue_set_queued!(scratch, cstart, true)
+            _directed_queue_set_queued!(scratch, mid, true)
+        elseif mid - cstart < cnt
+            _directed_queue_set_queued!(scratch, cstart, true)
+        else
+            _directed_queue_set_queued!(scratch, mid, true)
+        end
     end
     return new_cells
 end
@@ -696,6 +854,12 @@ end
 function _directed_queue_split!(
     scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
+    if rows.low_degree &&
+       rows.symmetric &&
+       rows.simple &&
+       (@inbounds scratch.cell_end[splitter_start] == splitter_start)
+        return _directed_queue_split_singleton_sym_low!(scratch, rows, splitter_start)
+    end
     touched_count = _directed_queue_accumulate!(scratch, rows, splitter_start)
     new_cells = if rows.low_degree
         _directed_queue_split_touched!(scratch, touched_count)
@@ -709,26 +873,25 @@ function _directed_queue_split!(
     return new_cells
 end
 
-# Refines the dense ordered partition in `workspace.color_stack[:, depth]` to an equitable
-# one with a splitter queue, lowest start first. With `singleton_color == 0` every cell is
-# queued; otherwise the partition must be the individualization of an equitable partition
-# and only that singleton cell is queued.
+# Refines the ordered partition in `scratch` in place to an equitable one with a splitter
+# queue, lowest start first. At `depth == 1`, initializes from `workspace.color_stack[:, 1]`;
+# at `depth > 1`, individualizes `workspace.current_path[depth - 1]` inside the parent's
+# target cell starting at `target_start` and logs every split for O(splits) backtracking.
 function _directed_queue_refine!(
     workspace::DirectedCanonicalizationWorkspace,
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
     n::Int,
     depth::Int,
-    singleton_color::Int,
+    target_start::Int,
 )::Nothing
     if iszero(n)
         scratch.target[] = 0
         scratch.code[] = 0
         return nothing
     end
-    color_stack = workspace.color_stack
-    capacity = length(scratch.lab)
-    if iszero(singleton_color) || depth == 1
+    if depth == 1 || iszero(target_start)
+        color_stack = workspace.color_stack
         counts = workspace.cell_counts
         @inbounds for color in 1:n
             counts[color] = 0
@@ -739,7 +902,6 @@ function _directed_queue_refine!(
             counts[color] += 1
             num_colors = max(num_colors, color)
         end
-        # `splitter` holds each color's cell start, `cursor` the next free position of the cell.
         position = 1
         @inbounds for color in 1:num_colors
             scratch.splitter[color] = position
@@ -751,9 +913,10 @@ function _directed_queue_refine!(
             scratch.queued[word] = UInt64(0)
             scratch.queued_singletons[word] = UInt64(0)
         end
+        scratch.queued_summary[] = UInt64(0)
+        scratch.queued_singletons_summary[] = UInt64(0)
         @inbounds for color in 1:num_colors
-            (iszero(singleton_color) || color == singleton_color) &&
-                _directed_queue_set_queued!(scratch, scratch.splitter[color], true)
+            _directed_queue_set_queued!(scratch, scratch.splitter[color], true)
         end
         @inbounds for vertex in 1:n
             color = color_stack[vertex, depth]
@@ -762,45 +925,50 @@ function _directed_queue_refine!(
             rows.low_degree && (scratch.position[vertex] = scratch.cursor[color])
             scratch.cursor[color] += 1
         end
+        scratch.undo_top[] = 0
         cells = num_colors
     else
-        # The parent's refined order with the chosen vertex first in its cell: the child's
-        # colors then ascend along it, and one pass finds the cells.
-        copyto!(scratch.lab, 1, scratch.lab_stack, (depth - 2) * capacity + 1, n)
-        chosen = workspace.current_path[depth - 1]
-        target_start = 1
-        @inbounds while color_stack[scratch.lab[target_start], depth] < singleton_color
-            target_start += 1
-        end
-        other = target_start
-        @inbounds while scratch.lab[other] != chosen
-            other += 1
-        end
-        @inbounds scratch.lab[other] = scratch.lab[target_start]
-        @inbounds scratch.lab[target_start] = chosen
-        @inbounds for word in 1:cld(n, 64)
-            scratch.queued[word] = UInt64(0)
-            scratch.queued_singletons[word] = UInt64(0)
-        end
-        _directed_queue_set_queued!(scratch, target_start, true)
-        @inbounds scratch.queued_singletons[((target_start - 1) >> 6) + 1] |=
-            UInt64(1) << ((target_start - 1) & 63)
-        cells = 0
-        start = 1
-        previous = 0
-        @inbounds for position in 1:n
-            vertex = scratch.lab[position]
-            color = color_stack[vertex, depth]
-            if color != previous
-                cells > 0 && (scratch.cell_end[start] = position - 1)
-                cells += 1
-                start = position
-                previous = color
+        @inbounds scratch.undo_mark[depth] = scratch.undo_top[]
+        @inbounds scratch.cells_stack[depth] = scratch.num_cells[]
+        chosen = @inbounds workspace.current_path[depth - 1]
+        stop = @inbounds scratch.cell_end[target_start]
+        other = if rows.low_degree
+            @inbounds scratch.position[chosen]
+        else
+            p = target_start
+            @inbounds while scratch.lab[p] != chosen
+                p += 1
             end
-            scratch.vertex_start[vertex] = start
-            rows.low_degree && (scratch.position[vertex] = position)
+            p
         end
-        @inbounds scratch.cell_end[start] = n
+        @inbounds begin
+            first_v = scratch.lab[target_start]
+            scratch.lab[other] = first_v
+            scratch.lab[target_start] = chosen
+            if rows.low_degree
+                scratch.position[first_v] = other
+                scratch.position[chosen] = target_start
+            end
+            _directed_queue_record_split!(scratch, target_start, target_start + 1, stop)
+            scratch.cell_end[target_start] = target_start
+            next_start = target_start + 1
+            scratch.cell_end[next_start] = stop
+            for pos in next_start:stop
+                scratch.vertex_start[scratch.lab[pos]] = next_start
+            end
+            for word in 1:cld(n, 64)
+                scratch.queued[word] = UInt64(0)
+                scratch.queued_singletons[word] = UInt64(0)
+            end
+            word = ((target_start - 1) >> 6) + 1
+            bit = UInt64(1) << ((target_start - 1) & 63)
+            scratch.queued[word] = bit
+            scratch.queued_singletons[word] = bit
+            sbit = word <= 64 ? (UInt64(1) << (word - 1)) : UInt64(0)
+            scratch.queued_summary[] = sbit
+            scratch.queued_singletons_summary[] = sbit
+        end
+        cells = scratch.num_cells[] + 1
     end
     @inbounds while cells < n
         start = _directed_queue_first(scratch, n)
@@ -808,53 +976,55 @@ function _directed_queue_refine!(
         _directed_queue_set_queued!(scratch, start, false)
         cells += _directed_queue_split!(scratch, rows, start)
     end
+    scratch.num_cells[] = cells
 
-    rank = 0
-    target = 0
-    target_size = typemax(Int)
-    code = UInt64(0xcbf29ce484222325)
-    @inbounds for position in 1:n
-        vertex = scratch.lab[position]
-        if scratch.vertex_start[vertex] == position
-            rank += 1
-            scratch.splitter[rank] = position
-            size = scratch.cell_end[position] - position + 1
+    if cells == n
+        scratch.target[] = 0
+        scratch.code[] = reinterpret(
+            Int, (UInt64(0xcbf29ce484222325) ⊻ UInt64(n)) * 0x100000001b3
+        )
+    else
+        target = 0
+        target_size = typemax(Int)
+        code = UInt64(0xcbf29ce484222325)
+        pos = 1
+        @inbounds while pos <= n
+            stop = scratch.cell_end[pos]
+            size = stop - pos + 1
             code = (code ⊻ UInt64(size)) * 0x100000001b3
             if 1 < size < target_size
-                target = rank
+                target = pos
                 target_size = size
             end
+            pos = stop + 1
         end
-        color_stack[vertex, depth] = rank
+        # nauty's target cell pays only near the root and when non-trivial cells exceed size 2.
+        if target != 0 && depth <= 2 && target_size > 2
+            target = _directed_queue_best_cell(scratch, rows, n)
+        end
+        scratch.target[] = target
+        scratch.code[] = reinterpret(Int, (code ⊻ UInt64(cells)) * 0x100000001b3)
     end
-    # nauty's target cell pays only near the root: deeper, it costs more than it prunes.
-    if target != 0 && depth <= 2
-        target = _directed_queue_best_cell(scratch, rows, color_stack, n, depth)
-    end
-    scratch.target[] = target
-    scratch.code[] = reinterpret(Int, (code ⊻ UInt64(rank)) * 0x100000001b3)
-    copyto!(scratch.lab_stack, (depth - 1) * capacity + 1, scratch.lab, 1, n)
     workspace.refinement_rounds += 1
     return nothing
 end
 
-# nauty's bestcell: the color of the non-singleton cell whose first member's out-neighbors
-# split the most non-singleton cells, the first such cell on ties. `cell_touched` counts the
-# hits per cell start and is zero again on return.
+# nauty's bestcell: the start in `lab` of the non-singleton cell whose first member's
+# out-neighbors split the most non-singleton cells, the first such cell on ties.
 function _directed_queue_best_cell(
-    scratch::DirectedQueueRefinementScratch,
-    rows::DirectedSparseRows,
-    color_stack::Matrix{Int},
-    n::Int,
-    depth::Int,
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, n::Int
 )::Int
     hits = scratch.cell_touched
     best = 0
     best_count = -1
-    @inbounds for start in 1:n
+    start = 1
+    @inbounds while start <= n
+        stop = scratch.cell_end[start]
+        if stop == start
+            start = stop + 1
+            continue
+        end
         vertex = scratch.lab[start]
-        scratch.vertex_start[vertex] == start || continue
-        scratch.cell_end[start] == start && continue
         for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
             hits[scratch.vertex_start[rows.out_targets[edge]]] += 1
         end
@@ -868,8 +1038,9 @@ function _directed_queue_best_cell(
         end
         if count > best_count
             best_count = count
-            best = color_stack[vertex, depth]
+            best = start
         end
+        start = stop + 1
     end
     return best
 end
@@ -881,21 +1052,64 @@ end
 
 _directed_node_codes(::_DirectedQueueRefine)::Bool = true
 
-# The target cell is a range of the refined order, whose cell starts by color are in
-# `splitter`; bits over its members list them in increasing order.
+@inline function _directed_leaf_inverse!(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    ::Int,
+)::Nothing
+    iszero(n) || copyto!(workspace.inverse_mapping, 1, refine.scratch.lab, 1, n)
+    return nothing
+end
+
+@inline function _directed_prepare_child!(
+    ::_DirectedQueueRefine,
+    ::DirectedCanonicalizationWorkspace,
+    ::Int,
+    ::Int,
+    ::Int,
+    ::Int,
+    ::Int,
+)
+    return nothing
+end
+
+@inline function _directed_restore_parent!(
+    refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, child_depth::Int
+)::Nothing
+    scratch = refine.scratch
+    mark = @inbounds scratch.undo_mark[child_depth]
+    top = scratch.undo_top[]
+    @inbounds while top > mark
+        start = scratch.undo_start[top]
+        mid = scratch.undo_mid[top]
+        stop = scratch.undo_stop[top]
+        top -= 1
+        scratch.cell_end[start] = stop
+        for pos in mid:stop
+            scratch.vertex_start[scratch.lab[pos]] = start
+        end
+    end
+    scratch.undo_top[] = mark
+    scratch.num_cells[] = @inbounds scratch.cells_stack[child_depth]
+    return nothing
+end
+
+# The target cell is `target_start:cell_end[target_start]` in `lab`; bits over its members
+# list them in increasing order.
 function _directed_target_members!(
     refine::_DirectedQueueRefine,
     workspace::DirectedCanonicalizationWorkspace,
     graph::G,
     depth::Int,
-    target_color::Int,
+    target_start::Int,
 )::Int where {G}
     scratch = refine.scratch
     n = graph.num_vertices
     words = cld(n, 64)
     bits = scratch.splitter_bits
-    start = scratch.splitter[target_color]
-    stop = scratch.cell_end[start]
+    start = target_start
+    stop = @inbounds scratch.cell_end[start]
     @inbounds for word in 1:words
         bits[word] = UInt64(0)
     end
@@ -968,23 +1182,41 @@ function _directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::B
     return true
 end
 
-# Whether the map from the current leaf at `depth` to the leaf `reference` is an automorphism,
-# on a graph with neighbor bits: one bit per edge.
+# Whether the map from the current leaf (`scratch.lab`) to `reference` is an automorphism,
+# on a graph with neighbor bits: precomputes `perm[v] = reference[rank(v)]` in O(n), and for
+# symmetric graphs checks each undirected edge once (`target >= source`).
 function _directed_bit_automorphism(
+    scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
-    workspace::DirectedCanonicalizationWorkspace,
-    depth::Int,
     reference::Vector{Int},
 )::Bool
-    color_stack = workspace.color_stack
+    n = rows.num_vertices
+    perm = scratch.cursor
+    @inbounds for pos in 1:n
+        perm[scratch.lab[pos]] = reference[pos]
+    end
     words = rows.words
-    @inbounds for source in 1:(rows.num_vertices)
-        image = reference[color_stack[source, depth]]
-        rows.out_offsets[source + 1] - rows.out_offsets[source] ==
-        rows.out_offsets[image + 1] - rows.out_offsets[image] || return false
-        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            target = reference[color_stack[rows.out_targets[edge], depth]]
-            _directed_bit(rows.out_bits, image, words, target) || return false
+    out_bits = rows.out_bits
+    if rows.symmetric
+        @inbounds for source in 1:n
+            image = perm[source]
+            rows.out_offsets[source + 1] - rows.out_offsets[source] ==
+            rows.out_offsets[image + 1] - rows.out_offsets[image] || return false
+            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                target = rows.out_targets[edge]
+                target < source && continue
+                _directed_bit(out_bits, image, words, perm[target]) || return false
+            end
+        end
+    else
+        @inbounds for source in 1:n
+            image = perm[source]
+            rows.out_offsets[source + 1] - rows.out_offsets[source] ==
+            rows.out_offsets[image + 1] - rows.out_offsets[image] || return false
+            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                _directed_bit(out_bits, image, words, perm[rows.out_targets[edge]]) ||
+                    return false
+            end
         end
     end
     return true
@@ -1003,17 +1235,21 @@ function _directed_leaf_compare(
     refine::_DirectedQueueRefine,
     workspace::DirectedCanonicalizationWorkspace,
     graph::DirectedGCGraph,
-    depth::Int,
+    ::Int,
     reference::Vector{Int},
 )::Int
+    scratch = refine.scratch
     rows = refine.rows
     n = graph.num_vertices
-    color_stack = workspace.color_stack
+    perm = scratch.cursor
+    @inbounds for pos in 1:n
+        perm[scratch.lab[pos]] = reference[pos]
+    end
     multiplicities = graph.multiplicities
     @inbounds for source in 1:n
-        offset = (reference[color_stack[source, depth]] - 1) * n
+        offset = (perm[source] - 1) * n
         for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            image = reference[color_stack[rows.out_targets[edge], depth]]
+            image = perm[rows.out_targets[edge]]
             multiplicities[offset + image] == rows.out_weights[edge] ||
                 return _compare_directed_inverse_mappings(
                     graph, workspace.inverse_mapping, reference
@@ -1030,22 +1266,27 @@ end
     return _directed_workspace_exact_twins(graph, left, right)
 end
 
-# Whether the map from the current leaf at `depth` to the leaf `reference` is an automorphism,
+# Whether the map from the current leaf (`scratch.lab`) to `reference` is an automorphism,
 # which holds exactly when their images are equal: each row's image row is scattered and checked.
 function _directed_sparse_automorphism(
     refine::_DirectedQueueRefine,
-    workspace::DirectedCanonicalizationWorkspace,
+    ::DirectedCanonicalizationWorkspace,
     graph::G,
-    depth::Int,
+    ::Int,
     reference::Vector{Int},
 )::Bool where {G}
+    scratch = refine.scratch
     rows = refine.rows
-    rows.bits && return _directed_bit_automorphism(rows, workspace, depth, reference)
-    row = refine.scratch.row_current
-    color_stack = workspace.color_stack
+    rows.bits && return _directed_bit_automorphism(scratch, rows, reference)
+    n = graph.num_vertices
+    perm = scratch.cursor
+    @inbounds for pos in 1:n
+        perm[scratch.lab[pos]] = reference[pos]
+    end
+    row = scratch.row_current
     automorphism = true
-    @inbounds for source in 1:(graph.num_vertices)
-        image = reference[color_stack[source, depth]]
+    @inbounds for source in 1:n
+        image = perm[source]
         edges = rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
         image_edges = rows.out_offsets[image]:(rows.out_offsets[image + 1] - 1)
         length(edges) == length(image_edges) || return false
@@ -1053,8 +1294,7 @@ function _directed_sparse_automorphism(
             row[rows.out_targets[edge]] = rows.out_weights[edge]
         end
         for edge in edges
-            target = reference[color_stack[rows.out_targets[edge], depth]]
-            if row[target] != rows.out_weights[edge]
+            if row[perm[rows.out_targets[edge]]] != rows.out_weights[edge]
                 automorphism = false
                 break
             end
@@ -1080,12 +1320,13 @@ function _directed_leaf_compare(
     scratch = refine.scratch
     rows = refine.rows
     n = graph.num_vertices
-    color_stack = workspace.color_stack
     current = workspace.inverse_mapping
     row_current = scratch.row_current
     row_reference = scratch.row_reference
+    current_position = scratch.cursor
     reference_position = scratch.reference_position
     @inbounds for canonical_vertex in 1:n
+        current_position[current[canonical_vertex]] = canonical_vertex
         reference_position[reference[canonical_vertex]] = canonical_vertex
     end
     @inbounds for canonical_source in 1:n
@@ -1096,14 +1337,14 @@ function _directed_leaf_compare(
         reference_edges =
             rows.out_offsets[reference_source]:(rows.out_offsets[reference_source + 1] - 1)
         for edge in current_edges
-            row_current[color_stack[rows.out_targets[edge], depth]] = rows.out_weights[edge]
+            row_current[current_position[rows.out_targets[edge]]] = rows.out_weights[edge]
         end
         for edge in reference_edges
             row_reference[reference_position[rows.out_targets[edge]]] = rows.out_weights[edge]
         end
         column = n + 1
         for edge in current_edges
-            target = color_stack[rows.out_targets[edge], depth]
+            target = current_position[rows.out_targets[edge]]
             row_current[target] == row_reference[target] || (column = min(column, target))
         end
         for edge in reference_edges
@@ -1116,7 +1357,7 @@ function _directed_leaf_compare(
             row_current[column] < row_reference[column] ? -1 : 1
         end
         for edge in current_edges
-            row_current[color_stack[rows.out_targets[edge], depth]] = 0
+            row_current[current_position[rows.out_targets[edge]]] = 0
         end
         for edge in reference_edges
             row_reference[reference_position[rows.out_targets[edge]]] = 0
