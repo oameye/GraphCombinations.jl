@@ -27,9 +27,11 @@ Time of the fastest GraphCombinations route divided by the time of the fastest n
 | rook graph 4×4, triangular graph ``T_6``, Shrikhande graph, hypercube ``Q_5`` | 0.99 to 1.06 |
 | Paley graph on 13 vertices, an asymmetric graph on 24 vertices, Petersen graph, 31-cycle | 1.14 to 1.9 |
 | graphs of KeldyshContraction.jl, median | 0.03 |
-| cycles on 80 and 100 vertices, hypercube ``Q_7``, rook graph 9×9, Paley graph on 73 vertices | 1.8 to 2.9 |
+| rook graph 9×9, hypercube ``Q_7``, Paley graph on 73 vertices, ``3i \bmod 70`` (with and without parity colors) | 0.54 to 0.93 |
+| sparse/random digraphs on 66 to 200 vertices and disjoint directed cycles ``C_{12}^2 + C_6^9`` | 1.07 to 1.47 |
+| long cycles on 80, 300 and 1000 vertices (against Traces; 1.00 to 1.17 against sparse nauty) | 1.58 to 2.97 |
 
-On the small graphs that diagram engines produce, GraphCombinations is faster by more than an order of magnitude. On hard vertex-transitive graphs the two are close, with nauty ahead on the Paley, asymmetric, Petersen and cycle graphs. Above 64 vertices sparse nauty and Traces remain faster.
+On the small graphs that diagram engines produce, GraphCombinations is faster by more than an order of magnitude. On hard symmetric and structured graphs up to 128 vertices, including `rook-9`, `Q_7`, `Paley-73`, and `3i70`, the one-word and two-word kernels match or beat the fastest native nauty or Traces routine. On long cycles GraphCombinations matches sparse nauty, while Traces stays faster through degree-2 cycle preprocessing (`Adjust_Cycles`) and breadth-first experimental paths.
 
 ## Reproducing
 
