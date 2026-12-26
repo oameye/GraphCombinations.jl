@@ -279,10 +279,18 @@ end
     p128::Packed128RefinementScratch, start::Int, to_v::UInt128, from_v::UInt128
 )::Int
     cell = @inbounds p128.start_masks[start]
+    h_to = cell & to_v
+    h_from = cell & from_v
+    if iszero(h_to)
+        iszero(h_from) && return 0
+        return _packed128_split_cell_sym!(p128, start, from_v)
+    elseif iszero(h_from)
+        return _packed128_split_cell_sym!(p128, start, to_v)
+    end
     m0 = cell & ~to_v & ~from_v
-    m1 = cell & ~to_v & from_v
-    m2 = cell & to_v & ~from_v
-    m3 = cell & to_v & from_v
+    m1 = h_from & ~h_to
+    m2 = h_to & ~h_from
+    m3 = h_to & h_from
     fragments = 0
     @inbounds begin
         if !iszero(m0)
@@ -456,48 +464,93 @@ end
             p128.frag_masks[fragments] = m
         end
     else
-        if !iszero(untouched)
-            fragments = 1
-            @inbounds p128.frag_masks[1] = untouched
+        # Directed 3+-key case: bucket by `out_key = keys[u] ÷ scale` (`0:n`) into
+        # `bucket_masks`, then refine each small bucket by `in_key` (insertion sort).
+        buckets = p128.bucket_masks
+        min_out = iszero(untouched) ? n : 0
+        max_out = 0
+        @inbounds if !iszero(untouched)
+            buckets[1] = untouched
         end
-        order = p128.order
-        cnt = 0
         lo2 = touched_cell % UInt64
         @inbounds while !iszero(lo2)
             u = trailing_zeros(lo2) + 1
             lo2 &= lo2 - UInt64(1)
-            ku = keys[u]
-            idx = cnt
-            while idx > 0 && keys[order[idx]] > ku
-                order[idx + 1] = order[idx]
-                idx -= 1
-            end
-            order[idx + 1] = u
-            cnt += 1
+            ok = keys[u] ÷ scale
+            min_out = min(min_out, ok)
+            max_out = max(max_out, ok)
+            buckets[ok + 1] |= UInt128(UInt64(1) << ((u - 1) & 63))
         end
         hi2 = (touched_cell >> 64) % UInt64
         @inbounds while !iszero(hi2)
             u = trailing_zeros(hi2) + 65
             hi2 &= hi2 - UInt64(1)
-            ku = keys[u]
-            idx = cnt
-            while idx > 0 && keys[order[idx]] > ku
-                order[idx + 1] = order[idx]
-                idx -= 1
-            end
-            order[idx + 1] = u
-            cnt += 1
+            ok = keys[u] ÷ scale
+            min_out = min(min_out, ok)
+            max_out = max(max_out, ok)
+            buckets[ok + 1] |= UInt128(UInt64(1) << ((u - 1) & 63)) << 64
         end
-        prev_k = -1
-        @inbounds for i in 1:cnt
-            u = order[i]
-            ku = keys[u]
-            if ku != prev_k
+        order = p128.order
+        @inbounds for ok in min_out:max_out
+            m = buckets[ok + 1]
+            iszero(m) && continue
+            buckets[ok + 1] = UInt128(0)
+            if iszero(m & (m - UInt128(1)))
                 fragments += 1
-                p128.frag_masks[fragments] = UInt128(0)
-                prev_k = ku
+                p128.frag_masks[fragments] = m
+                continue
             end
-            p128.frag_masks[fragments] |= _bit128(u)
+            # Check if untouched (key 0) is mixed with `ok == 0, in_key > 0`.
+            m_zero = ok == 0 ? (m & untouched) : UInt128(0)
+            if !iszero(m_zero)
+                fragments += 1
+                p128.frag_masks[fragments] = m_zero
+                m &= ~m_zero
+                iszero(m) && continue
+                if iszero(m & (m - UInt128(1)))
+                    fragments += 1
+                    p128.frag_masks[fragments] = m
+                    continue
+                end
+            end
+            cnt = 0
+            blo = m % UInt64
+            while !iszero(blo)
+                u = trailing_zeros(blo) + 1
+                blo &= blo - UInt64(1)
+                ku = keys[u]
+                idx = cnt
+                while idx > 0 && keys[order[idx]] > ku
+                    order[idx + 1] = order[idx]
+                    idx -= 1
+                end
+                order[idx + 1] = u
+                cnt += 1
+            end
+            bhi = (m >> 64) % UInt64
+            while !iszero(bhi)
+                u = trailing_zeros(bhi) + 65
+                bhi &= bhi - UInt64(1)
+                ku = keys[u]
+                idx = cnt
+                while idx > 0 && keys[order[idx]] > ku
+                    order[idx + 1] = order[idx]
+                    idx -= 1
+                end
+                order[idx + 1] = u
+                cnt += 1
+            end
+            prev_k = -1
+            for i in 1:cnt
+                u = order[i]
+                ku = keys[u]
+                if ku != prev_k
+                    fragments += 1
+                    p128.frag_masks[fragments] = UInt128(0)
+                    prev_k = ku
+                end
+                p128.frag_masks[fragments] |= _bit128(u)
+            end
         end
     end
     return _packed128_apply_fragments!(p128, start, cell, fragments)
@@ -728,7 +781,8 @@ function _packed128_refine!(
         end
     end
 
-    if iszero(p128.non_singletons)
+    ns = p128.non_singletons
+    if iszero(ns)
         p128.target = 0
         p128.code = reinterpret(
             Int, (UInt64(0xcbf29ce484222325) ⊻ UInt64(n)) * 0x100000001b3
@@ -736,37 +790,39 @@ function _packed128_refine!(
     else
         target = 0
         target_size = typemax(Int)
-        code = UInt64(0xcbf29ce484222325)
-        cs = p128.cell_starts
-        lo = cs % UInt64
+        lo = ns % UInt64
         @inbounds while !iszero(lo)
             start = trailing_zeros(lo) + 1
             lo &= lo - UInt64(1)
             sz = count_ones(p128.start_masks[start])
-            code = (code ⊻ UInt64(sz)) * 0x100000001b3
-            if 1 < sz < target_size
+            if sz < target_size
                 target = start
                 target_size = sz
+                sz == 2 && break
             end
         end
-        hi = (cs >> 64) % UInt64
-        @inbounds while !iszero(hi)
-            start = trailing_zeros(hi) + 65
-            hi &= hi - UInt64(1)
-            sz = count_ones(p128.start_masks[start])
-            code = (code ⊻ UInt64(sz)) * 0x100000001b3
-            if 1 < sz < target_size
-                target = start
-                target_size = sz
+        if target_size > 2
+            hi = (ns >> 64) % UInt64
+            @inbounds while !iszero(hi)
+                start = trailing_zeros(hi) + 65
+                hi &= hi - UInt64(1)
+                sz = count_ones(p128.start_masks[start])
+                if sz < target_size
+                    target = start
+                    target_size = sz
+                    sz == 2 && break
+                end
             end
         end
         if target != 0 && depth <= 2 && target_size > 2
             target = _packed128_best_cell(p128)
         end
+        # `cell_starts` uniquely encodes the exact ordered sequence of cell sizes.
+        cs = p128.cell_starts
+        h = (UInt64(0xcbf29ce484222325) ⊻ (cs % UInt64)) * 0x100000001b3
+        h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
         p128.target = target
-        p128.code = reinterpret(
-            Int, (code ⊻ UInt64(p128.num_cells)) * 0x100000001b3
-        )
+        p128.code = reinterpret(Int, (h ⊻ UInt64(p128.num_cells)) * 0x100000001b3)
     end
     workspace.refinement_rounds += 1
     return nothing
