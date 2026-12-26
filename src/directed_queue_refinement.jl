@@ -23,6 +23,7 @@ mutable struct DirectedSparseRows
     # On a simple graph, `words` words per vertex hold its out- and in-neighbors as bits, and
     # `edges_per_vertex` is the average number of edges into a vertex, rounded up.
     bits::Bool
+    bits_ready::Bool
     words::Int
     edges_per_vertex::Int
     max_out_degree::Int
@@ -48,6 +49,7 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         true,
         true,
         false,
+        false,
         0,
         0,
         0,
@@ -55,6 +57,42 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         UInt64[],
         UInt64[],
     )
+end
+
+@inline function _ensure_row_bits!(rows::DirectedSparseRows)::Nothing
+    rows.bits_ready && return nothing
+    n = rows.num_vertices
+    words = rows.words
+    needed_bits = n * words
+    length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
+    out_bits = rows.out_bits
+    fill!(view(out_bits, 1:needed_bits), UInt64(0))
+    out_offsets = rows.out_offsets
+    out_targets = rows.out_targets
+    @inbounds for source in 1:n
+        base = (source - 1) * words
+        for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
+            target = out_targets[edge]
+            out_bits[base + ((target - 1) >> 6) + 1] |= UInt64(1) << ((target - 1) & 63)
+        end
+    end
+    if !rows.symmetric
+        length(rows.in_bits) < needed_bits && resize!(rows.in_bits, needed_bits)
+        in_bits = rows.in_bits
+        fill!(view(in_bits, 1:needed_bits), UInt64(0))
+        in_offsets = rows.in_offsets
+        in_sources = rows.in_sources
+        @inbounds for target in 1:n
+            base = (target - 1) * words
+            for edge in in_offsets[target]:(in_offsets[target + 1] - 1)
+                source = in_sources[edge]
+                in_bits[base + ((source - 1) >> 6) + 1] |=
+                    UInt64(1) << ((source - 1) & 63)
+            end
+        end
+    end
+    rows.bits_ready = true
+    return nothing
 end
 
 """
@@ -231,7 +269,7 @@ function _directed_rows_complete!(
         if copy_in
             copyto!(rows.in_offsets, 1, rows.out_offsets, 1, n + 1)
             copyto!(rows.in_sources, 1, rows.out_targets, 1, count)
-            copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
+            known_simple || copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
         end
         if !known_simple
             @inbounds for edge in 1:count
@@ -240,40 +278,61 @@ function _directed_rows_complete!(
         end
         rows.symmetric = true
     else
-        if want_bits
-            needed_bits = n * words
-            length(rows.in_bits) < needed_bits && resize!(rows.in_bits, needed_bits)
-            fill!(view(rows.in_bits, 1:needed_bits), UInt64(0))
-        end
         @inbounds rows.in_offsets[1] = 1
         @inbounds for vertex in 1:n
             rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
             cursor[vertex] = rows.in_offsets[vertex]
         end
-        @inbounds for source in 1:n
-            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-                target = rows.out_targets[edge]
-                slot = cursor[target]
-                weight = rows.out_weights[edge]
-                rows.in_sources[slot] = source
-                rows.in_weights[slot] = weight
-                cursor[target] = slot + 1
-                simple &= weight == 1
-                want_bits && (
-                    rows.in_bits[(target - 1) * words + ((source - 1) >> 6) + 1] |=
-                        UInt64(1) << ((source - 1) & 63)
-                )
+        if known_simple
+            out_offsets = rows.out_offsets
+            out_targets = rows.out_targets
+            in_sources = rows.in_sources
+            @inbounds for source in 1:n
+                for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
+                    target = out_targets[edge]
+                    slot = cursor[target]
+                    in_sources[slot] = source
+                    cursor[target] = slot + 1
+                end
+            end
+        else
+            @inbounds for source in 1:n
+                for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
+                    target = rows.out_targets[edge]
+                    slot = cursor[target]
+                    weight = rows.out_weights[edge]
+                    rows.in_sources[slot] = source
+                    rows.in_weights[slot] = weight
+                    cursor[target] = slot + 1
+                    simple &= weight == 1
+                end
             end
         end
         # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
         symmetric = true
         @inbounds for index in 1:(n + 1)
-            symmetric &= rows.out_offsets[index] == rows.in_offsets[index]
+            if rows.out_offsets[index] != rows.in_offsets[index]
+                symmetric = false
+                break
+            end
         end
-        @inbounds for edge in 1:count
-            symmetric &=
-                rows.out_targets[edge] == rows.in_sources[edge] &&
-                rows.out_weights[edge] == rows.in_weights[edge]
+        if symmetric
+            if simple
+                @inbounds for edge in 1:count
+                    if rows.out_targets[edge] != rows.in_sources[edge]
+                        symmetric = false
+                        break
+                    end
+                end
+            else
+                @inbounds for edge in 1:count
+                    if rows.out_targets[edge] != rows.in_sources[edge] ||
+                        rows.out_weights[edge] != rows.in_weights[edge]
+                        symmetric = false
+                        break
+                    end
+                end
+            end
         end
         rows.symmetric = symmetric
     end
@@ -318,20 +377,15 @@ function _directed_rows_complete!(
     rows.max_out_degree = max_out_degree
     rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
-    if rows.bits && !out_bits_ready
-        needed_bits = n * words
-        length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
-        fill!(view(rows.out_bits, 1:needed_bits), UInt64(0))
-        out_bits = rows.out_bits
-        @inbounds for source in 1:n
-            base = (source - 1) * words
-            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-                target = rows.out_targets[edge]
-                out_bits[base + ((target - 1) >> 6) + 1] |= UInt64(1) << ((target - 1) & 63)
-            end
-        end
-    end
+    rows.bits_ready = rows.bits && out_bits_ready && rows.symmetric
     return nothing
+end
+
+@inline function _all_unit_multiplicities(mults::Vector{Int})::Bool
+    @inbounds for i in eachindex(mults)
+        mults[i] == 1 || return false
+    end
+    return true
 end
 
 # Direct O(n + m) load from a single-edge-color ColoredMultigraph (distinct and sorted).
@@ -341,90 +395,92 @@ function _directed_rows_from_multigraph!(
 )::Nothing where {D}
     n = length(g.colors)
     rows.num_vertices = n
+    simple = _all_unit_multiplicities(g.multiplicities)
     if !D
         # Count total degree of each vertex (undirected edges stored once with u <= v).
+        out_offsets = rows.out_offsets
         @inbounds for v in 1:(n + 1)
-            rows.out_offsets[v] = 0
+            out_offsets[v] = 0
         end
+        g_offsets = g.offsets
+        g_targets = g.targets
         @inbounds for u in 1:n
-            for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
-                v = g.targets[idx]
-                rows.out_offsets[u + 1] += 1
-                u != v && (rows.out_offsets[v + 1] += 1)
+            for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                v = g_targets[idx]
+                out_offsets[u + 1] += 1
+                u != v && (out_offsets[v + 1] += 1)
             end
         end
-        @inbounds rows.out_offsets[1] = 1
+        @inbounds out_offsets[1] = 1
         @inbounds for v in 1:n
-            rows.out_offsets[v + 1] += rows.out_offsets[v]
-            cursor[v] = rows.out_offsets[v]
+            out_offsets[v + 1] += out_offsets[v]
+            cursor[v] = out_offsets[v]
         end
-        total = @inbounds rows.out_offsets[n + 1] - 1
-        if length(rows.out_targets) < total
-            resize!(rows.out_targets, total)
-            resize!(rows.out_weights, total)
-        end
-        words = cld(n, 64)
-        want_bits = !iszero(n) && cld(total, n) > words
-        if want_bits
-            needed_bits = n * words
-            length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
-            fill!(view(rows.out_bits, 1:needed_bits), UInt64(0))
-        end
-        out_bits = rows.out_bits
-        simple = true
+        total = @inbounds out_offsets[n + 1] - 1
+        length(rows.out_targets) < total && resize!(rows.out_targets, total)
+        out_targets = rows.out_targets
         # Iterating u = 1..n with sorted targets v >= u appends neighbors of every vertex
         # in strictly increasing order: all u' < w first, optional loop w, then v' > w.
-        @inbounds for u in 1:n
-            u_base = (u - 1) * words
-            u_word = ((u - 1) >> 6) + 1
-            u_bit = UInt64(1) << ((u - 1) & 63)
-            for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
-                v = g.targets[idx]
-                w = g.multiplicities[idx]
-                simple &= w == 1
-                su = cursor[u]
-                rows.out_targets[su] = v
-                rows.out_weights[su] = w
-                cursor[u] = su + 1
-                if want_bits
-                    out_bits[u_base + ((v - 1) >> 6) + 1] |= UInt64(1) << ((v - 1) & 63)
+        if simple
+            @inbounds for u in 1:n
+                for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                    v = g_targets[idx]
+                    su = cursor[u]
+                    out_targets[su] = v
+                    cursor[u] = su + 1
+                    if u != v
+                        sv = cursor[v]
+                        out_targets[sv] = u
+                        cursor[v] = sv + 1
+                    end
                 end
-                if u != v
-                    sv = cursor[v]
-                    rows.out_targets[sv] = u
-                    rows.out_weights[sv] = w
-                    cursor[v] = sv + 1
-                    if want_bits
-                        out_bits[(v - 1) * words + u_word] |= u_bit
+            end
+        else
+            length(rows.out_weights) < total && resize!(rows.out_weights, total)
+            out_weights = rows.out_weights
+            g_mults = g.multiplicities
+            @inbounds for u in 1:n
+                for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                    v = g_targets[idx]
+                    w = g_mults[idx]
+                    su = cursor[u]
+                    out_targets[su] = v
+                    out_weights[su] = w
+                    cursor[u] = su + 1
+                    if u != v
+                        sv = cursor[v]
+                        out_targets[sv] = u
+                        out_weights[sv] = w
+                        cursor[v] = sv + 1
                     end
                 end
             end
         end
         _directed_rows_complete!(
-            rows, cursor, want_bits, true; copy_in=false, known_simple=simple
+            rows, cursor, false, true; copy_in=false, known_simple=simple
         )
     else
         total = @inbounds g.offsets[n + 1] - 1
-        if length(rows.out_targets) < total
-            resize!(rows.out_targets, total)
-            resize!(rows.out_weights, total)
-        end
-        if length(rows.in_sources) < total
-            resize!(rows.in_sources, total)
-            resize!(rows.in_weights, total)
+        length(rows.out_targets) < total && resize!(rows.out_targets, total)
+        length(rows.in_sources) < total && resize!(rows.in_sources, total)
+        if !simple
+            length(rows.out_weights) < total && resize!(rows.out_weights, total)
+            length(rows.in_weights) < total && resize!(rows.in_weights, total)
         end
         copyto!(rows.out_offsets, 1, g.offsets, 1, n + 1)
         if total > 0
             copyto!(rows.out_targets, 1, g.targets, 1, total)
-            copyto!(rows.out_weights, 1, g.multiplicities, 1, total)
+            simple || copyto!(rows.out_weights, 1, g.multiplicities, 1, total)
         end
         @inbounds for v in 1:(n + 1)
             rows.in_offsets[v] = 0
         end
+        out_targets = rows.out_targets
+        in_offsets = rows.in_offsets
         @inbounds for e in 1:total
-            rows.in_offsets[rows.out_targets[e] + 1] += 1
+            in_offsets[out_targets[e] + 1] += 1
         end
-        _directed_rows_complete!(rows, cursor, false, false)
+        _directed_rows_complete!(rows, cursor, false, false; known_simple=simple)
     end
     return nothing
 end
@@ -445,68 +501,67 @@ function _directed_rows_from_component!(
     offsets = g.offsets
     targets = g.targets
     mults = g.multiplicities
+    simple = _all_unit_multiplicities(mults)
     if !D
+        out_offsets = rows.out_offsets
         @inbounds for v in 1:(sz + 1)
-            rows.out_offsets[v] = 0
+            out_offsets[v] = 0
         end
         @inbounds for i in 1:sz
             u = comp_vertices[first_v + i - 1]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                v = targets[idx]
-                lv = local_index[v]
-                rows.out_offsets[i + 1] += 1
-                i != lv && (rows.out_offsets[lv + 1] += 1)
-            end
-        end
-        @inbounds rows.out_offsets[1] = 1
-        @inbounds for i in 1:sz
-            rows.out_offsets[i + 1] += rows.out_offsets[i]
-            cursor[i] = rows.out_offsets[i]
-        end
-        total = @inbounds rows.out_offsets[sz + 1] - 1
-        if length(rows.out_targets) < total
-            resize!(rows.out_targets, total)
-            resize!(rows.out_weights, total)
-        end
-        words = cld(sz, 64)
-        want_bits = !iszero(sz) && cld(total, sz) > words
-        if want_bits
-            needed_bits = sz * words
-            length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
-            fill!(view(rows.out_bits, 1:needed_bits), UInt64(0))
-        end
-        out_bits = rows.out_bits
-        simple = true
-        # `comp_vertices` is sorted in increasing order, so local indices preserve order.
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            i_base = (i - 1) * words
-            i_word = ((i - 1) >> 6) + 1
-            i_bit = UInt64(1) << ((i - 1) & 63)
             for idx in offsets[u]:(offsets[u + 1] - 1)
                 lv = local_index[targets[idx]]
-                w = mults[idx]
-                simple &= w == 1
-                su = cursor[i]
-                rows.out_targets[su] = lv
-                rows.out_weights[su] = w
-                cursor[i] = su + 1
-                if want_bits
-                    out_bits[i_base + ((lv - 1) >> 6) + 1] |= UInt64(1) << ((lv - 1) & 63)
+                out_offsets[i + 1] += 1
+                i != lv && (out_offsets[lv + 1] += 1)
+            end
+        end
+        @inbounds out_offsets[1] = 1
+        @inbounds for i in 1:sz
+            out_offsets[i + 1] += out_offsets[i]
+            cursor[i] = out_offsets[i]
+        end
+        total = @inbounds out_offsets[sz + 1] - 1
+        length(rows.out_targets) < total && resize!(rows.out_targets, total)
+        out_targets = rows.out_targets
+        # `comp_vertices` is sorted in increasing order, so local indices preserve order.
+        if simple
+            @inbounds for i in 1:sz
+                u = comp_vertices[first_v + i - 1]
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = local_index[targets[idx]]
+                    su = cursor[i]
+                    out_targets[su] = lv
+                    cursor[i] = su + 1
+                    if i != lv
+                        sv = cursor[lv]
+                        out_targets[sv] = i
+                        cursor[lv] = sv + 1
+                    end
                 end
-                if i != lv
-                    sv = cursor[lv]
-                    rows.out_targets[sv] = i
-                    rows.out_weights[sv] = w
-                    cursor[lv] = sv + 1
-                    if want_bits
-                        out_bits[(lv - 1) * words + i_word] |= i_bit
+            end
+        else
+            length(rows.out_weights) < total && resize!(rows.out_weights, total)
+            out_weights = rows.out_weights
+            @inbounds for i in 1:sz
+                u = comp_vertices[first_v + i - 1]
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = local_index[targets[idx]]
+                    w = mults[idx]
+                    su = cursor[i]
+                    out_targets[su] = lv
+                    out_weights[su] = w
+                    cursor[i] = su + 1
+                    if i != lv
+                        sv = cursor[lv]
+                        out_targets[sv] = i
+                        out_weights[sv] = w
+                        cursor[lv] = sv + 1
                     end
                 end
             end
         end
         _directed_rows_complete!(
-            rows, cursor, want_bits, true; copy_in=false, known_simple=simple
+            rows, cursor, false, true; copy_in=false, known_simple=simple
         )
     else
         @inbounds rows.out_offsets[1] = 1
@@ -519,26 +574,39 @@ function _directed_rows_from_component!(
             total += offsets[u + 1] - offsets[u]
             rows.out_offsets[i + 1] = total + 1
         end
-        if length(rows.out_targets) < total
-            resize!(rows.out_targets, total)
-            resize!(rows.out_weights, total)
-        end
-        if length(rows.in_sources) < total
-            resize!(rows.in_sources, total)
-            resize!(rows.in_weights, total)
+        length(rows.out_targets) < total && resize!(rows.out_targets, total)
+        length(rows.in_sources) < total && resize!(rows.in_sources, total)
+        if !simple
+            length(rows.out_weights) < total && resize!(rows.out_weights, total)
+            length(rows.in_weights) < total && resize!(rows.in_weights, total)
         end
         pos = 0
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                lv = local_index[targets[idx]]
-                pos += 1
-                rows.out_targets[pos] = lv
-                rows.out_weights[pos] = mults[idx]
-                rows.in_offsets[lv + 1] += 1
+        out_targets = rows.out_targets
+        in_offsets = rows.in_offsets
+        if simple
+            @inbounds for i in 1:sz
+                u = comp_vertices[first_v + i - 1]
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = local_index[targets[idx]]
+                    pos += 1
+                    out_targets[pos] = lv
+                    in_offsets[lv + 1] += 1
+                end
+            end
+        else
+            out_weights = rows.out_weights
+            @inbounds for i in 1:sz
+                u = comp_vertices[first_v + i - 1]
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = local_index[targets[idx]]
+                    pos += 1
+                    out_targets[pos] = lv
+                    out_weights[pos] = mults[idx]
+                    in_offsets[lv + 1] += 1
+                end
             end
         end
-        _directed_rows_complete!(rows, cursor, false, false)
+        _directed_rows_complete!(rows, cursor, false, false; known_simple=simple)
     end
     return nothing
 end
@@ -559,11 +627,13 @@ function _directed_queue_write_buffer!(
     multiplicities = buffer.canonical_multiplicities
     if !isempty(multiplicities)
         fill!(view(multiplicities, 1:(n * n)), 0)
+        simple = rows.simple
         @inbounds for source in 1:n
             offset = (buffer.old_to_canonical[source] - 1) * n
             for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
                 canonical_target = buffer.old_to_canonical[rows.out_targets[edge]]
-                multiplicities[offset + canonical_target] = rows.out_weights[edge]
+                multiplicities[offset + canonical_target] =
+                    simple ? 1 : rows.out_weights[edge]
             end
         end
     end
@@ -619,31 +689,58 @@ end
     return nothing
 end
 
-# The lowest queued start, or 0.
-# The first queued singleton, as nauty prefers singleton splitters, else the first queued cell.
-@inline function _directed_queue_first(scratch::DirectedQueueRefinementScratch, n::Int)::Int
+# Pops and returns the lowest queued singleton start, else the lowest queued cell start,
+# or 0.
+@inline function _directed_queue_pop!(scratch::DirectedQueueRefinementScratch, n::Int)::Int
     if n <= 4096
         ss = scratch.queued_singletons_summary[]
         if !iszero(ss)
             word = trailing_zeros(ss) + 1
-            bits = @inbounds scratch.queued_singletons[word]
-            return ((word - 1) << 6) + trailing_zeros(bits) + 1
+            @inbounds begin
+                s = scratch.queued_singletons[word]
+                bit = s & -s
+                ns = s ⊻ bit
+                scratch.queued_singletons[word] = ns
+                if iszero(ns)
+                    scratch.queued_singletons_summary[] = ss ⊻ (UInt64(1) << (word - 1))
+                end
+                q = scratch.queued[word] & ~bit
+                scratch.queued[word] = q
+                iszero(q) && (scratch.queued_summary[] &= ~(UInt64(1) << (word - 1)))
+            end
+            return ((word - 1) << 6) + trailing_zeros(bit) + 1
         end
         qs = scratch.queued_summary[]
         if !iszero(qs)
             word = trailing_zeros(qs) + 1
-            bits = @inbounds scratch.queued[word]
-            return ((word - 1) << 6) + trailing_zeros(bits) + 1
+            @inbounds begin
+                q = scratch.queued[word]
+                bit = q & -q
+                nq = q ⊻ bit
+                scratch.queued[word] = nq
+                iszero(nq) && (scratch.queued_summary[] = qs ⊻ (UInt64(1) << (word - 1)))
+            end
+            return ((word - 1) << 6) + trailing_zeros(bit) + 1
         end
         return 0
     end
-    @inbounds for word in 1:cld(n, 64)
-        bits = scratch.queued_singletons[word]
-        iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
+    words = cld(n, 64)
+    @inbounds for word in 1:words
+        s = scratch.queued_singletons[word]
+        if !iszero(s)
+            bit = s & -s
+            scratch.queued_singletons[word] = s ⊻ bit
+            scratch.queued[word] &= ~bit
+            return ((word - 1) << 6) + trailing_zeros(bit) + 1
+        end
     end
-    @inbounds for word in 1:cld(n, 64)
-        bits = scratch.queued[word]
-        iszero(bits) || return ((word - 1) << 6) + trailing_zeros(bits) + 1
+    @inbounds for word in 1:words
+        q = scratch.queued[word]
+        if !iszero(q)
+            bit = q & -q
+            scratch.queued[word] = q ⊻ bit
+            return ((word - 1) << 6) + trailing_zeros(bit) + 1
+        end
     end
     return 0
 end
@@ -803,6 +900,7 @@ end
     end
     words = rows.words
     if rows.bits && splitter_size * rows.edges_per_vertex > n * words
+        _ensure_row_bits!(rows)
         # A large splitter: each vertex outside the singleton cells counts its neighbors in
         # the splitter by bits. The keys are those of the edge loop below.
         splitter_bits = scratch.splitter_bits
@@ -871,6 +969,34 @@ end
                     touched[touched_count] = target
                 end
                 keys[target] = k + out_weights[edge]
+            end
+        end
+    elseif rows.simple
+        in_offsets = rows.in_offsets
+        in_sources = rows.in_sources
+        @inbounds for index in 1:splitter_size
+            member = splitter[index]
+            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                target = out_targets[edge]
+                start = vstart[target]
+                cend[start] == start && continue
+                k = keys[target]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = target
+                end
+                keys[target] = k + 1
+            end
+            for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
+                source = in_sources[edge]
+                start = vstart[source]
+                cend[start] == start && continue
+                k = keys[source]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = source
+                end
+                keys[source] = k + scale
             end
         end
     else
@@ -1552,24 +1678,21 @@ function _directed_queue_refine!(
         stop = @inbounds scratch.cell_end[target_start]
         other = @inbounds scratch.position[chosen]
         @inbounds begin
-            first_v = scratch.lab[target_start]
-            scratch.lab[other] = first_v
-            scratch.lab[target_start] = chosen
-            scratch.position[first_v] = other
-            scratch.position[chosen] = target_start
-            _directed_queue_record_split!(scratch, target_start, target_start + 1, stop)
-            scratch.cell_end[target_start] = target_start
-            next_start = target_start + 1
-            scratch.cell_end[next_start] = stop
-            for pos in next_start:stop
-                scratch.vertex_start[scratch.lab[pos]] = next_start
-            end
+            last_v = scratch.lab[stop]
+            scratch.lab[other] = last_v
+            scratch.lab[stop] = chosen
+            scratch.position[last_v] = other
+            scratch.position[chosen] = stop
+            _directed_queue_record_split!(scratch, target_start, stop, stop)
+            scratch.cell_end[target_start] = stop - 1
+            scratch.cell_end[stop] = stop
+            scratch.vertex_start[chosen] = stop
             for word in 1:cld(n, 64)
                 scratch.queued[word] = UInt64(0)
                 scratch.queued_singletons[word] = UInt64(0)
             end
-            word = ((target_start - 1) >> 6) + 1
-            bit = UInt64(1) << ((target_start - 1) & 63)
+            word = ((stop - 1) >> 6) + 1
+            bit = UInt64(1) << ((stop - 1) & 63)
             scratch.queued[word] = bit
             scratch.queued_singletons[word] = bit
             sbit = word <= 64 ? (UInt64(1) << (word - 1)) : UInt64(0)
@@ -1581,9 +1704,8 @@ function _directed_queue_refine!(
     trace = UInt64(0xcbf29ce484222325)
     @inbounds if !skip_queue
         while cells < n
-            start = _directed_queue_first(scratch, n)
+            start = _directed_queue_pop!(scratch, n)
             iszero(start) && break
-            _directed_queue_set_queued!(scratch, start, false)
             scratch.round_hash[] = UInt64(0)
             delta = _directed_queue_split!(scratch, rows, start)
             cells += delta
@@ -1825,6 +1947,7 @@ end
 # Exact twins on a graph with neighbor bits: outside `left` and `right` their rows of bits
 # agree, and the four entries between them match under the swap.
 function _directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::Bool
+    _ensure_row_bits!(rows)
     words = rows.words
     _directed_bit(rows.out_bits, left, words, left) ==
     _directed_bit(rows.out_bits, right, words, right) || return false
@@ -1860,6 +1983,7 @@ function _directed_bit_automorphism(
     rows::DirectedSparseRows,
     reference::Vector{Int},
 )::Bool
+    _ensure_row_bits!(rows)
     n = rows.num_vertices
     perm = scratch.cursor
     @inbounds for pos in 1:n
@@ -1997,10 +2121,10 @@ function _directed_sparse_automorphism(
             continue
         end
         for edge in im_lo:im_hi
-            row[out_targets[edge]] = out_weights[edge]
+            row[out_targets[edge]] = simple ? 1 : out_weights[edge]
         end
         for edge in lo:hi
-            if row[perm[out_targets[edge]]] != out_weights[edge]
+            if row[perm[out_targets[edge]]] != (simple ? 1 : out_weights[edge])
                 automorphism = false
                 break
             end
@@ -2035,6 +2159,7 @@ function _directed_leaf_compare(
         current_position[current[canonical_vertex]] = canonical_vertex
         reference_position[reference[canonical_vertex]] = canonical_vertex
     end
+    simple = rows.simple
     @inbounds for canonical_source in 1:n
         current_source = current[canonical_source]
         reference_source = reference[canonical_source]
@@ -2043,10 +2168,12 @@ function _directed_leaf_compare(
         reference_edges =
             rows.out_offsets[reference_source]:(rows.out_offsets[reference_source + 1] - 1)
         for edge in current_edges
-            row_current[current_position[rows.out_targets[edge]]] = rows.out_weights[edge]
+            row_current[current_position[rows.out_targets[edge]]] =
+                simple ? 1 : rows.out_weights[edge]
         end
         for edge in reference_edges
-            row_reference[reference_position[rows.out_targets[edge]]] = rows.out_weights[edge]
+            row_reference[reference_position[rows.out_targets[edge]]] =
+                simple ? 1 : rows.out_weights[edge]
         end
         column = n + 1
         for edge in current_edges
@@ -2086,14 +2213,14 @@ function _directed_leaf_hash(
         pos[inv[c]] = c
     end
     h = UInt64(0xcbf29ce484222325)
+    simple = rows.simple
     @inbounds for c in 1:n
         u = inv[c]
         s = UInt64(0)
         x = UInt64(0)
         for edge in rows.out_offsets[u]:(rows.out_offsets[u + 1] - 1)
-            k = _splitmix64(
-                (UInt64(pos[rows.out_targets[edge]]) << 16) ⊻ UInt64(rows.out_weights[edge])
-            )
+            w = simple ? UInt64(1) : UInt64(rows.out_weights[edge])
+            k = _splitmix64((UInt64(pos[rows.out_targets[edge]]) << 16) ⊻ w)
             s += k
             x ⊻= k
         end
@@ -2111,8 +2238,9 @@ function _directed_twins(
     left_out = rows.out_offsets[left]:(rows.out_offsets[left + 1] - 1)
     right_out = rows.out_offsets[right]:(rows.out_offsets[right + 1] - 1)
     length(left_out) == length(right_out) || return false
+    simple = rows.simple
     @inbounds for edge in right_out
-        row[rows.out_targets[edge]] = rows.out_weights[edge]
+        row[rows.out_targets[edge]] = simple ? 1 : rows.out_weights[edge]
     end
     twins = true
     @inbounds for edge in left_out
@@ -2124,7 +2252,7 @@ function _directed_twins(
         else
             target
         end
-        if row[swapped] != rows.out_weights[edge]
+        if row[swapped] != (simple ? 1 : rows.out_weights[edge])
             twins = false
             break
         end
@@ -2141,13 +2269,13 @@ function _directed_twins(
     @inbounds for edge in right_in
         source = rows.in_sources[edge]
         (source == left || source == right) && continue
-        row[source] = rows.in_weights[edge]
+        row[source] = simple ? 1 : rows.in_weights[edge]
         outside += 1
     end
     @inbounds for edge in left_in
         source = rows.in_sources[edge]
         (source == left || source == right) && continue
-        if row[source] != rows.in_weights[edge]
+        if row[source] != (simple ? 1 : rows.in_weights[edge])
             twins = false
             break
         end
@@ -2163,7 +2291,7 @@ function _packed128_prepare!(
     p128::Packed128RefinementScratch, rows::DirectedSparseRows, n::Int
 )::Nothing
     p128.symmetric = rows.symmetric
-    if rows.bits && rows.words == 2
+    if rows.bits_ready && rows.words == 2
         @inbounds for v in 1:n
             off = (v - 1) * 2
             p128.out_rows[v] =
