@@ -1,0 +1,692 @@
+# --- Incremental Schreier-Sims BSGS and targeted experimental walks ---
+
+const _SS_MAX_PERMS = 512
+
+@inline function _ss_rand!(ss::DirectedSchreierSimsScratch)::UInt64
+    x = ss.rng_state + UInt64(0x9e3779b97f4a7c15)
+    ss.rng_state = x
+    z = (x ⊻ (x >> 30)) * UInt64(0xbf58476d1ce4e5b9)
+    z = (z ⊻ (z >> 27)) * UInt64(0x94d049bb133111eb)
+    return z ⊻ (z >> 31)
+end
+
+@inline function _ss_eval_word(
+    perms::Vector{Int32},
+    inv_perms::Vector{Int32},
+    n::Int,
+    word_ids::Vector{Int32},
+    wlen::Int,
+    x::Int,
+)::Int
+    @inbounds for i in 1:wlen
+        id = Int(word_ids[i])
+        x = if id > 0
+            Int(perms[(id - 1) * n + x])
+        else
+            Int(inv_perms[(-id - 1) * n + x])
+        end
+    end
+    return x
+end
+
+# Cache-friendly layer-by-layer application of `word_ids[1:wlen]` to `h[1:n]`:
+# streams sequentially through `h[1:n]` and indexes one L1-resident perm row per step.
+@inline function _ss_apply_word_to_perm!(
+    h::Vector{Int32},
+    perms::Vector{Int32},
+    inv_perms::Vector{Int32},
+    n::Int,
+    word_ids::Vector{Int32},
+    wlen::Int,
+)::Nothing
+    @inbounds for i in 1:wlen
+        id = Int(word_ids[i])
+        if id > 0
+            off = (id - 1) * n
+            for v in 1:n
+                h[v] = perms[off + Int(h[v])]
+            end
+        else
+            off = (-id - 1) * n
+            for v in 1:n
+                h[v] = inv_perms[off + Int(h[v])]
+            end
+        end
+    end
+    return nothing
+end
+
+function _ss_prepare!(
+    ss::DirectedSchreierSimsScratch, n::Int, L::Int, total_targets::Int
+)::Nothing
+    ss.stride = n
+    ss.num_perms = 0
+    ss.level_depth = L
+    ss.unioned_above = L + 1
+    if ss.perm_cap < 32 || length(ss.perms) < 32 * n
+        ss.perm_cap = max(ss.perm_cap, 32)
+        resize!(ss.perms, ss.perm_cap * n)
+        resize!(ss.inv_perms, ss.perm_cap * n)
+        resize!(ss.perm_next, ss.perm_cap)
+    end
+    length(ss.level_head) < L && resize!(ss.level_head, L)
+    length(ss.orbit_len) < L && resize!(ss.orbit_len, L)
+    length(ss.target_starts) < L && resize!(ss.target_starts, L)
+    length(ss.target_sizes) < L && resize!(ss.target_sizes, L)
+    needed_schreier = L * n
+    length(ss.schreier_gen) < needed_schreier && resize!(ss.schreier_gen, needed_schreier)
+    length(ss.schreier_prev) < needed_schreier && resize!(ss.schreier_prev, needed_schreier)
+    length(ss.orbit_pts) < total_targets && resize!(ss.orbit_pts, total_targets)
+    length(ss.dead) < total_targets && resize!(ss.dead, total_targets)
+    length(ss.sift_perm) < n && resize!(ss.sift_perm, n)
+    length(ss.word_ids) < 256 && resize!(ss.word_ids, 256)
+    length(ss.rev_buf) < n && resize!(ss.rev_buf, n)
+    @inbounds for i in 1:L
+        ss.level_head[i] = Int32(0)
+        ss.orbit_len[i] = Int32(0)
+    end
+    @inbounds for i in 1:needed_schreier
+        ss.schreier_gen[i] = Int32(0)
+    end
+    @inbounds for i in 1:total_targets
+        ss.dead[i] = UInt8(0)
+    end
+    ss.rng_state = UInt64(0x9e3779b97f4a7c15) ⊻ (UInt64(n) << 17) ⊻ UInt64(L)
+    return nothing
+end
+
+function _ss_alloc_perm!(ss::DirectedSchreierSimsScratch, n::Int, h::Vector{Int32})::Int
+    p = ss.num_perms + 1
+    p > _SS_MAX_PERMS && return 0
+    if p > ss.perm_cap || p * n > length(ss.perms)
+        new_cap = min(_SS_MAX_PERMS, max(p, 2 * ss.perm_cap, 32))
+        ss.perm_cap = new_cap
+        resize!(ss.perms, new_cap * n)
+        resize!(ss.inv_perms, new_cap * n)
+        resize!(ss.perm_next, new_cap)
+    end
+    ss.num_perms = p
+    off = (p - 1) * n
+    perms = ss.perms
+    inv_perms = ss.inv_perms
+    @inbounds for v in 1:n
+        img = h[v]
+        perms[off + v] = img
+        inv_perms[off + Int(img)] = Int32(v)
+    end
+    @inbounds ss.perm_next[p] = Int32(0)
+    return p
+end
+
+# Propagates a newly added strong generator `new_p` at level `added_level` into the
+# Schreier trees of all unsaturated levels `j in added_level:-1:1`, using both `g` (+g)
+# and `g^{-1}` (-g) edges to keep Schreier tree depths shallow.
+function _ss_propagate_generator!(
+    ss::DirectedSchreierSimsScratch,
+    target_offsets::Vector{Int},
+    n::Int,
+    L::Int,
+    added_level::Int,
+    new_p::Int,
+)::Nothing
+    perms = ss.perms
+    inv_perms = ss.inv_perms
+    sgen = ss.schreier_gen
+    sprev = ss.schreier_prev
+    opts = ss.orbit_pts
+    olen = ss.orbit_len
+    tsizes = ss.target_sizes
+    lhead = ss.level_head
+    pnext = ss.perm_next
+    new_off = (new_p - 1) * n
+    @inbounds for j in added_level:-1:1
+        ts = tsizes[j]
+        cur_len = Int(olen[j])
+        cur_len >= ts && continue
+        off = (j - 1) * n
+        base = target_offsets[j]
+        old_len = cur_len
+        for idx in 1:old_len
+            u = Int(opts[base + idx])
+            v = Int(perms[new_off + u])
+            if iszero(sgen[off + v])
+                sgen[off + v] = Int32(new_p)
+                sprev[off + v] = Int32(u)
+                cur_len += 1
+                opts[base + cur_len] = Int32(v)
+                cur_len >= ts && break
+            end
+            v2 = Int(inv_perms[new_off + u])
+            if iszero(sgen[off + v2])
+                sgen[off + v2] = Int32(-new_p)
+                sprev[off + v2] = Int32(u)
+                cur_len += 1
+                opts[base + cur_len] = Int32(v2)
+                cur_len >= ts && break
+            end
+        end
+        q = old_len + 1
+        while q <= cur_len && cur_len < ts
+            u = Int(opts[base + q])
+            q += 1
+            for k in j:L
+                g = Int(lhead[k])
+                while !iszero(g)
+                    goff = (g - 1) * n
+                    v = Int(perms[goff + u])
+                    if iszero(sgen[off + v])
+                        sgen[off + v] = Int32(g)
+                        sprev[off + v] = Int32(u)
+                        cur_len += 1
+                        opts[base + cur_len] = Int32(v)
+                        cur_len >= ts && break
+                    end
+                    v2 = Int(inv_perms[goff + u])
+                    if iszero(sgen[off + v2])
+                        sgen[off + v2] = Int32(-g)
+                        sprev[off + v2] = Int32(u)
+                        cur_len += 1
+                        opts[base + cur_len] = Int32(v2)
+                        cur_len >= ts && break
+                    end
+                    g = Int(pnext[g])
+                end
+                cur_len >= ts && break
+            end
+        end
+        olen[j] = Int32(cur_len)
+    end
+    return nothing
+end
+
+@inline function _ss_append_inv_coset!(
+    ss::DirectedSchreierSimsScratch, off::Int, w::Int, b::Int, wlen::Int
+)::Int
+    sgen = ss.schreier_gen
+    sprev = ss.schreier_prev
+    word_ids = ss.word_ids
+    cur = w
+    @inbounds while cur != b
+        wlen += 1
+        if wlen > length(word_ids)
+            resize!(word_ids, 2 * length(word_ids))
+        end
+        word_ids[wlen] = -sgen[off + cur]
+        cur = Int(sprev[off + cur])
+    end
+    return wlen
+end
+
+# Point-lazy sift of a full permutation `h` (verified automorphism fixing `b_1..b_{start-1}`).
+# Evaluates only base points through the stripped word; materializes layer-by-layer only when
+# a genuinely new strong generator is found (or if the word length exceeds 16).
+function _ss_sift_perm_and_add!(
+    ss::DirectedSchreierSimsScratch,
+    first_path::Vector{Int},
+    target_offsets::Vector{Int},
+    n::Int,
+    L::Int,
+    h::Vector{Int32},
+    start_level::Int,
+)::Int
+    perms = ss.perms
+    inv_perms = ss.inv_perms
+    sgen = ss.schreier_gen
+    word_ids = ss.word_ids
+    wlen = 0
+    @inbounds for d in start_level:L
+        b = first_path[d]
+        w = _ss_eval_word(perms, inv_perms, n, word_ids, wlen, Int(h[b]))
+        w == b && continue
+        off = (d - 1) * n
+        if iszero(sgen[off + w])
+            wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            p = _ss_alloc_perm!(ss, n, h)
+            iszero(p) && return 0
+            ss.perm_next[p] = ss.level_head[d]
+            ss.level_head[d] = Int32(p)
+            _ss_propagate_generator!(ss, target_offsets, n, L, d, p)
+            return d
+        end
+        wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
+        if wlen >= 16
+            _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            wlen = 0
+        end
+    end
+    return 0
+end
+
+# Point-lazy sift of a word `ss.word_ids[1:wlen]` (fixing `b_1..b_{start_level-1}`).
+function _ss_sift_word_and_add!(
+    ss::DirectedSchreierSimsScratch,
+    first_path::Vector{Int},
+    target_offsets::Vector{Int},
+    n::Int,
+    L::Int,
+    wlen::Int,
+    start_level::Int,
+)::Int
+    perms = ss.perms
+    inv_perms = ss.inv_perms
+    sgen = ss.schreier_gen
+    word_ids = ss.word_ids
+    h = ss.sift_perm
+    materialized = false
+    @inbounds for d in start_level:L
+        b = first_path[d]
+        x0 = materialized ? Int(h[b]) : b
+        w = _ss_eval_word(perms, inv_perms, n, word_ids, wlen, x0)
+        w == b && continue
+        off = (d - 1) * n
+        if iszero(sgen[off + w])
+            if !materialized
+                for v in 1:n
+                    h[v] = Int32(v)
+                end
+            end
+            wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            p = _ss_alloc_perm!(ss, n, h)
+            iszero(p) && return 0
+            ss.perm_next[p] = ss.level_head[d]
+            ss.level_head[d] = Int32(p)
+            _ss_propagate_generator!(ss, target_offsets, n, L, d, p)
+            return d
+        end
+        wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
+        if wlen >= 16
+            if !materialized
+                for v in 1:n
+                    h[v] = Int32(v)
+                end
+                materialized = true
+            end
+            _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            wlen = 0
+        end
+    end
+    return 0
+end
+
+# Bounded point-lazy random Schreier closure running deep-to-shallow (`d_max - 1` up to `1`)
+# so deeper unsaturated levels get short-word Schreier generators first.
+function _ss_schreier_closure!(
+    ss::DirectedSchreierSimsScratch,
+    first_path::Vector{Int},
+    target_offsets::Vector{Int},
+    n::Int,
+    L::Int,
+    max_sifts::Int,
+)::Nothing
+    sgen = ss.schreier_gen
+    sprev = ss.schreier_prev
+    opts = ss.orbit_pts
+    olen = ss.orbit_len
+    tsizes = ss.target_sizes
+    lhead = ss.level_head
+    pnext = ss.perm_next
+    word_ids = ss.word_ids
+    rev_buf = ss.rev_buf
+
+    sifts = 0
+    @inbounds while sifts < max_sifts
+        d_max = 0
+        for d in L:-1:1
+            if Int(olen[d]) < tsizes[d]
+                d_max = d
+                break
+            end
+        end
+        iszero(d_max) && return nothing
+
+        added_any = false
+        for d in min(d_max, L - 1):-1:1
+            ol = Int(olen[d])
+            ol >= 2 || continue
+            off = (d - 1) * n
+            base = target_offsets[d]
+            b = first_path[d]
+            trials = min(ol - 1, 2)
+            for _ in 1:trials
+                sifts >= max_sifts && return nothing
+                sifts += 1
+                w_idx = Int(mod(_ss_rand!(ss), UInt64(ol - 1))) + 2
+                w = Int(opts[base + w_idx])
+
+                g_chosen = 0
+                k0 = d + Int(mod(_ss_rand!(ss), UInt64(L - d + 1)))
+                for step in 0:(L - d)
+                    k = d + mod(k0 - d + step, L - d + 1)
+                    h0 = Int(lhead[k])
+                    if !iszero(h0)
+                        hops = Int(_ss_rand!(ss) & UInt64(3))
+                        g = h0
+                        for _ in 1:hops
+                            nxt = Int(pnext[g])
+                            iszero(nxt) && break
+                            g = nxt
+                        end
+                        g_chosen = g
+                        break
+                    end
+                end
+                iszero(g_chosen) && break
+
+                rlen = 0
+                cur = w
+                while cur != b
+                    rlen += 1
+                    rev_buf[rlen] = sgen[off + cur]
+                    cur = Int(sprev[off + cur])
+                end
+                wlen = rlen + 1
+                if wlen > length(word_ids)
+                    resize!(word_ids, max(wlen, 2 * length(word_ids)))
+                end
+                for i in 1:rlen
+                    word_ids[i] = rev_buf[rlen - i + 1]
+                end
+                word_ids[wlen] = Int32(g_chosen)
+
+                added = _ss_sift_word_and_add!(
+                    ss, first_path, target_offsets, n, L, wlen, d
+                )
+                if added > 0
+                    added_any = true
+                    break
+                end
+            end
+        end
+        added_any || return nothing
+    end
+    return nothing
+end
+
+function _ss_union_level_orbits!(
+    ss::DirectedSchreierSimsScratch,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    level::Int,
+)::Nothing
+    p = Int(@inbounds ss.level_head[level])
+    perms = ss.perms
+    pnext = ss.perm_next
+    @inbounds while !iszero(p)
+        off = (p - 1) * n
+        for v in 1:n
+            img = Int(perms[off + v])
+            img != v && _directed_orbit_union!(workspace, v, img)
+        end
+        p = Int(pnext[p])
+    end
+    return nothing
+end
+
+# Stores a verified automorphism `h` (images of `1:n`) into `workspace.generator_images`
+# (for off-first-path pruning) and `workspace.recorded` (when recording mode is enabled).
+function _ss_record_automorphism!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, h::Vector{Int32}
+)::Nothing
+    if workspace.recording
+        old_len = length(workspace.recorded)
+        resize!(workspace.recorded, old_len + n)
+        @inbounds for v in 1:n
+            workspace.recorded[old_len + v] = Int(h[v])
+        end
+    end
+    if workspace.generator_count < _DIRECTED_STORED_GENERATORS
+        stride = length(workspace.colors)
+        needed = (workspace.generator_count + 1) * stride
+        if length(workspace.generator_images) < needed
+            cur_gens = div(length(workspace.generator_images), max(stride, 1))
+            new_gens = min(
+                _DIRECTED_STORED_GENERATORS,
+                max(workspace.generator_count + 1, 8, 2 * cur_gens),
+            )
+            resize!(workspace.generator_images, new_gens * stride)
+        end
+        offset = workspace.generator_count * stride
+        @inbounds for v in 1:n
+            workspace.generator_images[offset + v] = Int(h[v])
+        end
+        workspace.generator_count += 1
+    end
+    return nothing
+end
+
+# Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
+# keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
+function _directed_run_schreier_sims!(
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {R,G}
+    L = depth - 1
+    n = graph.num_vertices
+    total_targets = @inbounds workspace.target_offsets[depth]
+    ss = if isempty(workspace.schreier_sims)
+        s = DirectedSchreierSimsScratch()
+        push!(workspace.schreier_sims, s)
+        s
+    else
+        @inbounds workspace.schreier_sims[1]
+    end
+    _ss_prepare!(ss, n, L, total_targets)
+
+    @inbounds for d in 1:L
+        ts = workspace.target_offsets[d + 1] - workspace.target_offsets[d]
+        ss.target_starts[d] = workspace.first_target_starts[d]
+        ss.target_sizes[d] = ts
+        b = workspace.first_path[d]
+        ss.schreier_gen[(d - 1) * n + b] = Int32(-1)
+        ss.schreier_prev[(d - 1) * n + b] = Int32(b)
+        ss.orbit_pts[workspace.target_offsets[d] + 1] = Int32(b)
+        ss.orbit_len[d] = Int32(1)
+    end
+
+    h = ss.sift_perm
+    @inbounds for d in 1:L
+        b = workspace.first_path[d]
+        base = workspace.target_offsets[d]
+        ts = ss.target_sizes[d]
+        for idx in 2:ts
+            w = workspace.target_members[base + idx]
+            _directed_twins(refine!, graph, b, w) || continue
+            for x in 1:n
+                h[x] = Int32(x)
+            end
+            h[b] = Int32(w)
+            h[w] = Int32(b)
+            _ss_sift_perm_and_add!(
+                ss, workspace.first_path, workspace.target_offsets, n, L, h, d
+            )
+        end
+    end
+
+    bottom_up = @inbounds ss.target_sizes[1] <= 4
+    cur_prefix = depth
+    max_walks = min(max(3 * L, 24), 96)
+    max_fails = 5
+    total_walks = 0
+    consecutive_fails = 0
+    d0 = bottom_up ? L : 1
+    first_path = workspace.first_path
+    first_codes = workspace.first_codes
+    t_offsets = workspace.target_offsets
+    t_members = workspace.target_members
+
+    while total_walks < max_walks && consecutive_fails < max_fails
+        found_d0 = false
+        @inbounds for step in 0:(L - 1)
+            cand_d = bottom_up ? mod1(d0 - step, L) : mod1(d0 + step, L)
+            Int(ss.orbit_len[cand_d]) < ss.target_sizes[cand_d] || continue
+            off = (cand_d - 1) * n
+            base = t_offsets[cand_d]
+            ts = ss.target_sizes[cand_d]
+            has_live = false
+            for idx in 2:ts
+                iszero(ss.dead[base + idx]) || continue
+                if iszero(ss.schreier_gen[off + t_members[base + idx]])
+                    has_live = true
+                    break
+                end
+            end
+            if has_live
+                d0 = cand_d
+                found_d0 = true
+                break
+            end
+        end
+        found_d0 || break
+
+        off0 = (d0 - 1) * n
+        base0 = t_offsets[d0]
+        ts0 = ss.target_sizes[d0]
+        live_count = 0
+        @inbounds for idx in 2:ts0
+            if iszero(ss.dead[base0 + idx]) &&
+                iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
+                live_count += 1
+            end
+        end
+        iszero(live_count) && break
+        pick_k = Int(mod(_ss_rand!(ss), UInt64(live_count))) + 1
+        w0 = 0
+        w0_idx = 0
+        seen_live = 0
+        @inbounds for idx in 2:ts0
+            if iszero(ss.dead[base0 + idx]) &&
+                iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
+                seen_live += 1
+                if seen_live == pick_k
+                    w0 = t_members[base0 + idx]
+                    w0_idx = idx
+                    break
+                end
+            end
+        end
+
+        total_walks += 1
+
+        if cur_prefix > d0
+            for cd in cur_prefix:-1:(d0 + 1)
+                _directed_restore_parent!(refine!, workspace, cd)
+            end
+            cur_prefix = d0
+        elseif cur_prefix < d0
+            @inbounds for d in cur_prefix:(d0 - 1)
+                workspace.current_path[d] = first_path[d]
+                _directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
+            end
+            cur_prefix = d0
+        end
+
+        reached = d0
+        ok = true
+        @inbounds begin
+            workspace.current_path[d0] = w0
+            code, is_disc = _directed_walk_step!(
+                refine!, workspace, graph, d0 + 1, ss.target_starts[d0]
+            )
+            reached = d0 + 1
+            if code != first_codes[d0 + 1] || (is_disc != (d0 == L))
+                ss.dead[base0 + w0_idx] = UInt8(1)
+                ok = false
+            end
+        end
+        if ok
+            @inbounds for d in (d0 + 1):L
+                tstart = ss.target_starts[d]
+                sz = _directed_walk_cell_size(refine!, tstart)
+                if sz != ss.target_sizes[d]
+                    ok = false
+                    break
+                end
+                k = Int(mod(_ss_rand!(ss), UInt64(sz))) + 1
+                v = _directed_walk_pick_member(refine!, tstart, k)
+                workspace.current_path[d] = v
+                code, is_disc = _directed_walk_step!(
+                    refine!, workspace, graph, d + 1, tstart
+                )
+                reached = d + 1
+                if code != first_codes[d + 1] || (is_disc != (d == L))
+                    ok = false
+                    break
+                end
+            end
+        end
+
+        found_new = false
+        if ok
+            _directed_leaf_inverse!(refine!, workspace, n, depth)
+            if _directed_walk_is_automorphism(
+                refine!, workspace, graph, n, workspace.first_inverse_mapping
+            )
+                f_inv = workspace.first_inverse_mapping
+                c_inv = workspace.inverse_mapping
+                @inbounds for pos in 1:n
+                    h[f_inv[pos]] = Int32(c_inv[pos])
+                end
+                _ss_record_automorphism!(workspace, n, h)
+                added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d0)
+                if added > 0
+                    found_new = true
+                    _ss_schreier_closure!(ss, first_path, t_offsets, n, L, 20)
+                end
+            end
+        end
+
+        for cd in reached:-1:(d0 + 1)
+            _directed_restore_parent!(refine!, workspace, cd)
+        end
+
+        if found_new
+            consecutive_fails = 0
+        else
+            consecutive_fails += 1
+            d0 = bottom_up ? mod1(d0 - 1, L) : mod1(d0 + 1, L)
+        end
+    end
+
+    d_max = 0
+    @inbounds for d in L:-1:1
+        if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+            d_max = d
+            break
+        end
+    end
+
+    @inbounds for d in (d_max + 1):L
+        orbit_size = ss.target_sizes[d]
+        workspace.order_factors[d] = orbit_size
+        order, overflowed = Base.mul_with_overflow(workspace.automorphism_order, orbit_size)
+        workspace.automorphism_order = order
+        workspace.order_overflowed |= overflowed
+    end
+
+    if iszero(d_max)
+        if workspace.recording
+            while ss.unioned_above > 1
+                ss.unioned_above -= 1
+                _ss_union_level_orbits!(ss, workspace, n, ss.unioned_above)
+            end
+        end
+        workspace.ss_active = true
+        workspace.ss_unwinding = true
+        workspace.ss_unwind_to = 0
+        return 0
+    end
+
+    if cur_prefix > d_max
+        for cd in cur_prefix:-1:(d_max + 1)
+            _directed_restore_parent!(refine!, workspace, cd)
+        end
+    elseif cur_prefix < d_max
+        @inbounds for d in cur_prefix:(d_max - 1)
+            workspace.current_path[d] = first_path[d]
+            _directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
+        end
+    end
+    workspace.ss_active = true
+    workspace.ss_unwinding = true
+    workspace.ss_unwind_to = d_max
+    return d_max
+end

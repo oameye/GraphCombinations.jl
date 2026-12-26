@@ -1659,6 +1659,7 @@ function _directed_queue_refine!(
     n::Int,
     depth::Int,
     target_start::Int,
+    compute_target::Bool=true,
 )::Nothing
     if iszero(n)
         scratch.target[] = 0
@@ -1792,7 +1793,7 @@ function _directed_queue_refine!(
             end
             pos = stop + 1
         end
-        if target != 0 && depth <= 100 && ns_count > 1
+        if compute_target && target != 0 && depth <= 100 && ns_count > 1
             target = _directed_queue_best_cell(scratch, rows, ns_count)
         end
         scratch.target[] = target
@@ -1861,6 +1862,49 @@ struct _DirectedQueueRefine
 end
 
 _directed_node_codes(::_DirectedQueueRefine)::Bool = true
+@inline _directed_supports_walks(::_DirectedQueueRefine)::Bool = true
+
+@inline function _directed_walk_step!(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    child_depth::Int,
+    target_start::Int,
+)::Tuple{Int,Bool} where {G}
+    scratch = refine.scratch
+    n = graph.num_vertices
+    _directed_queue_refine!(
+        workspace, scratch, refine.rows, n, child_depth, target_start, false
+    )
+    return (scratch.code[], scratch.num_cells[] == n)
+end
+
+@inline function _directed_walk_cell_size(
+    refine::_DirectedQueueRefine, target_start::Int
+)::Int
+    scratch = refine.scratch
+    @inbounds begin
+        v = scratch.lab[target_start]
+        scratch.vertex_start[v] == target_start || return 0
+        return scratch.cell_end[target_start] - target_start + 1
+    end
+end
+
+@inline function _directed_walk_pick_member(
+    refine::_DirectedQueueRefine, target_start::Int, k::Int
+)::Int
+    return @inbounds refine.scratch.lab[target_start + k - 1]
+end
+
+@inline function _directed_walk_is_automorphism(
+    refine::_DirectedQueueRefine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    ::Int,
+    reference::Vector{Int},
+)::Bool where {G}
+    return _directed_sparse_automorphism(refine, workspace, graph, 0, reference)
+end
 
 @inline function _directed_leaf_inverse!(
     refine::_DirectedQueueRefine,
