@@ -1,5 +1,33 @@
 # Release notes
 
+## Unreleased
+
+### Changed
+
+- **Dynamic `O(n + m)` workspaces and direct CSR loading (#277):** replaced upfront `O(n^2)`
+  depth and generator tables above 64 vertices with dynamically grown depth storage, lazy dense
+  scratch, and direct CSR loading for single-edge-color graphs (both connected and disconnected),
+  cutting cold workspace memory at `n = 2000` by over 100x (`165 MB` to `1.4 MB`).
+- **Exact `O(n)` canonicalization for simple trees and cycles (#278):** added linear-time
+  isomorphism-invariant canonicalization for undirected trees (iterative center finding + AHU
+  bottom-up subtree IDs with exact sibling factorial orders) and simple directed or undirected
+  cycles (Booth minimal rotation + KMP exact period), yielding 300x to 4,000x speedups on binary
+  trees and 10x to 16x speedups on long cycles while matching or beating native `Traces` and
+  `dejavu`.
+- **`tc_level = 100` `bestcell`, refinement-trace node invariants, and lazy leaf hash pool
+  (#280):** extended `bestcell` target-cell selection with size tie-breaking across the 64-bit,
+  128-bit, and sparse queue kernels, folded order-invariant split traces into node codes, and
+  added a lazy 32-slot leaf hash pool to discover automorphisms between equivalent non-best
+  leaves. This eliminates search blowups on projective planes (`pg2-7` >6,000x faster, `pg2-11`
+  from timeout to 0.28 ms) and Miyazaki graphs (`mz-10` >70x faster, linear in `k`).
+- **High-throughput sparse queue refinement and packed kernel polish (#281, #282, #283):**
+  always maintain vertex positions so all simple symmetric graphs use the fused single-pass
+  `O(deg)` singleton and pair splitters, added linear-time two-way partitioning and counting sort
+  for small key spans, deferred neighbor bitset construction lazily, skipped unit-weight writes on
+  simple graphs, moved individualization to the back of the target cell for `O(1)` `vertex_start`
+  updates and restores, and added support-only / fixed-mask automorphism checks across all three
+  search kernels.
+
 ## v0.7.1
 
 GraphCombinations v0.7.1 brings the general-graph canonicalization engine above 64 vertices to
