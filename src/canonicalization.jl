@@ -477,20 +477,6 @@ function _certificate_equal(cs::ComponentScratch, a::Int, b::Int)::Bool
     return !_certificate_less(cs, a, b) && !_certificate_less(cs, b, a)
 end
 
-# --- Verbs ---
-
-"""
-    canonicalize!(ws, g)
-
-Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
-
-`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
-result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
-workspace canonicalizes a builder of one edge color without allocating; a builder with several
-edge colors is first converted to a graph.
-
-See also [`CanonicalizationWorkspace`](@ref).
-"""
 @inline function _uniform_edge_colors(g::ColoredMultigraph)::Bool
     ec = g.edge_colors
     isempty(ec) && return true
@@ -816,6 +802,20 @@ function _canonicalize_connected_uniform!(
     end
 end
 
+# --- Verbs ---
+
+"""
+    canonicalize!(ws, g)
+
+Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
+
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
+result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
+workspace canonicalizes a builder of one edge color without allocating; a builder with several
+edge colors is first converted to a graph.
+
+See also [`CanonicalizationWorkspace`](@ref).
+"""
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph)
     n = num_vertices(g)
     if n == 0
