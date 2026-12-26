@@ -855,9 +855,9 @@ function _directed_queue_split!(
     scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
     if rows.low_degree &&
-       rows.symmetric &&
-       rows.simple &&
-       (@inbounds scratch.cell_end[splitter_start] == splitter_start)
+        rows.symmetric &&
+        rows.simple &&
+        (@inbounds scratch.cell_end[splitter_start] == splitter_start)
         return _directed_queue_split_singleton_sym_low!(scratch, rows, splitter_start)
     end
     touched_count = _directed_queue_accumulate!(scratch, rows, splitter_start)
