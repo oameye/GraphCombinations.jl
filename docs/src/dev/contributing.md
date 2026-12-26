@@ -45,7 +45,7 @@ Docstrings carry the rules of the API: a signature, a one-sentence summary, a pa
 
 ## Performance changes
 
-A change made for speed is accepted on an interleaved comparison: both builds run alternately (`new old new old ...`) on one idle cluster node, and the decision is made pair by pair, with untouched cases as controls. Timings on a laptop, or from runs on different nodes, mislead too often to decide on. The benchmark suite in `benchmarks/` runs on pull requests and on every push to `main`, and `benchmarks/nauty` holds the [comparison with nauty](@ref "Comparison with nauty").
+A change made for speed is accepted on an interleaved comparison: both builds run alternately (`new old new old ...`) on one idle cluster node, and the decision is made pair by pair, with untouched cases as controls. Timings on a laptop, or from runs on different nodes, mislead too often to decide on. The benchmark suite in `benchmarks/` runs on pull requests and on every push to `main`, and `benchmarks/nauty` holds the [comparison with native solvers](@ref "Comparison with nauty, Traces, bliss, and dejavu").
 
 ## Release notes
 
