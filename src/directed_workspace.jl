@@ -37,7 +37,9 @@ mutable struct DirectedCanonicalizationWorkspace
     versus_best::Vector{Int}
     # Orbits, by depth, of the automorphisms found below the current node of that depth: they
     # fix its path, so they prune its children (union-find whose root is the smallest vertex).
-    local_orbits::Matrix{Int}
+    # Stored flat with `length(colors)` entries per depth up to `depth_capacity`.
+    local_orbits::Vector{Int}
+    depth_capacity::Int
     # Whether the local orbits of a depth are set up for its current node, and whether that
     # node is on the first path, whose global orbits prune instead.
     local_ready::Vector{Bool}
@@ -62,9 +64,10 @@ mutable struct DirectedCanonicalizationWorkspace
     # per depth, and their number.
     applicable::Vector{Int}
     applicable_count::Vector{Int}
-    # The members of each depth's target cell in increasing order, `length(colors)` slots per
-    # depth.
+    # The members of each active depth's target cell in increasing order, stacked flat;
+    # `target_offsets[depth]` is the 0-based start offset for `depth`.
     target_members::Vector{Int}
+    target_offsets::Vector{Int}
     # The orbit size of the first leaf's vertex at each depth of the first path, whose product
     # is the group order, and whether that product overflows an `Int`.
     order_factors::Vector{Int}
@@ -83,12 +86,15 @@ end
 function DirectedCanonicalizationWorkspace(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
+    words = cld(n, 64)
+    small = n <= 64
+    depth_cap = small ? n + 1 : min(n + 1, 16)
     return DirectedCanonicalizationWorkspace(
         Vector{Int}(undef, n),
-        Matrix{Int}(undef, n, n + 1),
+        Matrix{Int}(undef, n, small ? n + 1 : 1),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
-        Vector{Int}(undef, n * (1 + 2 * n)),
+        Vector{Int}(undef, small ? n * (1 + 2 * n) : 0),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
         Vector{Int}(undef, n),
@@ -102,20 +108,22 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(Int, n + 1),
         zeros(Bool, n + 1),
         zeros(Int, n + 1),
-        zeros(Int, n, n + 1),
+        zeros(Int, n * depth_cap),
+        depth_cap,
         zeros(Bool, n + 1),
         zeros(Bool, n + 1),
         0,
-        zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
-        zeros(UInt64, cld(n, 64) * _DIRECTED_STORED_GENERATORS),
-        zeros(Int, n * _DIRECTED_STORED_GENERATORS),
+        zeros(UInt64, small ? words * _DIRECTED_STORED_GENERATORS : 0),
+        zeros(UInt64, small ? words * _DIRECTED_STORED_GENERATORS : 0),
+        zeros(Int, small ? n * _DIRECTED_STORED_GENERATORS : 0),
         0,
-        zeros(UInt64, cld(n, 64) * (n + 2)),
-        zeros(UInt64, cld(n, 64) * (n + 2)),
+        zeros(UInt64, words * (depth_cap + 1)),
+        zeros(UInt64, words * (depth_cap + 1)),
         zeros(Int, n + 2),
-        zeros(Int, _DIRECTED_STORED_GENERATORS * (n + 2)),
+        zeros(Int, _DIRECTED_STORED_GENERATORS * (depth_cap + 1)),
         zeros(Int, n + 2),
-        zeros(Int, n * (n + 1)),
+        zeros(Int, max(2 * n, 64)),
+        zeros(Int, n + 2),
         ones(Int, n + 1),
         false,
         false,
@@ -126,6 +134,67 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         0,
         0,
     )
+end
+
+@inline function _ensure_depth_capacity!(
+    workspace::DirectedCanonicalizationWorkspace, depth::Int
+)::Nothing
+    depth <= workspace.depth_capacity && return nothing
+    cap = length(workspace.colors)
+    new_depth = min(cap + 1, max(depth, 2 * max(workspace.depth_capacity, 1)))
+    words = cld(cap, 64)
+    resize!(workspace.local_orbits, cap * new_depth)
+    resize!(workspace.path_bits, words * (new_depth + 1))
+    resize!(workspace.allowed, words * (new_depth + 1))
+    resize!(workspace.applicable, _DIRECTED_STORED_GENERATORS * (new_depth + 1))
+    workspace.depth_capacity = new_depth
+    return nothing
+end
+
+@inline function _ensure_target_capacity!(
+    workspace::DirectedCanonicalizationWorkspace, needed::Int
+)::Nothing
+    needed <= length(workspace.target_members) && return nothing
+    resize!(workspace.target_members, max(needed, 2 * length(workspace.target_members)))
+    return nothing
+end
+
+function _ensure_packed_scratch!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int
+)::Nothing
+    if size(workspace.color_stack, 2) < n + 1
+        cap = length(workspace.colors)
+        cols = min(cap, 64) + 1
+        old = workspace.color_stack
+        stack = Matrix{Int}(undef, cap, cols)
+        if size(old, 2) >= 1 && cap > 0
+            copyto!(stack, 1, old, 1, cap)
+        end
+        workspace.color_stack = stack
+    end
+    if length(workspace.signatures) < n
+        resize!(workspace.signatures, min(length(workspace.colors), 64))
+    end
+    return nothing
+end
+
+function _ensure_dense_scratch!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int
+)::Nothing
+    cap = length(workspace.colors)
+    if size(workspace.color_stack, 2) < n + 1
+        old = workspace.color_stack
+        stack = Matrix{Int}(undef, cap, cap + 1)
+        if size(old, 2) >= 1 && cap > 0
+            copyto!(stack, 1, old, 1, cap)
+        end
+        workspace.color_stack = stack
+    end
+    needed_sig = cap * (1 + 2 * cap)
+    if length(workspace.signatures) < needed_sig
+        resize!(workspace.signatures, needed_sig)
+    end
+    return nothing
 end
 
 """
@@ -169,16 +238,13 @@ end
     length(workspace.colors) >= n || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
-    size(workspace.color_stack, 1) >= n && size(workspace.color_stack, 2) >= n + 1 || throw(
+    size(workspace.color_stack, 1) >= n && size(workspace.color_stack, 2) >= 1 || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
     length(workspace.refined_colors) >= n || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
     length(workspace.order) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.signatures) >= n * (1 + 2 * n) || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
     length(workspace.cell_counts) >= n || throw(
@@ -616,13 +682,14 @@ end
     workspace::DirectedCanonicalizationWorkspace, depth::Int, vertex::Int
 )::Int
     parent = workspace.local_orbits
+    offset = (depth - 1) * length(workspace.colors)
     root = vertex
-    @inbounds while parent[root, depth] != root
-        root = parent[root, depth]
+    @inbounds while parent[offset + root] != root
+        root = parent[offset + root]
     end
-    @inbounds while parent[vertex, depth] != root
-        next = parent[vertex, depth]
-        parent[vertex, depth] = root
+    @inbounds while parent[offset + vertex] != root
+        next = parent[offset + vertex]
+        parent[offset + vertex] = root
         vertex = next
     end
     return root
@@ -637,11 +704,14 @@ function _directed_local_orbits_union!(
     reference::Vector{Int},
 )::Nothing
     _directed_store_generator!(workspace, n, reference)
+    stride = length(workspace.colors)
+    parent = workspace.local_orbits
     @inbounds for level in 1:deepest
         workspace.node_on_first_path[level] && continue
+        offset = (level - 1) * stride
         if !workspace.local_ready[level]
             for vertex in 1:n
-                workspace.local_orbits[vertex, level] = vertex
+                parent[offset + vertex] = vertex
             end
             workspace.local_ready[level] = true
         end
@@ -652,9 +722,9 @@ function _directed_local_orbits_union!(
             left = _directed_local_root(workspace, level, source)
             right = _directed_local_root(workspace, level, image)
             if left < right
-                workspace.local_orbits[right, level] = left
+                parent[offset + right] = left
             elseif right < left
-                workspace.local_orbits[left, level] = right
+                parent[offset + left] = right
             end
         end
     end
@@ -666,7 +736,16 @@ function _directed_store_generator!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
 )::Nothing
     workspace.generator_count < _DIRECTED_STORED_GENERATORS || return nothing
-    offset = workspace.generator_count * length(workspace.colors)
+    stride = length(workspace.colors)
+    needed = (workspace.generator_count + 1) * stride
+    if length(workspace.generator_images) < needed
+        cur_gens = div(length(workspace.generator_images), max(stride, 1))
+        new_gens = min(
+            _DIRECTED_STORED_GENERATORS, max(workspace.generator_count + 1, 8, 2 * cur_gens)
+        )
+        resize!(workspace.generator_images, new_gens * stride)
+    end
+    offset = workspace.generator_count * stride
     @inbounds for position in 1:n
         workspace.generator_images[offset + workspace.inverse_mapping[position]] = reference[position]
     end
@@ -680,6 +759,11 @@ function _directed_ready_generators!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Nothing
     words = cld(n, 64)
+    needed_words = workspace.generator_count * words
+    if length(workspace.generator_fixed) < needed_words
+        resize!(workspace.generator_fixed, _DIRECTED_STORED_GENERATORS * words)
+        resize!(workspace.generator_minima, _DIRECTED_STORED_GENERATORS * words)
+    end
     fixed = workspace.generator_fixed
     minima = workspace.generator_minima
     seen = workspace.refined_colors
@@ -750,13 +834,16 @@ function _directed_target_members!(
     depth::Int,
     target_color::Int,
 )::Int where {G}
-    base = (depth - 1) * length(workspace.colors)
+    n = graph.num_vertices
+    base = @inbounds workspace.target_offsets[depth]
+    _ensure_target_capacity!(workspace, base + n)
     count = 0
-    @inbounds for vertex in 1:(graph.num_vertices)
+    @inbounds for vertex in 1:n
         workspace.color_stack[vertex, depth] == target_color || continue
         count += 1
         workspace.target_members[base + count] = vertex
     end
+    @inbounds workspace.target_offsets[depth + 1] = base + count
     return count
 end
 
@@ -872,8 +959,10 @@ function _search_directed_partition_workspace!(
     child_depth = depth + 1
     first_child = 0
     words = cld(n, 64)
+    _ensure_depth_capacity!(workspace, depth)
     _directed_enter_node!(workspace, n, depth, on_first_path)
-    members = (depth - 1) * length(workspace.colors)
+    depth == 1 && (@inbounds workspace.target_offsets[1] = 0)
+    members = @inbounds workspace.target_offsets[depth]
     member_count = _directed_target_members!(refine!, workspace, graph, depth, target_color)
     # Recording: the exact-twin transpositions of the first path's target cells, which the
     # search prunes without finding them as leaves. With the leaf automorphisms they generate
@@ -966,7 +1055,9 @@ function _start_directed_workspace_search!(
     _reset_directed_workspace_search!(workspace)
     workspace.automorphism_order = 1
     workspace.order_overflowed = false
-    fill!(workspace.order_factors, 1)
+    @inbounds for level in 1:(n + 1)
+        workspace.order_factors[level] = 1
+    end
     @inbounds for vertex in 1:n
         workspace.orbit_parent[vertex] = vertex
     end
@@ -1033,6 +1124,7 @@ function canonicalize_directed!(
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
     _check_directed_workspace_capacity(buffer, workspace, graph)
+    _ensure_dense_scratch!(workspace, n)
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end
@@ -1057,6 +1149,7 @@ function canonicalize_directed!(
 )::DirectedCanonicalizationBuffer
     n = graph.num_vertices
     _check_directed_workspace_capacity(buffer, workspace, graph)
+    _ensure_dense_scratch!(workspace, n)
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = 1
     end

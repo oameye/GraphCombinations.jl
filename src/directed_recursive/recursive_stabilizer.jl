@@ -23,7 +23,7 @@ function PackedRecursiveStabilizerWorkspace(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative"))
     word_capacity = min(n, 64)
-    depth_capacity = n + 1
+    depth_capacity = word_capacity + 1
     flat_capacity = word_capacity * depth_capacity
     return PackedRecursiveStabilizerWorkspace(
         GC.PackedDirectedCanonicalizationWorkspace(n),
@@ -358,6 +358,7 @@ function recursive_root_class(
     workspace = packed.workspace
     n = graph.num_vertices
     iszero(n) && return 0
+    GC._ensure_packed_scratch!(workspace, n)
     GC._reset_directed_workspace_search!(workspace)
     uniform = true
     @inbounds for vertex in 1:n
@@ -452,6 +453,7 @@ function recursive_discrete_root!(
     packed = candidate.packed
     workspace = packed.workspace
     n = graph.num_vertices
+    GC._ensure_packed_scratch!(workspace, n)
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end
@@ -475,6 +477,7 @@ function canonicalize_recursive_prepared!(
     packed = candidate.packed
     workspace = packed.workspace
     n = graph.num_vertices
+    GC._ensure_packed_scratch!(workspace, n)
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end

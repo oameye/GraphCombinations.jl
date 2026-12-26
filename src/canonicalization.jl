@@ -491,7 +491,346 @@ edge colors is first converted to a graph.
 
 See also [`CanonicalizationWorkspace`](@ref).
 """
+@inline function _uniform_edge_colors(g::ColoredMultigraph)::Bool
+    ec = g.edge_colors
+    isempty(ec) && return true
+    first_c = @inbounds ec[1]
+    @inbounds for i in 2:length(ec)
+        ec[i] == first_c || return false
+    end
+    return true
+end
+
+function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph)::Int
+    n = length(g.colors)
+    n <= 1 && return n
+    parent = cs.parent
+    resize!(parent, n)
+    @inbounds for v in 1:n
+        parent[v] = v
+    end
+    unions = 0
+    offsets = g.offsets
+    targets = g.targets
+    @inbounds for u in 1:n
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            a, b = _find_root(parent, u), _find_root(parent, targets[idx])
+            a == b && continue
+            parent[max(a, b)] = min(a, b)
+            (unions += 1) == n - 1 && return 1
+        end
+    end
+    count = 0
+    component = cs.component
+    resize!(component, n)
+    @inbounds for v in 1:n
+        root = _find_root(parent, v)
+        component[v] = root == v ? (count += 1) : component[root]
+    end
+    return count
+end
+
+function _canonicalize_components_uniform!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int, count::Int
+) where {D}
+    _reserve!(ws, n)
+    cs = ws.components
+    component = cs.component
+    gcolors = g.colors
+    _group_by_component!(cs.vertex_offsets, cs.vertices, 1:n, v -> component[v], count)
+    resize!(cs.local_index, n)
+    @inbounds for c in 1:count
+        first_v = cs.vertex_offsets[c]
+        last_v = cs.vertex_offsets[c + 1] - 1
+        for i in first_v:last_v
+            cs.local_index[cs.vertices[i]] = i - first_v + 1
+        end
+    end
+    # Count how many components share each size; unique-size components need no edge sort.
+    size_counts = ws.edge_starts
+    resize!(size_counts, n)
+    fill!(size_counts, 0)
+    @inbounds for c in 1:count
+        sz = cs.vertex_offsets[c + 1] - cs.vertex_offsets[c]
+        size_counts[sz] += 1
+    end
+
+    resize!(cs.canonical, n)
+    resize!(cs.certificate_offsets, count + 1)
+    empty!(cs.certificates)
+    empty!(cs.factors)
+    kernel, buffer = ws.kernels[1], ws.buffers[1]
+    general = kernel.recursive.packed.workspace
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+
+    for c in 1:count
+        first_v = cs.vertex_offsets[c]
+        sz = cs.vertex_offsets[c + 1] - first_v
+        if sz == 1
+            @inbounds cs.canonical[first_v] = cs.vertices[first_v]
+        else
+            resize!(cs.colors, sz)
+            @inbounds for i in 1:sz
+                cs.colors[i] = gcolors[cs.vertices[first_v + i - 1]]
+            end
+            if sz <= 64
+                empty!(cs.sources)
+                empty!(cs.targets)
+                @inbounds for i in 1:sz
+                    u = cs.vertices[first_v + i - 1]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        lv = cs.local_index[targets[idx]]
+                        _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
+                    end
+                end
+                _kernel!(ws, cs.colors, cs.sources, cs.targets, sz)
+            else
+                queue = _ensure_queue!(kernel)
+                _directed_rows_from_component!(
+                    queue.rows, queue.cursor, g, cs.vertices, first_v, sz, cs.local_index
+                )
+                sparse = DirectedSparseGCGraph(sz, queue.rows)
+                _canonicalize_directed_queue!(
+                    buffer, general, queue, queue.rows, sparse, cs.colors
+                )
+            end
+            @inbounds for i in 1:sz
+                cs.canonical[first_v + i - 1] =
+                    cs.vertices[first_v + buffer.canonical_to_old[i] - 1]
+            end
+            if iszero(buffer.automorphism_order)
+                append!(cs.factors, view(general.order_factors, 1:(sz + 1)))
+            else
+                push!(cs.factors, buffer.automorphism_order)
+            end
+        end
+        certificates = cs.certificates
+        cs.certificate_offsets[c] = length(certificates) + 1
+        push!(certificates, sz)
+        if @inbounds size_counts[sz] > 1
+            @inbounds for i in 1:sz
+                push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+            end
+            @inbounds for i in 1:sz
+                cs.local_index[cs.canonical[first_v + i - 1]] = i
+            end
+            count_slot = length(certificates) + 1
+            push!(certificates, 0)
+            first_edge = length(certificates) + 1
+            @inbounds for i in 1:sz
+                u = cs.vertices[first_v + i - 1]
+                cu = cs.local_index[u]
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    v = targets[idx]
+                    cv = cs.local_index[v]
+                    m = mults[idx]
+                    code1 = (cu - 1) * sz + cv
+                    code2 = (cv - 1) * sz + cu
+                    for _ in 1:m
+                        push!(certificates, code1)
+                        (!D && u != v) && push!(certificates, code2)
+                    end
+                end
+            end
+            @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
+            sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
+        end
+    end
+    cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
+    resize!(cs.order, count)
+    @inbounds for c in 1:count
+        cs.order[c] = c
+    end
+    sort!(cs.order; alg=QuickSort, lt=(a, b) -> _certificate_less_sized(cs, a, b))
+    run = 1
+    for i in 2:count
+        run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+        run > 1 && push!(cs.factors, run)
+    end
+    order = 1
+    for factor in cs.factors
+        order, overflowed = Base.mul_with_overflow(order, factor)
+        overflowed && (order = 0; break)
+    end
+    resize!(cs.permutation, n)
+    resize!(cs.position, n)
+    resize!(cs.rank, n)
+    k = 0
+    @inbounds for c in cs.order
+        for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+            k += 1
+            v = cs.canonical[i]
+            cs.permutation[k] = v
+            cs.position[v] = k
+        end
+    end
+    position = cs.position
+    sort!(
+        cs.permutation;
+        alg=QuickSort,
+        lt=(a, b) -> (gcolors[a], position[a]) < (gcolors[b], position[b]),
+    )
+    @inbounds for i in 1:n
+        cs.rank[cs.permutation[i]] = i
+    end
+    return Canonicalization(
+        view(cs.permutation, 1:n),
+        view(cs.rank, 1:n),
+        order,
+        view(cs.factors, 1:length(cs.factors)),
+    )
+end
+
+function _certificate_less_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
+    ra, rb = _certificate_range(cs, a), _certificate_range(cs, b)
+    sa = @inbounds cs.certificates[first(ra)]
+    sb = @inbounds cs.certificates[first(rb)]
+    sa == sb || return sa < sb
+    length(ra) == length(rb) || return length(ra) < length(rb)
+    @inbounds for (i, j) in zip(ra, rb)
+        x, y = cs.certificates[i], cs.certificates[j]
+        x == y || return x < y
+    end
+    return false
+end
+
+function _certificate_equal_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
+    return !_certificate_less_sized(cs, a, b) && !_certificate_less_sized(cs, b, a)
+end
+
+function _fill_dense_from_multigraph!(
+    dense::Vector{Int}, g::ColoredMultigraph{D}, n::Int
+)::Nothing where {D}
+    fill!(view(dense, 1:(n * n)), 0)
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+    @inbounds for u in 1:n
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            v = targets[idx]
+            m = mults[idx]
+            dense[_directed_slot(u, v, n)] = m
+            if !D && u != v
+                dense[_directed_slot(v, u, n)] = m
+            end
+        end
+    end
+    return nothing
+end
+
+function _canonicalize_connected_uniform!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int
+) where {D}
+    _reserve!(ws, n)
+    kernel, buffer = ws.kernels[1], ws.buffers[1]
+    general = kernel.recursive.packed.workspace
+    if n == 1
+        @inbounds buffer.canonical_to_old[1] = 1
+        @inbounds buffer.old_to_canonical[1] = 1
+        buffer.automorphism_order = 1
+        buffer.num_vertices = 1
+        return Canonicalization(
+            view(buffer.canonical_to_old, 1:1),
+            view(buffer.old_to_canonical, 1:1),
+            1,
+            view(general.order_factors, 1:2),
+        )
+    elseif n <= 64
+        packed = kernel.recursive.packed
+        out_rows = packed.out_rows
+        in_rows = packed.in_rows
+        @inbounds for v in 1:n
+            out_rows[v] = UInt64(0)
+            in_rows[v] = UInt64(0)
+        end
+        simple = true
+        has_loop = false
+        offsets = g.offsets
+        targets = g.targets
+        mults = g.multiplicities
+        @inbounds for u in 1:n
+            u_bit = UInt64(1) << (u - 1)
+            row = out_rows[u]
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                if mults[idx] != 1
+                    simple = false
+                    break
+                end
+                v = targets[idx]
+                u == v && (has_loop = true)
+                v_bit = UInt64(1) << (v - 1)
+                row |= v_bit
+                if !D
+                    u != v && (out_rows[v] |= u_bit)
+                else
+                    in_rows[v] |= u_bit
+                end
+            end
+            simple || break
+            out_rows[u] = row
+        end
+        if simple
+            if !D
+                @inbounds for v in 1:n
+                    in_rows[v] = out_rows[v]
+                end
+            end
+            dense = ws.dense
+            matrix = DirectedGCGraph(n, dense)
+            try
+                _canonicalize_directed_simple_packed!(
+                    () -> _fill_dense_from_multigraph!(dense, g, n),
+                    buffer,
+                    kernel,
+                    matrix,
+                    g.colors,
+                    has_loop,
+                )
+            catch error
+                error isa OverflowError || rethrow()
+                _fill_dense_from_multigraph!(dense, g, n)
+                _canonicalize_directed_queue!(
+                    buffer, general, _ensure_queue!(kernel), matrix, g.colors
+                )
+            end
+            return Canonicalization(
+                view(buffer.canonical_to_old, 1:n),
+                view(buffer.old_to_canonical, 1:n),
+                buffer.automorphism_order,
+                view(general.order_factors, 1:(n + 1)),
+            )
+        end
+        return _run_kernel!(ws, _load_entries!(ws, g))
+    else
+        queue = _ensure_queue!(kernel)
+        _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
+        sparse = DirectedSparseGCGraph(n, queue.rows)
+        _canonicalize_directed_queue!(buffer, general, queue, queue.rows, sparse, g.colors)
+        return Canonicalization(
+            view(buffer.canonical_to_old, 1:n),
+            view(buffer.old_to_canonical, 1:n),
+            buffer.automorphism_order,
+            view(general.order_factors, 1:(n + 1)),
+        )
+    end
+end
+
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph)
+    n = num_vertices(g)
+    if n == 0
+        empty = view(ws.colors, 1:0)
+        return Canonicalization(empty, empty, 1, empty)
+    end
+    if _uniform_edge_colors(g)
+        count = _weak_components_multigraph!(ws.components, g)
+        if count == 1
+            return _canonicalize_connected_uniform!(ws, g, n)
+        else
+            return _canonicalize_components_uniform!(ws, g, n, count)
+        end
+    end
     return _run_kernel!(ws, _load_entries!(ws, g))
 end
 

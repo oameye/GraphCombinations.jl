@@ -911,7 +911,9 @@ function _directed_target_members!(
     target_start::Int,
 )::Int where {G}
     mask = @inbounds refine.p128.start_masks[target_start]
-    base = (depth - 1) * length(workspace.colors)
+    base = @inbounds workspace.target_offsets[depth]
+    total = count_ones(mask)
+    _ensure_target_capacity!(workspace, base + total)
     count = 0
     lo = mask % UInt64
     @inbounds while !iszero(lo)
@@ -925,6 +927,7 @@ function _directed_target_members!(
         workspace.target_members[base + count] = trailing_zeros(hi) + 65
         hi &= hi - UInt64(1)
     end
+    @inbounds workspace.target_offsets[depth + 1] = base + count
     return count
 end
 

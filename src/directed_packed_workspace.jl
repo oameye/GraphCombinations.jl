@@ -868,6 +868,7 @@ function _canonicalize_directed_packed_prepared!(
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
     _check_directed_workspace_capacity(buffer, workspace, graph)
+    _ensure_packed_scratch!(workspace, n)
     @inbounds for vertex in 1:n
         workspace.colors[vertex] = Int(vertex_colors[vertex])
     end

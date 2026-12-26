@@ -19,7 +19,7 @@ struct DirectedSimpleCanonicalizationWorkspace
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
-    capacity::Integer; frontier_capacity::Integer=max(256, 16 * clamp(Int(capacity), 1, 64))
+    capacity::Integer; frontier_capacity::Integer=max(64, 4 * clamp(Int(capacity), 1, 64))
 )
     cap = Int(capacity)
     return DirectedSimpleCanonicalizationWorkspace(
