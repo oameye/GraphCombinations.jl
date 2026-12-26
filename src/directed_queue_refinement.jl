@@ -50,8 +50,8 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         0,
         0,
         1,
-        zeros(UInt64, n * cld(n, 64)),
-        zeros(UInt64, n * cld(n, 64)),
+        UInt64[],
+        UInt64[],
     )
 end
 
@@ -161,6 +161,8 @@ function _directed_queue_prepare!(
     end
     count = 0
     words = cld(n, 64)
+    needed_bits = n * words
+    length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
     @inbounds for source in 1:n
         rows.out_offsets[source] = count + 1
         offset = (source - 1) * n
@@ -206,7 +208,8 @@ function _directed_rows_complete!(
     rows::DirectedSparseRows,
     cursor::Vector{Int},
     out_bits_ready::Bool,
-    known_symmetric::Bool,
+    known_symmetric::Bool;
+    copy_in::Bool=true,
 )::Nothing
     n = rows.num_vertices
     count = rows.out_offsets[n + 1] - 1
@@ -217,16 +220,21 @@ function _directed_rows_complete!(
     want_bits = rows.edges_per_vertex > words
     simple = true
     if known_symmetric
-        # The in-rows are the out-rows.
-        copyto!(rows.in_offsets, 1, rows.out_offsets, 1, n + 1)
-        copyto!(rows.in_sources, 1, rows.out_targets, 1, count)
-        copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
+        if copy_in
+            copyto!(rows.in_offsets, 1, rows.out_offsets, 1, n + 1)
+            copyto!(rows.in_sources, 1, rows.out_targets, 1, count)
+            copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
+        end
         @inbounds for edge in 1:count
             simple &= rows.out_weights[edge] == 1
         end
         rows.symmetric = true
     else
-        want_bits && fill!(view(rows.in_bits, 1:(n * words)), UInt64(0))
+        if want_bits
+            needed_bits = n * words
+            length(rows.in_bits) < needed_bits && resize!(rows.in_bits, needed_bits)
+            fill!(view(rows.in_bits, 1:needed_bits), UInt64(0))
+        end
         @inbounds rows.in_offsets[1] = 1
         @inbounds for vertex in 1:n
             rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
@@ -263,22 +271,29 @@ function _directed_rows_complete!(
     max_out_weight = 0
     max_in_weight = 0
     @inbounds for vertex in 1:n
-        degree =
-            rows.out_offsets[vertex + 1] - rows.out_offsets[vertex] +
+        out_deg = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
+        in_deg = if known_symmetric
+            out_deg
+        else
             rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
+        end
+        degree = out_deg + in_deg
         max_degree = max(max_degree, degree)
         if simple
-            # Every weight is one: weighted degrees are degrees.
-            out_weight = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
-            in_weight = rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
+            out_weight = out_deg
+            in_weight = in_deg
         else
             out_weight = 0
             for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
                 out_weight = Base.checked_add(out_weight, rows.out_weights[edge])
             end
-            in_weight = 0
-            for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
-                in_weight = Base.checked_add(in_weight, rows.in_weights[edge])
+            if known_symmetric
+                in_weight = out_weight
+            else
+                in_weight = 0
+                for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
+                    in_weight = Base.checked_add(in_weight, rows.in_weights[edge])
+                end
             end
         end
         max_out_weight = max(max_out_weight, out_weight)
@@ -291,7 +306,9 @@ function _directed_rows_complete!(
     rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
     if rows.bits && !out_bits_ready
-        fill!(view(rows.out_bits, 1:(n * words)), UInt64(0))
+        needed_bits = n * words
+        length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
+        fill!(view(rows.out_bits, 1:needed_bits), UInt64(0))
         @inbounds for source in 1:n
             for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
                 target = rows.out_targets[edge]
@@ -300,7 +317,178 @@ function _directed_rows_complete!(
             end
         end
     end
-    rows.bits && known_symmetric && copyto!(rows.in_bits, 1, rows.out_bits, 1, n * words)
+    if rows.bits && known_symmetric
+        needed_bits = n * words
+        length(rows.in_bits) < needed_bits && resize!(rows.in_bits, needed_bits)
+        copyto!(rows.in_bits, 1, rows.out_bits, 1, needed_bits)
+    end
+    return nothing
+end
+
+# Direct O(n + m) load from a single-edge-color ColoredMultigraph (distinct and sorted).
+# Undirected graphs are expanded into sorted symmetric out-rows in one pass without sorting.
+function _directed_rows_from_multigraph!(
+    rows::DirectedSparseRows, cursor::Vector{Int}, g::ColoredMultigraph{D}
+)::Nothing where {D}
+    n = length(g.colors)
+    rows.num_vertices = n
+    if !D
+        # Count total degree of each vertex (undirected edges stored once with u <= v).
+        @inbounds for v in 1:(n + 1)
+            rows.out_offsets[v] = 0
+        end
+        @inbounds for u in 1:n
+            for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
+                v = g.targets[idx]
+                rows.out_offsets[u + 1] += 1
+                u != v && (rows.out_offsets[v + 1] += 1)
+            end
+        end
+        @inbounds rows.out_offsets[1] = 1
+        @inbounds for v in 1:n
+            rows.out_offsets[v + 1] += rows.out_offsets[v]
+            cursor[v] = rows.out_offsets[v]
+        end
+        total = @inbounds rows.out_offsets[n + 1] - 1
+        if length(rows.out_targets) < total
+            resize!(rows.out_targets, total)
+            resize!(rows.out_weights, total)
+        end
+        # Iterating u = 1..n with sorted targets v >= u appends neighbors of every vertex
+        # in strictly increasing order: all u' < w first, optional loop w, then v' > w.
+        @inbounds for u in 1:n
+            for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
+                v = g.targets[idx]
+                w = g.multiplicities[idx]
+                su = cursor[u]
+                rows.out_targets[su] = v
+                rows.out_weights[su] = w
+                cursor[u] = su + 1
+                if u != v
+                    sv = cursor[v]
+                    rows.out_targets[sv] = u
+                    rows.out_weights[sv] = w
+                    cursor[v] = sv + 1
+                end
+            end
+        end
+        _directed_rows_complete!(rows, cursor, false, true; copy_in=false)
+    else
+        total = @inbounds g.offsets[n + 1] - 1
+        if length(rows.out_targets) < total
+            resize!(rows.out_targets, total)
+            resize!(rows.out_weights, total)
+        end
+        if length(rows.in_sources) < total
+            resize!(rows.in_sources, total)
+            resize!(rows.in_weights, total)
+        end
+        copyto!(rows.out_offsets, 1, g.offsets, 1, n + 1)
+        if total > 0
+            copyto!(rows.out_targets, 1, g.targets, 1, total)
+            copyto!(rows.out_weights, 1, g.multiplicities, 1, total)
+        end
+        @inbounds for v in 1:(n + 1)
+            rows.in_offsets[v] = 0
+        end
+        @inbounds for e in 1:total
+            rows.in_offsets[rows.out_targets[e] + 1] += 1
+        end
+        _directed_rows_complete!(rows, cursor, false, false)
+    end
+    return nothing
+end
+
+# Direct O(sz + m_c) load of one weak component of a single-edge-color ColoredMultigraph
+# into `rows`. `comp_vertices[first_v:(first_v + sz - 1)]` lists the original vertices in
+# strictly increasing order, and `local_index[u]` gives each vertex's 1..sz local index.
+function _directed_rows_from_component!(
+    rows::DirectedSparseRows,
+    cursor::Vector{Int},
+    g::ColoredMultigraph{D},
+    comp_vertices::Vector{Int},
+    first_v::Int,
+    sz::Int,
+    local_index::Vector{Int},
+)::Nothing where {D}
+    rows.num_vertices = sz
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+    if !D
+        @inbounds for v in 1:(sz + 1)
+            rows.out_offsets[v] = 0
+        end
+        @inbounds for i in 1:sz
+            u = comp_vertices[first_v + i - 1]
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                v = targets[idx]
+                lv = local_index[v]
+                rows.out_offsets[i + 1] += 1
+                i != lv && (rows.out_offsets[lv + 1] += 1)
+            end
+        end
+        @inbounds rows.out_offsets[1] = 1
+        @inbounds for i in 1:sz
+            rows.out_offsets[i + 1] += rows.out_offsets[i]
+            cursor[i] = rows.out_offsets[i]
+        end
+        total = @inbounds rows.out_offsets[sz + 1] - 1
+        if length(rows.out_targets) < total
+            resize!(rows.out_targets, total)
+            resize!(rows.out_weights, total)
+        end
+        # `comp_vertices` is sorted in increasing order, so local indices preserve order.
+        @inbounds for i in 1:sz
+            u = comp_vertices[first_v + i - 1]
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                lv = local_index[targets[idx]]
+                w = mults[idx]
+                su = cursor[i]
+                rows.out_targets[su] = lv
+                rows.out_weights[su] = w
+                cursor[i] = su + 1
+                if i != lv
+                    sv = cursor[lv]
+                    rows.out_targets[sv] = i
+                    rows.out_weights[sv] = w
+                    cursor[lv] = sv + 1
+                end
+            end
+        end
+        _directed_rows_complete!(rows, cursor, false, true; copy_in=false)
+    else
+        @inbounds rows.out_offsets[1] = 1
+        @inbounds for v in 1:(sz + 1)
+            rows.in_offsets[v] = 0
+        end
+        total = 0
+        @inbounds for i in 1:sz
+            u = comp_vertices[first_v + i - 1]
+            total += offsets[u + 1] - offsets[u]
+            rows.out_offsets[i + 1] = total + 1
+        end
+        if length(rows.out_targets) < total
+            resize!(rows.out_targets, total)
+            resize!(rows.out_weights, total)
+        end
+        if length(rows.in_sources) < total
+            resize!(rows.in_sources, total)
+            resize!(rows.in_weights, total)
+        end
+        pos = 0
+        @inbounds for i in 1:sz
+            u = comp_vertices[first_v + i - 1]
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                lv = local_index[targets[idx]]
+                pos += 1
+                rows.out_targets[pos] = lv
+                rows.out_weights[pos] = mults[idx]
+                rows.in_offsets[lv + 1] += 1
+            end
+        end
+        _directed_rows_complete!(rows, cursor, false, false)
+    end
     return nothing
 end
 
@@ -542,7 +730,7 @@ end
     # Members of singleton cells cannot split and are skipped.
     @inbounds for index in 1:splitter_size
         member = scratch.splitter[index]
-        if !symmetric
+        if symmetric
             for edge in rows.out_offsets[member]:(rows.out_offsets[member + 1] - 1)
                 target = rows.out_targets[edge]
                 start = scratch.vertex_start[target]
@@ -553,16 +741,27 @@ end
                 end
                 scratch.keys[target] += rows.out_weights[edge]
             end
-        end
-        for edge in rows.in_offsets[member]:(rows.in_offsets[member + 1] - 1)
-            source = rows.in_sources[edge]
-            start = scratch.vertex_start[source]
-            scratch.cell_end[start] == start && continue
-            if iszero(scratch.keys[source])
-                touched_count += 1
-                scratch.touched[touched_count] = source
+        else
+            for edge in rows.out_offsets[member]:(rows.out_offsets[member + 1] - 1)
+                target = rows.out_targets[edge]
+                start = scratch.vertex_start[target]
+                scratch.cell_end[start] == start && continue
+                if iszero(scratch.keys[target])
+                    touched_count += 1
+                    scratch.touched[touched_count] = target
+                end
+                scratch.keys[target] += rows.out_weights[edge]
             end
-            scratch.keys[source] += rows.in_weights[edge] * scale
+            for edge in rows.in_offsets[member]:(rows.in_offsets[member + 1] - 1)
+                source = rows.in_sources[edge]
+                start = scratch.vertex_start[source]
+                scratch.cell_end[start] == start && continue
+                if iszero(scratch.keys[source])
+                    touched_count += 1
+                    scratch.touched[touched_count] = source
+                end
+                scratch.keys[source] += rows.in_weights[edge] * scale
+            end
         end
     end
     return touched_count
@@ -1275,7 +1474,8 @@ function _directed_target_members!(
         vertex = scratch.lab[position]
         bits[((vertex - 1) >> 6) + 1] |= UInt64(1) << ((vertex - 1) & 63)
     end
-    base = (depth - 1) * length(workspace.colors)
+    base = @inbounds workspace.target_offsets[depth]
+    _ensure_target_capacity!(workspace, base + (stop - start + 1))
     count = 0
     @inbounds for word in 1:words
         mask = bits[word]
@@ -1286,6 +1486,7 @@ function _directed_target_members!(
             mask &= mask - UInt64(1)
         end
     end
+    @inbounds workspace.target_offsets[depth + 1] = base + count
     return count
 end
 
@@ -1558,6 +1759,7 @@ function _directed_twins(
         row[rows.out_targets[edge]] = 0
     end
     twins || return false
+    rows.symmetric && return true
     # Columns from the other vertices: the weights into `left` and into `right` agree.
     left_in = rows.in_offsets[left]:(rows.in_offsets[left + 1] - 1)
     right_in = rows.in_offsets[right]:(rows.in_offsets[right + 1] - 1)
