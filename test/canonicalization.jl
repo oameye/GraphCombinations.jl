@@ -398,3 +398,27 @@ end
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
     @test group_order(Int, canonicalize!(ws, g)) == 160
 end
+
+@testset "O(n) tree and cycle canonicalization" begin
+    rng = MersenneTwister(277)
+    for (g, expected_order) in (
+        (ColoredGraph([1, 2, 1, 2, 1, 2], [i => mod1(i + 1, 6) for i in 1:6]), big(6)),
+        (ColoredGraph([1, 2, 3, 1, 2, 3], [i => mod1(i + 1, 6) for i in 1:6]), big(2)),
+        (ColoredDiGraph([1, 2, 1, 2, 1, 2], [i => mod1(i + 1, 6) for i in 1:6]), big(3)),
+        (ColoredGraph([1, 1, 2, 2], [1 => 2, 2 => 3, 3 => 4]), big(1)),
+        (ColoredGraph([2, 1, 1, 2], [1 => 2, 2 => 3, 3 => 4]), big(2)),
+        (
+            ColoredGraph(ones(Int, 255), [v => (2v + b) for v in 1:127 for b in 0:1]),
+            big(2)^127,
+        ),
+    )
+        c = canonicalize(g)
+        @test group_order(c) == expected_order
+        cf = canonical_form(g, c)
+        @test issorted(vertex_colors(cf))
+        gp = relabel(g, randperm(rng, num_vertices(g)))
+        cp = canonicalize(gp)
+        @test group_order(cp) == expected_order
+        @test canonical_form(gp, cp) == cf
+    end
+end
