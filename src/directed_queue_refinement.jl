@@ -86,8 +86,7 @@ end
             base = (target - 1) * words
             for edge in in_offsets[target]:(in_offsets[target + 1] - 1)
                 source = in_sources[edge]
-                in_bits[base + ((source - 1) >> 6) + 1] |=
-                    UInt64(1) << ((source - 1) & 63)
+                in_bits[base + ((source - 1) >> 6) + 1] |= UInt64(1) << ((source - 1) & 63)
             end
         end
     end
