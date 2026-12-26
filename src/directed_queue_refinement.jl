@@ -143,8 +143,8 @@ struct DirectedQueueRefinementScratch
     code::Base.RefValue{Int}
     # Commutative split accumulator for the current splitter round.
     round_hash::Base.RefValue{UInt64}
-    # Packed 2-word refinement scratch for simple graphs with 65 <= n <= 128.
-    packed128::Packed128RefinementScratch
+    # Packed 2-word refinement scratch (lazily allocated for simple graphs with 65 <= n <= 128).
+    packed128::Vector{Packed128RefinementScratch}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -184,7 +184,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         Ref(0),
         Ref(0),
         Ref(UInt64(0)),
-        Packed128RefinementScratch(n),
+        Packed128RefinementScratch[],
     )
 end
 
@@ -2290,6 +2290,8 @@ function _packed128_prepare!(
     p128::Packed128RefinementScratch, rows::DirectedSparseRows, n::Int
 )::Nothing
     p128.symmetric = rows.symmetric
+    p128.max_out_degree = rows.max_out_degree
+    p128.n = n
     if rows.bits_ready && rows.words == 2
         @inbounds for v in 1:n
             off = (v - 1) * 2
@@ -2350,9 +2352,13 @@ function _canonicalize_directed_queue!(
     _start_directed_workspace_search!(workspace, n)
     _directed_workspace_initialize_colors!(workspace, n)
     if 65 <= n <= 128 && rows.simple
-        _packed128_prepare!(scratch.packed128, rows, n)
+        if isempty(scratch.packed128)
+            push!(scratch.packed128, Packed128RefinementScratch(length(scratch.lab)))
+        end
+        p128 = @inbounds scratch.packed128[1]
+        _packed128_prepare!(p128, rows, n)
         _search_directed_partition_workspace!(
-            _DirectedPacked128Refine(scratch.packed128), workspace, graph, 1, true, 0
+            _DirectedPacked128Refine(p128), workspace, graph, 1, true, 0
         )
     else
         _search_directed_partition_workspace!(

@@ -76,7 +76,6 @@ function _reserve!(ws::CanonicalizationWorkspace, n::Int)
             ws.buffers,
             DirectedCanonicalizationBuffer(capacity; materialize_canonical=false),
         )
-        resize!(ws.dense, min(capacity, 64)^2)
         ws.capacity = capacity
     end
     return nothing
@@ -232,6 +231,7 @@ function _kernel!(
     kernel, buffer = ws.kernels[1], ws.buffers[1]
     if total <= 64
         dense = ws.dense
+        length(dense) < total * total && resize!(dense, min(ws.capacity, 64)^2)
         fill!(view(dense, 1:(total * total)), 0)
         @inbounds for index in eachindex(sources)
             dense[_directed_slot(sources[index], targets[index], total)] += 1
@@ -783,70 +783,6 @@ function _canonicalize_connected_uniform!(
     kernel, buffer = ws.kernels[1], ws.buffers[1]
     general = kernel.recursive.packed.workspace
     if n <= 64
-        packed = kernel.recursive.packed
-        out_rows = packed.out_rows
-        in_rows = packed.in_rows
-        @inbounds for v in 1:n
-            out_rows[v] = UInt64(0)
-            in_rows[v] = UInt64(0)
-        end
-        simple = true
-        has_loop = false
-        offsets = g.offsets
-        targets = g.targets
-        mults = g.multiplicities
-        @inbounds for u in 1:n
-            u_bit = UInt64(1) << (u - 1)
-            row = out_rows[u]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                if mults[idx] != 1
-                    simple = false
-                    break
-                end
-                v = targets[idx]
-                u == v && (has_loop = true)
-                v_bit = UInt64(1) << (v - 1)
-                row |= v_bit
-                if !D
-                    u != v && (out_rows[v] |= u_bit)
-                else
-                    in_rows[v] |= u_bit
-                end
-            end
-            simple || break
-            out_rows[u] = row
-        end
-        if simple
-            if !D
-                @inbounds for v in 1:n
-                    in_rows[v] = out_rows[v]
-                end
-            end
-            dense = ws.dense
-            matrix = DirectedGCGraph(n, dense)
-            try
-                _canonicalize_directed_simple_packed!(
-                    () -> _fill_dense_from_multigraph!(dense, g, n),
-                    buffer,
-                    kernel,
-                    matrix,
-                    g.colors,
-                    has_loop,
-                )
-            catch error
-                error isa OverflowError || rethrow()
-                _fill_dense_from_multigraph!(dense, g, n)
-                _canonicalize_directed_queue!(
-                    buffer, general, _ensure_queue!(kernel), matrix, g.colors
-                )
-            end
-            return Canonicalization(
-                view(buffer.canonical_to_old, 1:n),
-                view(buffer.old_to_canonical, 1:n),
-                buffer.automorphism_order,
-                view(general.order_factors, 1:(n + 1)),
-            )
-        end
         return _run_kernel!(ws, _load_entries!(ws, g))
     else
         queue = _ensure_queue!(kernel)
@@ -876,11 +812,82 @@ edge colors is first converted to a graph.
 
 See also [`CanonicalizationWorkspace`](@ref).
 """
-function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph)
+function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
     n = num_vertices(g)
     if n == 0
         empty = view(ws.colors, 1:0)
         return Canonicalization(empty, empty, 1, empty)
+    elseif n == 1
+        ss = ws.structural
+        resize!(ss.ord, 1)
+        resize!(ss.rank, 1)
+        @inbounds ss.ord[1] = 1
+        @inbounds ss.rank[1] = 1
+        empty!(ss.factors)
+        return Canonicalization(
+            view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
+        )
+    end
+    if n <= 128
+        _reserve!(ws, n)
+        kernel, buffer = ws.kernels[1], ws.buffers[1]
+        if n <= 64
+            p64 = _ensure_packed64!(kernel)
+            status = _packed64_load_multigraph!(p64, g, n)
+            if status == 1
+                if !D && (g.num_edges == n - 1 || g.num_edges == n)
+                    ss = ws.structural
+                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+                    if struct_order >= 0
+                        return Canonicalization(
+                            view(ss.ord, 1:n),
+                            view(ss.rank, 1:n),
+                            struct_order,
+                            view(ss.factors, 1:length(ss.factors)),
+                        )
+                    end
+                end
+                general = kernel.recursive.packed.workspace
+                _canonicalize_directed_packed64!(buffer, general, p64, n, g.colors)
+                return Canonicalization(
+                    view(buffer.canonical_to_old, 1:n),
+                    view(buffer.old_to_canonical, 1:n),
+                    buffer.automorphism_order,
+                    view(general.order_factors, 1:(n + 1)),
+                )
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_components_uniform!(ws, g, n, count)
+            end
+        else
+            p128 = _ensure_packed128!(kernel)
+            status = _packed128_load_multigraph!(p128, g, n)
+            if status == 1
+                if !D && (g.num_edges == n - 1 || g.num_edges == n)
+                    ss = ws.structural
+                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+                    if struct_order >= 0
+                        return Canonicalization(
+                            view(ss.ord, 1:n),
+                            view(ss.rank, 1:n),
+                            struct_order,
+                            view(ss.factors, 1:length(ss.factors)),
+                        )
+                    end
+                end
+                general = kernel.recursive.packed.workspace
+                _canonicalize_directed_packed128!(buffer, general, p128, n, g.colors)
+                return Canonicalization(
+                    view(buffer.canonical_to_old, 1:n),
+                    view(buffer.old_to_canonical, 1:n),
+                    buffer.automorphism_order,
+                    view(general.order_factors, 1:(n + 1)),
+                )
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_components_uniform!(ws, g, n, count)
+            end
+        end
     end
     if _uniform_edge_colors(g)
         count = _weak_components_multigraph!(ws.components, g)
@@ -1030,6 +1037,7 @@ function automorphism_group(g::ColoredMultigraph)
     try
         if total <= 64
             dense = ws.dense
+            length(dense) < total * total && resize!(dense, min(ws.capacity, 64)^2)
             fill!(view(dense, 1:(total * total)), 0)
             for index in eachindex(ws.sources)
                 dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
