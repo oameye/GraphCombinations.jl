@@ -358,8 +358,8 @@ end
     rook9 = ColoredGraph(
         81,
         [
-            rook9_v(a, b) => rook9_v(c, d) for a in 1:9, b in 1:9, c in 1:9, d in 1:9 if
-            (a == c && b < d) || (b == d && a < c)
+            rook9_v(a, b) => rook9_v(c, d) for
+            a in 1:9, b in 1:9, c in 1:9, d in 1:9 if (a == c && b < d) || (b == d && a < c)
         ],
     )
     paley73_res = Set(mod(x^2, 73) for x in 1:72)
@@ -368,10 +368,7 @@ end
     )
     hypercube7 = ColoredGraph(
         128,
-        [
-            (u + 1) => ((u ⊻ (1 << b)) + 1) for u in 0:127 for b in 0:6 if
-            u < (u ⊻ (1 << b))
-        ],
+        [(u + 1) => ((u ⊻ (1 << b)) + 1) for u in 0:127 for b in 0:6 if u < (u ⊻ (1 << b))],
     )
     cycle80 = ColoredGraph(80, [i => mod1(i + 1, 80) for i in 1:80])
     for g in (rook9, paley73, hypercube7, cycle80)
