@@ -380,21 +380,35 @@ function first_path_generators!(
             base.experimental_paths += 1
             same_shape || continue
 
+            fixed_mask = UInt64(0)
             for position in 1:n
-                permutation[orbit.first_leaf[position]] =
-                    trailing_zeros(packed.start_masks[position]) + 1
+                src = orbit.first_leaf[position]
+                dst = trailing_zeros(packed.start_masks[position]) + 1
+                permutation[src] = dst
+                src == dst && (fixed_mask |= GC._packed_directed_vertex_bit(src))
             end
+            moved_mask = ~fixed_mask
+            in_rows = packed.in_rows
             automorphism = true
             for source in 1:n
+                dst = permutation[source]
+                source == dst && continue
                 row = rows[source]
-                image = UInt64(0)
-                while !iszero(row)
-                    image |= GC._packed_directed_vertex_bit(
-                        permutation[trailing_zeros(row) + 1]
-                    )
-                    row &= row - UInt64(1)
+                dst_row = rows[dst]
+                if (row & fixed_mask) != (dst_row & fixed_mask) ||
+                    (in_rows[source] & fixed_mask) != (in_rows[dst] & fixed_mask)
+                    automorphism = false
+                    break
                 end
-                if image != rows[permutation[source]]
+                moved = row & moved_mask
+                image = UInt64(0)
+                while !iszero(moved)
+                    image |= GC._packed_directed_vertex_bit(
+                        permutation[trailing_zeros(moved) + 1]
+                    )
+                    moved &= moved - UInt64(1)
+                end
+                if image != (dst_row & moved_mask)
                     automorphism = false
                     break
                 end

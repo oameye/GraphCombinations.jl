@@ -647,7 +647,7 @@ end
 function _directed_leaf_pool_match_or_store!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, n::Int, depth::Int
 )::Int where {R,G}
-    workspace.search_leaves >= 4 || return 0
+    workspace.search_leaves >= 8 || return 0
     h = _directed_leaf_hash(refine!, workspace, graph)
     iszero(h) && return 0
     if isempty(workspace.leaf_hashes)
