@@ -9,25 +9,50 @@ kernel. `frontier_capacity` is the initial number of levelwise search nodes stor
 the workspace grows it when a search needs more, so it only affects memory and the first call.
 """
 struct DirectedSimpleCanonicalizationWorkspace
+    capacity::Int
+    frontier_capacity::Int
     recursive::DirectedRecursive.PackedRecursiveStabilizerWorkspace
-    levelwise::DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
-    queue::DirectedQueueRefinementScratch
-    # Multiplicity matrix of a sparse input graph with at most 64 vertices.
+    levelwise::Vector{DirectedLevelwise.PackedLevelwiseIncrementalWorkspace}
+    queue::Vector{DirectedQueueRefinementScratch}
+    # Multiplicity matrix of a sparse input graph with at most 64 vertices (allocated lazily).
     dense::Vector{Int}
 end
 
 function DirectedSimpleCanonicalizationWorkspace(
     capacity::Integer; frontier_capacity::Integer=max(256, 16 * clamp(Int(capacity), 1, 64))
 )
-    # The levelwise kernel runs only on graphs with at most 64 vertices.
+    cap = Int(capacity)
     return DirectedSimpleCanonicalizationWorkspace(
-        DirectedRecursive.PackedRecursiveStabilizerWorkspace(capacity),
-        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(
-            min(Int(capacity), 64); frontier_capacity
-        ),
-        DirectedQueueRefinementScratch(capacity),
-        zeros(Int, min(Int(capacity), 64)^2),
+        cap,
+        Int(frontier_capacity),
+        DirectedRecursive.PackedRecursiveStabilizerWorkspace(cap),
+        DirectedLevelwise.PackedLevelwiseIncrementalWorkspace[],
+        DirectedQueueRefinementScratch[],
+        Int[],
     )
+end
+
+@inline function _ensure_levelwise!(
+    workspace::DirectedSimpleCanonicalizationWorkspace
+)::DirectedLevelwise.PackedLevelwiseIncrementalWorkspace
+    if isempty(workspace.levelwise)
+        push!(
+            workspace.levelwise,
+            DirectedLevelwise.PackedLevelwiseIncrementalWorkspace(
+                min(workspace.capacity, 64); frontier_capacity=workspace.frontier_capacity
+            ),
+        )
+    end
+    return @inbounds workspace.levelwise[1]
+end
+
+@inline function _ensure_queue!(
+    workspace::DirectedSimpleCanonicalizationWorkspace
+)::DirectedQueueRefinementScratch
+    if isempty(workspace.queue)
+        push!(workspace.queue, DirectedQueueRefinementScratch(workspace.capacity))
+    end
+    return @inbounds workspace.queue[1]
 end
 
 @inline function _directed_has_loop(graph::DirectedGCGraph)::Bool
@@ -70,7 +95,7 @@ function canonicalize_directed_simple!(
     _check_directed_workspace_capacity(buffer, general, graph)
     if !_prepare_packed_directed_rows!(recursive.packed, graph)
         return _canonicalize_directed_queue!(
-            buffer, general, workspace.queue, graph, vertex_colors
+            buffer, general, _ensure_queue!(workspace), graph, vertex_colors
         )
     end
     return _canonicalize_directed_simple_packed!(
@@ -117,7 +142,7 @@ function _canonicalize_directed_simple_packed!(
         )
     end
     # A loop-free simple graph: the levelwise kernel reuses the prepared rows.
-    levelwise = workspace.levelwise
+    levelwise = _ensure_levelwise!(workspace)
     DirectedLevelwise.levelwise_copy_rows!(
         levelwise.orbit.base, recursive.packed, graph.num_vertices
     )
@@ -154,12 +179,13 @@ function canonicalize_directed_simple!(
         throw(ArgumentError("graph has more vertices than the workspace capacity."))
     if n > 64 || !_directed_sparse_simple(graph)
         return _canonicalize_directed_queue!(
-            buffer, general, workspace.queue, graph.rows, graph, vertex_colors
+            buffer, general, _ensure_queue!(workspace), graph.rows, graph, vertex_colors
         )
     end
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
     dense = workspace.dense
+    length(dense) < n * n && resize!(dense, min(workspace.capacity, 64)^2)
     rows = graph.rows
     matrix = DirectedGCGraph(n, dense)
     _check_directed_workspace_capacity(buffer, general, matrix)

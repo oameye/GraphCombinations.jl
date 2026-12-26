@@ -42,6 +42,9 @@ mutable struct CanonicalizationWorkspace
     colors::Vector{Int}
     sources::Vector{Int}
     targets::Vector{Int}
+    edge_starts::Vector{Int}
+    edge_by_target::Vector{Int}
+    edge_order::Vector{Int}
     components::ComponentScratch
 end
 
@@ -50,6 +53,9 @@ function CanonicalizationWorkspace()
         0,
         DirectedSimpleCanonicalizationWorkspace[],
         DirectedCanonicalizationBuffer[],
+        Int[],
+        Int[],
+        Int[],
         Int[],
         Int[],
         Int[],
@@ -234,11 +240,25 @@ function _kernel!(
         catch error
             error isa OverflowError || rethrow()
             general = kernel.recursive.packed.workspace
-            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, colors)
+            _canonicalize_directed_queue!(
+                buffer, general, _ensure_queue!(kernel), graph, colors
+            )
         end
     else
-        graph = DirectedSparseGCGraph(Pair{Int,Int}.(sources, targets), total)
-        canonicalize_directed_simple!(buffer, kernel, graph, colors)
+        general = kernel.recursive.packed.workspace
+        queue = _ensure_queue!(kernel)
+        _directed_rows_from_edgelist!(
+            queue.rows,
+            queue.cursor,
+            ws.edge_starts,
+            ws.edge_by_target,
+            ws.edge_order,
+            sources,
+            targets,
+            total,
+        )
+        graph = DirectedSparseGCGraph(total, queue.rows)
+        _canonicalize_directed_queue!(buffer, general, queue, queue.rows, graph, colors)
     end
     return nothing
 end
@@ -617,11 +637,24 @@ function automorphism_group(g::ColoredMultigraph)
                 dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
             end
             graph = DirectedGCGraph(total, dense)
-            _canonicalize_directed_queue!(buffer, general, kernel.queue, graph, ws.colors)
-        else
-            sparse = DirectedSparseGCGraph(Pair{Int,Int}.(ws.sources, ws.targets), total)
             _canonicalize_directed_queue!(
-                buffer, general, kernel.queue, sparse.rows, sparse, ws.colors
+                buffer, general, _ensure_queue!(kernel), graph, ws.colors
+            )
+        else
+            queue = _ensure_queue!(kernel)
+            _directed_rows_from_edgelist!(
+                queue.rows,
+                queue.cursor,
+                ws.edge_starts,
+                ws.edge_by_target,
+                ws.edge_order,
+                ws.sources,
+                ws.targets,
+                total,
+            )
+            sparse = DirectedSparseGCGraph(total, queue.rows)
+            _canonicalize_directed_queue!(
+                buffer, general, queue, queue.rows, sparse, ws.colors
             )
         end
     finally
