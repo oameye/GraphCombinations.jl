@@ -46,6 +46,7 @@ mutable struct CanonicalizationWorkspace
     edge_by_target::Vector{Int}
     edge_order::Vector{Int}
     components::ComponentScratch
+    structural::StructuralScratch
 end
 
 function CanonicalizationWorkspace()
@@ -61,6 +62,7 @@ function CanonicalizationWorkspace()
         Int[],
         Int[],
         ComponentScratch(),
+        StructuralScratch(),
     )
 end
 
@@ -561,26 +563,45 @@ function _canonicalize_components_uniform!(
             @inbounds for i in 1:sz
                 cs.colors[i] = gcolors[cs.vertices[first_v + i - 1]]
             end
-            if sz <= 64
-                empty!(cs.sources)
-                empty!(cs.targets)
-                @inbounds for i in 1:sz
-                    u = cs.vertices[first_v + i - 1]
-                    for idx in offsets[u]:(offsets[u + 1] - 1)
-                        lv = cs.local_index[targets[idx]]
-                        _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
+            struct_order = _try_canonicalize_structural_component!(
+                ws.structural,
+                buffer,
+                general.order_factors,
+                g,
+                cs.vertices,
+                first_v,
+                sz,
+                cs.local_index,
+                cs.colors,
+            )
+            if struct_order < 0
+                if sz <= 64
+                    empty!(cs.sources)
+                    empty!(cs.targets)
+                    @inbounds for i in 1:sz
+                        u = cs.vertices[first_v + i - 1]
+                        for idx in offsets[u]:(offsets[u + 1] - 1)
+                            lv = cs.local_index[targets[idx]]
+                            _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
+                        end
                     end
+                    _kernel!(ws, cs.colors, cs.sources, cs.targets, sz)
+                else
+                    queue = _ensure_queue!(kernel)
+                    _directed_rows_from_component!(
+                        queue.rows,
+                        queue.cursor,
+                        g,
+                        cs.vertices,
+                        first_v,
+                        sz,
+                        cs.local_index,
+                    )
+                    sparse = DirectedSparseGCGraph(sz, queue.rows)
+                    _canonicalize_directed_queue!(
+                        buffer, general, queue, queue.rows, sparse, cs.colors
+                    )
                 end
-                _kernel!(ws, cs.colors, cs.sources, cs.targets, sz)
-            else
-                queue = _ensure_queue!(kernel)
-                _directed_rows_from_component!(
-                    queue.rows, queue.cursor, g, cs.vertices, first_v, sz, cs.local_index
-                )
-                sparse = DirectedSparseGCGraph(sz, queue.rows)
-                _canonicalize_directed_queue!(
-                    buffer, general, queue, queue.rows, sparse, cs.colors
-                )
             end
             @inbounds for i in 1:sz
                 cs.canonical[first_v + i - 1] = cs.vertices[first_v + buffer.canonical_to_old[i] - 1]
@@ -708,21 +729,31 @@ end
 function _canonicalize_connected_uniform!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int
 ) where {D}
+    if n == 1
+        ss = ws.structural
+        resize!(ss.ord, 1)
+        resize!(ss.rank, 1)
+        @inbounds ss.ord[1] = 1
+        @inbounds ss.rank[1] = 1
+        empty!(ss.factors)
+        return Canonicalization(
+            view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
+        )
+    end
+    ss = ws.structural
+    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+    if struct_order >= 0
+        return Canonicalization(
+            view(ss.ord, 1:n),
+            view(ss.rank, 1:n),
+            struct_order,
+            view(ss.factors, 1:length(ss.factors)),
+        )
+    end
     _reserve!(ws, n)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
     general = kernel.recursive.packed.workspace
-    if n == 1
-        @inbounds buffer.canonical_to_old[1] = 1
-        @inbounds buffer.old_to_canonical[1] = 1
-        buffer.automorphism_order = 1
-        buffer.num_vertices = 1
-        return Canonicalization(
-            view(buffer.canonical_to_old, 1:1),
-            view(buffer.old_to_canonical, 1:1),
-            1,
-            view(general.order_factors, 1:2),
-        )
-    elseif n <= 64
+    if n <= 64
         packed = kernel.recursive.packed
         out_rows = packed.out_rows
         in_rows = packed.in_rows
