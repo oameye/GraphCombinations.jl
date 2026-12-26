@@ -73,14 +73,28 @@ function _directed_sparse_write_canonical!(
         slot += rows.out_offsets[source + 1] - rows.out_offsets[source]
     end
     @inbounds offsets[n + 1] = slot
-    @inbounds for target in 1:n
-        vertex = canonical_to_old[target]
-        for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
-            rank = old_to_canonical[rows.in_sources[edge]]
-            position = cursor[rank]
-            buffer.targets[position] = target
-            buffer.weights[position] = rows.in_weights[edge]
-            cursor[rank] = position + 1
+    if rows.simple
+        count = slot - 1
+        fill!(view(buffer.weights, 1:count), 1)
+        @inbounds for target in 1:n
+            vertex = canonical_to_old[target]
+            for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
+                rank = old_to_canonical[rows.in_sources[edge]]
+                position = cursor[rank]
+                buffer.targets[position] = target
+                cursor[rank] = position + 1
+            end
+        end
+    else
+        @inbounds for target in 1:n
+            vertex = canonical_to_old[target]
+            for edge in rows.in_offsets[vertex]:(rows.in_offsets[vertex + 1] - 1)
+                rank = old_to_canonical[rows.in_sources[edge]]
+                position = cursor[rank]
+                buffer.targets[position] = target
+                buffer.weights[position] = rows.in_weights[edge]
+                cursor[rank] = position + 1
+            end
         end
     end
     buffer.num_vertices = n
