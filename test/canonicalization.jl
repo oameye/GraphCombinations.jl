@@ -400,7 +400,7 @@ end
 end
 
 @testset "O(n) tree and cycle canonicalization" begin
-    rng = MersenneTwister(277)
+    rng = Random.MersenneTwister(277)
     for (g, expected_order) in (
         (ColoredGraph([1, 2, 1, 2, 1, 2], [i => mod1(i + 1, 6) for i in 1:6]), big(6)),
         (ColoredGraph([1, 2, 3, 1, 2, 3], [i => mod1(i + 1, 6) for i in 1:6]), big(2)),
@@ -416,7 +416,7 @@ end
         @test group_order(c) == expected_order
         cf = canonical_form(g, c)
         @test issorted(vertex_colors(cf))
-        gp = relabel(g, randperm(rng, num_vertices(g)))
+        gp = relabel(g, Random.randperm(rng, num_vertices(g)))
         cp = canonicalize(gp)
         @test group_order(cp) == expected_order
         @test canonical_form(gp, cp) == cf

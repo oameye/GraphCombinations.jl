@@ -265,11 +265,7 @@ end
 
 # Zero-allocation in-place introsort (insertion + heapsort/quicksort) for AHU tree nodes.
 function _sort_tree_nodes!(
-    nodes::Vector{Int},
-    lo::Int,
-    hi::Int,
-    sig_offsets::Vector{Int},
-    sig_data::Vector{Int},
+    nodes::Vector{Int}, lo::Int, hi::Int, sig_offsets::Vector{Int}, sig_data::Vector{Int}
 )::Nothing
     @inbounds while hi - lo > 16
         mid = lo + ((hi - lo) >> 1)
