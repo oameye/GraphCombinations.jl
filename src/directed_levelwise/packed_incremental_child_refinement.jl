@@ -111,21 +111,54 @@ function path_individualize!(
     return nothing
 end
 
-# Start of the first smallest non-singleton cell of the start-form partition, or 0.
+# Target cell start of the start-form partition, matching `levelwise_target_color!`, or 0.
 function path_target_start(packed::GC.PackedDirectedCanonicalizationWorkspace, n::Int)::Int
     target_start = 0
     target_size = typemax(Int)
+    ns_starts = UInt64(0)
     starts = packed.cell_starts
     while !iszero(starts)
         start = trailing_zeros(starts) + 1
         starts &= starts - UInt64(1)
         size = (iszero(starts) ? n + 1 : trailing_zeros(starts) + 1) - start
-        if 1 < size < target_size
-            target_start = start
-            target_size = size
+        if size > 1
+            ns_starts |= UInt64(1) << (start - 1)
+            if size < target_size
+                target_start = start
+                target_size = size
+            end
         end
     end
-    return target_start
+    (n <= 16 || iszero(ns_starts & (ns_starts - UInt64(1)))) && return target_start
+
+    out_rows = packed.out_rows
+    start_masks = packed.start_masks
+    best = target_start
+    best_count = -1
+    best_size = typemax(Int)
+    rem = ns_starts
+    @inbounds while !iszero(rem)
+        start = trailing_zeros(rem) + 1
+        rem &= rem - UInt64(1)
+        smask = start_masks[start]
+        sz = count_ones(smask)
+        nbrs = out_rows[trailing_zeros(smask) + 1]
+        cnt = 0
+        other = ns_starts
+        while !iszero(other)
+            os = trailing_zeros(other) + 1
+            other &= other - UInt64(1)
+            cmask = start_masks[os]
+            h = cmask & nbrs
+            cnt += !iszero(h) && h != cmask
+        end
+        if cnt > best_count || (cnt == best_count && sz < best_size)
+            best_count = cnt
+            best_size = sz
+            best = start
+        end
+    end
+    return best
 end
 
 function incremental_experimental_inverse!(

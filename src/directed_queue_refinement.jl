@@ -99,8 +99,10 @@ struct DirectedQueueRefinementScratch
     reference_position::Vector{Int}
     # The target cell of the last refined partition, as `_directed_workspace_target_color!`.
     target::Base.RefValue{Int}
-    # The node code of the last refined partition: its cell sizes in order, hashed.
+    # The node code of the last refined partition: its trace and cell sizes, hashed.
     code::Base.RefValue{Int}
+    # Commutative split accumulator for the current splitter round.
+    round_hash::Base.RefValue{UInt64}
     # Packed 2-word refinement scratch for simple graphs with 65 <= n <= 128.
     packed128::Packed128RefinementScratch
 end
@@ -140,6 +142,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         zeros(Int, n),
         Ref(0),
         Ref(0),
+        Ref(UInt64(0)),
         Packed128RefinementScratch(n),
     )
 end
@@ -775,6 +778,9 @@ end
     @inbounds scratch.undo_mid[top] = mid
     @inbounds scratch.undo_stop[top] = stop
     scratch.undo_top[] = top
+    scratch.round_hash[] += _splitmix64(
+        (UInt64(start) << 42) ⊻ (UInt64(mid) << 21) ⊻ UInt64(stop)
+    )
     return nothing
 end
 
@@ -1327,37 +1333,47 @@ function _directed_queue_refine!(
         end
         cells = scratch.num_cells[] + 1
     end
+    trace = UInt64(0xcbf29ce484222325)
     @inbounds while cells < n
         start = _directed_queue_first(scratch, n)
         iszero(start) && break
         _directed_queue_set_queued!(scratch, start, false)
-        cells += _directed_queue_split!(scratch, rows, start)
+        scratch.round_hash[] = UInt64(0)
+        delta = _directed_queue_split!(scratch, rows, start)
+        cells += delta
+        if delta > 0
+            trace =
+                (trace ⊻ scratch.round_hash[] ⊻ UInt64(start)) * 0x100000001b3
+        end
     end
     scratch.num_cells[] = cells
 
     if cells == n
         scratch.target[] = 0
-        scratch.code[] = reinterpret(
-            Int, (UInt64(0xcbf29ce484222325) ⊻ UInt64(n)) * 0x100000001b3
-        )
+        scratch.code[] = reinterpret(Int, (trace ⊻ UInt64(n)) * 0x100000001b3)
     else
         target = 0
         target_size = typemax(Int)
-        code = UInt64(0xcbf29ce484222325)
+        ns_count = 0
+        code = trace
         pos = 1
+        ns_cells = scratch.touched_cells
         @inbounds while pos <= n
             stop = scratch.cell_end[pos]
             size = stop - pos + 1
             code = (code ⊻ UInt64(size)) * 0x100000001b3
-            if 1 < size < target_size
-                target = pos
-                target_size = size
+            if size > 1
+                ns_count += 1
+                ns_cells[ns_count] = pos
+                if size < target_size
+                    target = pos
+                    target_size = size
+                end
             end
             pos = stop + 1
         end
-        # nauty's target cell pays only near the root and when non-trivial cells exceed size 2.
-        if target != 0 && depth <= 2 && target_size > 2
-            target = _directed_queue_best_cell(scratch, rows, n)
+        if target != 0 && depth <= 100 && ns_count > 1
+            target = _directed_queue_best_cell(scratch, rows, ns_count)
         end
         scratch.target[] = target
         scratch.code[] = reinterpret(Int, (code ⊻ UInt64(cells)) * 0x100000001b3)
@@ -1367,37 +1383,41 @@ function _directed_queue_refine!(
 end
 
 # nauty's bestcell: the start in `lab` of the non-singleton cell whose first member's
-# out-neighbors split the most non-singleton cells, the first such cell on ties.
+# out-neighbors split the most non-singleton cells, breaking ties by smaller cell size and
+# then first cell.
 function _directed_queue_best_cell(
-    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, n::Int
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, ns_count::Int
 )::Int
     hits = scratch.cell_touched
+    ns_cells = scratch.touched_cells
     best = 0
     best_count = -1
-    start = 1
-    @inbounds while start <= n
+    best_size = typemax(Int)
+    @inbounds for idx in 1:ns_count
+        start = ns_cells[idx]
         stop = scratch.cell_end[start]
-        if stop == start
-            start = stop + 1
-            continue
-        end
+        sz = stop - start + 1
         vertex = scratch.lab[start]
-        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+        e_lo = rows.out_offsets[vertex]
+        e_hi = rows.out_offsets[vertex + 1] - 1
+        e_hi - e_lo + 1 < best_count && continue
+        for edge in e_lo:e_hi
             hits[scratch.vertex_start[rows.out_targets[edge]]] += 1
         end
         count = 0
-        for edge in rows.out_offsets[vertex]:(rows.out_offsets[vertex + 1] - 1)
+        for edge in e_lo:e_hi
             cell = scratch.vertex_start[rows.out_targets[edge]]
             h = hits[cell]
             h == 0 && continue
             0 < h < scratch.cell_end[cell] - cell + 1 && (count += 1)
             hits[cell] = 0
         end
-        if count > best_count
+        if count > best_count || (count == best_count && sz < best_size)
             best_count = count
+            best_size = sz
             best = start
+            best_count == ns_count && best_size == 2 && return best
         end
-        start = stop + 1
     end
     return best
 end
@@ -1618,7 +1638,7 @@ function _directed_leaf_compare(
     return 0
 end
 
-@inline function _directed_twins(
+function _directed_twins(
     refine::_DirectedQueueRefine, graph::DirectedGCGraph, left::Int, right::Int
 )::Bool
     refine.rows.bits && return _directed_bit_twins(refine.rows, left, right)
@@ -1728,6 +1748,33 @@ end
 
 # `_directed_workspace_exact_twins` from the sparse rows: `left` and `right` are exact twins
 # exactly when swapping them is an automorphism.
+function _directed_leaf_hash(
+    refine::_DirectedQueueRefine, workspace::DirectedCanonicalizationWorkspace, graph::G
+)::UInt64 where {G}
+    rows = refine.rows
+    n = graph.num_vertices
+    inv = workspace.inverse_mapping
+    pos = workspace.refined_colors
+    @inbounds for c in 1:n
+        pos[inv[c]] = c
+    end
+    h = UInt64(0xcbf29ce484222325)
+    @inbounds for c in 1:n
+        u = inv[c]
+        s = UInt64(0)
+        x = UInt64(0)
+        for edge in rows.out_offsets[u]:(rows.out_offsets[u + 1] - 1)
+            k = _splitmix64(
+                (UInt64(pos[rows.out_targets[edge]]) << 16) ⊻ UInt64(rows.out_weights[edge])
+            )
+            s += k
+            x ⊻= k
+        end
+        h = (h ⊻ s ⊻ (x << 1)) * 0x100000001b3
+    end
+    return iszero(h) ? UInt64(1) : h
+end
+
 function _directed_twins(
     refine::_DirectedQueueRefine, graph::G, left::Int, right::Int
 )::Bool where {G}
