@@ -597,8 +597,7 @@ function _canonicalize_components_uniform!(
                 )
             end
             @inbounds for i in 1:sz
-                cs.canonical[first_v + i - 1] =
-                    cs.vertices[first_v + buffer.canonical_to_old[i] - 1]
+                cs.canonical[first_v + i - 1] = cs.vertices[first_v + buffer.canonical_to_old[i] - 1]
             end
             if iszero(buffer.automorphism_order)
                 append!(cs.factors, view(general.order_factors, 1:(sz + 1)))
@@ -652,7 +651,7 @@ function _canonicalize_components_uniform!(
     order = 1
     for factor in cs.factors
         order, overflowed = Base.mul_with_overflow(order, factor)
-        overflowed && (order = 0; break)
+        overflowed && (order=0; break)
     end
     resize!(cs.permutation, n)
     resize!(cs.position, n)
