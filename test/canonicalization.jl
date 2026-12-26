@@ -389,3 +389,12 @@ end
         _check_group(ColoredDiGraph(colors, edges))
     end
 end
+
+@testset "canonicalize! allocation-free above 64 vertices" begin
+    ws = CanonicalizationWorkspace()
+    g = ColoredGraph(80, [i => mod1(i + 1, 80) for i in 1:80])
+    canonicalize!(ws, g)
+    allocated = @allocated canonicalize!(ws, g)
+    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+    @test group_order(Int, canonicalize!(ws, g)) == 160
+end
