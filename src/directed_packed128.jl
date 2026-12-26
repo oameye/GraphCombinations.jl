@@ -611,6 +611,10 @@ end
 function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
     ns = p128.non_singletons
     ns_count = count_ones(ns)
+    ns_verts = p128.non_singleton_vertices
+    vstart = p128.vertex_start
+    start_masks = p128.start_masks
+    out_rows = p128.out_rows
     best = 0
     best_count = -1
     best_size = typemax(Int)
@@ -618,22 +622,25 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
     @inbounds while !iszero(lo)
         start = trailing_zeros(lo) + 1
         lo &= lo - UInt64(1)
-        smask = p128.start_masks[start]
+        smask = start_masks[start]
         sz = count_ones(smask)
         v = _first_bit128(smask)
-        nbrs = p128.out_rows[v]
-        count_ones(nbrs) < best_count && continue
+        nbrs = out_rows[v]
+        touched = nbrs & ns_verts
+        t_cnt = count_ones(touched)
+        t_cnt < best_count && continue
+        cand = ns_count <= t_cnt ? ns : _packed128_touched_starts(vstart, touched)
         cnt = 0
-        clo = ns % UInt64
+        clo = cand % UInt64
         while !iszero(clo)
-            c = p128.start_masks[trailing_zeros(clo) + 1]
+            c = start_masks[trailing_zeros(clo) + 1]
             clo &= clo - UInt64(1)
             h = c & nbrs
             cnt += !iszero(h) && h != c
         end
-        chi = (ns >> 64) % UInt64
+        chi = (cand >> 64) % UInt64
         while !iszero(chi)
-            c = p128.start_masks[trailing_zeros(chi) + 65]
+            c = start_masks[trailing_zeros(chi) + 65]
             chi &= chi - UInt64(1)
             h = c & nbrs
             cnt += !iszero(h) && h != c
@@ -649,22 +656,25 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
     @inbounds while !iszero(hi)
         start = trailing_zeros(hi) + 65
         hi &= hi - UInt64(1)
-        smask = p128.start_masks[start]
+        smask = start_masks[start]
         sz = count_ones(smask)
         v = _first_bit128(smask)
-        nbrs = p128.out_rows[v]
-        count_ones(nbrs) < best_count && continue
+        nbrs = out_rows[v]
+        touched = nbrs & ns_verts
+        t_cnt = count_ones(touched)
+        t_cnt < best_count && continue
+        cand = ns_count <= t_cnt ? ns : _packed128_touched_starts(vstart, touched)
         cnt = 0
-        clo = ns % UInt64
+        clo = cand % UInt64
         while !iszero(clo)
-            c = p128.start_masks[trailing_zeros(clo) + 1]
+            c = start_masks[trailing_zeros(clo) + 1]
             clo &= clo - UInt64(1)
             h = c & nbrs
             cnt += !iszero(h) && h != c
         end
-        chi = (ns >> 64) % UInt64
+        chi = (cand >> 64) % UInt64
         while !iszero(chi)
-            c = p128.start_masks[trailing_zeros(chi) + 65]
+            c = start_masks[trailing_zeros(chi) + 65]
             chi &= chi - UInt64(1)
             h = c & nbrs
             cnt += !iszero(h) && h != c
@@ -724,6 +734,25 @@ function _packed128_refine!(
         p128.cell_starts = cell_starts
         p128.non_singletons = non_singletons
         p128.non_singleton_vertices = ns_verts
+        if num_colors == 1 && n > 1
+            out_rows = p128.out_rows
+            in_rows = p128.in_rows
+            sym = p128.symmetric
+            d0_out = count_ones(@inbounds out_rows[1])
+            d0_in = sym ? 0 : count_ones(@inbounds in_rows[1])
+            regular = true
+            @inbounds for v in 2:n
+                if count_ones(out_rows[v]) != d0_out ||
+                    (!sym && count_ones(in_rows[v]) != d0_in)
+                    regular = false
+                    break
+                end
+            end
+            if regular
+                queued = UInt128(0)
+                queued_singletons = UInt128(0)
+            end
+        end
         p128.queued = queued
         p128.queued_singletons = queued_singletons
         p128.undo_top = 0
@@ -981,7 +1010,7 @@ function _directed_leaf_hash(
         while !iszero(lo)
             v = trailing_zeros(lo) + 1
             lo &= lo - UInt64(1)
-            k = _splitmix64(UInt64(pos[v]))
+            k = UInt64(pos[v]) * 0x9e3779b97f4a7c15
             s += k
             x ⊻= k
         end
@@ -989,7 +1018,7 @@ function _directed_leaf_hash(
         while !iszero(hi)
             v = trailing_zeros(hi) + 65
             hi &= hi - UInt64(1)
-            k = _splitmix64(UInt64(pos[v]))
+            k = UInt64(pos[v]) * 0x9e3779b97f4a7c15
             s += k
             x ⊻= k
         end
@@ -1026,27 +1055,34 @@ function _packed128_is_automorphism(
 )::Bool
     perm = p128.perm
     perm_bit = p128.frag_masks
+    fixed_mask = UInt128(0)
     @inbounds for pos in 1:n
         src = current[pos]
         dst = reference[pos]
         perm[src] = dst
-        perm_bit[src] = _bit128(dst)
+        dbit = _bit128(dst)
+        perm_bit[src] = dbit
+        src == dst && (fixed_mask |= dbit)
     end
+    moved_mask = ~fixed_mask
     out_rows = p128.out_rows
     if p128.symmetric
         @inbounds for source in 1:n
             image = perm[source]
+            image == source && continue
             row_s = out_rows[source]
             row_i = out_rows[image]
             count_ones(row_s) == count_ones(row_i) || return false
-            lo = row_s % UInt64
+            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+            moved = row_s & moved_mask
+            lo = moved % UInt64
             while !iszero(lo)
                 t = trailing_zeros(lo) + 1
                 lo &= lo - UInt64(1)
                 t < source && continue
                 iszero(row_i & perm_bit[t]) && return false
             end
-            hi = (row_s >> 64) % UInt64
+            hi = (moved >> 64) % UInt64
             while !iszero(hi)
                 t = trailing_zeros(hi) + 65
                 hi &= hi - UInt64(1)
@@ -1055,18 +1091,23 @@ function _packed128_is_automorphism(
             end
         end
     else
+        in_rows = p128.in_rows
         @inbounds for source in 1:n
             image = perm[source]
+            image == source && continue
             row_s = out_rows[source]
             row_i = out_rows[image]
             count_ones(row_s) == count_ones(row_i) || return false
-            lo = row_s % UInt64
+            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+            (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
+            moved = row_s & moved_mask
+            lo = moved % UInt64
             while !iszero(lo)
                 t = trailing_zeros(lo) + 1
                 lo &= lo - UInt64(1)
                 iszero(row_i & perm_bit[t]) && return false
             end
-            hi = (row_s >> 64) % UInt64
+            hi = (moved >> 64) % UInt64
             while !iszero(hi)
                 t = trailing_zeros(hi) + 65
                 hi &= hi - UInt64(1)
