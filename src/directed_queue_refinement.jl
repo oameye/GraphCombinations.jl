@@ -1532,10 +1532,8 @@ function _directed_queue_refine!(
             end
             regular = true
             @inbounds for v in 2:n
-                if rows.out_offsets[v + 1] - rows.out_offsets[v] != d0_out || (
-                    !rows.symmetric &&
-                    rows.in_offsets[v + 1] - rows.in_offsets[v] != d0_in
-                )
+                if rows.out_offsets[v + 1] - rows.out_offsets[v] != d0_out ||
+                    (!rows.symmetric && rows.in_offsets[v + 1] - rows.in_offsets[v] != d0_in)
                     regular = false
                     break
                 end
