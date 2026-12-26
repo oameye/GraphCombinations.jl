@@ -429,41 +429,52 @@ function _directed_queue_sort_cell!(
         end
     end
     buffer = scratch.sort_scratch
+    src = lab
+    dst = buffer
     width = run
     @inbounds while width <= stop - start
         left = start
-        while left + width <= stop
-            middle = left + width - 1
+        while left <= stop
+            middle = min(left + width - 1, stop)
             right_end = min(left + 2 * width - 1, stop)
-            for index in left:right_end
-                buffer[index] = lab[index]
-            end
-            i = left
-            j = middle + 1
-            out = left
-            while i <= middle && j <= right_end
-                if _directed_queue_key_less(scratch, buffer[j], buffer[i])
-                    lab[out] = buffer[j]
-                    j += 1
-                else
-                    lab[out] = buffer[i]
-                    i += 1
+            if middle == right_end
+                for index in left:right_end
+                    dst[index] = src[index]
                 end
-                out += 1
-            end
-            while i <= middle
-                lab[out] = buffer[i]
-                i += 1
-                out += 1
-            end
-            while j <= right_end
-                lab[out] = buffer[j]
-                j += 1
-                out += 1
+            else
+                i = left
+                j = middle + 1
+                out = left
+                while i <= middle && j <= right_end
+                    if _directed_queue_key_less(scratch, src[j], src[i])
+                        dst[out] = src[j]
+                        j += 1
+                    else
+                        dst[out] = src[i]
+                        i += 1
+                    end
+                    out += 1
+                end
+                while i <= middle
+                    dst[out] = src[i]
+                    i += 1
+                    out += 1
+                end
+                while j <= right_end
+                    dst[out] = src[j]
+                    j += 1
+                    out += 1
+                end
             end
             left += 2 * width
         end
+        src, dst = dst, src
         width *= 2
+    end
+    if src !== lab
+        @inbounds for index in start:stop
+            lab[index] = src[index]
+        end
     end
     return nothing
 end
@@ -482,6 +493,19 @@ end
     symmetric = rows.symmetric
     scale = rows.key_scale
     n = rows.num_vertices
+    if splitter_size == n && rows.simple
+        @inbounds for vertex in 1:n
+            start = scratch.vertex_start[vertex]
+            scratch.cell_end[start] == start && continue
+            out_key = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
+            in_key = symmetric ? 0 : rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
+            iszero(out_key) && iszero(in_key) && continue
+            touched_count += 1
+            scratch.touched[touched_count] = vertex
+            scratch.keys[vertex] = out_key * scale + in_key
+        end
+        return touched_count
+    end
     words = rows.words
     if rows.bits && splitter_size * rows.edges_per_vertex > n * words
         # A large splitter: each vertex outside the singleton cells counts its neighbors in
@@ -625,7 +649,32 @@ function _directed_queue_split_touched!(
         for position in (touched_start + 1):stop
             uniform &= scratch.keys[scratch.lab[position]] == first_key
         end
-        uniform || _directed_queue_sort_cell!(scratch, touched_start, stop)
+        if uniform
+            if 2 * touched >= stop - start + 1
+                for position in touched_start:stop
+                    scratch.position[scratch.lab[position]] = position
+                end
+            end
+            for position in touched_start:stop
+                scratch.vertex_start[scratch.lab[position]] = touched_start
+            end
+            was_queued = _directed_queue_is_queued(scratch, start)
+            scratch.cell_end[start] = touched_start - 1
+            scratch.cell_end[touched_start] = stop
+            _directed_queue_record_split!(scratch, start, touched_start, stop)
+            new_cells += 1
+            if was_queued
+                touched_start - 1 == start &&
+                    _directed_queue_set_queued!(scratch, start, true)
+                _directed_queue_set_queued!(scratch, touched_start, true)
+            elseif touched_start - start < touched
+                _directed_queue_set_queued!(scratch, start, true)
+            else
+                _directed_queue_set_queued!(scratch, touched_start, true)
+            end
+            continue
+        end
+        _directed_queue_sort_cell!(scratch, touched_start, stop)
         for position in touched_start:stop
             scratch.position[scratch.lab[position]] = position
         end
@@ -850,6 +899,110 @@ function _directed_queue_split_singleton_sym_low!(
     return new_cells
 end
 
+# Fast pair (size-2) splitter for simple symmetric low-degree graphs: every neighbor of
+# `{v1, v2}` has key 1 unless both hit the same vertex (key 2). When all hits have key 1,
+# splits in O(hits) via `position` without sorting.
+function _directed_queue_split_pair_sym_low!(
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
+)::Int
+    v1 = @inbounds scratch.lab[splitter_start]
+    v2 = @inbounds scratch.lab[splitter_start + 1]
+    cell_count = 0
+    touched_count = 0
+    @inbounds for edge in rows.out_offsets[v1]:(rows.out_offsets[v1 + 1] - 1)
+        u = rows.out_targets[edge]
+        cstart = scratch.vertex_start[u]
+        cstop = scratch.cell_end[cstart]
+        cstart == cstop && continue
+        scratch.keys[u] = 1
+        cnt = scratch.cell_touched[cstart]
+        if iszero(cnt)
+            cell_count += 1
+            scratch.touched_cells[cell_count] = cstart
+            scratch.cursor[cstart] = cstop
+        end
+        scratch.cell_touched[cstart] = cnt + 1
+        touched_count += 1
+        scratch.touched[touched_count] = u
+    end
+    has_two = false
+    @inbounds for edge in rows.out_offsets[v2]:(rows.out_offsets[v2 + 1] - 1)
+        u = rows.out_targets[edge]
+        cstart = scratch.vertex_start[u]
+        cstop = scratch.cell_end[cstart]
+        cstart == cstop && continue
+        if iszero(scratch.keys[u])
+            scratch.keys[u] = 1
+            cnt = scratch.cell_touched[cstart]
+            if iszero(cnt)
+                cell_count += 1
+                scratch.touched_cells[cell_count] = cstart
+                scratch.cursor[cstart] = cstop
+            end
+            scratch.cell_touched[cstart] = cnt + 1
+            touched_count += 1
+            scratch.touched[touched_count] = u
+        else
+            scratch.keys[u] = 2
+            has_two = true
+        end
+    end
+    iszero(cell_count) && return 0
+    if has_two
+        @inbounds for ci in 1:cell_count
+            scratch.cell_touched[scratch.touched_cells[ci]] = 0
+        end
+        new_cells = _directed_queue_split_touched!(scratch, touched_count)
+        @inbounds for i in 1:touched_count
+            scratch.keys[scratch.touched[i]] = 0
+        end
+        return new_cells
+    end
+    @inbounds for i in 1:touched_count
+        u = scratch.touched[i]
+        scratch.keys[u] = 0
+        cstart = scratch.vertex_start[u]
+        cnt = scratch.cell_touched[cstart]
+        cstop = scratch.cell_end[cstart]
+        cnt == cstop - cstart + 1 && continue
+        back = scratch.cursor[cstart]
+        from = scratch.position[u]
+        other = scratch.lab[back]
+        scratch.lab[from] = other
+        scratch.position[other] = from
+        scratch.lab[back] = u
+        scratch.position[u] = back
+        scratch.cursor[cstart] = back - 1
+    end
+    new_cells = 0
+    @inbounds for ci in 1:cell_count
+        cstart = scratch.touched_cells[ci]
+        cnt = scratch.cell_touched[cstart]
+        scratch.cell_touched[cstart] = 0
+        cstop = scratch.cell_end[cstart]
+        size = cstop - cstart + 1
+        cnt == size && continue
+        mid = cstop - cnt + 1
+        for pos in mid:cstop
+            scratch.vertex_start[scratch.lab[pos]] = mid
+        end
+        was_queued = _directed_queue_is_queued(scratch, cstart)
+        scratch.cell_end[cstart] = mid - 1
+        scratch.cell_end[mid] = cstop
+        _directed_queue_record_split!(scratch, cstart, mid, cstop)
+        new_cells += 1
+        if was_queued
+            mid - 1 == cstart && _directed_queue_set_queued!(scratch, cstart, true)
+            _directed_queue_set_queued!(scratch, mid, true)
+        elseif mid - cstart < cnt
+            _directed_queue_set_queued!(scratch, cstart, true)
+        else
+            _directed_queue_set_queued!(scratch, mid, true)
+        end
+    end
+    return new_cells
+end
+
 # Splits every cell that the splitter cell starting at `splitter_start` distinguishes. A
 # member's key is its total edge multiplicity to the splitter, then from it; a split cell
 # becomes its key classes in ascending key order. A split cell that was queued queues all its
@@ -857,11 +1010,13 @@ end
 function _directed_queue_split!(
     scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
-    if rows.low_degree &&
-        rows.symmetric &&
-        rows.simple &&
-        (@inbounds scratch.cell_end[splitter_start] == splitter_start)
-        return _directed_queue_split_singleton_sym_low!(scratch, rows, splitter_start)
+    if rows.low_degree && rows.symmetric && rows.simple
+        stop = @inbounds scratch.cell_end[splitter_start]
+        if stop == splitter_start
+            return _directed_queue_split_singleton_sym_low!(scratch, rows, splitter_start)
+        elseif stop == splitter_start + 1
+            return _directed_queue_split_pair_sym_low!(scratch, rows, splitter_start)
+        end
     end
     touched_count = _directed_queue_accumulate!(scratch, rows, splitter_start)
     new_cells = if rows.low_degree
