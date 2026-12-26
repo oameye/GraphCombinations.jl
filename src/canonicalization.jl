@@ -501,10 +501,19 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
     offsets = g.offsets
     targets = g.targets
     @inbounds for u in 1:n
-        for idx in offsets[u]:(offsets[u + 1] - 1)
-            a, b = _find_root(parent, u), _find_root(parent, targets[idx])
+        lo = offsets[u]
+        hi = offsets[u + 1] - 1
+        lo > hi && continue
+        a = _find_root(parent, u)
+        for idx in lo:hi
+            b = _find_root(parent, targets[idx])
             a == b && continue
-            parent[max(a, b)] = min(a, b)
+            if a < b
+                parent[b] = a
+            else
+                parent[a] = b
+                a = b
+            end
             (unions += 1) == n - 1 && return 1
         end
     end
@@ -661,25 +670,45 @@ function _canonicalize_components_uniform!(
         overflowed && (order=0; break)
     end
     resize!(cs.permutation, n)
-    resize!(cs.position, n)
     resize!(cs.rank, n)
-    k = 0
-    @inbounds for c in cs.order
-        for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-            k += 1
-            v = cs.canonical[i]
-            cs.permutation[k] = v
-            cs.position[v] = k
+    uniform_colors = true
+    first_c = @inbounds gcolors[1]
+    @inbounds for v in 2:n
+        if gcolors[v] != first_c
+            uniform_colors = false
+            break
         end
     end
-    position = cs.position
-    sort!(
-        cs.permutation;
-        alg=QuickSort,
-        lt=(a, b) -> (gcolors[a], position[a]) < (gcolors[b], position[b]),
-    )
-    @inbounds for i in 1:n
-        cs.rank[cs.permutation[i]] = i
+    if uniform_colors
+        k = 0
+        @inbounds for c in cs.order
+            for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                k += 1
+                v = cs.canonical[i]
+                cs.permutation[k] = v
+                cs.rank[v] = k
+            end
+        end
+    else
+        resize!(cs.position, n)
+        k = 0
+        @inbounds for c in cs.order
+            for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                k += 1
+                v = cs.canonical[i]
+                cs.permutation[k] = v
+                cs.position[v] = k
+            end
+        end
+        position = cs.position
+        sort!(
+            cs.permutation;
+            alg=QuickSort,
+            lt=(a, b) -> (gcolors[a], position[a]) < (gcolors[b], position[b]),
+        )
+        @inbounds for i in 1:n
+            cs.rank[cs.permutation[i]] = i
+        end
     end
     return Canonicalization(
         view(cs.permutation, 1:n),
