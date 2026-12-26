@@ -1,6 +1,7 @@
 # --- Reusable production storage for directed canonicalization ---
 
-const _DIRECTED_STORED_GENERATORS = 64
+const _DIRECTED_STORED_GENERATORS = 128
+const _DIRECTED_LEAF_POOL = 32
 
 """
     DirectedCanonicalizationWorkspace(capacity)
@@ -76,6 +77,16 @@ mutable struct DirectedCanonicalizationWorkspace
     # entries each: leaf automorphisms and exact-twin transpositions of the first path.
     recording::Bool
     recorded::Vector{Int}
+    # Lazy leaf hash pool for discovering automorphisms between non-best leaves (e.g.
+    # Miyazaki-type search trees); allocated only once a search sees at least 4 leaves.
+    leaf_hashes::Vector{UInt64}
+    leaf_depths::Vector{Int}
+    leaf_invs::Vector{Int}
+    leaf_paths::Vector{Int}
+    leaf_scratch_inv::Vector{Int}
+    leaf_scratch_path::Vector{Int}
+    leaf_pool_count::Int
+    leaf_pool_next::Int
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -128,6 +139,14 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         false,
         false,
         Int[],
+        UInt64[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        0,
+        0,
         0,
         false,
         0,
@@ -591,6 +610,83 @@ end
 @inline _directed_restore_parent!(::Any, ::DirectedCanonicalizationWorkspace, ::Int) =
     nothing
 
+# Fast O(m) isomorphism-invariant hash of the current leaf's canonical image, or 0 if not
+# supported by `refine!`. Used by the lazy leaf pool to match equivalent non-best leaves.
+@inline _directed_leaf_hash(::Any, ::DirectedCanonicalizationWorkspace, ::G) where {G} =
+    UInt64(0)
+
+@inline function _splitmix64(x::UInt64)::UInt64
+    z = x + 0x9e3779b97f4a7c15
+    z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
+    return z ⊻ (z >> 31)
+end
+
+function _directed_leaf_pool_match_or_store!(
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, n::Int, depth::Int
+)::Int where {R,G}
+    workspace.search_leaves >= 4 || return 0
+    h = _directed_leaf_hash(refine!, workspace, graph)
+    iszero(h) && return 0
+    if isempty(workspace.leaf_hashes)
+        resize!(workspace.leaf_hashes, _DIRECTED_LEAF_POOL)
+        resize!(workspace.leaf_depths, _DIRECTED_LEAF_POOL)
+        resize!(workspace.leaf_invs, _DIRECTED_LEAF_POOL * n)
+        resize!(workspace.leaf_paths, _DIRECTED_LEAF_POOL * n)
+        resize!(workspace.leaf_scratch_inv, n)
+        resize!(workspace.leaf_scratch_path, n)
+    end
+    stride = div(length(workspace.leaf_invs), _DIRECTED_LEAF_POOL)
+    if stride < n
+        resize!(workspace.leaf_invs, _DIRECTED_LEAF_POOL * n)
+        resize!(workspace.leaf_paths, _DIRECTED_LEAF_POOL * n)
+        resize!(workspace.leaf_scratch_inv, n)
+        resize!(workspace.leaf_scratch_path, n)
+        workspace.leaf_pool_count = 0
+        workspace.leaf_pool_next = 0
+        stride = n
+    end
+    pool_count = workspace.leaf_pool_count
+    hashes = workspace.leaf_hashes
+    depths = workspace.leaf_depths
+    invs = workspace.leaf_invs
+    paths = workspace.leaf_paths
+    scratch_inv = workspace.leaf_scratch_inv
+    scratch_path = workspace.leaf_scratch_path
+    @inbounds for slot in 1:pool_count
+        hashes[slot] == h && depths[slot] == depth || continue
+        off = (slot - 1) * stride
+        for i in 1:n
+            scratch_inv[i] = invs[off + i]
+        end
+        if iszero(_directed_leaf_compare(refine!, workspace, graph, depth, scratch_inv))
+            for level in 1:(depth - 1)
+                scratch_path[level] = paths[off + level]
+            end
+            resume = _directed_workspace_automorphism!(
+                workspace, n, depth, scratch_inv, scratch_path
+            )
+            _directed_local_orbits_union!(workspace, n, min(resume, depth - 1), scratch_inv)
+            return resume
+        end
+    end
+    slot = (workspace.leaf_pool_next & (_DIRECTED_LEAF_POOL - 1)) + 1
+    workspace.leaf_pool_next += 1
+    pool_count < _DIRECTED_LEAF_POOL && (workspace.leaf_pool_count = pool_count + 1)
+    off = (slot - 1) * stride
+    @inbounds begin
+        hashes[slot] = h
+        depths[slot] = depth
+        for i in 1:n
+            invs[off + i] = workspace.inverse_mapping[i]
+        end
+        for level in 1:(depth - 1)
+            paths[off + level] = workspace.current_path[level]
+        end
+    end
+    return 0
+end
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
@@ -632,7 +728,10 @@ function _record_directed_workspace_leaf!(
     end
     # Leaves are ordered by their node codes first, then by their images.
     comparison = codes ? workspace.versus_best[depth] : 0
-    comparison > 0 && return depth - 1
+    if comparison > 0
+        resume = _directed_leaf_pool_match_or_store!(refine!, workspace, graph, n, depth)
+        return iszero(resume) ? depth - 1 : resume
+    end
     if iszero(comparison)
         comparison = _directed_leaf_compare(
             refine!, workspace, graph, depth, workspace.best_inverse_mapping
@@ -658,6 +757,9 @@ function _record_directed_workspace_leaf!(
             workspace, n, min(resume, depth - 1), workspace.best_inverse_mapping
         )
         return resume
+    else
+        resume = _directed_leaf_pool_match_or_store!(refine!, workspace, graph, n, depth)
+        iszero(resume) || return resume
     end
     return depth - 1
 end
@@ -1074,6 +1176,8 @@ function _reset_directed_workspace_search!(
     workspace.search_nodes = 0
     workspace.search_leaves = 0
     workspace.refinement_rounds = 0
+    workspace.leaf_pool_count = 0
+    workspace.leaf_pool_next = 0
     return nothing
 end
 

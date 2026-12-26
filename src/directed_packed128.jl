@@ -606,17 +606,23 @@ function _packed128_split_multi!(
 end
 
 # nauty's bestcell on packed 128-bit cells: the non-singleton cell whose first member's
-# out-neighbors split the most non-singleton cells, the first such cell on ties.
+# out-neighbors split the most non-singleton cells, breaking ties by smaller cell size and
+# then first cell.
 function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
     ns = p128.non_singletons
+    ns_count = count_ones(ns)
     best = 0
     best_count = -1
+    best_size = typemax(Int)
     lo = ns % UInt64
     @inbounds while !iszero(lo)
         start = trailing_zeros(lo) + 1
         lo &= lo - UInt64(1)
-        v = _first_bit128(p128.start_masks[start])
+        smask = p128.start_masks[start]
+        sz = count_ones(smask)
+        v = _first_bit128(smask)
         nbrs = p128.out_rows[v]
+        count_ones(nbrs) < best_count && continue
         cnt = 0
         clo = ns % UInt64
         while !iszero(clo)
@@ -632,17 +638,22 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
             h = c & nbrs
             cnt += !iszero(h) && h != c
         end
-        if cnt > best_count
+        if cnt > best_count || (cnt == best_count && sz < best_size)
             best_count = cnt
+            best_size = sz
             best = start
+            best_count == ns_count && best_size == 2 && return best
         end
     end
     hi = (ns >> 64) % UInt64
     @inbounds while !iszero(hi)
         start = trailing_zeros(hi) + 65
         hi &= hi - UInt64(1)
-        v = _first_bit128(p128.start_masks[start])
+        smask = p128.start_masks[start]
+        sz = count_ones(smask)
+        v = _first_bit128(smask)
         nbrs = p128.out_rows[v]
+        count_ones(nbrs) < best_count && continue
         cnt = 0
         clo = ns % UInt64
         while !iszero(clo)
@@ -658,9 +669,11 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
             h = c & nbrs
             cnt += !iszero(h) && h != c
         end
-        if cnt > best_count
+        if cnt > best_count || (cnt == best_count && sz < best_size)
             best_count = cnt
+            best_size = sz
             best = start
+            best_count == ns_count && best_size == 2 && return best
         end
     end
     return best
@@ -760,6 +773,7 @@ function _packed128_refine!(
     end
 
     symmetric = p128.symmetric
+    trace = UInt64(0xcbf29ce484222325)
     while !iszero(p128.non_singletons)
         qs = p128.queued_singletons
         if !iszero(qs)
@@ -767,45 +781,52 @@ function _packed128_refine!(
             sbit = _bit128(start)
             p128.queued_singletons = qs & ~sbit
             p128.queued &= ~sbit
-            p128.num_cells += if symmetric
+            delta = if symmetric
                 _packed128_split_singleton_sym!(p128, start)
             else
                 _packed128_split_singleton_dir!(p128, start)
+            end
+            p128.num_cells += delta
+            if delta > 0
+                cs_now = p128.cell_starts
+                trace =
+                    (
+                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
+                        ((cs_now >> 64) % UInt64)
+                    ) * 0x100000001b3
             end
         else
             q = p128.queued
             iszero(q) && break
             start = _first_bit128(q)
             p128.queued = q & ~_bit128(start)
-            p128.num_cells += _packed128_split_multi!(p128, start, n)
+            delta = _packed128_split_multi!(p128, start, n)
+            p128.num_cells += delta
+            if delta > 0
+                cs_now = p128.cell_starts
+                trace =
+                    (
+                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
+                        ((cs_now >> 64) % UInt64)
+                    ) * 0x100000001b3
+            end
         end
     end
 
     ns = p128.non_singletons
     if iszero(ns)
         p128.target = 0
-        p128.code = reinterpret(
-            Int, (UInt64(0xcbf29ce484222325) ⊻ UInt64(n)) * 0x100000001b3
-        )
+        p128.code = reinterpret(Int, (trace ⊻ UInt64(n)) * 0x100000001b3)
     else
         target = 0
-        target_size = typemax(Int)
-        lo = ns % UInt64
-        @inbounds while !iszero(lo)
-            start = trailing_zeros(lo) + 1
-            lo &= lo - UInt64(1)
-            sz = count_ones(p128.start_masks[start])
-            if sz < target_size
-                target = start
-                target_size = sz
-                sz == 2 && break
-            end
-        end
-        if target_size > 2
-            hi = (ns >> 64) % UInt64
-            @inbounds while !iszero(hi)
-                start = trailing_zeros(hi) + 65
-                hi &= hi - UInt64(1)
+        if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
+            target = _packed128_best_cell(p128)
+        else
+            target_size = typemax(Int)
+            lo = ns % UInt64
+            @inbounds while !iszero(lo)
+                start = trailing_zeros(lo) + 1
+                lo &= lo - UInt64(1)
                 sz = count_ones(p128.start_masks[start])
                 if sz < target_size
                     target = start
@@ -813,13 +834,23 @@ function _packed128_refine!(
                     sz == 2 && break
                 end
             end
-        end
-        if target != 0 && depth <= 2 && target_size > 2
-            target = _packed128_best_cell(p128)
+            if target_size > 2
+                hi = (ns >> 64) % UInt64
+                @inbounds while !iszero(hi)
+                    start = trailing_zeros(hi) + 65
+                    hi &= hi - UInt64(1)
+                    sz = count_ones(p128.start_masks[start])
+                    if sz < target_size
+                        target = start
+                        target_size = sz
+                        sz == 2 && break
+                    end
+                end
+            end
         end
         # `cell_starts` uniquely encodes the exact ordered sequence of cell sizes.
         cs = p128.cell_starts
-        h = (UInt64(0xcbf29ce484222325) ⊻ (cs % UInt64)) * 0x100000001b3
+        h = (trace ⊻ (cs % UInt64)) * 0x100000001b3
         h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
         p128.target = target
         p128.code = reinterpret(Int, (h ⊻ UInt64(p128.num_cells)) * 0x100000001b3)
@@ -929,6 +960,42 @@ function _directed_target_members!(
     end
     @inbounds workspace.target_offsets[depth + 1] = base + count
     return count
+end
+
+function _directed_leaf_hash(
+    refine::_DirectedPacked128Refine, workspace::DirectedCanonicalizationWorkspace, graph::G
+)::UInt64 where {G}
+    p128 = refine.p128
+    n = graph.num_vertices
+    inv = workspace.inverse_mapping
+    pos = workspace.refined_colors
+    @inbounds for c in 1:n
+        pos[inv[c]] = c
+    end
+    h = UInt64(0xcbf29ce484222325)
+    @inbounds for c in 1:n
+        row = p128.out_rows[inv[c]]
+        s = UInt64(0)
+        x = UInt64(0)
+        lo = row % UInt64
+        while !iszero(lo)
+            v = trailing_zeros(lo) + 1
+            lo &= lo - UInt64(1)
+            k = _splitmix64(UInt64(pos[v]))
+            s += k
+            x ⊻= k
+        end
+        hi = (row >> 64) % UInt64
+        while !iszero(hi)
+            v = trailing_zeros(hi) + 65
+            hi &= hi - UInt64(1)
+            k = _splitmix64(UInt64(pos[v]))
+            s += k
+            x ⊻= k
+        end
+        h = (h ⊻ s ⊻ (x << 1)) * 0x100000001b3
+    end
+    return iszero(h) ? UInt64(1) : h
 end
 
 @inline function _directed_twins(

@@ -98,14 +98,53 @@ function levelwise_target_color!(
 
     target_color = 0
     target_size = typemax(Int)
+    ns_count = 0
     @inbounds for color in 1:num_colors
         count = candidate.cell_counts[color]
-        if 1 < count < target_size
-            target_color = color
-            target_size = count
+        if count > 1
+            ns_count += 1
+            if count < target_size
+                target_color = color
+                target_size = count
+            end
         end
     end
-    return target_color
+    (n <= 16 || ns_count <= 1) && return target_color
+
+    # nauty's bestcell for n > 16 with >= 2 non-singleton cells: maximize non-uniformly
+    # joined non-singleton cells, breaking ties by smaller cell size, then first color.
+    masks = candidate.traced.packed.fragment_masks
+    @inbounds for color in 1:num_colors
+        masks[color] = UInt64(0)
+    end
+    @inbounds for vertex in 1:n
+        color = colors[levelwise_slot(candidate, node, vertex)]
+        if candidate.cell_counts[color] > 1
+            masks[color] |= UInt64(1) << (vertex - 1)
+        end
+    end
+    out_rows = candidate.traced.packed.out_rows
+    best = target_color
+    best_count = -1
+    best_size = typemax(Int)
+    @inbounds for color in 1:num_colors
+        sz = candidate.cell_counts[color]
+        sz > 1 || continue
+        nbrs = out_rows[trailing_zeros(masks[color]) + 1]
+        cnt = 0
+        for other in 1:num_colors
+            cmask = masks[other]
+            iszero(cmask) && continue
+            h = cmask & nbrs
+            cnt += !iszero(h) && h != cmask
+        end
+        if cnt > best_count || (cnt == best_count && sz < best_size)
+            best_count = cnt
+            best_size = sz
+            best = color
+        end
+    end
+    return best
 end
 
 function levelwise_compare_trace_to_best(candidate::PackedLevelwiseWorkspace)::Int
