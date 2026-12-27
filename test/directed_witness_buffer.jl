@@ -1,5 +1,3 @@
-const WitnessRecursiveGC = GraphCombinations.DirectedRecursive
-
 function _test_same_directed_witness(
     full::DirectedCanonicalizationBuffer, witness::DirectedCanonicalizationBuffer, n::Int
 )::Nothing
@@ -30,18 +28,22 @@ end
 
     allocated = @allocated canonicalize_directed!(witness, workspace, graph, colors)
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+
+    public_graph = ColoredDiGraph(colors, edges)
+    c = canonicalize(public_graph)
+    @test group_order(c) == canonical_automorphism_order(witness)
+    @test relabel(public_graph, canonical_permutation(c)) == canonical_form(public_graph, c)
+    @test group_order(automorphism_group(public_graph)) == group_order(c)
 end
 
-@testset "levelwise witness-only result mode" begin
-    graph = DirectedGCGraph(
-        vcat(
-            [vertex => mod1(vertex + 1, 12) for vertex in 1:12],
-            [mod1(vertex + 1, 12) => vertex for vertex in 1:12],
-        ),
-        12,
+@testset "selecting witness-only result mode" begin
+    edges = vcat(
+        [vertex => mod1(vertex + 1, 12) for vertex in 1:12],
+        [mod1(vertex + 1, 12) => vertex for vertex in 1:12],
     )
+    graph = DirectedGCGraph(edges, 12)
     colors = ones(Int, 12)
-    workspace = DirectedSimpleCanonicalizationWorkspace(16; frontier_capacity=4096)
+    workspace = DirectedSimpleCanonicalizationWorkspace(16)
     full = DirectedCanonicalizationBuffer(16)
     witness = DirectedCanonicalizationBuffer(16; materialize_canonical=false)
 
@@ -52,52 +54,44 @@ end
 
     allocated = @allocated canonicalize_directed_simple!(witness, workspace, graph, colors)
     @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+
+    cycle = ColoredGraph(12, [vertex => mod1(vertex + 1, 12) for vertex in 1:12])
+    c = canonicalize(cycle)
+    @test group_order(c) == canonical_automorphism_order(witness) == 24
+    @test group_order(automorphism_group(cycle)) == 24
 end
 
-@testset "recursive witness-only result mode" begin
-    graph = DirectedGCGraph(
-        [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3, 2 => 4, 3 => 5, 4 => 1, 5 => 2], 5
-    )
-    colors = ones(Int, 5)
-    workspace = WitnessRecursiveGC.PackedRecursiveStabilizerWorkspace(8)
-    full = DirectedCanonicalizationBuffer(8)
-    witness = DirectedCanonicalizationBuffer(8; materialize_canonical=false)
-
-    WitnessRecursiveGC.canonicalize_recursive_stabilizers!(full, workspace, graph, colors)
-    @test @inferred(
-        WitnessRecursiveGC.canonicalize_recursive_stabilizers!(
-            witness, workspace, graph, colors
-        )
-    ) === witness
-    _test_same_directed_witness(full, witness, 5)
-
-    allocated = @allocated WitnessRecursiveGC.canonicalize_recursive_stabilizers!(
-        witness, workspace, graph, colors
-    )
-    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
-end
-
-@testset "witness-only buffer survives changing active sizes" begin
-    graph_buffer = DirectedGCGraphBuffer(12)
-    workspace = DirectedSimpleCanonicalizationWorkspace(12; frontier_capacity=4096)
-    witness = DirectedCanonicalizationBuffer(12; materialize_canonical=false)
-    full = DirectedCanonicalizationBuffer(12)
-    colors = ones(Int, 12)
+@testset "public workspace and builder survive changing active sizes" begin
+    ws = CanonicalizationWorkspace()
+    builder = GraphBuilder{ColoredDiGraph}()
 
     fixtures = (
-        ([1 => 2, 2 => 3, 3 => 1], 3),
-        ([1 => 2, 2 => 1, 3 => 4, 4 => 3, 5 => 6, 6 => 5], 6),
-        ([1 => 2, 2 => 3, 3 => 4, 4 => 1], 4),
+        ([1 => 2, 2 => 3, 3 => 1], 3, 3),
+        ([1 => 2, 2 => 1, 3 => 4, 4 => 3, 5 => 6, 6 => 5], 6, 48),
+        ([1 => 2, 2 => 3, 3 => 4, 4 => 1], 4, 4),
+        (
+            [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3, 2 => 4, 3 => 5, 4 => 1, 5 => 2],
+            5,
+            5,
+        ),
     )
 
-    for (edges, n) in fixtures
-        load_directed_graph!(graph_buffer, edges, n)
-        canonicalize_directed_simple!(full, workspace, graph_buffer, colors)
-        canonicalize_directed_simple!(witness, workspace, graph_buffer, colors)
-        _test_same_directed_witness(full, witness, n)
-        @test witness.num_vertices == n
-        @test isempty(witness.canonical_multiplicities)
+    for (edges, n, expected_order) in fixtures
+        g = ColoredDiGraph(n, edges)
+        empty!(builder)
+        foreach(_ -> push_vertex!(builder), 1:n)
+        foreach(e -> push!(builder, e), edges)
+        c = canonicalize!(ws, builder)
+        @test group_order(c) == expected_order
+        @test canonical_form(builder, c) == canonical_form(g)
+        @test relabel(g, canonical_permutation(c)) == canonical_form(g, c)
+        @test group_order(automorphism_group(g)) == expected_order
     end
+
+    # Warmed repeated calls on the builder are allocation-free.
+    canonicalize!(ws, builder)
+    allocated = @allocated canonicalize!(ws, builder)
+    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
 end
 
 @testset "empty witness-only canonicalization" begin
@@ -107,4 +101,10 @@ end
     canonicalize_directed!(witness, workspace, graph, Int[])
     @test canonical_automorphism_order(witness) == 1
     @test canonical_graph(witness) == graph
+
+    empty_public = ColoredDiGraph(0, Pair{Int,Int}[])
+    c = canonicalize(empty_public)
+    @test group_order(c) == 1
+    @test isempty(canonical_permutation(c))
+    @test group_order(automorphism_group(empty_public)) == 1
 end

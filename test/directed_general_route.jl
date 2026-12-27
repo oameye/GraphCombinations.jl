@@ -1,37 +1,45 @@
 using Random: Xoshiro, randperm
 
-# The general route of `canonicalize_directed_simple!`: graphs with more than 64 vertices or
-# with repeated edges. Each case checks that the image is invariant under relabeling, that the
-# witness maps the graph onto the image, that sparse and dense input agree, and the
-# automorphism order.
-
-function _general_route_image(edges, n, colors; sparse=false)
-    graph = sparse ? DirectedSparseGCGraph(edges, n) : DirectedGCGraph(edges, n)
-    buffer = DirectedCanonicalizationBuffer(n)
-    workspace = DirectedSimpleCanonicalizationWorkspace(n)
-    canonicalize_directed_simple!(buffer, workspace, graph, colors)
-    return buffer
-end
+# High-vertex and multiedge directed graphs: graphs with more than 64 vertices or with
+# repeated edges. Each case checks relabeling invariance, witness validity, workspace reuse,
+# automorphism group generators, and exact automorphism order.
 
 function _general_route_check(edges, n, colors, order)
-    buffer = _general_route_image(edges, n, colors)
-    image = canonical_graph(buffer)
-    @test canonical_automorphism_order(buffer) == order
-    # The witness relabels the graph onto its image.
-    relabeled = DirectedGCGraph(
-        [canonical_rank(buffer, s) => canonical_rank(buffer, t) for (s, t) in edges], n
+    graph = ColoredDiGraph(colors, edges)
+    ws = CanonicalizationWorkspace()
+
+    c = canonicalize(graph)
+    form = canonical_form(graph, c)
+    @test group_order(c) == order
+    @test relabel(graph, canonical_permutation(c)) == form
+
+    cw = canonicalize!(ws, graph)
+    @test canonical_form(graph, cw) == form
+    @test group_order(cw) == order
+
+    aut = automorphism_group(graph)
+    @test group_order(aut) == order
+    @test all(gen -> relabel(graph, gen) == graph, generators(aut))
+
+    # Sparse and dense internal selector inputs agree on the image and group order.
+    sel_ws = DirectedSimpleCanonicalizationWorkspace(n)
+    dense_buf = DirectedCanonicalizationBuffer(n)
+    sparse_buf = DirectedCanonicalizationBuffer(n)
+    canonicalize_directed_simple!(dense_buf, sel_ws, DirectedGCGraph(edges, n), colors)
+    canonicalize_directed_simple!(
+        sparse_buf, sel_ws, DirectedSparseGCGraph(edges, n), colors
     )
-    @test relabeled == image
-    @test canonical_graph(_general_route_image(edges, n, colors; sparse=true)) == image
+    @test canonical_graph(sparse_buf) == canonical_graph(dense_buf)
+    @test canonical_automorphism_order(dense_buf) == order
+    @test canonical_automorphism_order(sparse_buf) == order
+
     rng = Xoshiro(n)
     for _ in 1:2
         permutation = randperm(rng, n)
-        moved = [permutation[s] => permutation[t] for (s, t) in edges]
-        moved_colors = similar(colors)
-        moved_colors[permutation] = colors
-        other = _general_route_image(moved, n, moved_colors)
-        @test canonical_graph(other) == image
-        @test canonical_automorphism_order(other) == order
+        moved = relabel(graph, permutation)
+        other = canonicalize!(ws, moved)
+        @test canonical_form(moved, other) == form
+        @test group_order(other) == order
     end
     return nothing
 end
@@ -108,7 +116,8 @@ end
         edges = [s => t for s in 1:n for t in 1:n if s != t && rand(rng) < 0.08]
         trial > 3 && append!(edges, edges[1:5])
         colors = rand(rng, 1:2, n)
-        buffer = _general_route_image(edges, n, colors)
+        graph = ColoredDiGraph(colors, edges)
+        c = canonicalize(graph)
         reference = DirectedCanonicalizationBuffer(n)
         canonicalize_directed!(
             reference,
@@ -116,8 +125,7 @@ end
             DirectedGCGraph(edges, n),
             colors,
         )
-        @test canonical_automorphism_order(buffer) ==
-            canonical_automorphism_order(reference)
+        @test group_order(c) == canonical_automorphism_order(reference)
     end
 end
 

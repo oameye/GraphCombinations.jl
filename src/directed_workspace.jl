@@ -264,25 +264,6 @@ end
     return nothing
 end
 
-function _ensure_packed_scratch!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int
-)::Nothing
-    if size(workspace.color_stack, 2) < n + 1
-        cap = length(workspace.colors)
-        cols = min(cap, 64) + 1
-        old = workspace.color_stack
-        stack = Matrix{Int}(undef, cap, cols)
-        if size(old, 2) >= 1 && cap > 0
-            copyto!(stack, 1, old, 1, cap)
-        end
-        workspace.color_stack = stack
-    end
-    if length(workspace.signatures) < n
-        resize!(workspace.signatures, min(length(workspace.colors), 64))
-    end
-    return nothing
-end
-
 function _ensure_dense_scratch!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Nothing
@@ -525,6 +506,21 @@ function _directed_workspace_refine!(
     while !_directed_workspace_refine_once!(workspace, graph, depth)
     end
     return nothing
+end
+
+function _directed_refined_colors(
+    graph::DirectedGCGraph, vertex_colors::Vector{Int}
+)::Vector{Int}
+    n = graph.num_vertices
+    length(vertex_colors) == n ||
+        error("Internal error: directed refinement color size mismatch.")
+    iszero(n) && return Int[]
+    workspace = DirectedCanonicalizationWorkspace(n)
+    _ensure_dense_scratch!(workspace, n)
+    copyto!(workspace.colors, 1, vertex_colors, 1, n)
+    _directed_workspace_initialize_colors!(workspace, n)
+    _directed_workspace_refine!(workspace, graph, 1)
+    return Int[workspace.color_stack[vertex, 1] for vertex in 1:n]
 end
 
 function _directed_workspace_target_color!(

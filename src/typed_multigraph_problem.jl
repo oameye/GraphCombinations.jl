@@ -460,7 +460,7 @@ function generate_multigraphs(
     topologies = Dict{GraphRep,Int}()
     n = length(problem._degrees)
     _foreach_admissible_labeled_multigraph(problem._degrees, problem._allowed) do graph
-        if connected && !is_connected(build_internal_graph(graph, n))
+        if connected && !_is_connected_graph_rep(graph, n)
             return nothing
         end
         canonicalization = _canonicalize_under_mappings(graph, mappings)

@@ -253,7 +253,7 @@ function _collect_typed_native_multiplicity(
         length(graph) == num_edges || error(
             "Internal error: native multiplicity recursion changed the graph edge count.",
         )
-        if connected && !is_connected(build_internal_graph(graph, num_vertices))
+        if connected && !_is_connected_graph_rep(graph, num_vertices)
             return nothing
         end
         haskey(topologies, graph) && error(

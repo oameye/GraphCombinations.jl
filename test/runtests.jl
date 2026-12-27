@@ -6,14 +6,7 @@ include("internal_names.jl")
 if STATIC_ANALYSIS
     @testset "Code linting" begin
         using JET
-        report = JET.report_package(
-            GraphCombinations;
-            target_modules=(
-                GraphCombinations,
-                GraphCombinations.DirectedLevelwise,
-                GraphCombinations.DirectedRecursive,
-            ),
-        )
+        report = JET.report_package(GraphCombinations; target_modules=(GraphCombinations,))
         @test isempty(JET.get_reports(report))
     end
 
@@ -97,10 +90,6 @@ else
         include("directed_canonicalization.jl")
     end
 
-    @testset "directed refinement" begin
-        include("directed_refinement.jl")
-    end
-
     @testset "directed reusable workspace" begin
         include("directed_workspace.jl")
     end
@@ -109,36 +98,12 @@ else
         include("directed_witness_buffer.jl")
     end
 
-    @testset "packed directed workspace" begin
-        include("directed_packed_workspace.jl")
-    end
-
-    @testset "levelwise directed canonicalization" begin
-        include("directed_levelwise.jl")
-    end
-
-    @testset "recursive stabilizer directed workspace" begin
-        include("directed_recursive.jl")
-    end
-
-    @testset "directed component decomposition" begin
-        include("directed_components.jl")
-    end
-
     @testset "directed hard corpus" begin
         include("directed_hard_corpus.jl")
     end
 
     @testset "KeldyshContraction graph fixture" begin
         include("directed_kc_fixture.jl")
-    end
-
-    @testset "native directed relations" begin
-        include("directed_relations.jl")
-    end
-
-    @testset "packed native directed relations" begin
-        include("directed_relation_packed.jl")
     end
 
     @testset "directed general route" begin
@@ -211,16 +176,12 @@ if !STATIC_ANALYSIS
     using StrictMode: nfailures
     using StrictModeTest: test_compiled
     @testset "StrictMode type stability" begin
-        for mod in (
-            GraphCombinations,
-            GraphCombinations.DirectedLevelwise,
-            GraphCombinations.DirectedRecursive,
-        )
-            # `isomorphism` returns a permutation or `nothing`, as `findfirst` does.
-            # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
-            # constant; `indexed_iterate` on a runtime index cannot be.
-            exempt = mod === GraphCombinations ? (isomorphism, Base.indexed_iterate) : ()
-            @test nfailures(test_compiled(mod; guarantees=(:typestable,), exempt)) == 0
-        end
+        # `isomorphism` returns a permutation or `nothing`, as `findfirst` does.
+        # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
+        # constant; `indexed_iterate` on a runtime index cannot be.
+        exempt = (isomorphism, Base.indexed_iterate)
+        @test nfailures(
+            test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)
+        ) == 0
     end
 end

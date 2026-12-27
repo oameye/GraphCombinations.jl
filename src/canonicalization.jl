@@ -243,13 +243,13 @@ function _kernel!(
             canonicalize_directed_simple!(buffer, kernel, graph, colors)
         catch error
             error isa OverflowError || rethrow()
-            general = kernel.recursive.packed.workspace
+            general = kernel.general
             _canonicalize_directed_queue!(
                 buffer, general, _ensure_queue!(kernel), graph, colors
             )
         end
     else
-        general = kernel.recursive.packed.workspace
+        general = kernel.general
         queue = _ensure_queue!(kernel)
         _directed_rows_from_edgelist!(
             queue.rows,
@@ -278,7 +278,7 @@ function _run_kernel!(ws::CanonicalizationWorkspace, n::Int)
         return _canonicalize_components!(ws, n, total)
     _kernel!(ws, ws.colors, ws.sources, ws.targets, total)
     buffer = ws.buffers[1]
-    general = ws.kernels[1].recursive.packed.workspace
+    general = ws.kernels[1].general
     return Canonicalization(
         view(buffer.canonical_to_old, 1:n),
         view(buffer.old_to_canonical, 1:n),
@@ -430,7 +430,7 @@ function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total:
     empty!(cs.certificates)
     empty!(cs.factors)
     buffer = ws.buffers[1]
-    general = ws.kernels[1].recursive.packed.workspace
+    general = ws.kernels[1].general
     for c in 1:count
         first_vertex = cs.vertex_offsets[c]
         size = cs.vertex_offsets[c + 1] - first_vertex
@@ -623,7 +623,7 @@ function _canonicalize_components_uniform!(
     empty!(cs.certificates)
     empty!(cs.factors)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
+    general = kernel.general
     offsets = g.offsets
     targets = g.targets
     mults = g.multiplicities
@@ -868,7 +868,7 @@ function _canonicalize_connected_uniform!(
     end
     _reserve!(ws, n)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
+    general = kernel.general
     if n <= 64
         return _run_kernel!(ws, _load_entries!(ws, g))
     else
@@ -916,7 +916,7 @@ function _canonicalize_uniform_no_twins!(
                         )
                     end
                 end
-                general = kernel.recursive.packed.workspace
+                general = kernel.general
                 general.known_twin_free = twin_free
                 try
                     _canonicalize_directed_packed64!(buffer, general, p64, n, g.colors)
@@ -949,7 +949,7 @@ function _canonicalize_uniform_no_twins!(
                         )
                     end
                 end
-                general = kernel.recursive.packed.workspace
+                general = kernel.general
                 general.known_twin_free = twin_free
                 try
                     _canonicalize_directed_packed128!(buffer, general, p128, n, g.colors)
@@ -982,7 +982,7 @@ function _canonicalize_uniform_no_twins!(
                         )
                     end
                 end
-                general = kernel.recursive.packed.workspace
+                general = kernel.general
                 general.known_twin_free = twin_free
                 try
                     _canonicalize_directed_packed256!(buffer, general, p256, n, g.colors)
@@ -1003,7 +1003,7 @@ function _canonicalize_uniform_no_twins!(
             p512 = _ensure_packed512!(kernel)
             status = _packed512_load_multigraph!(p512, g, n)
             if status == 1
-                general = kernel.recursive.packed.workspace
+                general = kernel.general
                 general.known_twin_free = twin_free
                 try
                     _canonicalize_directed_packed512!(buffer, general, p512, n, g.colors)
@@ -1525,7 +1525,7 @@ function _automorphism_group_components_uniform(
     empty!(cs.certificates)
     empty!(cs.factors)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
+    general = kernel.general
     offsets = g.offsets
     targets = g.targets
     mults = g.multiplicities
@@ -1940,7 +1940,7 @@ function _automorphism_group_uniform_no_twins(
         (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
         _reserve!(ws, n)
         kernel, buffer = ws.kernels[1], ws.buffers[1]
-        general = kernel.recursive.packed.workspace
+        general = kernel.general
         if n <= 64
             p64 = _ensure_packed64!(kernel)
             status = _packed64_load_multigraph!(p64, g, n)
@@ -2038,7 +2038,7 @@ function _automorphism_group_uniform_no_twins(
     end
     _reserve!(ws, n)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
+    general = kernel.general
     queue = _ensure_queue!(kernel)
     _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
     sparse = DirectedSparseGCGraph(n, queue.rows)
@@ -2106,7 +2106,7 @@ function automorphism_group(g::ColoredMultigraph{D}) where {D}
     total = length(ws.colors)
     _reserve!(ws, total)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.recursive.packed.workspace
+    general = kernel.general
     general.recording = true
     general.find_canonical = false
     empty!(general.recorded)

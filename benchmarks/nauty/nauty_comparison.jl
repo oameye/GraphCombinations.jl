@@ -6,10 +6,8 @@ using BenchmarkTools
 using GraphCombinations
 using GraphCombinations:
     canonical_automorphism_order,
-    canonicalize_directed_components!,
     canonicalize_directed_simple!,
     DirectedCanonicalizationBuffer,
-    DirectedComponentCanonicalizationWorkspace,
     DirectedGCGraph,
     DirectedSimpleCanonicalizationWorkspace
 using Graphs: Graphs
@@ -17,8 +15,6 @@ using NautyGraphs: NautyGraphs
 
 include(joinpath(@__DIR__, "..", "..", "test", "hard_corpus_fixtures.jl"))
 include(joinpath(@__DIR__, "native_nauty.jl"))
-
-const Recursive = GraphCombinations.DirectedRecursive
 
 function nauty_graph(graph::DirectedGCGraph, colors::Vector{Int})
     n = graph.num_vertices
@@ -29,6 +25,18 @@ function nauty_graph(graph::DirectedGCGraph, colors::Vector{Int})
         isone(multiplicity) && Graphs.add_edge!(nauty, source, target)
     end
     return nauty
+end
+
+function colored_digraph(graph::DirectedGCGraph, colors::Vector{Int})::ColoredDiGraph
+    n = graph.num_vertices
+    edges = Pair{Int,Int}[]
+    for source in 1:n, target in 1:n
+        mult = graph.multiplicities[(source - 1) * n + target]
+        for _ in 1:mult
+            push!(edges, source => target)
+        end
+    end
+    return ColoredDiGraph(colors, edges)
 end
 
 # Prepared dense Nauty call with preallocated buffers: the C-kernel lower bound, without the
@@ -79,35 +87,24 @@ function run_prepared!(prepared::PreparedNauty)
     return nothing
 end
 
-function gc_routes(n::Int)
-    return (
-        levelwise=(
-            canonicalize_directed_simple!, DirectedSimpleCanonicalizationWorkspace(n)
-        ),
-        recursive=(
-            Recursive.canonicalize_recursive_stabilizers!,
-            Recursive.PackedRecursiveStabilizerWorkspace(n),
-        ),
-        components=(
-            canonicalize_directed_components!,
-            DirectedComponentCanonicalizationWorkspace(n, Val(:recursive)),
-        ),
-    )
-end
-
 microseconds(seconds) = round(1e6 * seconds; digits=2)
 
 function compare(name, graph, colors)
     n = graph.num_vertices
     buffer = DirectedCanonicalizationBuffer(n)
-    times = Dict{Symbol,Float64}()
-    order = 0
-    for (route, (canonicalize!, workspace)) in pairs(gc_routes(n))
-        canonicalize!(buffer, workspace, graph, colors)
-        order = canonical_automorphism_order(buffer)
-        times[route] = @belapsed $canonicalize!($buffer, $workspace, $graph, $colors) seconds =
-            1
-    end
+    selected_ws = DirectedSimpleCanonicalizationWorkspace(n)
+    canonicalize_directed_simple!(buffer, selected_ws, graph, colors)
+    order = canonical_automorphism_order(buffer)
+    selected_time = @belapsed canonicalize_directed_simple!(
+        $buffer, $selected_ws, $graph, $colors
+    ) seconds = 1
+
+    digraph = colored_digraph(graph, colors)
+    public_ws = CanonicalizationWorkspace()
+    res = canonicalize!(public_ws, digraph)
+    group_order(res) == order || error("public and selected GC disagree on |Aut| for $name")
+    public_time = @belapsed canonicalize!($public_ws, $digraph) seconds = 1
+
     nauty = nauty_graph(graph, colors)
     _, automorphisms = NautyGraphs.nauty(nauty)
     round(Int, automorphisms.n) == order ||
@@ -115,7 +112,7 @@ function compare(name, graph, colors)
     nauty_full = @belapsed NautyGraphs.nauty($nauty) seconds = 1
     prepared = PreparedNauty(nauty)
     nauty_prepared = @belapsed run_prepared!($prepared) seconds = 1
-    best = minimum(values(times))
+    best = min(selected_time, public_time)
     native = ""
     if !isempty(NATIVE_NAUTY)
         edges = [
@@ -143,12 +140,10 @@ function compare(name, graph, colors)
         rpad(name, 15),
         " n=",
         lpad(n, 2),
-        "  levelwise=",
-        lpad(microseconds(times[:levelwise]), 9),
-        "  recursive=",
-        lpad(microseconds(times[:recursive]), 9),
-        "  components=",
-        lpad(microseconds(times[:components]), 9),
+        "  selected=",
+        lpad(microseconds(selected_time), 9),
+        "  public=",
+        lpad(microseconds(public_time), 9),
         "  nauty=",
         lpad(microseconds(nauty_full), 8),
         "  nauty prepared=",
@@ -161,7 +156,7 @@ function compare(name, graph, colors)
 end
 
 println(
-    "times in microseconds; GC includes witness, inverse, |Aut| and the canonical image"
+    "times in microseconds; GC selected includes witness, inverse, |Aut| and the canonical image"
 )
 isempty(NATIVE_NAUTY) && println(
     "set NAUTY_LIB (build_native_nauty.sh) to compare with native nauty, sparsenauty and Traces",

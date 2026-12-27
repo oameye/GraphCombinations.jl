@@ -12,11 +12,6 @@ struct GCGraph
     multiplicities::Vector{Int}
 end
 
-struct _GraphRepView
-    graph::GraphRep
-    num_vertices::Int
-end
-
 @inline function _gcgraph_slot(u::Int, v::Int, num_vertices::Int)::Int
     a, b = minmax(u, v)
     return ((a - 1) * (2 * num_vertices - a + 2)) ÷ 2 + (b - a + 1)
@@ -81,13 +76,6 @@ function _is_connected_gcgraph(graph::GCGraph)::Bool
     graph.num_vertices == 1 && return true
     return _is_connected_graph_rep(_gcgraph_edges(graph), graph.num_vertices)
 end
-
-# Preserve old private generator call sites without allocating a graph object.
-function build_internal_graph(graph_rep::GraphRep, num_vertices::Int)
-    return _GraphRepView(graph_rep, num_vertices)
-end
-is_connected(graph::_GraphRepView)::Bool =
-    _is_connected_graph_rep(graph.graph, graph.num_vertices)
 
 """
     gen_distances(graph::GCGraph; inc=0.25)
