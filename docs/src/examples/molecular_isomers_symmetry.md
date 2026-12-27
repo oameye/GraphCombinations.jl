@@ -97,7 +97,7 @@ end
 
 ## 3. Unsaturated Isomers with Multiple Bonds: $\mathrm{C}_4\mathrm{H}_6$
 
-$\mathrm{C}_4\mathrm{H}_6$ has double-bond equivalent $\mathrm{DBE} = 2$, meaning its 4
+$\mathrm{C}_4\mathrm{H}_6$ has degree of unsaturation $2$, meaning its 4
 carbons share 5 carbon-carbon bonds (heavy-atom degree sum $10$) distributed among rings,
 double bonds (edge multiplicity 2), and triple bonds (edge multiplicity 3). Because
 `DegreeSequence` enumerates multigraphs natively, we simply filter out self-loops and

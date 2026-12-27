@@ -304,9 +304,9 @@ function mip_reflection_sdg(nvars::Int, constraints::Vector{Vector{Int}})
     for i in 1:nvars
         push!(edges, (i, nvars + i, 2))
     end
-    for (ci, lits) in enumerate(constraints)
+    for (ci, literals) in enumerate(constraints)
         cnode = 2 * nvars + ci
-        for l in lits
+        for l in literals
             push!(edges, (cnode, lit_node(l), 1))
         end
     end
