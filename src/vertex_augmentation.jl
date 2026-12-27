@@ -47,8 +47,8 @@ isomorphism.
 [`AllPairs`](@ref)`()` or a symmetric `C × C` boolean matrix saying which color pairs may be
 joined. `edges` is an integer or unit range bounding [`num_edges`](@ref) (default all feasible
 counts). `min_degree` and `max_degree` bound every vertex degree, `min_girth` sets the minimum
-cycle length (at least 3, default 3), and `connectivity` is [`Connected`](@ref) (default) or
-[`AnyConnectivity`](@ref).
+cycle length (at least 3, default 3), and `connectivity` is `Connected` (default) or
+`AnyConnectivity`.
 
 Enumerate graphs with [`foreach_graph`](@ref) or collect canonical representatives with
 [`generate_graphs`](@ref). Invalid input raises `ArgumentError`.
@@ -122,7 +122,7 @@ Construct a [`SimpleGraphs`](@ref)`{BitMatrix}` problem for bipartite graphs wit
 `n1` (color 1) and `n2` (color 2), preserving the two color classes.
 
 `edges` defaults to `0:(n1 * n2)`, `max_degree` to `max(n1, n2)`, `min_girth` to 4, and
-`connectivity` to [`Connected`](@ref). Invalid input raises `ArgumentError`.
+`connectivity` to `Connected`. Invalid input raises `ArgumentError`.
 
 # Examples
 ```jldoctest
