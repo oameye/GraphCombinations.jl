@@ -168,12 +168,16 @@ else
 
     @testset "lattice clusters and embeddings" begin
         include("lattice_clusters.jl")
+    end
+
     @testset "permutation BSGS" begin
         include("permutation_bsgs.jl")
     end
 
     @testset "double-coset canonicalization" begin
         include("double_coset.jl")
+    end
+
     @testset "physics pruning" begin
         include("physics_pruning.jl")
     end
