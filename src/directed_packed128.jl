@@ -931,6 +931,7 @@ function _packed128_refine!(
     n::Int,
     depth::Int,
     target_start::Int,
+    compute_target::Bool=true,
 )::Nothing
     if depth == 1 || iszero(target_start)
         color_stack = workspace.color_stack
@@ -1084,31 +1085,33 @@ function _packed128_refine!(
         p128.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
     else
         target = 0
-        if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
-            target = _packed128_best_cell(p128)
-        else
-            target_size = typemax(Int)
-            lo = ns % UInt64
-            @inbounds while !iszero(lo)
-                start = trailing_zeros(lo) + 1
-                lo &= lo - UInt64(1)
-                sz = count_ones(p128.start_masks[start])
-                if sz < target_size
-                    target = start
-                    target_size = sz
-                    sz == 2 && break
-                end
-            end
-            if target_size > 2
-                hi = (ns >> 64) % UInt64
-                @inbounds while !iszero(hi)
-                    start = trailing_zeros(hi) + 65
-                    hi &= hi - UInt64(1)
+        if compute_target
+            if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
+                target = _packed128_best_cell(p128)
+            else
+                target_size = typemax(Int)
+                lo = ns % UInt64
+                @inbounds while !iszero(lo)
+                    start = trailing_zeros(lo) + 1
+                    lo &= lo - UInt64(1)
                     sz = count_ones(p128.start_masks[start])
                     if sz < target_size
                         target = start
                         target_size = sz
                         sz == 2 && break
+                    end
+                end
+                if target_size > 2
+                    hi = (ns >> 64) % UInt64
+                    @inbounds while !iszero(hi)
+                        start = trailing_zeros(hi) + 65
+                        hi &= hi - UInt64(1)
+                        sz = count_ones(p128.start_masks[start])
+                        if sz < target_size
+                            target = start
+                            target_size = sz
+                            sz == 2 && break
+                        end
                     end
                 end
             end
@@ -1129,6 +1132,58 @@ struct _DirectedPacked128Refine
 end
 
 _directed_node_codes(::_DirectedPacked128Refine)::Bool = true
+@inline _directed_supports_walks(::_DirectedPacked128Refine)::Bool = true
+
+@inline function _directed_walk_step!(
+    refine::_DirectedPacked128Refine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    child_depth::Int,
+    target_start::Int,
+)::Tuple{Int,Bool} where {G}
+    p128 = refine.p128
+    _packed128_refine!(
+        workspace, p128, graph.num_vertices, child_depth, target_start, false
+    )
+    return (p128.code, iszero(p128.non_singletons))
+end
+
+@inline function _directed_walk_cell_size(
+    refine::_DirectedPacked128Refine, target_start::Int
+)::Int
+    p128 = refine.p128
+    iszero(p128.cell_starts & _bit128(target_start)) && return 0
+    return count_ones(@inbounds p128.start_masks[target_start])
+end
+
+@inline function _directed_walk_pick_member(
+    refine::_DirectedPacked128Refine, target_start::Int, k::Int
+)::Int
+    m = @inbounds refine.p128.start_masks[target_start]
+    lo = m % UInt64
+    c_lo = count_ones(lo)
+    if k <= c_lo
+        for _ in 1:(k - 1)
+            lo &= lo - UInt64(1)
+        end
+        return trailing_zeros(lo) + 1
+    end
+    hi = (m >> 64) % UInt64
+    for _ in 1:(k - c_lo - 1)
+        hi &= hi - UInt64(1)
+    end
+    return trailing_zeros(hi) + 65
+end
+
+@inline function _directed_walk_is_automorphism(
+    refine::_DirectedPacked128Refine,
+    workspace::DirectedCanonicalizationWorkspace,
+    ::G,
+    n::Int,
+    reference::Vector{Int},
+)::Bool where {G}
+    return _packed128_is_automorphism(refine.p128, workspace.inverse_mapping, reference, n)
+end
 
 @inline function (refine::_DirectedPacked128Refine)(
     workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int, singleton_color::Int

@@ -3,6 +3,54 @@
 const _DIRECTED_STORED_GENERATORS = 128
 const _DIRECTED_LEAF_POOL = 32
 
+mutable struct DirectedSchreierSimsScratch
+    stride::Int
+    num_perms::Int
+    perm_cap::Int
+    perms::Vector{Int32}
+    inv_perms::Vector{Int32}
+    perm_next::Vector{Int32}
+    level_head::Vector{Int32}
+    level_depth::Int
+    schreier_gen::Vector{Int32}
+    schreier_prev::Vector{Int32}
+    orbit_pts::Vector{Int32}
+    orbit_len::Vector{Int32}
+    target_starts::Vector{Int}
+    target_sizes::Vector{Int}
+    dead::Vector{UInt8}
+    sift_perm::Vector{Int32}
+    word_ids::Vector{Int32}
+    rev_buf::Vector{Int32}
+    rng_state::UInt64
+    unioned_above::Int
+end
+
+function DirectedSchreierSimsScratch()
+    return DirectedSchreierSimsScratch(
+        0,
+        0,
+        0,
+        Int32[],
+        Int32[],
+        Int32[],
+        Int32[],
+        0,
+        Int32[],
+        Int32[],
+        Int32[],
+        Int32[],
+        Int[],
+        Int[],
+        UInt8[],
+        Int32[],
+        Int32[],
+        Int32[],
+        UInt64(0x9e3779b97f4a7c15),
+        0,
+    )
+end
+
 """
     DirectedCanonicalizationWorkspace(capacity)
 
@@ -87,6 +135,12 @@ mutable struct DirectedCanonicalizationWorkspace
     leaf_scratch_path::Vector{Int}
     leaf_pool_count::Int
     leaf_pool_next::Int
+    # Lazy Schreier-Sims BSGS scratch for high-symmetry targeted experimental walks.
+    schreier_sims::Vector{DirectedSchreierSimsScratch}
+    first_target_starts::Vector{Int}
+    ss_active::Bool
+    ss_unwinding::Bool
+    ss_unwind_to::Int
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -146,6 +200,11 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         Int[],
         Int[],
         0,
+        0,
+        DirectedSchreierSimsScratch[],
+        zeros(Int, n + 1),
+        false,
+        false,
         0,
         0,
         false,
@@ -709,6 +768,9 @@ function _directed_leaf_pool_match_or_store!(
     return 0
 end
 
+# Default walk hooks: kernels that do not support zero-bestcell walks return `false`.
+@inline _directed_supports_walks(::Any)::Bool = false
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
@@ -732,6 +794,13 @@ function _record_directed_workspace_leaf!(
             workspace.versus_best[level] = 0
         end
         workspace.has_best = true
+        L = depth - 1
+        if _directed_supports_walks(refine!) && L >= 3
+            total_targets = @inbounds workspace.target_offsets[depth]
+            if total_targets - L >= 12
+                return _directed_run_schreier_sims!(refine!, workspace, graph, depth)
+            end
+        end
         return depth - 1
     end
     codes = _directed_node_codes(refine!)
@@ -920,6 +989,33 @@ function _directed_ready_generators!(
     return nothing
 end
 
+function _directed_local_union_gen!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int, generator::Int
+)::Nothing
+    stride = length(workspace.colors)
+    parent = workspace.local_orbits
+    offset = (depth - 1) * stride
+    if !workspace.local_ready[depth]
+        @inbounds for v in 1:n
+            parent[offset + v] = v
+        end
+        workspace.local_ready[depth] = true
+    end
+    img_off = (generator - 1) * stride
+    @inbounds for v in 1:n
+        img = workspace.generator_images[img_off + v]
+        v == img && continue
+        left = _directed_local_root(workspace, depth, v)
+        right = _directed_local_root(workspace, depth, img)
+        if left < right
+            parent[offset + right] = left
+        elseif right < left
+            parent[offset + left] = right
+        end
+    end
+    return nothing
+end
+
 # Restricts the children left at `depth` by every stored automorphism, not yet applied, that
 # fixes the depth's path.
 function _directed_update_allowed!(
@@ -930,6 +1026,7 @@ function _directed_update_allowed!(
     words = cld(n, 64)
     path = (depth - 1) * words
     first_new = workspace.allowed_count[depth] + 1
+    off_first = !workspace.node_on_first_path[depth]
     @inbounds for generator in first_new:(workspace.generator_count)
         offset = (generator - 1) * words
         fixes = true
@@ -944,6 +1041,13 @@ function _directed_update_allowed!(
         count = workspace.applicable_count[depth] + 1
         workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + count] = generator
         workspace.applicable_count[depth] = count
+        if off_first
+            if count == 2 && !workspace.local_ready[depth]
+                first_gen = workspace.applicable[(depth - 1) * _DIRECTED_STORED_GENERATORS + 1]
+                _directed_local_union_gen!(workspace, n, depth, first_gen)
+            end
+            count >= 2 && _directed_local_union_gen!(workspace, n, depth, generator)
+        end
     end
     @inbounds workspace.allowed_count[depth] = workspace.generator_count
     return nothing
@@ -1086,6 +1190,7 @@ function _search_directed_partition_workspace!(
     _ensure_depth_capacity!(workspace, depth)
     _directed_enter_node!(workspace, n, depth, on_first_path)
     depth == 1 && (@inbounds workspace.target_offsets[1] = 0)
+    on_first_path && (@inbounds workspace.first_target_starts[depth] = target_color)
     members = @inbounds workspace.target_offsets[depth]
     member_count = _directed_target_members!(refine!, workspace, graph, depth, target_color)
     # Recording: the exact-twin transpositions of the first path's target cells, which the
@@ -1147,8 +1252,21 @@ function _search_directed_partition_workspace!(
             on_first_path && chosen_vertex == first_child,
             target_color,
         )
-        _directed_restore_parent!(refine!, workspace, child_depth)
+        if workspace.ss_unwinding
+            if depth == workspace.ss_unwind_to
+                workspace.ss_unwinding = false
+            end
+        else
+            _directed_restore_parent!(refine!, workspace, child_depth)
+        end
         resume < depth && return resume
+        if on_first_path && workspace.ss_active
+            ss = @inbounds workspace.schreier_sims[1]
+            while ss.unioned_above > depth
+                ss.unioned_above -= 1
+                _ss_union_level_orbits!(ss, workspace, n, ss.unioned_above)
+            end
+        end
     end
 
     if on_first_path
@@ -1200,6 +1318,9 @@ function _reset_directed_workspace_search!(
     workspace.refinement_rounds = 0
     workspace.leaf_pool_count = 0
     workspace.leaf_pool_next = 0
+    workspace.ss_active = false
+    workspace.ss_unwinding = false
+    workspace.ss_unwind_to = 0
     return nothing
 end
 

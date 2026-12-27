@@ -993,6 +993,7 @@ function _packed256_refine!(
     n::Int,
     depth::Int,
     target_start::Int,
+    compute_target::Bool=true,
 )::Nothing
     if depth == 1 || iszero(target_start)
         color_stack = workspace.color_stack
@@ -1145,7 +1146,9 @@ function _packed256_refine!(
         p256.target = 0
         p256.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
     else
-        target = if depth <= 100 && !_issingle256(ns)
+        target = if !compute_target
+            0
+        elseif depth <= 100 && !_issingle256(ns)
             _packed256_best_cell(p256)
         else
             best = 0
@@ -1184,6 +1187,58 @@ struct _DirectedPacked256Refine
 end
 
 _directed_node_codes(::_DirectedPacked256Refine)::Bool = true
+@inline _directed_supports_walks(::_DirectedPacked256Refine)::Bool = true
+
+@inline function _directed_walk_step!(
+    refine::_DirectedPacked256Refine,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    child_depth::Int,
+    target_start::Int,
+)::Tuple{Int,Bool} where {G}
+    p256 = refine.p256
+    _packed256_refine!(
+        workspace, p256, graph.num_vertices, child_depth, target_start, false
+    )
+    return (p256.code, _iszero256(p256.non_singletons))
+end
+
+@inline function _directed_walk_cell_size(
+    refine::_DirectedPacked256Refine, target_start::Int
+)::Int
+    p256 = refine.p256
+    _iszero256(_and256(p256.cell_starts, _bit256(target_start))) && return 0
+    return _popcnt256(@inbounds p256.start_masks[target_start])
+end
+
+@inline function _directed_walk_pick_member(
+    refine::_DirectedPacked256Refine, target_start::Int, k::Int
+)::Int
+    m = @inbounds refine.p256.start_masks[target_start]
+    rem = k
+    for wi in 0:3
+        w = m[wi + 1]
+        c = count_ones(w)
+        if rem <= c
+            for _ in 1:(rem - 1)
+                w &= w - UInt64(1)
+            end
+            return trailing_zeros(w) + wi * 64 + 1
+        end
+        rem -= c
+    end
+    return _first_bit256(m)
+end
+
+@inline function _directed_walk_is_automorphism(
+    refine::_DirectedPacked256Refine,
+    workspace::DirectedCanonicalizationWorkspace,
+    ::G,
+    n::Int,
+    reference::Vector{Int},
+)::Bool where {G}
+    return _packed256_is_automorphism(refine.p256, workspace.inverse_mapping, reference, n)
+end
 
 @inline function (refine::_DirectedPacked256Refine)(
     workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int, singleton_color::Int
