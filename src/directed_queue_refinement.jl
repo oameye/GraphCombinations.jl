@@ -143,8 +143,9 @@ struct DirectedQueueRefinementScratch
     code::Base.RefValue{Int}
     # Commutative split accumulator for the current splitter round.
     round_hash::Base.RefValue{UInt64}
-    # Packed 2-word refinement scratch (lazily allocated for simple graphs with 65 <= n <= 128).
+    # Packed multi-word refinement scratch (lazily allocated for simple graphs <= 256).
     packed128::Vector{Packed128RefinementScratch}
+    packed256::Vector{Packed256RefinementScratch}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -185,6 +186,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         Ref(0),
         Ref(UInt64(0)),
         Packed128RefinementScratch[],
+        Packed256RefinementScratch[],
     )
 end
 
@@ -421,19 +423,51 @@ function _directed_rows_from_multigraph!(
         # Iterating u = 1..n with sorted targets v >= u appends neighbors of every vertex
         # in strictly increasing order: all u' < w first, optional loop w, then v' > w.
         if simple
-            @inbounds for u in 1:n
-                for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
-                    v = g_targets[idx]
-                    su = cursor[u]
-                    out_targets[su] = v
-                    cursor[u] = su + 1
-                    if u != v
-                        sv = cursor[v]
-                        out_targets[sv] = u
-                        cursor[v] = sv + 1
+            words = cld(n, 64)
+            fuse_bits = cld(total, n) > words
+            if fuse_bits
+                needed_bits = n * words
+                length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
+                out_bits = rows.out_bits
+                fill!(view(out_bits, 1:needed_bits), UInt64(0))
+                @inbounds for u in 1:n
+                    u_base = (u - 1) * words
+                    u0 = u - 1
+                    u_w = (u0 >> 6) + 1
+                    u_b = UInt64(1) << (u0 & 63)
+                    for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                        v = g_targets[idx]
+                        su = cursor[u]
+                        out_targets[su] = v
+                        cursor[u] = su + 1
+                        v0 = v - 1
+                        out_bits[u_base + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
+                        if u != v
+                            sv = cursor[v]
+                            out_targets[sv] = u
+                            cursor[v] = sv + 1
+                            out_bits[(v - 1) * words + u_w] |= u_b
+                        end
+                    end
+                end
+            else
+                @inbounds for u in 1:n
+                    for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                        v = g_targets[idx]
+                        su = cursor[u]
+                        out_targets[su] = v
+                        cursor[u] = su + 1
+                        if u != v
+                            sv = cursor[v]
+                            out_targets[sv] = u
+                            cursor[v] = sv + 1
+                        end
                     end
                 end
             end
+            _directed_rows_complete!(
+                rows, cursor, fuse_bits, true; copy_in=false, known_simple=true
+            )
         else
             length(rows.out_weights) < total && resize!(rows.out_weights, total)
             out_weights = rows.out_weights
@@ -454,10 +488,10 @@ function _directed_rows_from_multigraph!(
                     end
                 end
             end
+            _directed_rows_complete!(
+                rows, cursor, false, true; copy_in=false, known_simple=false
+            )
         end
-        _directed_rows_complete!(
-            rows, cursor, false, true; copy_in=false, known_simple=simple
-        )
     else
         total = @inbounds g.offsets[n + 1] - 1
         length(rows.out_targets) < total && resize!(rows.out_targets, total)
@@ -898,7 +932,7 @@ end
         return touched_count
     end
     words = rows.words
-    if rows.bits && splitter_size * rows.edges_per_vertex > n * words
+    if rows.bits && 4 * splitter_size * rows.edges_per_vertex > n * words
         _ensure_row_bits!(rows)
         # A large splitter: each vertex outside the singleton cells counts its neighbors in
         # the splitter by bits. The keys are those of the edge loop below.
@@ -910,24 +944,43 @@ end
             member = scratch.splitter[index]
             splitter_bits[((member - 1) >> 6) + 1] |= UInt64(1) << ((member - 1) & 63)
         end
-        @inbounds for vertex in 1:n
-            start = scratch.vertex_start[vertex]
-            scratch.cell_end[start] == start && continue
-            offset = (vertex - 1) * words
-            out_key = 0
-            for word in 1:words
-                out_key += count_ones(rows.out_bits[offset + word] & splitter_bits[word])
-            end
-            in_key = 0
-            if !symmetric
+        vstart = scratch.vertex_start
+        cend = scratch.cell_end
+        out_bits = rows.out_bits
+        touched = scratch.touched
+        keys = scratch.keys
+        if symmetric
+            @inbounds for vertex in 1:n
+                start = vstart[vertex]
+                cend[start] == start && continue
+                offset = (vertex - 1) * words
+                out_key = 0
                 for word in 1:words
-                    in_key += count_ones(rows.in_bits[offset + word] & splitter_bits[word])
+                    out_key += count_ones(out_bits[offset + word] & splitter_bits[word])
                 end
+                iszero(out_key) && continue
+                touched_count += 1
+                touched[touched_count] = vertex
+                keys[vertex] = out_key
             end
-            iszero(out_key) && iszero(in_key) && continue
-            touched_count += 1
-            scratch.touched[touched_count] = vertex
-            scratch.keys[vertex] = out_key * scale + in_key
+        else
+            in_bits = rows.in_bits
+            @inbounds for vertex in 1:n
+                start = vstart[vertex]
+                cend[start] == start && continue
+                offset = (vertex - 1) * words
+                out_key = 0
+                in_key = 0
+                for word in 1:words
+                    sb = splitter_bits[word]
+                    out_key += count_ones(out_bits[offset + word] & sb)
+                    in_key += count_ones(in_bits[offset + word] & sb)
+                end
+                iszero(out_key) && iszero(in_key) && continue
+                touched_count += 1
+                touched[touched_count] = vertex
+                keys[vertex] = out_key * scale + in_key
+            end
         end
         return touched_count
     end
@@ -1975,8 +2028,9 @@ function _directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::B
 end
 
 # Whether the map from the current leaf (`scratch.lab`) to `reference` is an automorphism,
-# on a graph with neighbor bits: precomputes `perm[v] = reference[rank(v)]` in O(n), and for
-# symmetric graphs checks each undirected edge once (`target >= source`).
+# on a graph with neighbor bits: precomputes 0-based `perm0[v] = reference[rank(v)] - 1`
+# and `fixed_bits`, verifies fixed neighbors in O(words), and for symmetric graphs scans
+# sorted rows backward breaking immediately when `target < source`.
 function _directed_bit_automorphism(
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
@@ -1984,41 +2038,66 @@ function _directed_bit_automorphism(
 )::Bool
     _ensure_row_bits!(rows)
     n = rows.num_vertices
-    perm = scratch.cursor
-    @inbounds for pos in 1:n
-        perm[scratch.lab[pos]] = reference[pos]
-    end
     words = rows.words
+    perm0 = scratch.cursor
+    fixed_bits = scratch.splitter_bits
+    @inbounds for w in 1:words
+        fixed_bits[w] = UInt64(0)
+    end
+    @inbounds for pos in 1:n
+        src = scratch.lab[pos]
+        dst = reference[pos]
+        perm0[src] = dst - 1
+        if src == dst
+            s0 = src - 1
+            fixed_bits[(s0 >> 6) + 1] |= UInt64(1) << (s0 & 63)
+        end
+    end
     out_bits = rows.out_bits
     out_offsets = rows.out_offsets
     out_targets = rows.out_targets
     if rows.symmetric
         @inbounds for source in 1:n
-            image = perm[source]
-            image == source && continue
+            img0 = perm0[source]
+            img0 == source - 1 && continue
+            image = img0 + 1
             lo = out_offsets[source]
             hi = out_offsets[source + 1] - 1
             hi - lo == out_offsets[image + 1] - out_offsets[image] - 1 || return false
-            img_off = (image - 1) * words
-            for edge in lo:hi
+            src_off = (source - 1) * words
+            img_off = img0 * words
+            for w in 1:words
+                fb = fixed_bits[w]
+                (out_bits[src_off + w] & fb) == (out_bits[img_off + w] & fb) || return false
+            end
+            for edge in hi:-1:lo
                 target = out_targets[edge]
-                t = perm[target]
-                target < source && t != target && continue
-                w = out_bits[img_off + ((t - 1) >> 6) + 1]
-                iszero(w & (UInt64(1) << ((t - 1) & 63))) && return false
+                target < source && break
+                t0 = perm0[target]
+                w = out_bits[img_off + (t0 >> 6) + 1]
+                iszero(w & (UInt64(1) << (t0 & 63))) && return false
             end
         end
     else
+        in_bits = rows.in_bits
         @inbounds for source in 1:n
-            image = perm[source]
+            img0 = perm0[source]
+            img0 == source - 1 && continue
+            image = img0 + 1
             lo = out_offsets[source]
             hi = out_offsets[source + 1] - 1
             hi - lo == out_offsets[image + 1] - out_offsets[image] - 1 || return false
-            img_off = (image - 1) * words
+            src_off = (source - 1) * words
+            img_off = img0 * words
+            for w in 1:words
+                fb = fixed_bits[w]
+                (out_bits[src_off + w] & fb) == (out_bits[img_off + w] & fb) || return false
+                (in_bits[src_off + w] & fb) == (in_bits[img_off + w] & fb) || return false
+            end
             for edge in lo:hi
-                t = perm[out_targets[edge]]
-                w = out_bits[img_off + ((t - 1) >> 6) + 1]
-                iszero(w & (UInt64(1) << ((t - 1) & 63))) && return false
+                t0 = perm0[out_targets[edge]]
+                w = out_bits[img_off + (t0 >> 6) + 1]
+                iszero(w & (UInt64(1) << (t0 & 63))) && return false
             end
         end
     end
@@ -2326,6 +2405,57 @@ function _packed128_prepare!(
     return nothing
 end
 
+function _packed256_prepare!(
+    p256::Packed256RefinementScratch, rows::DirectedSparseRows, n::Int
+)::Nothing
+    p256.symmetric = rows.symmetric
+    p256.max_out_degree = rows.max_out_degree
+    p256.n = n
+    z = _zero256()
+    out_rows = p256.out_rows
+    in_rows = p256.in_rows
+    if rows.bits_ready && rows.words == 4
+        ob = rows.out_bits
+        @inbounds for v in 1:n
+            off = (v - 1) * 4
+            out_rows[v] = (ob[off + 1], ob[off + 2], ob[off + 3], ob[off + 4])
+        end
+        if !rows.symmetric
+            ib = rows.in_bits
+            @inbounds for v in 1:n
+                off = (v - 1) * 4
+                in_rows[v] = (ib[off + 1], ib[off + 2], ib[off + 3], ib[off + 4])
+            end
+        end
+    else
+        @inbounds for v in 1:n
+            out_rows[v] = z
+        end
+        out_u64 = reinterpret(UInt64, out_rows)
+        @inbounds for v in 1:n
+            base = (v - 1) * 4
+            for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
+                t0 = rows.out_targets[edge] - 1
+                out_u64[base + (t0 >> 6) + 1] |= UInt64(1) << (t0 & 63)
+            end
+        end
+        if !rows.symmetric
+            @inbounds for v in 1:n
+                in_rows[v] = z
+            end
+            in_u64 = reinterpret(UInt64, in_rows)
+            @inbounds for v in 1:n
+                base = (v - 1) * 4
+                for edge in rows.in_offsets[v]:(rows.in_offsets[v + 1] - 1)
+                    s0 = rows.in_sources[edge] - 1
+                    in_u64[base + (s0 >> 6) + 1] |= UInt64(1) << (s0 & 63)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
 """
 Exact canonicalization of any directed multigraph with the general search, refined by a
 splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
@@ -2359,6 +2489,15 @@ function _canonicalize_directed_queue!(
         _packed128_prepare!(p128, rows, n)
         _search_directed_partition_workspace!(
             _DirectedPacked128Refine(p128), workspace, graph, 1, true, 0
+        )
+    elseif 129 <= n <= 256 && rows.simple
+        if isempty(scratch.packed256)
+            push!(scratch.packed256, Packed256RefinementScratch(length(scratch.lab)))
+        end
+        p256 = @inbounds scratch.packed256[1]
+        _packed256_prepare!(p256, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPacked256Refine(p256), workspace, graph, 1, true, 0
         )
     else
         _search_directed_partition_workspace!(

@@ -506,7 +506,9 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
         lo > hi && continue
         a = _find_root(parent, u)
         for idx in lo:hi
-            b = _find_root(parent, targets[idx])
+            pv = parent[targets[idx]]
+            pv == a && continue
+            b = _find_root(parent, pv)
             a == b && continue
             if a < b
                 parent[b] = a
@@ -828,7 +830,7 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
             view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
         )
     end
-    if n <= 128
+    if n <= 256
         _reserve!(ws, n)
         kernel, buffer = ws.kernels[1], ws.buffers[1]
         if n <= 64
@@ -859,7 +861,7 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
             end
-        else
+        elseif n <= 128
             p128 = _ensure_packed128!(kernel)
             status = _packed128_load_multigraph!(p128, g, n)
             if status == 1
@@ -877,6 +879,34 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
                 end
                 general = kernel.recursive.packed.workspace
                 _canonicalize_directed_packed128!(buffer, general, p128, n, g.colors)
+                return Canonicalization(
+                    view(buffer.canonical_to_old, 1:n),
+                    view(buffer.old_to_canonical, 1:n),
+                    buffer.automorphism_order,
+                    view(general.order_factors, 1:(n + 1)),
+                )
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_components_uniform!(ws, g, n, count)
+            end
+        else
+            p256 = _ensure_packed256!(kernel)
+            status = _packed256_load_multigraph!(p256, g, n)
+            if status == 1
+                if !D && (g.num_edges == n - 1 || g.num_edges == n)
+                    ss = ws.structural
+                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+                    if struct_order >= 0
+                        return Canonicalization(
+                            view(ss.ord, 1:n),
+                            view(ss.rank, 1:n),
+                            struct_order,
+                            view(ss.factors, 1:length(ss.factors)),
+                        )
+                    end
+                end
+                general = kernel.recursive.packed.workspace
+                _canonicalize_directed_packed256!(buffer, general, p256, n, g.colors)
                 return Canonicalization(
                     view(buffer.canonical_to_old, 1:n),
                     view(buffer.old_to_canonical, 1:n),
