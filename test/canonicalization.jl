@@ -538,16 +538,16 @@ end
     nb = length(blocks)
     sts_edges = Pair{Int,Int}[]
     for a in 1:nb, b in (a + 1):nb
-        ba, bb = blocks[a], blocks[b]
-        if ba[1] == bb[1] ||
-            ba[1] == bb[2] ||
-            ba[1] == bb[3] ||
-            ba[2] == bb[1] ||
-            ba[2] == bb[2] ||
-            ba[2] == bb[3] ||
-            ba[3] == bb[1] ||
-            ba[3] == bb[2] ||
-            ba[3] == bb[3]
+        blk_a, blk_b = blocks[a], blocks[b]
+        if blk_a[1] == blk_b[1] ||
+            blk_a[1] == blk_b[2] ||
+            blk_a[1] == blk_b[3] ||
+            blk_a[2] == blk_b[1] ||
+            blk_a[2] == blk_b[2] ||
+            blk_a[2] == blk_b[3] ||
+            blk_a[3] == blk_b[1] ||
+            blk_a[3] == blk_b[2] ||
+            blk_a[3] == blk_b[3]
             push!(sts_edges, a => b)
         end
     end
