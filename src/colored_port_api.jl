@@ -5,7 +5,8 @@ end
 Base.size(array::_ReadOnlyArray) = size(array._parent)
 Base.axes(array::_ReadOnlyArray) = axes(array._parent)
 Base.IndexStyle(::Type{<:_ReadOnlyArray{T,N,A}}) where {T,N,A} = Base.IndexStyle(A)
-@inline Base.getindex(array::_ReadOnlyArray, indices...) =
+@inline Base.getindex(array::_ReadOnlyArray, i::Int) = getindex(array._parent, i)
+@inline Base.getindex(array::_ReadOnlyArray, indices::Vararg{Int}) =
     getindex(array._parent, indices...)
 
 """

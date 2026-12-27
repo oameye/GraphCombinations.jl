@@ -37,6 +37,10 @@ else
         include("GraphsExt.jl")
     end
 
+    @testset "PermutationGroups extension" begin
+        include("PermutationGroupsExt.jl")
+    end
+
     @testset "colored graphs" begin
         include("colored_graph.jl")
     end
