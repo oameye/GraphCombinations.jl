@@ -106,13 +106,11 @@ function canonicalize_directed_simple!(
     end
     if n <= 64
         p64 = _ensure_packed64!(workspace)
-        if _packed64_prepare_dense!(p64, graph)
-            return _canonicalize_directed_packed64!(buffer, general, p64, n, vertex_colors)
+        if _pb_prepare_dense!(p64, graph)
+            return _canonicalize_directed_packed!(buffer, general, p64, n, vertex_colors)
         end
     end
-    return _canonicalize_directed_queue!(
-        buffer, general, _ensure_queue!(workspace), graph, vertex_colors
-    )
+    return _canonicalize_directed_queue!(buffer, workspace, graph, vertex_colors)
 end
 
 function canonicalize_directed_simple!(
@@ -135,10 +133,88 @@ function canonicalize_directed_simple!(
     end
     if n <= 64 && _directed_sparse_simple(graph)
         p64 = _ensure_packed64!(workspace)
-        _packed64_prepare_sparse!(p64, graph.rows, n)
-        return _canonicalize_directed_packed64!(buffer, general, p64, n, vertex_colors)
+        _pb_prepare_sparse!(p64, graph.rows, n)
+        return _canonicalize_directed_packed!(buffer, general, p64, n, vertex_colors)
     end
     return _canonicalize_directed_queue!(
-        buffer, general, _ensure_queue!(workspace), graph.rows, graph, vertex_colors
+        buffer, workspace, graph.rows, graph, vertex_colors
     )
+end
+
+"""
+Exact canonicalization of any directed multigraph with the general search, refined by a
+splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
+their own convention, not that of `canonicalize_directed!`; witnesses and automorphism orders
+are exact.
+"""
+function _canonicalize_directed_queue!(
+    buffer::DirectedCanonicalizationBuffer,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    rows::DirectedSparseRows,
+    graph::G,
+    vertex_colors::AbstractVector{<:Integer};
+    compute_inverse::Bool=true,
+)::DirectedCanonicalizationBuffer where {G}
+    workspace = kernel.general
+    scratch = _ensure_queue!(kernel)
+    n = graph.num_vertices
+    length(vertex_colors) == n ||
+        throw(ArgumentError("vertex_colors must have one entry per vertex."))
+    _check_directed_workspace_capacity(buffer, workspace, graph)
+    length(scratch.lab) >= n ||
+        throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
+    @inbounds for vertex in 1:n
+        workspace.colors[vertex] = Int(vertex_colors[vertex])
+    end
+    _start_directed_workspace_search!(workspace, n)
+    _directed_workspace_initialize_colors!(workspace, n)
+    if 65 <= n <= 128 && rows.simple
+        p128 = _ensure_packed128!(kernel)
+        _pb_prepare_sparse!(p128, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPackedRefine(p128), workspace, graph, 1, true, 0
+        )
+    elseif 129 <= n <= 256 && rows.simple && (!rows.symmetric || rows.edges_per_vertex > 4)
+        p256 = _ensure_packed256!(kernel)
+        _pb_prepare_sparse!(p256, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPackedRefine(p256), workspace, graph, 1, true, 0
+        )
+    elseif 257 <= n <= 512 &&
+        rows.simple &&
+        (!rows.symmetric ? rows.edges_per_vertex > 8 : rows.edges_per_vertex > 12)
+        p512 = _ensure_packed512!(kernel)
+        _pb_prepare_sparse!(p512, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPackedRefine(p512), workspace, graph, 1, true, 0
+        )
+    else
+        _search_directed_partition_workspace!(
+            _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
+        )
+    end
+    workspace.has_best ||
+        error("Internal error: directed canonical search produced no candidate.")
+    _directed_queue_write_buffer!(
+        buffer,
+        rows,
+        n,
+        workspace.best_inverse_mapping,
+        _directed_reported_order(workspace),
+        compute_inverse,
+    )
+    return buffer
+end
+
+function _canonicalize_directed_queue!(
+    buffer::DirectedCanonicalizationBuffer,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    graph::DirectedGCGraph,
+    vertex_colors::AbstractVector{<:Integer},
+)::DirectedCanonicalizationBuffer
+    scratch = _ensure_queue!(kernel)
+    length(scratch.lab) >= graph.num_vertices ||
+        throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
+    _directed_queue_prepare!(scratch.rows, scratch.cursor, graph)
+    return _canonicalize_directed_queue!(buffer, kernel, scratch.rows, graph, vertex_colors)
 end
