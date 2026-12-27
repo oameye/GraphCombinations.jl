@@ -207,11 +207,16 @@ end
     word_ids = ss.word_ids
     cur = w
     @inbounds while cur != b
-        wlen += 1
-        if wlen > length(word_ids)
-            resize!(word_ids, 2 * length(word_ids))
+        step = -sgen[off + cur]
+        if wlen > 0 && word_ids[wlen] == -step
+            wlen -= 1
+        else
+            wlen += 1
+            if wlen > length(word_ids)
+                resize!(word_ids, 2 * length(word_ids))
+            end
+            word_ids[wlen] = step
         end
-        word_ids[wlen] = -sgen[off + cur]
         cur = Int(sprev[off + cur])
     end
     return wlen
@@ -219,7 +224,7 @@ end
 
 # Point-lazy sift of a full permutation `h` (verified automorphism fixing `b_1..b_{start-1}`).
 # Evaluates only base points through the stripped word; materializes layer-by-layer only when
-# a genuinely new strong generator is found (or if the word length exceeds 16).
+# a genuinely new strong generator is found (or if the word length exceeds 128).
 function _ss_sift_perm_and_add!(
     ss::DirectedSchreierSimsScratch,
     first_path::Vector{Int},
@@ -249,7 +254,7 @@ function _ss_sift_perm_and_add!(
             return d
         end
         wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
-        if wlen >= 16
+        if wlen >= 128
             _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
             wlen = 0
         end
@@ -294,7 +299,8 @@ function _ss_sift_word_and_add!(
             return d
         end
         wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
-        if wlen >= 16
+        iszero(wlen) && !materialized && return 0
+        if wlen >= 128
             if !materialized
                 for v in 1:n
                     h[v] = Int32(v)
@@ -454,6 +460,63 @@ function _ss_record_automorphism!(
     return nothing
 end
 
+# Marks `w0` and its entire orbit under the current generators of `G^{(d0)}` (levels `d0:L`)
+# as dead in `ss.dead`. Sound whenever all levels `d > d0` are already saturated, because
+# then any walk from a point in `G^{(d0)}(first_path[d0])` succeeds with probability 1.
+function _ss_mark_dead_orbit!(
+    ss::DirectedSchreierSimsScratch,
+    n::Int,
+    L::Int,
+    d0::Int,
+    w0::Int,
+    w0_idx::Int,
+    base0::Int,
+    ts0::Int,
+    t_members::Vector{Int},
+)::Nothing
+    @inbounds ss.dead[base0 + w0_idx] = UInt8(1)
+    pos_in_t = ss.sift_perm
+    @inbounds for idx in 1:ts0
+        pos_in_t[t_members[base0 + idx]] = Int32(idx)
+    end
+    q = ss.rev_buf
+    length(q) < ts0 && resize!(q, ts0)
+    @inbounds q[1] = Int32(w0)
+    qhead = 1
+    qtail = 1
+    perms = ss.perms
+    inv_perms = ss.inv_perms
+    pnext = ss.perm_next
+    lhead = ss.level_head
+    dead = ss.dead
+    @inbounds while qhead <= qtail
+        cur = Int(q[qhead])
+        qhead += 1
+        for lv in d0:L
+            p = Int(lhead[lv])
+            while !iszero(p)
+                off = (p - 1) * n
+                img = Int(perms[off + cur])
+                idx = Int(pos_in_t[img])
+                if iszero(dead[base0 + idx])
+                    dead[base0 + idx] = UInt8(1)
+                    qtail += 1
+                    q[qtail] = Int32(img)
+                end
+                inv_img = Int(inv_perms[off + cur])
+                inv_idx = Int(pos_in_t[inv_img])
+                if iszero(dead[base0 + inv_idx])
+                    dead[base0 + inv_idx] = UInt8(1)
+                    qtail += 1
+                    q[qtail] = Int32(inv_img)
+                end
+                p = Int(pnext[p])
+            end
+        end
+    end
+    return nothing
+end
+
 # Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
 # keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
 function _directed_run_schreier_sims!(
@@ -501,7 +564,7 @@ function _directed_run_schreier_sims!(
         end
     end
 
-    bottom_up = @inbounds ss.target_sizes[1] <= 4
+    bottom_up = @inbounds (ss.target_sizes[1] <= 4 || (L >= 4 && ss.target_sizes[2] <= 4))
     cur_prefix = depth
     max_walks = min(max(3 * L, 24), 96)
     max_fails = 5
@@ -567,9 +630,7 @@ function _directed_run_schreier_sims!(
         total_walks += 1
 
         if cur_prefix > d0
-            for cd in cur_prefix:-1:(d0 + 1)
-                _directed_restore_parent!(refine!, workspace, cd)
-            end
+            _directed_restore_parent!(refine!, workspace, d0 + 1)
             cur_prefix = d0
         elseif cur_prefix < d0
             @inbounds for d in cur_prefix:(d0 - 1)
@@ -629,18 +690,26 @@ function _directed_run_schreier_sims!(
                 added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d0)
                 if added > 0
                     found_new = true
-                    _ss_schreier_closure!(ss, first_path, t_offsets, n, L, 20)
+                    _ss_schreier_closure!(ss, first_path, t_offsets, n, L, 40)
                 end
             end
         end
 
-        for cd in reached:-1:(d0 + 1)
-            _directed_restore_parent!(refine!, workspace, cd)
-        end
+        reached > d0 && _directed_restore_parent!(refine!, workspace, d0 + 1)
 
         if found_new
             consecutive_fails = 0
         else
+            all_below_sat = true
+            @inbounds for d in (d0 + 1):L
+                if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+                    all_below_sat = false
+                    break
+                end
+            end
+            if all_below_sat
+                _ss_mark_dead_orbit!(ss, n, L, d0, w0, w0_idx, base0, ts0, t_members)
+            end
             consecutive_fails += 1
             d0 = bottom_up ? mod1(d0 - 1, L) : mod1(d0 + 1, L)
         end
@@ -676,9 +745,7 @@ function _directed_run_schreier_sims!(
     end
 
     if cur_prefix > d_max
-        for cd in cur_prefix:-1:(d_max + 1)
-            _directed_restore_parent!(refine!, workspace, cd)
-        end
+        _directed_restore_parent!(refine!, workspace, d_max + 1)
     elseif cur_prefix < d_max
         @inbounds for d in cur_prefix:(d_max - 1)
             workspace.current_path[d] = first_path[d]

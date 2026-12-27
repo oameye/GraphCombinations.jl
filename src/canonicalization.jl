@@ -481,12 +481,14 @@ end
 
 @inline function _uniform_edge_colors(g::ColoredMultigraph)::Bool
     ec = g.edge_colors
-    isempty(ec) && return true
+    m = length(ec)
+    m <= 1 && return true
     first_c = @inbounds ec[1]
-    @inbounds for i in 2:length(ec)
-        ec[i] == first_c || return false
+    acc = 0
+    @inbounds @simd for i in 2:m
+        acc |= ec[i] ⊻ first_c
     end
-    return true
+    return iszero(acc)
 end
 
 function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph)::Int
@@ -610,7 +612,13 @@ function _canonicalize_components_uniform!(
                     )
                     sparse = DirectedSparseGCGraph(sz, queue.rows)
                     _canonicalize_directed_queue!(
-                        buffer, general, queue, queue.rows, sparse, cs.colors
+                        buffer,
+                        general,
+                        queue,
+                        queue.rows,
+                        sparse,
+                        cs.colors;
+                        compute_inverse=false,
                     )
                 end
             end
@@ -830,7 +838,7 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
             view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
         )
     end
-    if n <= 256
+    if n <= 128 || (n <= 256 && (D || 2 * g.num_edges > 4 * n))
         _reserve!(ws, n)
         kernel, buffer = ws.kernels[1], ws.buffers[1]
         if n <= 64

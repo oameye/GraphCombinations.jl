@@ -1082,7 +1082,10 @@ function _packed128_refine!(
     ns = p128.non_singletons
     if iszero(ns)
         p128.target = 0
-        p128.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
+        h = (trace ⊻ (n % UInt64)) * 0x100000001b3
+        p128.code = reinterpret(
+            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     else
         target = 0
         if compute_target
@@ -1120,8 +1123,11 @@ function _packed128_refine!(
         cs = p128.cell_starts
         h = (trace ⊻ (cs % UInt64)) * 0x100000001b3
         h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
+        h = (h ⊻ (p128.num_cells % UInt64)) * 0x100000001b3
         p128.target = target
-        p128.code = reinterpret(Int, (h ⊻ (p128.num_cells % UInt64)) * 0x100000001b3)
+        p128.code = reinterpret(
+            Int, ((p128.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     end
     workspace.refinement_rounds += 1
     return nothing

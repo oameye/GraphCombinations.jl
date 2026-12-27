@@ -833,7 +833,10 @@ function _packed64_refine!(
     ns = p64.non_singletons
     if iszero(ns)
         p64.target = 0
-        p64.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
+        h = (trace ⊻ (n % UInt64)) * 0x100000001b3
+        p64.code = reinterpret(
+            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     else
         target = if depth <= 100 && !iszero(ns & (ns - UInt64(1)))
             _packed64_best_cell(p64)
@@ -854,8 +857,11 @@ function _packed64_refine!(
             best
         end
         h = (trace ⊻ p64.cell_starts) * 0x100000001b3
+        h = (h ⊻ (p64.num_cells % UInt64)) * 0x100000001b3
         p64.target = target
-        p64.code = reinterpret(Int, (h ⊻ (p64.num_cells % UInt64)) * 0x100000001b3)
+        p64.code = reinterpret(
+            Int, ((p64.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     end
     workspace.refinement_rounds += 1
     return nothing

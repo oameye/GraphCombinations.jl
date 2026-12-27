@@ -1144,7 +1144,10 @@ function _packed256_refine!(
     ns = p256.non_singletons
     if _iszero256(ns)
         p256.target = 0
-        p256.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
+        h = (trace ⊻ (n % UInt64)) * 0x100000001b3
+        p256.code = reinterpret(
+            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     else
         target = if !compute_target
             0
@@ -1175,8 +1178,11 @@ function _packed256_refine!(
         h = (h ⊻ cs[2]) * 0x100000001b3
         h = (h ⊻ cs[3]) * 0x100000001b3
         h = (h ⊻ cs[4]) * 0x100000001b3
+        h = (h ⊻ (p256.num_cells % UInt64)) * 0x100000001b3
         p256.target = target
-        p256.code = reinterpret(Int, (h ⊻ (p256.num_cells % UInt64)) * 0x100000001b3)
+        p256.code = reinterpret(
+            Int, ((p256.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     end
     workspace.refinement_rounds += 1
     return nothing
