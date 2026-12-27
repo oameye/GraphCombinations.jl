@@ -118,18 +118,69 @@ end
 nb_rook = induced_neighborhood(rook4, 1)
 nb_shrik = induced_neighborhood(shrikhande, 1)
 
-fig = Figure(; size=(700, 340))
-ax1 = Axis(fig[1, 1]; title="Rook(4): N(v) = 2 K_3")
-graphplot!(ax1, nb_rook; layout=NL.Spring(; seed=2), node_size=18, node_color=:steelblue)
-hidedecorations!(ax1);
-hidespines!(ax1);
-ax1.aspect = DataAspect()
+# Lay out Rook(4)'s two disjoint triangles side by side and Shrikhande's 6-cycle as a
+# clean regular hexagon (walking neighbors in cycle order so no edges cross).
+rook_comps = Graphs.connected_components(nb_rook)
+rook_pos = Vector{Point2f}(undef, 6)
+for (ci, comp) in enumerate(rook_comps)
+    cx = ci == 1 ? -1.15f0 : 1.15f0
+    for (k, v) in enumerate(comp)
+        theta = pi / 2 + 2pi * (k - 1) / 3
+        rook_pos[v] = Point2f(cx + 0.72f0 * cos(theta), 0.72f0 * sin(theta))
+    end
+end
 
-ax2 = Axis(fig[1, 2]; title="Shrikhande: N(v) = C_6")
-graphplot!(ax2, nb_shrik; layout=NL.Shell(), node_size=18, node_color=:darkorange)
-hidedecorations!(ax2);
-hidespines!(ax2);
+cycle_order = Int[1]
+while length(cycle_order) < 6
+    cur = cycle_order[end]
+    nxt = first(filter(u -> !(u in cycle_order), Graphs.neighbors(nb_shrik, cur)))
+    push!(cycle_order, nxt)
+end
+shrik_pos = Vector{Point2f}(undef, 6)
+for (k, v) in enumerate(cycle_order)
+    theta = pi / 2 + 2pi * (k - 1) / 6
+    shrik_pos[v] = Point2f(1.05f0 * cos(theta), 1.05f0 * sin(theta))
+end
+
+fig = Figure(; size=(740, 360))
+Label(
+    fig[0, 1:2],
+    "Local Open Neighborhoods N(v) Separate Two 1-WL-Indistinguishable SRG(16, 6, 2, 2) Graphs";
+    fontsize=13,
+    font=:bold,
+)
+ax1 = Axis(fig[1, 1]; title="Rook(4): N(v) ≅ 2K₃ (|Aut| = 1152)", titlesize=12)
+graphplot!(
+    ax1,
+    nb_rook;
+    layout=Returns(rook_pos),
+    node_size=18,
+    node_color=RGBf(0.0, 0.45, 0.70),
+    edge_color=RGBf(0.22, 0.24, 0.28),
+    edge_width=2.2,
+)
+hidedecorations!(ax1)
+hidespines!(ax1)
+ax1.aspect = DataAspect()
+xlims!(ax1, -2.2, 2.2)
+ylims!(ax1, -1.2, 1.2)
+
+ax2 = Axis(fig[1, 2]; title="Shrikhande: N(v) ≅ C₆ (|Aut| = 192)", titlesize=12)
+graphplot!(
+    ax2,
+    nb_shrik;
+    layout=Returns(shrik_pos),
+    node_size=18,
+    node_color=RGBf(0.84, 0.37, 0.0),
+    edge_color=RGBf(0.22, 0.24, 0.28),
+    edge_width=2.2,
+)
+hidedecorations!(ax2)
+hidespines!(ax2)
 ax2.aspect = DataAspect()
+xlims!(ax2, -1.5, 1.5)
+ylims!(ax2, -1.5, 1.5)
+colgap!(fig.layout, 18)
 fig
 ````
 

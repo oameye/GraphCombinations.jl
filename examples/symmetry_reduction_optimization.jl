@@ -1,34 +1,45 @@
 # # Symmetry Reduction in Semidefinite, SAT, and Mixed-Integer Optimization
 #
-# Many mathematical optimization problems exhibit large combinatorial symmetry groups.
-# Discovering those symmetries via [`automorphism_group`](@ref) shrinks semidefinite programs
-# into invariant matrix subspaces [Gatermann2004](@cite), eliminates isomorphic branches in
-# SAT solvers through static symmetry-breaking clauses [Devriendt2016](@cite), and detects
-# both permutation and reflection symmetries in mixed-integer programs (MIPs).
+# Across continuous and discrete optimization, one unifying graph-theoretic principle slashes
+# problem size: encode an optimization instance as a colored graph without spurious
+# symmetries, compute its exact automorphism group $\Gamma = \operatorname{Aut}(G)$ via
+# [`automorphism_group`](@ref), and collapse redundant decision variables or isomorphic search
+# branches.
+#
+# This example applies that single mechanism to three classic optimization domains:
+#
+# 1. **Semidefinite programming (SDP):** Collapsing the $325$ matrix variables of Lovász
+#    $\vartheta(C_5 \boxtimes C_5) = 5$ and $\vartheta(C_5 \square C_5) = 5\sqrt{5}$ onto
+#    their symmetric 2-orbits and visualizing both the 2-orbit collapse and exact
+#    block-diagonalization in the common eigenbasis [Gatermann2004](@cite).
+# 2. **Boolean satisfiability (SAT):** Encoding a CNF formula with distinct edge colors for
+#    negation and incidence to extract $S_4 \times S_3$ on $\mathrm{PHP}(4, 3)$ and emit
+#    `BreakID`-style lex-leader symmetry-breaking clauses [Devriendt2016](@cite).
+# 3. **Mixed-integer programming (MIP):** Building Hojny's reflection-symmetry detection graph
+#    to uncover both variable permutations and global reflections $x_i \mapsto 1 - x_i$, and
+#    visualizing the resulting literal-constraint graph.
 
-using GraphCombinations
-using LinearAlgebra
+using GraphCombinations, Graphs, GraphMakie, CairoMakie, LinearAlgebra
 
-# ## 1. Exact 2-Orbit SDP Reduction for Lovász $\vartheta$
+# ## 1. Exact 2-Orbit SDP Reduction and Block-Diagonalization for Lovász $\vartheta$
 #
 # For an $n$-vertex graph $G = (V, E)$, the Lovász theta number is the optimal value of the
-# semidefinite program (SDP)
+# primal-dual semidefinite program
 #
 # $$\vartheta(G) = \max \left\{ \langle J, X \rangle : X \in \mathcal{S}^n_+,\; \operatorname{tr}(X) = 1,\; X_{ij} = 0 \text{ for } \{i, j\} \in E \right\},$$
-#
-# with dual
 #
 # $$\vartheta(G) = \min \left\{ \lambda_{\max}(Z) : Z \in \mathcal{S}^n,\; Z_{ij} = 1 \text{ whenever } i = j \text{ or } \{i, j\} \notin E \right\}.$$
 #
 # By Reynolds averaging over $\Gamma = \operatorname{Aut}(G)$ [Gatermann2004](@cite), an
-# optimal matrix $X^*$ exists that is constant on every 2-orbit (orbit of unordered pairs
-# $\{u, v\}$ with $u \le v$ under $\Gamma$).
+# optimal matrix $X^*$ exists that is constant on every symmetric 2-orbit (orbit of unordered
+# pairs $\{u, v\}$ with $u \le v$ under $\Gamma$).
 #
-# Consider the strong product $C_5 \boxtimes C_5$ ($n = 25$, whose independence number and
-# Lovász number both equal $5$, establishing the Shannon capacity $\Theta(C_5) = \sqrt{5}$),
-# alongside the Cartesian product $C_5 \square C_5$ (which shares the same 200-element
-# automorphism group and has $\vartheta(C_5 \square C_5) = 5\sqrt{5}$). Without symmetry
-# reduction, $X \in \mathcal{S}^{25}$ has $25 \cdot 26 / 2 = 325$ scalar decision variables.
+# Consider the strong product $C_5 \boxtimes C_5$ ($n = 25$, where
+# $\alpha(C_5 \boxtimes C_5) = \vartheta(C_5 \boxtimes C_5) = 5$, proving Shannon's capacity
+# $\Theta(C_5) = \sqrt{5}$) alongside the Cartesian product $C_5 \square C_5$ (which shares
+# the exact same 200-element automorphism group and has $\vartheta(C_5 \square C_5) = 5\sqrt{5}$).
+# Without symmetry reduction, $X \in \mathcal{S}^{25}$ carries $25 \cdot 26 / 2 = 325$ scalar
+# decision variables.
 
 function c5_product(strong::Bool)
     idx(i, j) = i * 5 + j + 1
@@ -86,24 +97,24 @@ diag_orbs = filter(o -> o[1][1] == o[1][2], orbs_strong)
 edge_orbs = filter(o -> o[1][1] != o[1][2] && (o[1] in edges_strong), orbs_strong)
 nonedge_orbs = filter(o -> o[1][1] != o[1][2] && !(o[1] in edges_strong), orbs_strong)
 
-# For $C_5 \boxtimes C_5$, the 325 entries of $X$ collapse into 6 total 2-orbits: 2 edge
-# orbits fixed to zero, and only 4 nonzero orbit variables (1 diagonal orbit fixed by
-# $\operatorname{tr}(X) = 1$, plus 3 free non-edge orbits).
+# Under $|\Gamma| = 200$, the 325 upper-triangular variables of $X$ collapse into just 6
+# symmetric 2-orbits: 2 edge orbits fixed to zero, and only **4 nonzero orbit variables** (1
+# diagonal orbit fixed by $\operatorname{tr}(X) = 1$, plus 3 free non-edge orbits).
 
 @assert group_order(G_strong) == 200
 @assert length(orbs_strong) == 6
 @assert length(diag_orbs) + length(nonedge_orbs) == 4
 
 # The exact primal optimum is the Kronecker product $X^* = X_{C_5} \otimes X_{C_5}$, where
-# $X_{C_5}$ has $1/5$ on the diagonal and $(\sqrt{5} - 1) / 10$ on non-edges. Projecting onto
-# the 4 nonzero 2-orbit basis matrices recovers $X^*$ in just 4 scalar coordinates, while the
-# dual matrix $Z^* = J + y_1 B_{e,1} + y_2 B_{e,2}$ uses only the 2 edge-orbit basis matrices.
+# $X_{C_5}$ has $1/5$ on the diagonal and $(\sqrt{5} - 1) / 10$ on non-edges. Reconstructing
+# $X^*$ from the 4 nonzero 2-orbit basis matrices matches $X^*$ to machine precision, and the
+# dual matrix $Z^* = J + y_1 B_{\mathrm{axial}} + y_2 B_{\mathrm{diag}}$ certifies
+# $\lambda_{\max}(Z^*) = 5 = \langle J, X^* \rangle$ in just 2 dual variables.
 
 c = (sqrt(5) - 1) / 10
 X_c5 = [i == j ? 0.2 : (mod(i - j, 5) in (2, 3) ? c : 0.0) for i in 0:4, j in 0:4]
 X_star = kron(X_c5, X_c5)
 
-# Verify X_star lies exactly in the 4-dimensional nonzero 2-orbit subspace.
 nonzero_orbs = vcat(diag_orbs, nonedge_orbs)
 orbit_coeffs = [X_star[o[1][1], o[1][2]] for o in nonzero_orbs]
 X_reconstructed = sum(
@@ -112,28 +123,114 @@ X_reconstructed = sum(
 )
 @assert norm(X_reconstructed - X_star) < 1e-14
 
-# Verify primal feasibility and optimality via `LinearAlgebra.eigen`.
 eigs_X = eigen(Symmetric(X_reconstructed)).values
 primal_val = sum(X_reconstructed)
 @assert abs(tr(X_reconstructed) - 1.0) < 1e-14
 @assert minimum(eigs_X) > -1e-14
 @assert abs(primal_val - 5.0) < 1e-13
 
-# Dual certificate $Z^* = J + y_1 B_{\mathrm{box}} + y_2 B_{\mathrm{diag}}$ using only the
-# 2 edge-orbit basis matrices (where $B_{\mathrm{box}}$ collects the axial edges $\{0, 1\}$
-# and $B_{\mathrm{diag}}$ collects the diagonal edges $\{1, 1\}$). Evaluating the 2D Fourier
-# eigenvalues of $Z^*$ shows that $y_1 = \frac{5}{2}(1 - \sqrt{5})$ and
-# $y_2 = \frac{5}{2}(\sqrt{5} - 3)$ achieve $\lambda_{\max}(Z^*) = 5$ exactly.
-
 y_box_strong = 5 * (1 - sqrt(5)) / 2
 y_diag_strong = 5 * (sqrt(5) - 3) / 2
-# Identify axial ({0,1}) vs diagonal ({1,1}) edge orbit by checking the first pair (1, v)
 is_axial_orbit(o) = (o[1][2] - 1) in (1, 4, 5, 20)
 B_axial = orbit_basis_matrix(25, only(filter(is_axial_orbit, edge_orbs)))
 B_diag = orbit_basis_matrix(25, only(filter(!is_axial_orbit, edge_orbs)))
 Z_star = ones(25, 25) + y_box_strong * B_axial + y_diag_strong * B_diag
 dual_val = maximum(eigen(Symmetric(Z_star)).values)
 @assert abs(dual_val - 5.0) < 1e-13
+
+# Because $\mathbb{Z}_5 \times \mathbb{Z}_5 \le \Gamma$ acts regularly on the 25 vertices,
+# every $\Gamma$-invariant matrix is simultaneously diagonalized by the 2D real orthogonal
+# discrete Fourier matrix $U = F_5 \otimes F_5$. Transforming $X^*$ into this common
+# eigenbasis collapses the $25 \times 25$ positive-semidefinite constraint $X \succeq 0$ into
+# independent scalar eigenvalue inequalities.
+
+function real_dft_5()
+    F = zeros(Float64, 5, 5)
+    F[:, 1] .= 1.0 / sqrt(5)
+    for j in 0:4
+        theta1 = 2 * pi * j / 5
+        theta2 = 4 * pi * j / 5
+        F[j + 1, 2] = sqrt(2 / 5) * cos(theta1)
+        F[j + 1, 3] = sqrt(2 / 5) * sin(theta1)
+        F[j + 1, 4] = sqrt(2 / 5) * cos(theta2)
+        F[j + 1, 5] = sqrt(2 / 5) * sin(theta2)
+    end
+    return F
+end
+
+U_fourier = kron(real_dft_5(), real_dft_5())
+X_diag = U_fourier' * X_reconstructed * U_fourier
+@assert norm(U_fourier' * U_fourier - I) < 1e-14
+@assert maximum(abs, X_diag - Diagonal(diag(X_diag))) < 1e-13
+
+# The side-by-side heatmaps below show both stages of the SDP reduction: on the left, the
+# $25 \times 25$ matrix colored by its 4 nonzero symmetric 2-orbits (with the 2 zeroed edge
+# orbits shown in pale gray); on the right, the transformed matrix $|U^T X^* U|$ in the
+# common 2D Fourier eigenbasis, where every off-diagonal entry vanishes to machine precision.
+
+orbit_label_mat = zeros(Int, 25, 25)
+for (r, orb) in enumerate(nonzero_orbs)
+    for (u, v) in orb
+        orbit_label_mat[u, v] = r
+        orbit_label_mat[v, u] = r
+    end
+end
+
+orbit_cmap = cgrad(
+    [
+        RGBf(0.92, 0.93, 0.95),  # 0: fixed zero (edges)
+        RGBf(0.0, 0.45, 0.70),   # 1: diagonal orbit
+        RGBf(0.90, 0.62, 0.0),   # 2: non-edge orbit A
+        RGBf(0.0, 0.62, 0.45),   # 3: non-edge orbit B
+        RGBf(0.84, 0.37, 0.0),   # 4: non-edge orbit C
+    ],
+    5;
+    categorical=true,
+)
+
+fig_sdp = Figure(; size=(960, 440))
+ax_orb = Axis(
+    fig_sdp[1, 1];
+    title="2-Orbit Structure of X\n(325 vars → 4 nonzero orbits)",
+    titlesize=12.5,
+    xlabel="Vertex index j",
+    ylabel="Vertex index i",
+    yreversed=true,
+    aspect=DataAspect(),
+)
+hm_orb = heatmap!(
+    ax_orb, 1:25, 1:25, orbit_label_mat'; colormap=orbit_cmap, colorrange=(-0.5, 4.5)
+)
+Colorbar(
+    fig_sdp[1, 2],
+    hm_orb;
+    ticks=(0:4, ["0 (edge)", "Diag", "NE-1", "NE-2", "NE-3"]),
+    label="2-orbit class",
+)
+
+ax_eig = Axis(
+    fig_sdp[1, 3];
+    title="Common Eigenbasis |Uᵀ X* U|\n(Exact Diagonalization)",
+    titlesize=12.5,
+    xlabel="Fourier mode k",
+    ylabel="Fourier mode m",
+    yreversed=true,
+    aspect=DataAspect(),
+)
+hm_eig = heatmap!(
+    ax_eig,
+    1:25,
+    1:25,
+    abs.(X_diag)';
+    colormap=:inferno,
+    colorrange=(0.0, maximum(diag(X_diag))),
+)
+Colorbar(fig_sdp[1, 4], hm_eig; label="Eigenvalue magnitude")
+
+colgap!(fig_sdp.layout, 1, 10)
+colgap!(fig_sdp.layout, 2, 28)
+colgap!(fig_sdp.layout, 3, 10)
+fig_sdp
 
 # On the Cartesian product $C_5 \square C_5$, the same 200-element group leaves 1 edge orbit
 # and 4 free non-edge 2-orbits, so the dual SDP collapses to a single scalar variable $y$:
@@ -167,26 +264,24 @@ theta_box = maximum(eigen(Symmetric(Z_box)).values)
 
 # ## 2. Spurious-Symmetry-Free SAT CNF Graph and Lex-Leader Clauses
 #
-# A CNF formula on $N$ Boolean variables $x_1, \dots, x_N$ is converted into an edge-colored
-# incidence graph by creating two color-1 literal vertices $+x_i, -x_i$ for each variable,
-# linked by a Boolean-consistency edge of **edge color 2**, and one color-2 vertex per clause
-# linked to its literals by incidence edges of **edge color 1**. Distinct edge colors prevent
-# binary clauses from masquerading as literal-negation edges, guaranteeing zero spurious
-# automorphisms [Devriendt2016](@cite).
+# Turning to discrete optimization, a Boolean CNF formula on variables $x_1, \dots, x_N$ is
+# converted into an edge-colored incidence graph with two color-1 literal vertices
+# $(+x_i, -x_i)$ per variable joined by a negation edge of **edge color 2**, and one color-2
+# vertex per clause joined to its literals by incidence edges of **edge color 1**. Distinct
+# edge colors prevent binary clauses from masquerading as negation edges, guaranteeing zero
+# spurious automorphisms [Devriendt2016](@cite).
 #
-# We test this encoding on the Pigeonhole Principle $\mathrm{PHP}(m, m-1)$ for $m = 4$
-# pigeons and $3$ holes: variables $x_{p, h}$ state that pigeon $p$ occupies hole $h$. Its
-# true symmetry group is $S_4 \times S_3$ of order $4! \cdot 3! = 144$.
+# On the Pigeonhole Principle $\mathrm{PHP}(4, 3)$ (4 pigeons, 3 holes; 12 Boolean variables
+# $x_{p, h}$), this encoding recovers the exact symmetry group $S_4 \times S_3$ of order
+# $4! \cdot 3! = 144$.
 
 function php_cnf(m::Int)
     holes = m - 1
     var(p, h) = (p - 1) * holes + h
     clauses = Vector{Int}[]
-    ## Every pigeon enters at least one hole
     for p in 1:m
         push!(clauses, [var(p, h) for h in 1:holes])
     end
-    ## At most one pigeon per hole
     for h in 1:holes, p1 in 1:m, p2 in (p1 + 1):m
         push!(clauses, [-var(p1, h), -var(p2, h)])
     end
@@ -194,18 +289,16 @@ function php_cnf(m::Int)
 end
 
 function cnf_symmetry_graph(nvars::Int, clauses::Vector{Vector{Int}})
-    ## Vertices 1:nvars = positive literals, (nvars+1):(2*nvars) = negative literals,
-    ## (2*nvars+1):(2*nvars+length(clauses)) = clauses.
     lit_vertex(lit::Int) = lit > 0 ? lit : nvars + (-lit)
     colors = vcat(fill(1, 2 * nvars), fill(2, length(clauses)))
     edges = Tuple{Int,Int,Int}[]
     for v in 1:nvars
-        push!(edges, (v, nvars + v, 2))  # negation edge (edge color 2)
+        push!(edges, (v, nvars + v, 2))
     end
     for (ci, cl) in enumerate(clauses)
         cnode = 2 * nvars + ci
         for lit in cl
-            push!(edges, (cnode, lit_vertex(lit), 1))  # incidence edge (edge color 1)
+            push!(edges, (cnode, lit_vertex(lit), 1))
         end
     end
     return ColoredGraph(colors, edges)
@@ -216,22 +309,18 @@ g_php = cnf_symmetry_graph(nvars_php, clauses_php)
 G_php = automorphism_group(g_php)
 @assert group_order(G_php) == factorial(4) * factorial(3)
 
-# From each generator $\sigma$ of $\operatorname{Aut}(g_{\text{PHP}})$, we emit
+# From each generator $\sigma \in \operatorname{Aut}(g_{\mathrm{PHP}})$, we emit
 # `BreakID`-style lex-leader symmetry-breaking clauses [Devriendt2016](@cite) enforcing
-# $x \le_{\mathrm{lex}} \sigma(x)$ along the non-fixed support of $\sigma$, using auxiliary
-# prefix-equality variables $y_j$ ($j = 1, \dots, s - 1$).
+# $x \le_{\mathrm{lex}} \sigma(x)$ along the support of $\sigma$ using auxiliary
+# prefix-equality variables $y_k$.
 
 function lex_leader_clauses(perm::AbstractVector{<:Integer}, nvars::Int, next_aux::Int)
-    ## Extract variable support (literals moved by perm, skipping pure fixed points)
     support = [v for v in 1:nvars if perm[v] != v]
     isempty(support) && return Vector{Int}[], next_aux
-    ## Map image vertex back to signed literal
     img_lit(v::Int) = perm[v] <= nvars ? perm[v] : -(perm[v] - nvars)
-    ## Break along support up to the last element whose image is not already constrained
     sb_clauses = Vector{Int}[]
-    s = min(length(support), 6)  # compact prefix chain per generator
+    s = min(length(support), 6)
     v1, w1 = support[1], img_lit(support[1])
-    ## x_1 <= w_1  <=>  (~x_1 v w_1)
     push!(sb_clauses, [-v1, w1])
     prev_y = 0
     for k in 1:(s - 1)
@@ -239,7 +328,6 @@ function lex_leader_clauses(perm::AbstractVector{<:Integer}, nvars::Int, next_au
         vnext, wnext = support[k + 1], img_lit(support[k + 1])
         yk = next_aux
         next_aux += 1
-        ## y_k => (prefix up to k is equal)
         if k == 1
             push!(sb_clauses, [-yk, -vk, wk])
             push!(sb_clauses, [-yk, vk, -wk])
@@ -252,7 +340,6 @@ function lex_leader_clauses(perm::AbstractVector{<:Integer}, nvars::Int, next_au
             push!(sb_clauses, [yk, -prev_y, -vk, -wk])
             push!(sb_clauses, [yk, -prev_y, vk, wk])
         end
-        ## y_k => (v_{k+1} <= w_{k+1})
         push!(sb_clauses, [-yk, -vnext, wnext])
         prev_y = yk
     end
@@ -281,21 +368,19 @@ sb_clauses, num_aux_vars = emit_breakid_clauses(G_php, nvars_php)
     auxiliary_vars_added=num_aux_vars,
 )
 
-# ## 3. Reflection-Symmetry MIP Symmetry Detection Graph (SDG)
+# ## 3. Hojny Reflection-Symmetry MIP Detection Graph
 #
-# In binary mixed-integer programming, a problem can be invariant not only under permuting
-# variables $x_i \mapsto x_{\pi(i)}$, but also under **reflection** $x_i \mapsto 1 - x_i$.
-# Consider the binary linear system on $x \in \{0, 1\}^4$ with symmetric objective
-# $\sum_{i=1}^4 c_i x_i$ ($c_i = 0$) and balanced parity-pair constraints
+# Binary mixed-integer programs can remain invariant not only under permuting variables
+# $x_i \mapsto x_{\pi(i)}$, but also under **reflections** $x_i \mapsto 1 - x_i$. Consider
+# the binary system on $x \in \{0, 1\}^4$ with zero objective and eight balanced parity-pair
+# inequalities:
 #
 # $$x_1 + x_2 \le 1, \quad (1 - x_1) + (1 - x_2) \le 1, \quad x_3 + x_4 \le 1, \quad (1 - x_3) + (1 - x_4) \le 1,$$
 # $$x_1 + x_3 \le 1, \quad (1 - x_1) + (1 - x_3) \le 1, \quad x_2 + x_4 \le 1, \quad (1 - x_2) + (1 - x_4) \le 1.$$
 #
-# Following Hojny's reflection-symmetry detection graph (SDG), each binary variable $x_i$ is
-# represented by a pair of literal nodes $(x_i, \bar{x}_i)$ linked by an edge of color 2, and
-# each constraint $\sum_i a_i \ell_i \le b$ is represented by a constraint vertex colored by
-# its right-hand side $b$, with incidence edges of color 1 to each participating literal
-# $\ell_i \in \{x_i, \bar{x}_i\}$.
+# In Hojny's reflection-symmetry detection graph (SDG), each binary variable $x_i$ yields a
+# literal pair $(x_i, \bar{x}_i)$ linked by a reflection edge of color 2, and each constraint
+# vertex (color 2) connects to its participating literals by incidence edges of color 1.
 
 function mip_reflection_sdg(nvars::Int, constraints::Vector{Vector{Int}})
     lit_node(l::Int) = l > 0 ? l : nvars + (-l)
@@ -315,15 +400,14 @@ end
 
 mip_constraints = [[1, 2], [-1, -2], [3, 4], [-3, -4], [1, 3], [-1, -3], [2, 4], [-2, -4]]
 
-# Without reflections (fixing the polarity of positive vs. negative literals by coloring them
-# separately), only variable permutations that preserve the 4-cycle $(1-2-4-3)$ survive ($D_4$,
-# order 8). Allowing literal swaps via the SDG uncovers the global reflection involution
-# $x_i \mapsto 1 - x_i$ as well, doubling the symmetry group to order 16.
+# Distinguishing positive from negated literals by separate vertex colors restricts
+# $\Gamma$ to pure variable permutations preserving the 4-cycle $(1, 2, 4, 3)$ ($D_4$, order
+# 8). Assigning both polarities the same literal color lets the SDG detect the global
+# reflection involution $x_i \mapsto 1 - x_i$, doubling the symmetry group to order 16.
 
 g_sdg_reflect = mip_reflection_sdg(4, mip_constraints)
 G_sdg_reflect = automorphism_group(g_sdg_reflect)
 
-# Permutation-only SDG (distinguish positive literals = color 1 from negative literals = color 3)
 edges_perm_only = [(e.src, e.dst, e.color) for e in edge_entries(g_sdg_reflect)]
 g_sdg_perm_only = ColoredGraph(
     vcat(fill(1, 4), fill(3, 4), fill(2, length(mip_constraints))), edges_perm_only
@@ -334,6 +418,125 @@ has_reflection = any(p -> any(i -> p[i] == i + 4, 1:4), generators(G_sdg_reflect
 @assert group_order(G_sdg_perm_only) == 8
 @assert group_order(G_sdg_reflect) == 16
 @assert has_reflection
+
+# Plotting the Hojny SDG with positive literals on the left, their negated partners on the
+# right linked by dashed vermilion reflection edges $(x_i, \bar{x}_i)$, and constraints along
+# the outer flanks shows why mirroring left-to-right leaves the entire graph invariant.
+
+sg_sdg = Graphs.SimpleGraph{Int}(num_vertices(g_sdg_reflect))
+sdg_edge_colors_map = Dict{Tuple{Int,Int},Int}()
+for e in edge_entries(g_sdg_reflect)
+    Graphs.add_edge!(sg_sdg, e.src, e.dst)
+    sdg_edge_colors_map[(min(e.src, e.dst), max(e.src, e.dst))] = e.color
+end
+
+sdg_pos = Point2f[
+    ## Positive literals x1..x4 (inner left column, ordered around 4-cycle 1-2-4-3)
+    Point2f(-0.95, 1.5),
+    Point2f(-0.95, 0.5),
+    Point2f(-0.95, -1.5),
+    Point2f(-0.95, -0.5),
+    ## Negated literals ~x1..~x4 (inner right column, mirroring x1..x4)
+    Point2f(0.95, 1.5),
+    Point2f(0.95, 0.5),
+    Point2f(0.95, -1.5),
+    Point2f(0.95, -0.5),
+    ## 8 constraints: positive constraints on outer left, negated constraints on outer right
+    Point2f(-2.35, 1.15),   # c1: [1, 2]
+    Point2f(2.35, 1.15),    # c2: [-1, -2]
+    Point2f(-2.35, -1.15),  # c3: [3, 4]
+    Point2f(2.35, -1.15),   # c4: [-3, -4]
+    Point2f(-2.35, 0.38),   # c5: [1, 3]
+    Point2f(2.35, 0.38),    # c6: [-1, -3]
+    Point2f(-2.35, -0.38),  # c7: [2, 4]
+    Point2f(2.35, -0.38),   # c8: [-2, -4]
+]
+
+c_pos = RGBf(0.0, 0.45, 0.70)
+c_neg = RGBf(0.90, 0.62, 0.0)
+c_con = RGBf(0.0, 0.62, 0.45)
+c_ref = RGBf(0.84, 0.37, 0.0)
+
+sdg_ncolors = vcat(fill(c_pos, 4), fill(c_neg, 4), fill(c_con, 8))
+sdg_labels = vcat(["x$i" for i in 1:4], ["~x$i" for i in 1:4], ["c$i" for i in 1:8])
+sdg_ecolor = [
+    if sdg_edge_colors_map[(
+        min(Graphs.src(e), Graphs.dst(e)), max(Graphs.src(e), Graphs.dst(e))
+    )] == 2
+        c_ref
+    else
+        RGBf(0.55, 0.58, 0.62)
+    end for e in Graphs.edges(sg_sdg)
+]
+sdg_estyle = [
+    if sdg_edge_colors_map[(
+        min(Graphs.src(e), Graphs.dst(e)), max(Graphs.src(e), Graphs.dst(e))
+    )] == 2
+        :dash
+    else
+        :solid
+    end for e in Graphs.edges(sg_sdg)
+]
+sdg_ewidth = [
+    if sdg_edge_colors_map[(
+        min(Graphs.src(e), Graphs.dst(e)), max(Graphs.src(e), Graphs.dst(e))
+    )] == 2
+        2.6
+    else
+        1.5
+    end for e in Graphs.edges(sg_sdg)
+]
+
+fig_sdg = Figure(; size=(780, 420))
+ax_sdg = Axis(
+    fig_sdg[1, 1];
+    title="Hojny Reflection-Symmetry MIP Detection Graph (|Aut| = 16 vs. 8 Permutation-Only)",
+    titlesize=13,
+)
+graphplot!(
+    ax_sdg,
+    sg_sdg;
+    layout=Returns(sdg_pos),
+    node_color=sdg_ncolors,
+    node_size=26,
+    edge_color=sdg_ecolor,
+    edge_width=sdg_ewidth,
+    edge_attr=(; linestyle=sdg_estyle),
+    nlabels=sdg_labels,
+    nlabels_align=(:center, :center),
+    nlabels_color=:white,
+    nlabels_fontsize=9.5,
+)
+hidedecorations!(ax_sdg)
+hidespines!(ax_sdg)
+xlims!(ax_sdg, -2.85, 2.85)
+ylims!(ax_sdg, -2.05, 2.05)
+
+Legend(
+    fig_sdg[2, 1],
+    [
+        MarkerElement(; color=c_pos, marker=:circle, markersize=12),
+        MarkerElement(; color=c_neg, marker=:circle, markersize=12),
+        MarkerElement(; color=c_con, marker=:circle, markersize=12),
+        LineElement(; color=c_ref, linestyle=:dash, linewidth=2.6),
+        LineElement(; color=RGBf(0.55, 0.58, 0.62), linestyle=:solid, linewidth=1.8),
+    ],
+    [
+        "Positive literals (xᵢ)",
+        "Negated literals (~xᵢ)",
+        "Constraints (cⱼ)",
+        "Reflection edge (color 2)",
+        "Incidence edge (color 1)",
+    ];
+    orientation=:horizontal,
+    nbanks=2,
+    framevisible=false,
+    labelsize=10.5,
+)
+rowsize!(fig_sdg.layout, 2, Auto(0.18))
+fig_sdg
+
+# Summarizing the permutation-only versus reflection-enabled group orders:
 
 (;
     permutation_only_aut=group_order(G_sdg_perm_only),

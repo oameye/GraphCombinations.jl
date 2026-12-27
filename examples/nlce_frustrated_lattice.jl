@@ -418,6 +418,36 @@ hc_comparison
 # (all 3 colored dimers, all 3 colored 3-site wedges, the unique $J_x J_y J_z$ Y-star, and 5
 # representative 4-site chains), coloring $J_x, J_y, J_z$ bonds in blue, vermilion, and green.
 
+function kitaev_honeycomb_positions(g::ColoredGraph)
+    n = num_vertices(g)
+    adj = [Tuple{Int,Int}[] for _ in 1:n]
+    for e in edge_entries(g)
+        push!(adj[e.src], (e.dst, e.color))
+        push!(adj[e.dst], (e.src, e.color))
+    end
+    ## Three honeycomb bond directions separated by 120° (flipped on sublattice B):
+    bond_dirs = (
+        Point2f(0.0, 1.0), Point2f(sqrt(3.0) / 2, -0.5), Point2f(-sqrt(3.0) / 2, -0.5)
+    )
+    pos = fill(Point2f(0.0, 0.0), n)
+    parity = zeros(Int, n)
+    parity[1] = 1
+    queue = Int[1]
+    head = 1
+    while head <= length(queue)
+        u = queue[head]
+        head += 1
+        for (v, col) in adj[u]
+            if parity[v] == 0
+                parity[v] = -parity[u]
+                pos[v] = pos[u] + Float32(parity[u]) * bond_dirs[col]
+                push!(queue, v)
+            end
+        end
+    end
+    return pos
+end
+
 function draw_kitaev_cluster!(ax, cluster::LatticeCluster)
     g = cluster.graph
     n = num_vertices(g)
@@ -437,15 +467,23 @@ function draw_kitaev_cluster!(ax, cluster::LatticeCluster)
             min(Graphs.src(e), Graphs.dst(e)), max(Graphs.src(e), Graphs.dst(e))
         )] for e in Graphs.edges(sg)
     ]
+    pts = kitaev_honeycomb_positions(g)
     graphplot!(
         ax,
         sg;
-        layout=NL.Align(NL.Spring()),
+        layout=Returns(pts),
         edge_color=ecolors,
-        edge_width=3.0,
+        edge_width=3.2,
         node_size=12,
-        node_color=:black,
+        node_color=RGBf(0.15, 0.17, 0.20),
     )
+    xs = first.(pts)
+    ys = last.(pts)
+    span = max(maximum(xs) - minimum(xs), maximum(ys) - minimum(ys), 1.4)
+    xm = 0.5 * (minimum(xs) + maximum(xs))
+    ym = 0.5 * (minimum(ys) + maximum(ys))
+    xlims!(ax, xm - 0.75 * span, xm + 0.75 * span)
+    ylims!(ax, ym - 0.75 * span, ym + 0.75 * span)
     ax.title = "N=$(n), L=$(cluster.lattice_constant), |Aut|=$(cluster.automorphism_order)"
     ax.titlesize = 11
     hidedecorations!(ax)
