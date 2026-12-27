@@ -166,6 +166,10 @@ else
         include("unconnected_graphs.jl")
     end
 
+    @testset "lattice clusters and embeddings" begin
+        include("lattice_clusters.jl")
+    end
+
     @testset "Doctests" begin
         using Documenter
         DocMeta.setdocmeta!(

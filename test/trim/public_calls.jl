@@ -108,3 +108,55 @@ for connectivity in (Connected, AnyConnectivity)
     GC.generation_statistics(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
 end
 allowed_loops(looped), allowed_loops(signed)
+
+# --- Lattice clusters and subgraph embeddings ---
+
+for lat in (
+    square_lattice(),
+    triangular_lattice(),
+    honeycomb_lattice(),
+    honeycomb_lattice(; kitaev=true),
+    kagome_lattice(),
+    cubic_lattice(),
+)
+    show(devnull, lat)
+    lat == lat, hash(lat)
+    ball, roots = build_lattice_ball(lat, 2)
+    enumerate_clusters(ball, 2; roots=roots, mode=:site)
+end
+
+custom_lat = PeriodicLattice(2, [(1, 2, (0, 0), 1), (1, 2, (1, 0), 2)])
+build_lattice_ball(custom_lat, 1)
+
+sq_site = enumerate_clusters(square_lattice(), 4; mode=:site, threads=false)
+enumerate_clusters(square_lattice(), 4; mode=:site, threads=true)
+sq_bond = enumerate_clusters(square_lattice(), 3; mode=:bond, threads=false)
+enumerate_clusters(square_lattice(), 3; mode=:bond, threads=true)
+show(devnull, first(sq_site))
+first(sq_site) == first(sq_site), hash(first(sq_site))
+
+M_site = nlce_embedding_matrix(sq_site; induced=true)
+nlce_subcluster_weights(sq_site; induced=true)
+nlce_subcluster_weights(M_site, Float64[Float64(c.lattice_constant) for c in sq_site])
+M_bond = nlce_embedding_matrix(sq_bond; induced=false)
+nlce_subcluster_weights(sq_bond; induced=false)
+
+p_simple = ColoredGraph(3, [1 => 2, 2 => 3])
+h_simple = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3])
+count_embeddings(p_simple, h_simple; induced=true)
+count_embeddings(p_simple, h_simple; induced=false)
+
+p_colored = ColoredGraph([1, 2], [(1, 2, 1), (1, 2, 2)])
+h_colored = ColoredGraph([1, 2, 2], [(1, 2, 1), (1, 2, 2), (1, 3, 1), (1, 3, 2), (1, 3, 2)])
+count_embeddings(p_colored, h_colored; induced=true)
+count_embeddings(p_colored, h_colored; induced=false)
+
+p_dir = ColoredDiGraph(3, [1 => 2, 2 => 3])
+h_dir = ColoredDiGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1, 1 => 3])
+count_embeddings(p_dir, h_dir; induced=true)
+count_embeddings(p_dir, h_dir; induced=false)
+
+h_big = ColoredGraph(70, [i => mod1(i + 1, 70) for i in 1:70])
+count_embeddings(p_simple, h_big; induced=true)
+h_huge = ColoredGraph(135, [i => mod1(i + 1, 135) for i in 1:135])
+count_embeddings(p_simple, h_huge; induced=true)

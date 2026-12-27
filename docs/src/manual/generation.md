@@ -76,3 +76,22 @@ m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 ```
 
 The weights add up to ``3! = 6``, the number of labeled matchings. [Weights and transports](@ref) explains what the weights count and how to replace them.
+
+## Lattice clusters and subgraph embeddings
+
+For numerical linked-cluster expansions (NLCE) and motif counting on periodic or finite colored lattices, enumerate connected clusters with exact lattice constants and compute BSGS symmetry-broken subcluster embeddings:
+
+```@docs
+PeriodicLattice
+square_lattice
+triangular_lattice
+honeycomb_lattice
+kagome_lattice
+cubic_lattice
+build_lattice_ball
+LatticeCluster
+enumerate_clusters
+count_embeddings
+nlce_embedding_matrix
+nlce_subcluster_weights
+```
