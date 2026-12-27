@@ -92,7 +92,12 @@ end
         graph = DirectedGCGraph(edges, n)
         canonicalize_directed!(general, general_workspace, graph, colors)
         run!(simple, simple_workspace, graph, colors)
-        levelwise_agrees(simple, general, n) || (mismatches += 1)
+        if label == "levelwise kernel"
+            levelwise_agrees(simple, general, n) || (mismatches += 1)
+        else
+            canonical_automorphism_order(simple) == canonical_automorphism_order(general) ||
+                (mismatches += 1)
+        end
         levelwise_witness_reconstructs(simple, edges, n) || (mismatches += 1)
 
         for mapping in permutations

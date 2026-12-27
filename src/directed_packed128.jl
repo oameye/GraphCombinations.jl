@@ -4,7 +4,9 @@ mutable struct Packed128RefinementScratch
     out_rows::Vector{UInt128}
     in_rows::Vector{UInt128}
     symmetric::Bool
-    # Ordered partition: bit `start` of `cell_starts` marks a cell starting at `start`;
+    max_out_degree::Int
+    n::Int
+    # Ordered partition: bit `start - 1` of `cell_starts` marks a cell starting at `start`;
     # `start_masks[start]` holds its members; `non_singletons` marks cells of size >= 2;
     # `non_singleton_vertices` is the union of all non-singleton cells.
     cell_starts::UInt128
@@ -13,6 +15,7 @@ mutable struct Packed128RefinementScratch
     queued::UInt128
     queued_singletons::UInt128
     start_masks::Vector{UInt128}
+    # 0-based cell start (`start - 1`) for each vertex.
     vertex_start::Vector{UInt8}
     # Backtracking stacks indexed by search depth (1..130) and split undo log (1..128).
     cell_starts_stack::Vector{UInt128}
@@ -44,6 +47,8 @@ function Packed128RefinementScratch(capacity::Integer)
             UInt128[],
             UInt128[],
             true,
+            0,
+            0,
             UInt128(0),
             UInt128(0),
             UInt128(0),
@@ -76,6 +81,8 @@ function Packed128RefinementScratch(capacity::Integer)
         zeros(UInt128, cap),
         zeros(UInt128, cap),
         true,
+        0,
+        0,
         UInt128(0),
         UInt128(0),
         UInt128(0),
@@ -105,14 +112,16 @@ function Packed128RefinementScratch(capacity::Integer)
     )
 end
 
-# Branch-free 128-bit single-vertex mask for `v in 1:128`.
-@inline function _bit128(v::Int)::UInt128
-    idx = (v - 1) & 127
+# Branch-free 128-bit single-vertex mask for 0-based `idx in 0:127`.
+@inline function _bit128_0(idx::Int)::UInt128
     bit = UInt64(1) << (idx & 63)
     lo = ifelse(idx < 64, bit, UInt64(0))
     hi = ifelse(idx < 64, UInt64(0), bit)
     return (UInt128(hi) << 64) | UInt128(lo)
 end
+
+# Branch-free 128-bit single-vertex mask for 1-based `v in 1:128`.
+@inline _bit128(v::Int)::UInt128 = _bit128_0((v - 1) & 127)
 
 # Lowest set bit index in `1:128` of a nonzero `UInt128` using native 64-bit tzcnt.
 @inline function _first_bit128(m::UInt128)::Int
@@ -121,16 +130,16 @@ end
 end
 
 @inline function _packed128_set_vertex_start!(
-    vertex_start::Vector{UInt8}, mask::UInt128, start::UInt8
+    vertex_start::Vector{UInt8}, mask::UInt128, start0::UInt8
 )::Nothing
     lo = mask % UInt64
     @inbounds while !iszero(lo)
-        vertex_start[trailing_zeros(lo) + 1] = start
+        vertex_start[trailing_zeros(lo) + 1] = start0
         lo &= lo - UInt64(1)
     end
     hi = (mask >> 64) % UInt64
     @inbounds while !iszero(hi)
-        vertex_start[trailing_zeros(hi) + 65] = start
+        vertex_start[trailing_zeros(hi) + 65] = start0
         hi &= hi - UInt64(1)
     end
     return nothing
@@ -142,12 +151,12 @@ end
     starts = UInt128(0)
     lo = touched % UInt64
     @inbounds while !iszero(lo)
-        starts |= _bit128(Int(vertex_start[trailing_zeros(lo) + 1]))
+        starts |= _bit128_0(Int(vertex_start[trailing_zeros(lo) + 1]))
         lo &= lo - UInt64(1)
     end
     hi = (touched >> 64) % UInt64
     @inbounds while !iszero(hi)
-        starts |= _bit128(Int(vertex_start[trailing_zeros(hi) + 65]))
+        starts |= _bit128_0(Int(vertex_start[trailing_zeros(hi) + 65]))
         hi &= hi - UInt64(1)
     end
     return starts
@@ -177,10 +186,12 @@ end
         p128.start_masks[frag_start] = m
         if sz == 1
             p128.non_singleton_vertices &= ~m
-            i > 1 && (p128.vertex_start[_first_bit128(m)] = UInt8(frag_start))
+            i > 1 && (p128.vertex_start[_first_bit128(m)] = UInt8(frag_start - 1))
         else
             p128.non_singletons |= fbit
-            i > 1 && _packed128_set_vertex_start!(p128.vertex_start, m, UInt8(frag_start))
+            if i > 1
+                _packed128_set_vertex_start!(p128.vertex_start, m, UInt8(frag_start - 1))
+            end
         end
         p128.queued |= fbit
         sz == 1 && (p128.queued_singletons |= fbit)
@@ -229,10 +240,10 @@ end
     end
     if hit_sz == 1
         p128.non_singleton_vertices &= ~hit
-        @inbounds p128.vertex_start[_first_bit128(hit)] = UInt8(mid)
+        @inbounds p128.vertex_start[_first_bit128(hit)] = UInt8(mid - 1)
     else
         p128.non_singletons |= mid_bit
-        _packed128_set_vertex_start!(p128.vertex_start, hit, UInt8(mid))
+        _packed128_set_vertex_start!(p128.vertex_start, hit, UInt8(mid - 1))
     end
     if was_queued
         miss_sz == 1 && (p128.queued_singletons |= start_bit)
@@ -355,30 +366,64 @@ end
     touched_cell = cell & touched
     iszero(touched_cell) && return 0
     untouched = cell & ~touched_cell
-    symmetric = p128.symmetric
     out_rows = p128.out_rows
+
+    if p128.symmetric
+        buckets = p128.bucket_masks
+        min_k = typemax(Int)
+        max_k = 0
+        if !iszero(untouched)
+            @inbounds buckets[1] = untouched
+            min_k = 0
+        end
+        lo = touched_cell % UInt64
+        @inbounds while !iszero(lo)
+            tz = trailing_zeros(lo)
+            lo &= lo - UInt64(1)
+            k = count_ones(out_rows[tz + 1] & splitter)
+            min_k = min(min_k, k)
+            max_k = max(max_k, k)
+            buckets[k + 1] |= UInt128(UInt64(1) << tz)
+        end
+        hi = (touched_cell >> 64) % UInt64
+        @inbounds while !iszero(hi)
+            tz = trailing_zeros(hi)
+            hi &= hi - UInt64(1)
+            k = count_ones(out_rows[tz + 65] & splitter)
+            min_k = min(min_k, k)
+            max_k = max(max_k, k)
+            buckets[k + 1] |= UInt128(UInt64(1) << tz) << 64
+        end
+        if min_k == max_k
+            @inbounds buckets[min_k + 1] = UInt128(0)
+            return 0
+        end
+        fragments = 0
+        @inbounds for k in min_k:max_k
+            bm = buckets[k + 1]
+            iszero(bm) && continue
+            buckets[k + 1] = UInt128(0)
+            fragments += 1
+            p128.frag_masks[fragments] = bm
+        end
+        return _packed128_apply_fragments!(p128, start, cell, fragments)
+    end
+
     in_rows = p128.in_rows
     keys = p128.keys
     scale = n + 1
-
     k1 = iszero(untouched) ? -1 : 0
     k2 = -1
     more_than_two = false
     min_k = iszero(untouched) ? typemax(Int) : 0
-    max_k = 0
 
     lo = touched_cell % UInt64
     @inbounds while !iszero(lo)
         u = trailing_zeros(lo) + 1
         lo &= lo - UInt64(1)
-        k = if symmetric
-            count_ones(out_rows[u] & splitter)
-        else
-            count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
-        end
+        k = count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
         keys[u] = k
         min_k = min(min_k, k)
-        max_k = max(max_k, k)
         if k != k1 && k != k2
             if k1 < 0
                 k1 = k
@@ -393,14 +438,9 @@ end
     @inbounds while !iszero(hi)
         u = trailing_zeros(hi) + 65
         hi &= hi - UInt64(1)
-        k = if symmetric
-            count_ones(out_rows[u] & splitter)
-        else
-            count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
-        end
+        k = count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
         keys[u] = k
         min_k = min(min_k, k)
-        max_k = max(max_k, k)
         if k != k1 && k != k2
             if k1 < 0
                 k1 = k
@@ -422,15 +462,15 @@ end
             low = UInt128(0)
             lo2 = touched_cell % UInt64
             @inbounds while !iszero(lo2)
-                u = trailing_zeros(lo2) + 1
+                tz = trailing_zeros(lo2)
                 lo2 &= lo2 - UInt64(1)
-                keys[u] == min_k && (low |= UInt128(UInt64(1) << ((u - 1) & 63)))
+                keys[tz + 1] == min_k && (low |= UInt128(UInt64(1) << tz))
             end
             hi2 = (touched_cell >> 64) % UInt64
             @inbounds while !iszero(hi2)
-                u = trailing_zeros(hi2) + 65
+                tz = trailing_zeros(hi2)
                 hi2 &= hi2 - UInt64(1)
-                keys[u] == min_k && (low |= UInt128(UInt64(1) << ((u - 1) & 63)) << 64)
+                keys[tz + 65] == min_k && (low |= UInt128(UInt64(1) << tz) << 64)
             end
             @inbounds p128.frag_masks[1] = low
             @inbounds p128.frag_masks[2] = cell & ~low
@@ -438,122 +478,237 @@ end
         return _packed128_apply_fragments!(p128, start, cell, 2)
     end
 
+    buckets = p128.bucket_masks
+    min_out = iszero(untouched) ? n : 0
+    max_out = 0
+    @inbounds if !iszero(untouched)
+        buckets[1] = untouched
+    end
+    lo2 = touched_cell % UInt64
+    @inbounds while !iszero(lo2)
+        tz = trailing_zeros(lo2)
+        lo2 &= lo2 - UInt64(1)
+        ok = keys[tz + 1] ÷ scale
+        min_out = min(min_out, ok)
+        max_out = max(max_out, ok)
+        buckets[ok + 1] |= UInt128(UInt64(1) << tz)
+    end
+    hi2 = (touched_cell >> 64) % UInt64
+    @inbounds while !iszero(hi2)
+        tz = trailing_zeros(hi2)
+        hi2 &= hi2 - UInt64(1)
+        ok = keys[tz + 65] ÷ scale
+        min_out = min(min_out, ok)
+        max_out = max(max_out, ok)
+        buckets[ok + 1] |= UInt128(UInt64(1) << tz) << 64
+    end
+    order = p128.order
     fragments = 0
-    if symmetric
-        buckets = p128.bucket_masks
-        @inbounds if !iszero(untouched)
-            buckets[1] = untouched
-        end
-        lo2 = touched_cell % UInt64
-        @inbounds while !iszero(lo2)
-            u = trailing_zeros(lo2) + 1
-            lo2 &= lo2 - UInt64(1)
-            buckets[keys[u] + 1] |= UInt128(UInt64(1) << ((u - 1) & 63))
-        end
-        hi2 = (touched_cell >> 64) % UInt64
-        @inbounds while !iszero(hi2)
-            u = trailing_zeros(hi2) + 65
-            hi2 &= hi2 - UInt64(1)
-            buckets[keys[u] + 1] |= UInt128(UInt64(1) << ((u - 1) & 63)) << 64
-        end
-        @inbounds for k in min_k:max_k
-            m = buckets[k + 1]
-            iszero(m) && continue
-            buckets[k + 1] = UInt128(0)
+    @inbounds for ok in min_out:max_out
+        m = buckets[ok + 1]
+        iszero(m) && continue
+        buckets[ok + 1] = UInt128(0)
+        if iszero(m & (m - UInt128(1)))
             fragments += 1
             p128.frag_masks[fragments] = m
+            continue
         end
-    else
-        # Directed 3+-key case: bucket by `out_key = keys[u] ÷ scale` (`0:n`) into
-        # `bucket_masks`, then refine each small bucket by `in_key` (insertion sort).
-        buckets = p128.bucket_masks
-        min_out = iszero(untouched) ? n : 0
-        max_out = 0
-        @inbounds if !iszero(untouched)
-            buckets[1] = untouched
-        end
-        lo2 = touched_cell % UInt64
-        @inbounds while !iszero(lo2)
-            u = trailing_zeros(lo2) + 1
-            lo2 &= lo2 - UInt64(1)
-            ok = keys[u] ÷ scale
-            min_out = min(min_out, ok)
-            max_out = max(max_out, ok)
-            buckets[ok + 1] |= UInt128(UInt64(1) << ((u - 1) & 63))
-        end
-        hi2 = (touched_cell >> 64) % UInt64
-        @inbounds while !iszero(hi2)
-            u = trailing_zeros(hi2) + 65
-            hi2 &= hi2 - UInt64(1)
-            ok = keys[u] ÷ scale
-            min_out = min(min_out, ok)
-            max_out = max(max_out, ok)
-            buckets[ok + 1] |= UInt128(UInt64(1) << ((u - 1) & 63)) << 64
-        end
-        order = p128.order
-        @inbounds for ok in min_out:max_out
-            m = buckets[ok + 1]
+        m_zero = ok == 0 ? (m & untouched) : UInt128(0)
+        if !iszero(m_zero)
+            fragments += 1
+            p128.frag_masks[fragments] = m_zero
+            m &= ~m_zero
             iszero(m) && continue
-            buckets[ok + 1] = UInt128(0)
             if iszero(m & (m - UInt128(1)))
                 fragments += 1
                 p128.frag_masks[fragments] = m
                 continue
             end
-            # Check if untouched (key 0) is mixed with `ok == 0, in_key > 0`.
-            m_zero = ok == 0 ? (m & untouched) : UInt128(0)
-            if !iszero(m_zero)
+        end
+        cnt = 0
+        blo = m % UInt64
+        while !iszero(blo)
+            u = trailing_zeros(blo) + 1
+            blo &= blo - UInt64(1)
+            ku = keys[u]
+            idx = cnt
+            while idx > 0 && keys[order[idx]] > ku
+                order[idx + 1] = order[idx]
+                idx -= 1
+            end
+            order[idx + 1] = u
+            cnt += 1
+        end
+        bhi = (m >> 64) % UInt64
+        while !iszero(bhi)
+            u = trailing_zeros(bhi) + 65
+            bhi &= bhi - UInt64(1)
+            ku = keys[u]
+            idx = cnt
+            while idx > 0 && keys[order[idx]] > ku
+                order[idx + 1] = order[idx]
+                idx -= 1
+            end
+            order[idx + 1] = u
+            cnt += 1
+        end
+        prev_k = -1
+        for i in 1:cnt
+            u = order[i]
+            ku = keys[u]
+            if ku != prev_k
                 fragments += 1
-                p128.frag_masks[fragments] = m_zero
-                m &= ~m_zero
-                iszero(m) && continue
-                if iszero(m & (m - UInt128(1)))
-                    fragments += 1
-                    p128.frag_masks[fragments] = m
-                    continue
-                end
+                p128.frag_masks[fragments] = UInt128(0)
+                prev_k = ku
             end
-            cnt = 0
-            blo = m % UInt64
-            while !iszero(blo)
-                u = trailing_zeros(blo) + 1
-                blo &= blo - UInt64(1)
-                ku = keys[u]
-                idx = cnt
-                while idx > 0 && keys[order[idx]] > ku
-                    order[idx + 1] = order[idx]
-                    idx -= 1
-                end
-                order[idx + 1] = u
-                cnt += 1
-            end
-            bhi = (m >> 64) % UInt64
-            while !iszero(bhi)
-                u = trailing_zeros(bhi) + 65
-                bhi &= bhi - UInt64(1)
-                ku = keys[u]
-                idx = cnt
-                while idx > 0 && keys[order[idx]] > ku
-                    order[idx + 1] = order[idx]
-                    idx -= 1
-                end
-                order[idx + 1] = u
-                cnt += 1
-            end
-            prev_k = -1
-            for i in 1:cnt
-                u = order[i]
-                ku = keys[u]
-                if ku != prev_k
-                    fragments += 1
-                    p128.frag_masks[fragments] = UInt128(0)
-                    prev_k = ku
-                end
-                p128.frag_masks[fragments] |= _bit128(u)
-            end
+            p128.frag_masks[fragments] |= _bit128(u)
         end
     end
     return _packed128_apply_fragments!(p128, start, cell, fragments)
+end
+
+@inline function _packed128_apply_3way!(
+    p128::Packed128RefinementScratch,
+    cand::UInt128,
+    u_all::UInt128,
+    cnt1::UInt128,
+    cnt2::UInt128,
+)::Int
+    new_cells = 0
+    lo = cand % UInt64
+    while !iszero(lo)
+        start = trailing_zeros(lo) + 1
+        lo &= lo - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    hi = (cand >> 64) % UInt64
+    while !iszero(hi)
+        start = trailing_zeros(hi) + 65
+        hi &= hi - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    return new_cells
+end
+
+@inline function _packed128_apply_4way!(
+    p128::Packed128RefinementScratch,
+    cand::UInt128,
+    u_all::UInt128,
+    cnt1::UInt128,
+    cnt2::UInt128,
+    cnt3::UInt128,
+)::Int
+    new_cells = 0
+    lo = cand % UInt64
+    while !iszero(lo)
+        start = trailing_zeros(lo) + 1
+        lo &= lo - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        m3 = cell & cnt3
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+            !iszero(m3) && (frags += 1; p128.frag_masks[frags]=m3)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    hi = (cand >> 64) % UInt64
+    while !iszero(hi)
+        start = trailing_zeros(hi) + 65
+        hi &= hi - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        m3 = cell & cnt3
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+            !iszero(m3) && (frags += 1; p128.frag_masks[frags]=m3)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    return new_cells
+end
+
+@inline function _packed128_apply_5way!(
+    p128::Packed128RefinementScratch,
+    cand::UInt128,
+    u_all::UInt128,
+    cnt1::UInt128,
+    cnt2::UInt128,
+    cnt3::UInt128,
+    cnt4::UInt128,
+)::Int
+    new_cells = 0
+    lo = cand % UInt64
+    while !iszero(lo)
+        start = trailing_zeros(lo) + 1
+        lo &= lo - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        m3 = cell & cnt3
+        m4 = cell & cnt4
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+            !iszero(m3) && (frags += 1; p128.frag_masks[frags]=m3)
+            !iszero(m4) && (frags += 1; p128.frag_masks[frags]=m4)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    hi = (cand >> 64) % UInt64
+    while !iszero(hi)
+        start = trailing_zeros(hi) + 65
+        hi &= hi - UInt64(1)
+        cell = @inbounds p128.start_masks[start]
+        m0 = cell & ~u_all
+        m1 = cell & cnt1
+        m2 = cell & cnt2
+        m3 = cell & cnt3
+        m4 = cell & cnt4
+        frags = 0
+        @inbounds begin
+            !iszero(m0) && (frags += 1; p128.frag_masks[frags]=m0)
+            !iszero(m1) && (frags += 1; p128.frag_masks[frags]=m1)
+            !iszero(m2) && (frags += 1; p128.frag_masks[frags]=m2)
+            !iszero(m3) && (frags += 1; p128.frag_masks[frags]=m3)
+            !iszero(m4) && (frags += 1; p128.frag_masks[frags]=m4)
+        end
+        frags > 1 && (new_cells += _packed128_apply_fragments!(p128, start, cell, frags))
+    end
+    return new_cells
 end
 
 function _packed128_split_multi!(
@@ -561,7 +716,87 @@ function _packed128_split_multi!(
 )::Int
     splitter = @inbounds p128.start_masks[splitter_start]
     ns = p128.non_singletons
-    if count_ones(splitter) <= 8
+    sz = count_ones(splitter)
+    if p128.symmetric && sz <= 4
+        out_rows = p128.out_rows
+        if sz == 2
+            v1 = _first_bit128(splitter)
+            v2 = _first_bit128(splitter & (splitter - UInt128(1)))
+            @inbounds begin
+                a = out_rows[v1]
+                b = out_rows[v2]
+            end
+            u_all = a | b
+            touched = u_all & p128.non_singleton_vertices
+            iszero(touched) && return 0
+            cand = if count_ones(ns) <= count_ones(touched)
+                ns
+            else
+                _packed128_touched_starts(p128.vertex_start, touched)
+            end
+            return _packed128_apply_3way!(p128, cand, u_all, a ⊻ b, a & b)
+        elseif sz == 3
+            s = splitter
+            v1 = _first_bit128(s)
+            s &= s - UInt128(1)
+            v2 = _first_bit128(s)
+            s &= s - UInt128(1)
+            v3 = _first_bit128(s)
+            @inbounds begin
+                a = out_rows[v1]
+                b = out_rows[v2]
+                c = out_rows[v3]
+            end
+            ab = a ⊻ b
+            s0 = ab ⊻ c
+            s1 = (a & b) | (c & ab)
+            u_all = s0 | s1
+            touched = u_all & p128.non_singleton_vertices
+            iszero(touched) && return 0
+            cand = if count_ones(ns) <= count_ones(touched)
+                ns
+            else
+                _packed128_touched_starts(p128.vertex_start, touched)
+            end
+            return _packed128_apply_4way!(p128, cand, u_all, s0 & ~s1, ~s0 & s1, s0 & s1)
+        else
+            s = splitter
+            v1 = _first_bit128(s)
+            s &= s - UInt128(1)
+            v2 = _first_bit128(s)
+            s &= s - UInt128(1)
+            v3 = _first_bit128(s)
+            s &= s - UInt128(1)
+            v4 = _first_bit128(s)
+            @inbounds begin
+                a = out_rows[v1]
+                b = out_rows[v2]
+                c = out_rows[v3]
+                d = out_rows[v4]
+            end
+            x0 = a ⊻ b
+            c0 = a & b
+            x1 = c ⊻ d
+            c1 = c & d
+            b0 = x0 ⊻ x1
+            t1 = x0 & x1
+            b1 = c0 ⊻ c1 ⊻ t1
+            b2 = (c0 & c1) | (t1 & (c0 | c1))
+            u_all = b0 | b1 | b2
+            touched = u_all & p128.non_singleton_vertices
+            iszero(touched) && return 0
+            cand = if count_ones(ns) <= count_ones(touched)
+                ns
+            else
+                _packed128_touched_starts(p128.vertex_start, touched)
+            end
+            return _packed128_apply_5way!(
+                p128, cand, u_all, b0 & ~b1, ~b0 & b1, b0 & b1, b2
+            )
+        end
+    end
+
+    if sz <= 8
         nbrs = UInt128(0)
         symmetric = p128.symmetric
         lo = splitter % UInt64
@@ -611,6 +846,7 @@ end
 function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
     ns = p128.non_singletons
     ns_count = count_ones(ns)
+    max_possible = min(ns_count, p128.max_out_degree)
     ns_verts = p128.non_singleton_vertices
     vstart = p128.vertex_start
     start_masks = p128.start_masks
@@ -628,7 +864,7 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
         nbrs = out_rows[v]
         touched = nbrs & ns_verts
         t_cnt = count_ones(touched)
-        t_cnt < best_count && continue
+        t_cnt < best_count + Int(sz >= best_size) && continue
         cand = ns_count <= t_cnt ? ns : _packed128_touched_starts(vstart, touched)
         cnt = 0
         clo = cand % UInt64
@@ -649,7 +885,7 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
             best_count = cnt
             best_size = sz
             best = start
-            best_count == ns_count && best_size == 2 && return best
+            best_count >= max_possible && best_size == 2 && return best
         end
     end
     hi = (ns >> 64) % UInt64
@@ -662,7 +898,7 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
         nbrs = out_rows[v]
         touched = nbrs & ns_verts
         t_cnt = count_ones(touched)
-        t_cnt < best_count && continue
+        t_cnt < best_count + Int(sz >= best_size) && continue
         cand = ns_count <= t_cnt ? ns : _packed128_touched_starts(vstart, touched)
         cnt = 0
         clo = cand % UInt64
@@ -683,7 +919,7 @@ function _packed128_best_cell(p128::Packed128RefinementScratch)::Int
             best_count = cnt
             best_size = sz
             best = start
-            best_count == ns_count && best_size == 2 && return best
+            best_count >= max_possible && best_size == 2 && return best
         end
     end
     return best
@@ -723,11 +959,11 @@ function _packed128_refine!(
             p128.start_masks[pos] = m
             if sz == 1
                 queued_singletons |= sbit
-                p128.vertex_start[_first_bit128(m)] = UInt8(pos)
+                p128.vertex_start[_first_bit128(m)] = UInt8(pos - 1)
             else
                 non_singletons |= sbit
                 ns_verts |= m
-                _packed128_set_vertex_start!(p128.vertex_start, m, UInt8(pos))
+                _packed128_set_vertex_start!(p128.vertex_start, m, UInt8(pos - 1))
             end
             pos += sz
         end
@@ -790,10 +1026,10 @@ function _packed128_refine!(
             p128.non_singleton_vertices &= ~v_bit
             if iszero(rest & (rest - UInt128(1)))
                 p128.non_singleton_vertices &= ~rest
-                p128.vertex_start[_first_bit128(rest)] = UInt8(next_start)
+                p128.vertex_start[_first_bit128(rest)] = UInt8(next_start - 1)
             else
                 p128.non_singletons |= n_bit
-                _packed128_set_vertex_start!(p128.vertex_start, rest, UInt8(next_start))
+                _packed128_set_vertex_start!(p128.vertex_start, rest, UInt8(next_start - 1))
             end
             p128.queued = t_bit
             p128.queued_singletons = t_bit
@@ -820,7 +1056,7 @@ function _packed128_refine!(
                 cs_now = p128.cell_starts
                 trace =
                     (
-                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
+                        trace ⊻ (start % UInt64) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
             end
@@ -835,7 +1071,7 @@ function _packed128_refine!(
                 cs_now = p128.cell_starts
                 trace =
                     (
-                        trace ⊻ UInt64(start) ⊻ (cs_now % UInt64) ⊻
+                        trace ⊻ (start % UInt64) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
             end
@@ -845,7 +1081,7 @@ function _packed128_refine!(
     ns = p128.non_singletons
     if iszero(ns)
         p128.target = 0
-        p128.code = reinterpret(Int, (trace ⊻ UInt64(n)) * 0x100000001b3)
+        p128.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
     else
         target = 0
         if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
@@ -882,7 +1118,7 @@ function _packed128_refine!(
         h = (trace ⊻ (cs % UInt64)) * 0x100000001b3
         h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
         p128.target = target
-        p128.code = reinterpret(Int, (h ⊻ UInt64(p128.num_cells)) * 0x100000001b3)
+        p128.code = reinterpret(Int, (h ⊻ (p128.num_cells % UInt64)) * 0x100000001b3)
     end
     workspace.refinement_rounds += 1
     return nothing
@@ -957,7 +1193,11 @@ end
         p128.num_cells = p128.cells_stack[child_depth]
         cap = size(p128.vertex_start_stack, 1)
         copyto!(
-            p128.vertex_start, 1, p128.vertex_start_stack, (child_depth - 1) * cap + 1, cap
+            p128.vertex_start,
+            1,
+            p128.vertex_start_stack,
+            (child_depth - 1) * cap + 1,
+            p128.n,
         )
     end
     return nothing
@@ -1010,7 +1250,7 @@ function _directed_leaf_hash(
         while !iszero(lo)
             v = trailing_zeros(lo) + 1
             lo &= lo - UInt64(1)
-            k = UInt64(pos[v]) * 0x9e3779b97f4a7c15
+            k = (pos[v] % UInt64) * 0x9e3779b97f4a7c15
             s += k
             x ⊻= k
         end
@@ -1018,7 +1258,7 @@ function _directed_leaf_hash(
         while !iszero(hi)
             v = trailing_zeros(hi) + 65
             hi &= hi - UInt64(1)
-            k = UInt64(pos[v]) * 0x9e3779b97f4a7c15
+            k = (pos[v] % UInt64) * 0x9e3779b97f4a7c15
             s += k
             x ⊻= k
         end
@@ -1064,50 +1304,96 @@ function _packed128_is_automorphism(
         perm_bit[src] = dbit
         src == dst && (fixed_mask |= dbit)
     end
-    moved_mask = ~fixed_mask
+    all_mask = n == 128 ? typemax(UInt128) : (UInt128(1) << n) - UInt128(1)
+    moved_mask = all_mask & ~fixed_mask
+    moved_lo_mask = moved_mask % UInt64
+    moved_hi_mask = (moved_mask >> 64) % UInt64
     out_rows = p128.out_rows
     if p128.symmetric
-        @inbounds for source in 1:n
+        ms_lo = moved_lo_mask
+        @inbounds while !iszero(ms_lo)
+            tz = trailing_zeros(ms_lo)
+            source = tz + 1
+            ms_lo &= ms_lo - UInt64(1)
             image = perm[source]
-            image == source && continue
             row_s = out_rows[source]
             row_i = out_rows[image]
             count_ones(row_s) == count_ones(row_i) || return false
             (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            moved = row_s & moved_mask
-            lo = moved % UInt64
+            upper_lo = ~((UInt64(1) << tz) - UInt64(1))
+            lo = (row_s % UInt64) & moved_lo_mask & upper_lo
             while !iszero(lo)
                 t = trailing_zeros(lo) + 1
                 lo &= lo - UInt64(1)
-                t < source && continue
                 iszero(row_i & perm_bit[t]) && return false
             end
-            hi = (moved >> 64) % UInt64
+            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
             while !iszero(hi)
                 t = trailing_zeros(hi) + 65
                 hi &= hi - UInt64(1)
-                t < source && continue
+                iszero(row_i & perm_bit[t]) && return false
+            end
+        end
+        ms_hi = moved_hi_mask
+        @inbounds while !iszero(ms_hi)
+            tz = trailing_zeros(ms_hi)
+            source = tz + 65
+            ms_hi &= ms_hi - UInt64(1)
+            image = perm[source]
+            row_s = out_rows[source]
+            row_i = out_rows[image]
+            count_ones(row_s) == count_ones(row_i) || return false
+            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+            upper_hi = ~((UInt64(1) << tz) - UInt64(1))
+            hi = ((row_s >> 64) % UInt64) & moved_hi_mask & upper_hi
+            while !iszero(hi)
+                t = trailing_zeros(hi) + 65
+                hi &= hi - UInt64(1)
                 iszero(row_i & perm_bit[t]) && return false
             end
         end
     else
         in_rows = p128.in_rows
-        @inbounds for source in 1:n
+        ms_lo = moved_lo_mask
+        @inbounds while !iszero(ms_lo)
+            source = trailing_zeros(ms_lo) + 1
+            ms_lo &= ms_lo - UInt64(1)
             image = perm[source]
-            image == source && continue
             row_s = out_rows[source]
             row_i = out_rows[image]
             count_ones(row_s) == count_ones(row_i) || return false
             (row_s & fixed_mask) == (row_i & fixed_mask) || return false
             (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
-            moved = row_s & moved_mask
-            lo = moved % UInt64
+            lo = (row_s % UInt64) & moved_lo_mask
             while !iszero(lo)
                 t = trailing_zeros(lo) + 1
                 lo &= lo - UInt64(1)
                 iszero(row_i & perm_bit[t]) && return false
             end
-            hi = (moved >> 64) % UInt64
+            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
+            while !iszero(hi)
+                t = trailing_zeros(hi) + 65
+                hi &= hi - UInt64(1)
+                iszero(row_i & perm_bit[t]) && return false
+            end
+        end
+        ms_hi = moved_hi_mask
+        @inbounds while !iszero(ms_hi)
+            source = trailing_zeros(ms_hi) + 65
+            ms_hi &= ms_hi - UInt64(1)
+            image = perm[source]
+            row_s = out_rows[source]
+            row_i = out_rows[image]
+            count_ones(row_s) == count_ones(row_i) || return false
+            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+            (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
+            lo = (row_s % UInt64) & moved_lo_mask
+            while !iszero(lo)
+                t = trailing_zeros(lo) + 1
+                lo &= lo - UInt64(1)
+                iszero(row_i & perm_bit[t]) && return false
+            end
+            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
             while !iszero(hi)
                 t = trailing_zeros(hi) + 65
                 hi &= hi - UInt64(1)
@@ -1168,4 +1454,165 @@ function _directed_leaf_compare(
         return iszero(cm & _bit128(col)) ? -1 : 1
     end
     return 0
+end
+
+# --- Direct ColoredMultigraph loader and driver for Packed128 ---
+
+# Directly loads a ColoredMultigraph with `65 <= n <= 128` into `p128` using sorted-target
+# half-word accumulation and checks connectivity via O(diam) 128-bit BFS.
+# Returns: 1 = connected simple uniform loaded; 0 = disconnected simple uniform;
+# -1 = non-uniform edge colors or multi-edges.
+function _packed128_load_multigraph!(
+    p128::Packed128RefinementScratch, g::ColoredMultigraph{D}, n::Int
+)::Int where {D}
+    out_rows = p128.out_rows
+    in_rows = p128.in_rows
+    @inbounds for v in 1:n
+        out_rows[v] = UInt128(0)
+    end
+    if D
+        @inbounds for v in 1:n
+            in_rows[v] = UInt128(0)
+        end
+    end
+    offsets = g.offsets
+    targets = g.targets
+    ec = g.edge_colors
+    mults = g.multiplicities
+    first_ec = isempty(ec) ? 0 : @inbounds ec[1]
+    if !D
+        @inbounds for u in 1:64
+            u_bit = UInt128(UInt64(1) << (u - 1))
+            idx = offsets[u]
+            hi = offsets[u + 1] - 1
+            row_lo = UInt64(0)
+            while idx <= hi
+                v = targets[idx]
+                v > 64 && break
+                (ec[idx] == first_ec && mults[idx] == 1) || return -1
+                row_lo |= UInt64(1) << (v - 1)
+                u != v && (out_rows[v] |= u_bit)
+                idx += 1
+            end
+            row_hi = UInt64(0)
+            while idx <= hi
+                v = targets[idx]
+                (ec[idx] == first_ec && mults[idx] == 1) || return -1
+                row_hi |= UInt64(1) << (v - 65)
+                out_rows[v] |= u_bit
+                idx += 1
+            end
+            out_rows[u] |= UInt128(row_lo) | (UInt128(row_hi) << 64)
+        end
+        @inbounds for u in 65:n
+            u_bit = UInt128(UInt64(1) << (u - 65)) << 64
+            row_hi = UInt64(0)
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                (ec[idx] == first_ec && mults[idx] == 1) || return -1
+                v = targets[idx]
+                row_hi |= UInt64(1) << (v - 65)
+                u != v && (out_rows[v] |= u_bit)
+            end
+            out_rows[u] |= UInt128(row_hi) << 64
+        end
+    else
+        @inbounds for u in 1:n
+            u_bit = _bit128(u)
+            idx = offsets[u]
+            hi = offsets[u + 1] - 1
+            row_lo = UInt64(0)
+            while idx <= hi
+                v = targets[idx]
+                v > 64 && break
+                (ec[idx] == first_ec && mults[idx] == 1) || return -1
+                row_lo |= UInt64(1) << (v - 1)
+                in_rows[v] |= u_bit
+                idx += 1
+            end
+            row_hi = UInt64(0)
+            while idx <= hi
+                v = targets[idx]
+                (ec[idx] == first_ec && mults[idx] == 1) || return -1
+                row_hi |= UInt64(1) << (v - 65)
+                in_rows[v] |= u_bit
+                idx += 1
+            end
+            out_rows[u] = UInt128(row_lo) | (UInt128(row_hi) << 64)
+        end
+    end
+
+    all_mask = n == 128 ? typemax(UInt128) : (UInt128(1) << n) - UInt128(1)
+    visited = UInt128(1)
+    frontier = UInt128(1)
+    @inbounds while !iszero(frontier)
+        next = UInt128(0)
+        flo = frontier % UInt64
+        while !iszero(flo)
+            v = trailing_zeros(flo) + 1
+            flo &= flo - UInt64(1)
+            next |= D ? (out_rows[v] | in_rows[v]) : out_rows[v]
+        end
+        fhi = (frontier >> 64) % UInt64
+        while !iszero(fhi)
+            v = trailing_zeros(fhi) + 65
+            fhi &= fhi - UInt64(1)
+            next |= D ? (out_rows[v] | in_rows[v]) : out_rows[v]
+        end
+        frontier = next & ~visited
+        visited |= frontier
+    end
+    visited == all_mask || return 0
+
+    max_deg = 0
+    sym = true
+    @inbounds for v in 1:n
+        r = out_rows[v]
+        d = count_ones(r)
+        d > max_deg && (max_deg = d)
+        if D && r != in_rows[v]
+            sym = false
+        end
+    end
+    p128.symmetric = !D || sym
+    p128.max_out_degree = max_deg
+    p128.n = n
+    return 1
+end
+
+function _write_directed_buffer_packed128!(
+    buffer::DirectedCanonicalizationBuffer,
+    n::Int,
+    inverse_mapping::Vector{Int},
+    automorphism_order::Int,
+)::DirectedCanonicalizationBuffer
+    @inbounds for rank in 1:n
+        old_v = inverse_mapping[rank]
+        buffer.canonical_to_old[rank] = old_v
+        buffer.old_to_canonical[old_v] = rank
+    end
+    buffer.automorphism_order = automorphism_order
+    buffer.num_vertices = n
+    return buffer
+end
+
+function _canonicalize_directed_packed128!(
+    buffer::DirectedCanonicalizationBuffer,
+    workspace::DirectedCanonicalizationWorkspace,
+    p128::Packed128RefinementScratch,
+    n::Int,
+    vertex_colors::AbstractVector{<:Integer},
+)::DirectedCanonicalizationBuffer
+    @inbounds for v in 1:n
+        workspace.colors[v] = Int(vertex_colors[v])
+    end
+    _start_directed_workspace_search!(workspace, n)
+    _directed_workspace_initialize_colors!(workspace, n)
+    _search_directed_partition_workspace!(
+        _DirectedPacked128Refine(p128), workspace, _PackedGraphRef(n), 1, true, 0
+    )
+    workspace.has_best ||
+        error("Internal error: directed canonical search produced no candidate.")
+    return _write_directed_buffer_packed128!(
+        buffer, n, workspace.best_inverse_mapping, _directed_reported_order(workspace)
+    )
 end
