@@ -51,6 +51,7 @@ include("double_coset.jl")
 include("physics_pruning.jl")
 include("fermion_loops.jl")
 include("diagram_calculus.jl")
+include("dynamic_canonical.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -143,7 +144,18 @@ export ParticleIrreducibility,
     satisfies_constraints
 export FermionLoopTransport, count_fermion_loops
 export cut_edges, functional_derivative, amputate, attach_legs, nickel_index
-public Canonicalization, ColoredMultigraph
+export DynamicCanonicalState,
+    current_graph,
+    insert_edge!,
+    remove_edge!,
+    checkpoint!,
+    rollback!,
+    surviving_automorphisms,
+    edge_stabilizer,
+    symmetry_factor_ratio,
+    equivalent_edge_orbit,
+    CanonicalCache,
+    cache_stats
 public Canonicalization,
     ColoredMultigraph, SparseGeneratorList, support_size, support_domain, support_images
 public ColoredPortState,
