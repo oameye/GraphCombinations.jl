@@ -653,7 +653,7 @@ function _packed_canon_and_aut64!(
     general.recording = record_gens
     general.find_canonical = find_canonical
     general.known_twin_free = false
-    record_gens && empty!(general.recorded)
+    record_gens && _clear_recorded!(general)
     try
         _canonicalize_directed_packed!(buffer, general, p64, k, view(colors, 1:k))
     finally
@@ -669,7 +669,30 @@ function _extract_gens_from_ws64(
 )::Vector{Vector{Int}}
     isone(order) && return Vector{Vector{Int}}()
     general = ws.canon_ws.kernels[1].general
-    return _extract_recorded_generators(general.recorded, k, k)
+    rec_off = general.recorded_offsets
+    rec_dom = general.recorded_domain
+    rec_img = general.recorded_images
+    ngens = length(rec_off) - 1
+    ngens <= 0 && return Vector{Vector{Int}}()
+    out = Vector{Vector{Int}}()
+    sizehint!(out, ngens)
+    @inbounds for gidx in 1:ngens
+        lo = rec_off[gidx]
+        hi = rec_off[gidx + 1] - 1
+        hi < lo && continue
+        p = collect(1:k)
+        moved = false
+        for idx in lo:hi
+            u = Int(rec_dom[idx])
+            v = Int(rec_img[idx])
+            if 1 <= u <= k && u != v
+                p[u] = v
+                moved = true
+            end
+        end
+        moved && push!(out, p)
+    end
+    return out
 end
 
 # Compute twin equivalence classes on vertices 1:m and quotient generators modulo the normal
@@ -1801,9 +1824,12 @@ function _choose_gen!(
                     leaf_cb(st.canon_ws, g_leaf)
                 else
                     g_sub = _colored_graph_from_adj_gen(adj, plan.colors[1:k], k, new_edges)
-                    G = automorphism_group(g_sub)
-                    gens_Y =
-                        has_trivial_automorphisms(G) ? Vector{Vector{Int}}() : generators(G)
+                    G = automorphism_group!(st.canon_ws, g_sub)
+                    gens_Y = if has_trivial_automorphisms(G)
+                        Vector{Vector{Int}}()
+                    else
+                        Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                    end
                     _expand_gen!(
                         st,
                         plan,
@@ -2643,8 +2669,12 @@ function (cb::_MultigraphLeafCallbackGen)(
     canon_ws::CanonicalizationWorkspace, g::ColoredGraph
 )::Nothing
     n = num_vertices(g)
-    G = automorphism_group(g)
-    v_gens = has_trivial_automorphisms(G) ? Vector{Vector{Int}}() : generators(G)
+    G = automorphism_group!(canon_ws, g)
+    v_gens = if has_trivial_automorphisms(G)
+        Vector{Vector{Int}}()
+    else
+        Vector{Int}[collect(Int, gen) for gen in generators(G)]
+    end
     entries = edge_entries(g)
     m = length(entries)
     edge_u = Vector{Int}(undef, m)
