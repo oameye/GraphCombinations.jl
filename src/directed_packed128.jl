@@ -1191,7 +1191,7 @@ function _packed128_refine!(
     if !iszero(ns)
         target = 0
         if compute_target
-            if depth <= 100 && !iszero(ns & (ns - UInt128(1))) && count_ones(ns) <= 32
+            if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
                 target = _packed128_best_cell(p128)
             else
                 target_size = typemax(Int)
