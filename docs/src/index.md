@@ -4,8 +4,8 @@ layout: home
 
 hero:
   name: GraphCombinations.jl
-  text: Canonical forms, automorphism groups, and generation of colored multigraphs
-  tagline: Pure-Julia canonical labeling and exact automorphism groups faster than native nauty, Traces, bliss, and dejavu, plus isomorphism-free multigraph generation with exact weights.
+  text: Canonical forms, automorphism groups, and isomorphism-free generation of colored multigraphs
+  tagline: Pure-Julia canonical labeling, exact BSGS symmetry and tensor canonicalization, lattice NLCE clusters, and isomorphism-free multigraph generation with 0 B warmed allocations.
   actions:
     - theme: brand
       text: Get started
@@ -22,20 +22,23 @@ hero:
 
 features:
   - icon: "≅"
-    title: One canonicalization verb
-    details: canonicalize handles directed and undirected graphs with vertex colors, edge colors, parallel edges, and loops, dispatching automatically across structural, bitset, twin-quotient, and sparse kernels.
+    title: Zero-alloc canonicalization & hashing
+    details: canonicalize!, canonical_hash128!, is_isomorphic!, and isomorphism! handle colored multigraphs and direct Graphs.SimpleGraph/SimpleDiGraph inputs with 0 B warmed allocations across O(n), twin-quotient, 64..512-bit packed, and sparse kernels.
   - icon: "|Aut|"
-    title: Exact automorphism groups
-    details: Group orders are exact for every graph, beyond Int when needed, and automorphism_group returns orbits and a generating set.
+    title: Exact groups, BSGS & tensors
+    details: automorphism_group returns exact arbitrary-precision group orders, orbits, and sparse generators; PermutationBSGS powers stabilizers, orbit projection, and Butler-Portugal signed double-coset tensor canonicalization.
   - icon: "ϕ⁴"
-    title: Isomorphism-free generation
-    details: generate_graphs enumerates the topologies of a degree histogram, a degree sequence, or a colored port matching, with exact weights and custom transports.
+    title: Physics-native generation & calculus
+    details: McKay edge- and vertex-augmentation canonical construction paths enumerate degree sequences, port matchings, and simple/bipartite graphs with in-flight 1PI/2PI pruning, FermionLoopTransport, functional_derivative, and nickel_index.
+  - icon: "⬡"
+    title: Periodic lattices & NLCE
+    details: Redelmeier cluster enumeration on square, triangular, honeycomb (including 3-color Kitaev), kagome, and cubic lattices with Grochow-Kellis BSGS count_embeddings and exact Mobius-inversion NLCE weights.
   - icon: "⚡"
     title: Faster than native C/C++ solvers
-    details: 0.53x geometric mean vs the fastest of nauty, Traces, and bliss on the 65-graph core suite and 0.41x on the 44-graph extreme frontier (up to 50,000 vertices).
-  - icon: "0 B"
-    title: Allocation-free reuse
-    details: A warmed CanonicalizationWorkspace and GraphBuilder canonicalize graph after graph in hot loops with 0 B allocations.
+    details: 0.53x geometric mean vs the fastest of nauty, Traces, and bliss on the 65-graph core suite and 0.41x on the 44-graph extreme frontier (up to 50,000 vertices), plus a standalone --trim=safe C-ABI library in cabi/.
+  - icon: "↺"
+    title: Dynamic MCMC & lazy caching
+    details: DynamicCanonicalState provides nested checkpoint!/rollback!, surviving automorphisms, and symmetry-factor ratios for diagrammatic Monte Carlo, paired with a 1-WL-indexed CanonicalCache.
 ---
 ```
 
@@ -43,7 +46,7 @@ features:
 CurrentModule = GraphCombinations
 ```
 
-GraphCombinations.jl started as a Julia port of a Mathematica approach to generating Feynman diagrams, described in [this Mathematica StackExchange post](https://mathematica.stackexchange.com/questions/170268/how-to-generate-all-feynman-diagrams-with-mathematica) by AccidentalFourierTransform. Generating each topology once requires deciding when two graphs are isomorphic, so the package grew a full multi-kernel canonical labeling and automorphism-group engine in the individualization-refinement tradition of nauty, Traces, bliss, and dejavu [McKay1981, McKay2014, Junttila2007, Anders2021](@cite). It is the graph engine of [KeldyshContraction.jl](https://github.com/oameye/KeldyshContraction.jl).
+GraphCombinations.jl started as a Julia port of a Mathematica approach to generating Feynman diagrams, described in [this Mathematica StackExchange post](https://mathematica.stackexchange.com/questions/170268/how-to-generate-all-feynman-diagrams-with-mathematica) by AccidentalFourierTransform. Generating each topology once requires deciding when two graphs are isomorphic, so the package grew a full multi-kernel canonical labeling, certified permutation-group, and isomorphism-free generation engine in the individualization-refinement and canonical-augmentation traditions of nauty, Traces, bliss, and dejavu [McKay1981, McKay1998, McKay2014, Junttila2007, Anders2021](@cite). It is the graph engine of [KeldyshContraction.jl](https://github.com/oameye/KeldyshContraction.jl).
 
 ## Quick start
 
@@ -71,14 +74,24 @@ group_order(canonicalize(g))
 
 ## Domain showcase
 
-The worked examples demonstrate `GraphCombinations.jl` across physics, quantum computing, optimization, chemistry, and combinatorics:
+Nine executable worked examples demonstrate `GraphCombinations.jl` across quantum field theory, statistical mechanics, quantum computing, optimization, chemistry, combinatorics, symbolic tensors, and high-throughput graph mining:
+
+### Quantum physics and statistical mechanics
 
 - [Feynman diagrams](examples/phi_four_topologies.md): scalar ``\phi^4`` propagator topologies, exact Wick weights, and symmetry factors from first through fourth order.
-- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): 2-to-5-loop Luttinger-Ward vacuum topologies, Grassmann parity cancellation with [`MatchingSigns`](@ref), and online causal pruning via [`AbstractTransport`](@ref).
+- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 2PI Luttinger-Ward vacuum topologies through 6 loops, symbolic [`functional_derivative`](@ref) ($\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]$), [`nickel_index`](@ref), [`FermionLoopTransport`](@ref), Grassmann [`MatchingSigns`](@ref), and online causal pruning.
+- [NLCE on frustrated lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168), isotropic vs. 3-color Kitaev honeycomb cluster splitting, Grochow-Kellis [`count_embeddings`](@ref), and exact 2D Ising NLCE convergence onto Onsager's solution.
+
+### Quantum information, optimization, and chemistry
+
 - [Quantum LDPC code automorphisms](examples/qldpc_code_automorphisms.md): CSS and ZX-duality symmetries of Steane, Reed-Muller, Bring's, IBM Bivariate Bicycle, and Gross codes, with ``\mathbb{F}_2`` logical Clifford extraction.
 - [Symmetry reduction in optimization](examples/symmetry_reduction_optimization.md): 2-orbit SDP reduction for Lovász ``\vartheta``, spurious-symmetry-free SAT CNF graphs with `BreakID`-style lex-leader clauses, and reflection-symmetry MIP detection.
 - [Molecular isomers and symmetry](examples/molecular_isomers_symmetry.md): alkane, alcohol/ether, and unsaturated hydrocarbon enumeration, symmetry numbers, and reaction-network deduplication.
-- [Breaking 1-WL on SRGs](examples/breaking_1wl_srg.md): pure-Julia 1-WL color refinement contrasted with exact canonicalization on strongly regular graphs.
-- [Symbolic tensor canonicalization](examples/butler_portugal_tensors.md): colored Riemann symmetry gadgets, ``\mathbb{Z}_2`` parity-character zero-tensor detection, and cubic curvature invariants.
 
-See [Benchmarks & solver comparison](comparison.md) for head-to-head timings against natively compiled `densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`.
+### Combinatorics, tensors, and graph computing
+
+- [Breaking 1-WL on SRGs](examples/breaking_1wl_srg.md): pure-Julia 1-WL color refinement contrasted with exact canonicalization on strongly regular graphs.
+- [Symbolic tensor canonicalization](examples/butler_portugal_tensors.md): certified [`PermutationBSGS`](@ref), [`DummySymmetry`](@ref), and Butler-Portugal [`double_coset_canonicalize`](@ref) with exact zero-tensor certificates, Niehoff rank-12 symmetric-block collapse, and cubic Riemann scalar invariants.
+- [High-throughput ego-net hashing](examples/high_throughput_hashing.md): `0 B` direct `Graphs.SimpleGraph` hashing on 20,000 local ego-nets, task-local multithreaded deduplication, exact zero-collision certification via [`is_isomorphic!`](@ref), and motif ranking.
+
+See [Benchmarks & solver comparison](comparison.md) for head-to-head timings against natively compiled `densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`, and `cabi/` for the standalone `--trim=safe` shared library.
