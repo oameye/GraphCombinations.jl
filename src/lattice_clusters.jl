@@ -883,64 +883,68 @@ function _run_site_worker(
     return acc
 end
 
-function _enumerate_site_clusters(
-    host::ColoredGraph, max_size::Int, roots::Vector{Int}, rank::Vector{Int}, threads::Bool
+function _enumerate_site_clusters_serial(
+    adj::_SiteHostAdj, max_size::Int, roots::Vector{Int}, rank::Vector{Int}
 )::Vector{LatticeCluster}
-    max_size == 0 && return LatticeCluster[]
-    n = num_vertices(host)
-    adj = _build_site_host_adj(host)
+    n = length(adj.colors)
     main_acc = _ClusterAccumulator()
-
     selected = Int[]
     local_id = zeros(Int, n)
     seen = fill(false, n)
     untried = Int[]
     popped = Int[]
+    for root in roots
+        root_rank = rank[root]
+        empty!(selected)
+        push!(selected, root)
+        local_id[root] = 1
+        seen[root] = true
 
-    use_threads = threads && Threads.nthreads() > 1 && max_size >= 3
-    if !use_threads
-        for root in roots
-            root_rank = rank[root]
-            empty!(selected)
-            push!(selected, root)
-            local_id[root] = 1
-            seen[root] = true
+        _emit_site_cluster!(main_acc, adj, selected, local_id)
 
-            _emit_site_cluster!(main_acc, adj, selected, local_id)
-
-            if max_size > 1
-                empty!(untried)
-                for nidx in adj.nbr_offsets[root]:(adj.nbr_offsets[root + 1] - 1)
-                    w = adj.nbrs[nidx]
-                    if rank[w] > root_rank
-                        seen[w] = true
-                        push!(untried, w)
-                    end
-                end
-                empty!(popped)
-                _redelmeier_site_dfs!(
-                    main_acc,
-                    adj,
-                    rank,
-                    root_rank,
-                    max_size,
-                    selected,
-                    local_id,
-                    seen,
-                    untried,
-                    popped,
-                )
-                for w in untried
-                    seen[w] = false
+        if max_size > 1
+            empty!(untried)
+            for nidx in adj.nbr_offsets[root]:(adj.nbr_offsets[root + 1] - 1)
+                w = adj.nbrs[nidx]
+                if rank[w] > root_rank
+                    seen[w] = true
+                    push!(untried, w)
                 end
             end
-
-            local_id[root] = 0
-            seen[root] = false
+            empty!(popped)
+            _redelmeier_site_dfs!(
+                main_acc,
+                adj,
+                rank,
+                root_rank,
+                max_size,
+                selected,
+                local_id,
+                seen,
+                untried,
+                popped,
+            )
+            for w in untried
+                seen[w] = false
+            end
         end
-        return _finalize_clusters(main_acc)
-    end
 
+        local_id[root] = 0
+        seen[root] = false
+    end
+    return _finalize_clusters(main_acc)
+end
+
+function _enumerate_site_clusters_threaded(
+    adj::_SiteHostAdj, max_size::Int, roots::Vector{Int}, rank::Vector{Int}
+)::Vector{LatticeCluster}
+    n = length(adj.colors)
+    main_acc = _ClusterAccumulator()
+    selected = Int[]
+    local_id = zeros(Int, n)
+    seen = fill(false, n)
+    untried = Int[]
+    popped = Int[]
     split_depth = min(2, max_size - 1)
     work = _SiteWorkItem[]
     for root in roots
@@ -995,6 +999,17 @@ function _enumerate_site_clusters(
         end
     end
     return _finalize_clusters(main_acc)
+end
+
+Base.@constprop :aggressive function _enumerate_site_clusters(
+    host::ColoredGraph, max_size::Int, roots::Vector{Int}, rank::Vector{Int}, threads::Bool
+)::Vector{LatticeCluster}
+    max_size == 0 && return LatticeCluster[]
+    adj = _build_site_host_adj(host)
+    if threads && Threads.nthreads() > 1 && max_size >= 3
+        return _enumerate_site_clusters_threaded(adj, max_size, roots, rank)
+    end
+    return _enumerate_site_clusters_serial(adj, max_size, roots, rank)
 end
 
 # --- Redelmeier bond-mode enumeration ---
@@ -1270,67 +1285,74 @@ function _run_bond_worker(
     return acc
 end
 
-function _enumerate_bond_clusters(
-    host::ColoredGraph, max_size::Int, roots::Vector{Int}, rank::Vector{Int}, threads::Bool
+function _enumerate_bond_clusters_serial(
+    adj::_BondHostAdj, max_size::Int, roots::Vector{Int}, rank::Vector{Int}
 )::Vector{LatticeCluster}
-    n = num_vertices(host)
-    adj = _build_bond_host_adj(host)
+    n = length(adj.colors)
     m = length(adj.edge_u)
     main_acc = _ClusterAccumulator()
-
     cluster_verts = Int[]
     included_edges = Int[]
     local_id = zeros(Int, n)
     edge_seen = fill(false, m)
     untried = Int[]
     popped = Int[]
+    for root in roots
+        root_rank = rank[root]
+        empty!(cluster_verts)
+        push!(cluster_verts, root)
+        local_id[root] = 1
+        empty!(included_edges)
 
-    use_threads = threads && Threads.nthreads() > 1 && max_size >= 3
-    if !use_threads
-        for root in roots
-            root_rank = rank[root]
-            empty!(cluster_verts)
-            push!(cluster_verts, root)
-            local_id[root] = 1
-            empty!(included_edges)
+        _emit_bond_cluster!(main_acc, adj, cluster_verts, included_edges, local_id)
 
-            _emit_bond_cluster!(main_acc, adj, cluster_verts, included_edges, local_id)
-
-            if max_size > 0
-                empty!(untried)
-                for idx in adj.inc_offsets[root]:(adj.inc_offsets[root + 1] - 1)
-                    eid = adj.inc_edges[idx]
-                    if !edge_seen[eid] &&
-                        rank[adj.edge_u[eid]] >= root_rank &&
-                        rank[adj.edge_v[eid]] >= root_rank
-                        edge_seen[eid] = true
-                        push!(untried, eid)
-                    end
-                end
-                empty!(popped)
-                _redelmeier_bond_dfs!(
-                    main_acc,
-                    adj,
-                    rank,
-                    root_rank,
-                    max_size,
-                    cluster_verts,
-                    included_edges,
-                    local_id,
-                    edge_seen,
-                    untried,
-                    popped,
-                )
-                for eid in untried
-                    edge_seen[eid] = false
+        if max_size > 0
+            empty!(untried)
+            for idx in adj.inc_offsets[root]:(adj.inc_offsets[root + 1] - 1)
+                eid = adj.inc_edges[idx]
+                if !edge_seen[eid] &&
+                    rank[adj.edge_u[eid]] >= root_rank &&
+                    rank[adj.edge_v[eid]] >= root_rank
+                    edge_seen[eid] = true
+                    push!(untried, eid)
                 end
             end
-
-            local_id[root] = 0
+            empty!(popped)
+            _redelmeier_bond_dfs!(
+                main_acc,
+                adj,
+                rank,
+                root_rank,
+                max_size,
+                cluster_verts,
+                included_edges,
+                local_id,
+                edge_seen,
+                untried,
+                popped,
+            )
+            for eid in untried
+                edge_seen[eid] = false
+            end
         end
-        return _finalize_clusters(main_acc)
-    end
 
+        local_id[root] = 0
+    end
+    return _finalize_clusters(main_acc)
+end
+
+function _enumerate_bond_clusters_threaded(
+    adj::_BondHostAdj, max_size::Int, roots::Vector{Int}, rank::Vector{Int}
+)::Vector{LatticeCluster}
+    n = length(adj.colors)
+    m = length(adj.edge_u)
+    main_acc = _ClusterAccumulator()
+    cluster_verts = Int[]
+    included_edges = Int[]
+    local_id = zeros(Int, n)
+    edge_seen = fill(false, m)
+    untried = Int[]
+    popped = Int[]
     split_depth = min(2, max_size - 1)
     work = _BondWorkItem[]
     for root in roots
@@ -1389,6 +1411,16 @@ function _enumerate_bond_clusters(
     return _finalize_clusters(main_acc)
 end
 
+Base.@constprop :aggressive function _enumerate_bond_clusters(
+    host::ColoredGraph, max_size::Int, roots::Vector{Int}, rank::Vector{Int}, threads::Bool
+)::Vector{LatticeCluster}
+    adj = _build_bond_host_adj(host)
+    if threads && Threads.nthreads() > 1 && max_size >= 3
+        return _enumerate_bond_clusters_threaded(adj, max_size, roots, rank)
+    end
+    return _enumerate_bond_clusters_serial(adj, max_size, roots, rank)
+end
+
 # --- Public enumeration entry points ---
 
 function _validate_cluster_enumeration_args(
@@ -1399,7 +1431,7 @@ function _validate_cluster_enumeration_args(
     vertex_order::AbstractVector{<:Integer},
 )::Tuple{Vector{Int},Vector{Int}}
     (mode === :site || mode === :bond) ||
-        throw(ArgumentError("mode must be :site or :bond; got $(repr(mode))."))
+        throw(ArgumentError("mode must be :site or :bond."))
     max_size >= 0 || throw(ArgumentError("max_size must be non-negative; got $max_size."))
     length(vertex_order) == n || throw(
         ArgumentError("vertex_order must have length $n; got $(length(vertex_order)).")
@@ -1448,7 +1480,7 @@ julia> sum(c.lattice_constant for c in clusters if num_vertices(c.graph) == 4)
 19
 ```
 """
-function enumerate_clusters(
+Base.@constprop :aggressive function enumerate_clusters(
     host::ColoredGraph,
     max_size::Int;
     roots::AbstractVector{<:Integer},
@@ -1466,11 +1498,11 @@ function enumerate_clusters(
     end
 end
 
-function enumerate_clusters(
+Base.@constprop :aggressive function enumerate_clusters(
     lat::PeriodicLattice{D}, max_size::Int; mode::Symbol=:site, threads::Bool=false
 )::Vector{LatticeCluster} where {D}
     (mode === :site || mode === :bond) ||
-        throw(ArgumentError("mode must be :site or :bond; got $(repr(mode))."))
+        throw(ArgumentError("mode must be :site or :bond."))
     max_size >= 0 || throw(ArgumentError("max_size must be non-negative; got $max_size."))
     mode === :site && max_size == 0 && return LatticeCluster[]
     radius = mode === :site ? max(max_size - 1, 0) : max_size
