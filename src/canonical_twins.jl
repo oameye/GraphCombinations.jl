@@ -37,6 +37,72 @@ mutable struct TwinScratch
     factors::Vector{Int}
 end
 
+# Exact isomorphism-invariant pre-filter (zero warmed allocations): returns true iff the
+# simple graph has at most 4 distinct vertex degrees (out-degrees for directed graphs).
+# Twin-rich graphs (wreaths, complete multipartite graphs, Miyazaki gadgets) have 1..3
+# distinct degrees, whereas random sparse graphs have many distinct degrees and skip twin
+# hashing and quotient construction completely.
+function _has_low_degree_diversity!(
+    tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
+)::Bool where {D}
+    offsets = g.offsets
+    d1 = -1
+    d2 = -1
+    d3 = -1
+    d4 = -1
+    if D
+        @inbounds for v in 1:n
+            d = offsets[v + 1] - offsets[v]
+            if d == d1 || d == d2 || d == d3 || d == d4
+                continue
+            elseif d1 == -1
+                d1 = d
+            elseif d2 == -1
+                d2 = d
+            elseif d3 == -1
+                d3 = d
+            elseif d4 == -1
+                d4 = d
+            else
+                return false
+            end
+        end
+        return true
+    end
+    deg = tw.class_size
+    length(deg) < n && resize!(deg, n)
+    @inbounds for v in 1:n
+        deg[v] = 0
+    end
+    targets = g.targets
+    @inbounds for u in 1:n
+        lo = offsets[u]
+        hi = offsets[u + 1] - 1
+        deg[u] += hi - lo + 1
+        for idx in lo:hi
+            v = targets[idx]
+            v != u && (deg[v] += 1)
+        end
+    end
+    @inbounds for v in 1:n
+        d = deg[v]
+        if d == d1 || d == d2 || d == d3 || d == d4
+            continue
+        elseif d1 == -1
+            d1 = d
+        elseif d2 == -1
+            d2 = d
+        elseif d3 == -1
+            d3 = d
+        elseif d4 == -1
+            d4 = d
+        else
+            return false
+        end
+    end
+    return true
+end
+
 function TwinScratch()
     return TwinScratch(
         UInt8[],

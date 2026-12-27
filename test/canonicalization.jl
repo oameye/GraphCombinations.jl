@@ -448,11 +448,11 @@ end
 
 @testset "Twin module quotienting (true/false twins, loops, directed)" begin
     rng = Random.MersenneTwister(292)
-    # Wreath K_4 wr C_32 (n=128, 32 true-twin cliques of size 4).
+    # Wreath K_4 wr C_36 (n=144, 36 true-twin cliques of size 4).
     wreath_edges = Pair{Int,Int}[]
-    for blk in 0:31
+    for blk in 0:35
         off = blk * 4
-        nxt = mod(blk + 1, 32) * 4
+        nxt = mod(blk + 1, 36) * 4
         for i in 1:4
             for j in (i + 1):4
                 push!(wreath_edges, (off + i) => (off + j))
@@ -462,34 +462,34 @@ end
             end
         end
     end
-    wreath = ColoredGraph(ones(Int, 128), wreath_edges)
-    # Complete bipartite K_{35,45} (two false-twin classes).
-    bip = ColoredGraph(80, [i => (35 + j) for i in 1:35 for j in 1:45])
-    # Directed graph with mutual true twins (loops), one-way false twins, and twin-free cycle.
+    wreath = ColoredGraph(ones(Int, 144), wreath_edges)
+    # Complete bipartite K_{60,80} (n=140, two false-twin classes).
+    bip = ColoredGraph(140, [i => (60 + j) for i in 1:60 for j in 1:80])
+    # Directed graph (n=140) with mutual true twins (loops), one-way false twins, and cycle.
     de = Pair{Int,Int}[]
-    dcols = [i <= 10 ? 1 : (i <= 20 ? 2 : 1) for i in 1:70]
-    for i in 1:10
+    dcols = [i <= 20 ? 1 : (i <= 40 ? 2 : 1) for i in 1:140]
+    for i in 1:20
         push!(de, i => i)
-        for j in 1:10
+        for j in 1:20
             i != j && push!(de, i => j)
         end
-        for k in 11:20
+        for k in 21:40
             push!(de, i => k)
         end
     end
-    for i in 11:20, k in 21:70
+    for i in 21:40, k in 41:140
         push!(de, i => k)
     end
-    for i in 21:69
+    for i in 41:139
         push!(de, i => (i + 1))
     end
-    push!(de, 70 => 21)
+    push!(de, 140 => 41)
     dir_twin = ColoredDiGraph(dcols, de)
     ws = CanonicalizationWorkspace()
     for (g, expected_order) in (
-        (wreath, big(24)^32 * big(64)),
-        (bip, factorial(big(35)) * factorial(big(45))),
-        (dir_twin, factorial(big(10)) * factorial(big(10)) * big(50)),
+        (wreath, big(24)^36 * big(72)),
+        (bip, factorial(big(60)) * factorial(big(80))),
+        (dir_twin, factorial(big(20)) * factorial(big(20)) * big(100)),
     )
         c = copy(canonicalize!(ws, g))
         allocated = @allocated canonicalize!(ws, g)

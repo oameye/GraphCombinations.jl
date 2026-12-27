@@ -885,20 +885,6 @@ function _canonicalize_connected_uniform!(
     end
 end
 
-# --- Verbs ---
-
-"""
-    canonicalize!(ws, g)
-
-Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
-
-`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
-result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
-workspace canonicalizes a builder of one edge color without allocating; a builder with several
-edge colors is first converted to a graph.
-
-See also [`CanonicalizationWorkspace`](@ref).
-"""
 function _canonicalize_uniform_no_twins!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int
 ) where {D}
@@ -1091,6 +1077,20 @@ function _canonicalize_twin_quotient!(
     )
 end
 
+# --- Verbs ---
+
+"""
+    canonicalize!(ws, g)
+
+Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
+
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
+result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
+workspace canonicalizes a builder of one edge color without allocating; a builder with several
+edge colors is first converted to a graph.
+
+See also [`CanonicalizationWorkspace`](@ref).
+"""
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
     n = num_vertices(g)
     if n == 0
@@ -1107,7 +1107,8 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
             view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
         )
     end
-    if 65 <= n <= 8192 &&
+    if 129 <= n <= 8192 &&
+        (D ? g.num_edges <= 36 * n : 2 * g.num_edges <= 72 * n) &&
         _uniform_edge_colors(g) &&
         _all_unit_multiplicities(g.multiplicities)
         if !D && (g.num_edges == n - 1 || g.num_edges == n)
@@ -1122,8 +1123,10 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
                 )
             end
         end
-        q = _detect_twins!(ws.twins, g, n)
-        q < n && return _canonicalize_twin_quotient!(ws, g, n, q)
+        if _has_low_degree_diversity!(ws.twins, g, n)
+            q = _detect_twins!(ws.twins, g, n)
+            n - q >= max(16, n >> 4) && return _canonicalize_twin_quotient!(ws, g, n, q)
+        end
     end
     return _canonicalize_uniform_no_twins!(ws, g, n)
 end
