@@ -461,7 +461,7 @@ function _ss_union_level_orbits!(
 end
 
 # Stores a newly added strong generator `p` from `ss.perms` into `workspace.generator_images`
-# (for off-first-path pruning) and `workspace.recorded` (when recording mode is enabled).
+# (for off-first-path pruning) and `workspace.recorded_*` (when recording mode is enabled).
 function _ss_record_perm_id!(
     workspace::DirectedCanonicalizationWorkspace,
     ss::DirectedSchreierSimsScratch,
@@ -471,10 +471,18 @@ function _ss_record_perm_id!(
     perms = ss.perms
     poff = (p - 1) * n
     if workspace.recording
-        old_len = length(workspace.recorded)
-        resize!(workspace.recorded, old_len + n)
+        dom = workspace.recorded_domain
+        img = workspace.recorded_images
+        start_len = length(dom)
         @inbounds for v in 1:n
-            workspace.recorded[old_len + v] = Int(perms[poff + v])
+            w = perms[poff + v]
+            if Int(w) != v
+                push!(dom, Int32(v))
+                push!(img, w)
+            end
+        end
+        if length(dom) > start_len
+            push!(workspace.recorded_offsets, length(dom) + 1)
         end
     end
     if workspace.generator_count < _DIRECTED_STORED_GENERATORS

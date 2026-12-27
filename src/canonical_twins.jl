@@ -1,5 +1,22 @@
 # --- Exact O(n + m) true/false twin module quotienting for simple uniform graphs ---
 
+# Reusable per-recursion-level snapshot for lifting twin-quotient automorphism groups
+# without allocating on warmed calls.
+struct TwinLevel
+    class_offsets::Vector{Int}
+    class_members::Vector{Int}
+    class_size::Vector{Int}
+    q_gen_offsets::Vector{Int}
+    q_gen_domain::Vector{Int32}
+    q_gen_images::Vector{Int32}
+    q_orbits::Vector{Int}
+    q_factors::Vector{Int}
+end
+
+function TwinLevel()
+    return TwinLevel(Int[], Int[], Int[], Int[1], Int32[], Int32[], Int[], Int[])
+end
+
 mutable struct TwinScratch
     has_loop::Vector{UInt8}
     out_xor::Vector{UInt64}
@@ -31,10 +48,19 @@ mutable struct TwinScratch
     q_targets::Vector{Int}
     q_edge_colors::Vector{Int}
     q_mults::Vector{Int}
-    # Output buffers for lifted canonicalization.
+    # Output buffers for lifted canonicalization and zero-alloc automorphism lifting.
     perm::Vector{Int}
     rank::Vector{Int}
     factors::Vector{Int}
+    orbit_min::Vector{Int}
+    levels::Vector{TwinLevel}
+end
+
+@inline function _ensure_twin_level!(tw::TwinScratch, depth::Int)::TwinLevel
+    while length(tw.levels) < depth
+        push!(tw.levels, TwinLevel())
+    end
+    return @inbounds tw.levels[depth]
 end
 
 # Exact isomorphism-invariant pre-filter (zero warmed allocations): returns true iff the
@@ -135,6 +161,8 @@ function TwinScratch()
         Int[],
         Int[],
         Int[],
+        Int[],
+        TwinLevel[],
     )
 end
 

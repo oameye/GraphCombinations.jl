@@ -42,6 +42,21 @@ for graphs in (undirected, directed), g in graphs
     is_isomorphic(g, h), isomorphism(g, h)
     G = automorphism_group(g)
     group_order(G), group_order(Int, G), orbits(G), generators(G)
+    sparse_generators(G), num_generators(G)
+    if num_generators(G) > 0
+        p = generator(G, 1)
+        p[1], GC.support_size(p), GC.support_domain(p), GC.support_images(p), copy(p)
+    end
+    copy(automorphism_group!(ws, g))
+    cw, Gw = canonicalize_with_group!(ws, g)
+    copy(cw), copy(Gw)
+    canonicalize_with_group(g)
+    vorbs = vertex_orbits(G)
+    edge_orbits(g, G), edge_orbits(g)
+    if !isempty(vorbs)
+        restrict_to(G, first(vorbs); reindex=true)
+        restrict_to(G, first(vorbs); reindex=false)
+    end
 end
 
 for G in (ColoredGraph, ColoredDiGraph)

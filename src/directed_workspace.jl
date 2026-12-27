@@ -123,10 +123,13 @@ mutable struct DirectedCanonicalizationWorkspace
     # is the group order, and whether that product overflows an `Int`.
     order_factors::Vector{Int}
     order_overflowed::Bool
-    # In recording mode, every automorphism the search finds, as images of the vertices, `n`
-    # entries each: leaf automorphisms and exact-twin transpositions of the first path.
+    # In recording mode, every automorphism the search finds, stored sparsely in CSR form:
+    # generator `k` moves `recorded_domain[lo:hi]` to `recorded_images[lo:hi]` where
+    # `lo = recorded_offsets[k]` and `hi = recorded_offsets[k + 1] - 1`.
     recording::Bool
-    recorded::Vector{Int}
+    recorded_offsets::Vector{Int}
+    recorded_domain::Vector{Int32}
+    recorded_images::Vector{Int32}
     # Lazy leaf hash pool for discovering automorphisms between non-best leaves (e.g.
     # Miyazaki-type search trees); allocated only once a search sees at least 4 leaves.
     leaf_hashes::Vector{UInt64}
@@ -207,7 +210,9 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         ones(Int, n + 1),
         false,
         false,
-        Int[],
+        Int[1],
+        Int32[],
+        Int32[],
         UInt64[],
         Int[],
         Int[],
@@ -619,31 +624,47 @@ function _directed_workspace_automorphism!(
     return ancestor
 end
 
+@inline function _clear_recorded!(workspace::DirectedCanonicalizationWorkspace)::Nothing
+    empty!(workspace.recorded_offsets)
+    push!(workspace.recorded_offsets, 1)
+    empty!(workspace.recorded_domain)
+    empty!(workspace.recorded_images)
+    return nothing
+end
+
 # Appends the automorphism from the current leaf to `reference` in recording mode.
 _directed_record_automorphism!(::Any, ::Int, ::Vector{Int}) = nothing
 function _directed_record_automorphism!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
 )::Nothing
     workspace.recording || return nothing
-    offset = length(workspace.recorded)
-    resize!(workspace.recorded, offset + n)
+    dom = workspace.recorded_domain
+    img = workspace.recorded_images
+    start_len = length(dom)
+    inv_map = workspace.inverse_mapping
     @inbounds for position in 1:n
-        workspace.recorded[offset + workspace.inverse_mapping[position]] = reference[position]
+        u = inv_map[position]
+        v = reference[position]
+        if u != v
+            push!(dom, Int32(u))
+            push!(img, Int32(v))
+        end
+    end
+    if length(dom) > start_len
+        push!(workspace.recorded_offsets, length(dom) + 1)
     end
     return nothing
 end
 
 # Appends the transposition of `a` and `b` in recording mode.
 function _directed_record_transposition!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int, a::Int, b::Int
+    workspace::DirectedCanonicalizationWorkspace, ::Int, a::Int, b::Int
 )::Nothing
-    offset = length(workspace.recorded)
-    resize!(workspace.recorded, offset + n)
-    @inbounds for vertex in 1:n
-        workspace.recorded[offset + vertex] = vertex
-    end
-    workspace.recorded[offset + a] = b
-    workspace.recorded[offset + b] = a
+    a == b && return nothing
+    lo, hi = a < b ? (a, b) : (b, a)
+    push!(workspace.recorded_domain, Int32(lo), Int32(hi))
+    push!(workspace.recorded_images, Int32(hi), Int32(lo))
+    push!(workspace.recorded_offsets, length(workspace.recorded_domain) + 1)
     return nothing
 end
 

@@ -20,18 +20,66 @@ struct ComponentScratch
     permutation::Vector{Int}
     rank::Vector{Int}
     position::Vector{Int}
+    # Reusable hash table for deduplicating component certificates without allocating.
+    cert_ht_head::Vector{Int}
+    cert_ht_next::Vector{Int}
+    cert_ht_hash::Vector{UInt64}
+    cert_ht_used::Vector{Int}
 end
 
-ComponentScratch() = ComponentScratch((Int[] for _ in 1:18)...)
+function ComponentScratch()
+    return ComponentScratch((Int[] for _ in 1:18)..., Int[], Int[], UInt64[], Int[])
+end
+
+function _cert_ht_reset!(cs::ComponentScratch, count::Int)::UInt64
+    ht_size = 1 << (64 - leading_zeros(max(2 * count - 1, 15)))
+    head = cs.cert_ht_head
+    if length(head) < ht_size
+        resize!(head, ht_size)
+        fill!(head, 0)
+    else
+        @inbounds for slot in cs.cert_ht_used
+            head[slot] = 0
+        end
+    end
+    empty!(cs.cert_ht_used)
+    length(cs.cert_ht_next) < count && resize!(cs.cert_ht_next, count)
+    length(cs.cert_ht_hash) < count && resize!(cs.cert_ht_hash, count)
+    return UInt64(length(head) - 1)
+end
+
+function _cert_ht_insert_new!(
+    cs::ComponentScratch, c::Int, h::UInt64, mask::UInt64, sized::Bool
+)::Bool
+    slot = Int(h & mask) + 1
+    head = @inbounds cs.cert_ht_head[slot]
+    c0 = head
+    @inbounds while !iszero(c0)
+        if cs.cert_ht_hash[c0] == h &&
+            (sized ? _certificate_equal_sized(cs, c0, c) : _certificate_equal(cs, c0, c))
+            return false
+        end
+        c0 = cs.cert_ht_next[c0]
+    end
+    iszero(head) && push!(cs.cert_ht_used, slot)
+    @inbounds begin
+        cs.cert_ht_next[c] = head
+        cs.cert_ht_head[slot] = c
+        cs.cert_ht_hash[c] = h
+    end
+    return true
+end
 
 """
     CanonicalizationWorkspace()
 
-Create reusable search storage for [`canonicalize!`](@ref).
+Create reusable search storage for [`canonicalize!`](@ref), [`automorphism_group!`](@ref)
+and [`canonicalize_with_group!`](@ref).
 
 Creation is cheap: the kernels are built on first use and grow with the largest graph seen. One
 workspace serves directed and undirected graphs, with or without edge colors and multi-edges. A
-workspace, and every [`Canonicalization`](@ref) it returns, belongs to one task.
+workspace, and every [`Canonicalization`](@ref) or [`AutomorphismGroup`](@ref) it returns,
+belongs to one task.
 """
 mutable struct CanonicalizationWorkspace
     capacity::Int
@@ -48,6 +96,7 @@ mutable struct CanonicalizationWorkspace
     components::ComponentScratch
     structural::StructuralScratch
     twins::TwinScratch
+    aut::AutomorphismScratch
 end
 
 function CanonicalizationWorkspace()
@@ -65,6 +114,7 @@ function CanonicalizationWorkspace()
         ComponentScratch(),
         StructuralScratch(),
         TwinScratch(),
+        AutomorphismScratch(),
     )
 end
 
@@ -228,37 +278,55 @@ function _kernel!(
     colors::Vector{Int},
     sources::Vector{Int},
     targets::Vector{Int},
-    total::Int,
+    total::Int;
+    record::Bool=false,
+    find_canonical::Bool=true,
 )
     kernel, buffer = ws.kernels[1], ws.buffers[1]
-    if total <= 64
-        dense = ws.dense
-        length(dense) < total * total && resize!(dense, min(ws.capacity, 64)^2)
-        fill!(view(dense, 1:(total * total)), 0)
-        @inbounds for index in eachindex(sources)
-            dense[_directed_slot(sources[index], targets[index], total)] += 1
+    general = kernel.general
+    if record
+        general.recording = true
+        general.find_canonical = find_canonical
+        _clear_recorded!(general)
+    end
+    try
+        if total <= 64
+            dense = ws.dense
+            length(dense) < total * total && resize!(dense, min(ws.capacity, 64)^2)
+            fill!(view(dense, 1:(total * total)), 0)
+            @inbounds for index in eachindex(sources)
+                dense[_directed_slot(sources[index], targets[index], total)] += 1
+            end
+            graph = DirectedGCGraph(total, dense)
+            try
+                canonicalize_directed_simple!(buffer, kernel, graph, colors)
+            catch error
+                error isa OverflowError || rethrow()
+                record && _clear_recorded!(general)
+                _canonicalize_directed_queue!(buffer, kernel, graph, colors)
+            end
+        else
+            queue = _ensure_queue!(kernel)
+            _directed_rows_from_edgelist!(
+                queue.rows,
+                queue.cursor,
+                ws.edge_starts,
+                ws.edge_by_target,
+                ws.edge_order,
+                sources,
+                targets,
+                total,
+            )
+            graph = DirectedSparseGCGraph(total, queue.rows)
+            _canonicalize_directed_queue!(
+                buffer, kernel, queue.rows, graph, colors; compute_inverse=find_canonical
+            )
         end
-        graph = DirectedGCGraph(total, dense)
-        try
-            canonicalize_directed_simple!(buffer, kernel, graph, colors)
-        catch error
-            error isa OverflowError || rethrow()
-            _canonicalize_directed_queue!(buffer, kernel, graph, colors)
+    finally
+        if record
+            general.recording = false
+            general.find_canonical = true
         end
-    else
-        queue = _ensure_queue!(kernel)
-        _directed_rows_from_edgelist!(
-            queue.rows,
-            queue.cursor,
-            ws.edge_starts,
-            ws.edge_by_target,
-            ws.edge_order,
-            sources,
-            targets,
-            total,
-        )
-        graph = DirectedSparseGCGraph(total, queue.rows)
-        _canonicalize_directed_queue!(buffer, kernel, queue.rows, graph, colors)
     end
     return nothing
 end
@@ -405,7 +473,13 @@ end
     end
 end
 
-function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total::Int)
+function _components_general_core!(
+    ws::CanonicalizationWorkspace,
+    n::Int,
+    total::Int;
+    compute_canon::Bool=true,
+    compute_aut::Bool=false,
+)::Int
     cs = ws.components
     component, colors = cs.component, ws.colors
     count = maximum(component)
@@ -418,34 +492,47 @@ function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total:
         count,
     )
     resize!(cs.local_index, total)
-    for c in 1:count, i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+    @inbounds for c in 1:count, i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
         cs.local_index[cs.vertices[i]] = i - cs.vertex_offsets[c] + 1
     end
     resize!(cs.canonical, total)
     resize!(cs.certificate_offsets, count + 1)
     empty!(cs.certificates)
     empty!(cs.factors)
+    cert_mask = UInt64(0)
+    if compute_aut
+        _aut_reset!(ws.aut, n)
+        cert_mask = _cert_ht_reset!(cs, count)
+    end
     buffer = ws.buffers[1]
     general = ws.kernels[1].general
     for c in 1:count
-        first_vertex = cs.vertex_offsets[c]
-        size = cs.vertex_offsets[c + 1] - first_vertex
-        edge_range = cs.edge_offsets[c]:(cs.edge_offsets[c + 1] - 1)
+        first_vertex = @inbounds cs.vertex_offsets[c]
+        size = @inbounds cs.vertex_offsets[c + 1] - first_vertex
+        edge_range = @inbounds cs.edge_offsets[c]:(cs.edge_offsets[c + 1] - 1)
         if size == 1
-            cs.canonical[first_vertex] = cs.vertices[first_vertex]
+            @inbounds cs.canonical[first_vertex] = cs.vertices[first_vertex]
         else
             resize!(cs.colors, size)
-            for i in 1:size
+            @inbounds for i in 1:size
                 cs.colors[i] = colors[cs.vertices[first_vertex + i - 1]]
             end
             resize!(cs.sources, length(edge_range))
             resize!(cs.targets, length(edge_range))
-            for (k, e) in enumerate(edge_range)
+            @inbounds for (k, e) in enumerate(edge_range)
                 cs.sources[k] = cs.local_index[ws.sources[cs.edges[e]]]
                 cs.targets[k] = cs.local_index[ws.targets[cs.edges[e]]]
             end
-            _kernel!(ws, cs.colors, cs.sources, cs.targets, size)
-            for i in 1:size
+            _kernel!(
+                ws,
+                cs.colors,
+                cs.sources,
+                cs.targets,
+                size;
+                record=compute_aut,
+                find_canonical=true,
+            )
+            @inbounds for i in 1:size
                 cs.canonical[first_vertex + i - 1] = cs.vertices[first_vertex + buffer.canonical_to_old[i] - 1]
             end
             if iszero(buffer.automorphism_order)
@@ -456,53 +543,154 @@ function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total:
         end
         # The certificate: size, colors in canonical order, sorted canonical edge codes.
         certificates = cs.certificates
-        cs.certificate_offsets[c] = length(certificates) + 1
+        cert_start = length(certificates) + 1
+        @inbounds cs.certificate_offsets[c] = cert_start
         push!(certificates, size)
-        for i in 1:size
+        @inbounds for i in 1:size
             push!(certificates, colors[cs.canonical[first_vertex + i - 1]])
         end
-        for i in 1:size
+        @inbounds for i in 1:size
             cs.local_index[cs.canonical[first_vertex + i - 1]] = i
         end
         push!(certificates, length(edge_range))
         first_edge = length(certificates) + 1
-        for e in edge_range
+        @inbounds for e in edge_range
             source = cs.local_index[ws.sources[cs.edges[e]]]
             target = cs.local_index[ws.targets[cs.edges[e]]]
             push!(certificates, (source - 1) * size + target)
         end
         sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
+        cert_end = length(certificates)
+        @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
+
+        if compute_aut && size >= 2
+            h = UInt64(0xcbf29ce484222325)
+            @inbounds for idx in cert_start:cert_end
+                h = (h ⊻ UInt64(certificates[idx])) * UInt64(0x100000001b3)
+            end
+            if _cert_ht_insert_new!(cs, c, h, cert_mask, false)
+                _aut_push_lifted_recorded!(ws.aut, general, cs.vertices, first_vertex, n)
+            end
+        end
     end
-    cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
+    @inbounds cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
     resize!(cs.order, count)
-    for c in 1:count
+    @inbounds for c in 1:count
         cs.order[c] = c
     end
     sort!(cs.order; alg=QuickSort, lt=(a, b) -> _certificate_less(cs, a, b))
-    run = 1
-    for i in 2:count
-        run = _certificate_equal(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
-        run > 1 && push!(cs.factors, run)
+
+    if compute_aut
+        ord = cs.order
+        voff = cs.vertex_offsets
+        canon = cs.canonical
+        aut = ws.aut
+        i1 = 1
+        @inbounds while i1 <= count
+            c1 = ord[i1]
+            i2 = i1
+            while i2 < count && _certificate_equal(cs, ord[i2], ord[i2 + 1])
+                i2 += 1
+            end
+            m = i2 - i1 + 1
+            if m >= 2
+                for k in 2:m
+                    push!(cs.factors, k)
+                end
+                sz = voff[c1 + 1] - voff[c1]
+                c2 = ord[i1 + 1]
+                off1 = voff[c1]
+                off2 = voff[c2]
+                need = 2 * sz
+                if length(aut.tmp_dom) < need
+                    resize!(aut.tmp_dom, need)
+                    resize!(aut.tmp_img, need)
+                end
+                s = 0
+                for r in 0:(sz - 1)
+                    a = canon[off1 + r]
+                    a <= n || continue
+                    b = canon[off2 + r]
+                    s += 1
+                    aut.tmp_dom[s] = Int32(a)
+                    aut.tmp_img[s] = Int32(b)
+                    s += 1
+                    aut.tmp_dom[s] = Int32(b)
+                    aut.tmp_img[s] = Int32(a)
+                end
+                s > 0 && _aut_push_unsorted_gen!(aut, s)
+                if m >= 3
+                    need_c = m * sz
+                    if length(aut.tmp_dom) < need_c
+                        resize!(aut.tmp_dom, need_c)
+                        resize!(aut.tmp_img, need_c)
+                    end
+                    sc = 0
+                    for j in 0:(m - 1)
+                        ca = ord[i1 + j]
+                        cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
+                        oa = voff[ca]
+                        ob = voff[cb]
+                        for r in 0:(sz - 1)
+                            a = canon[oa + r]
+                            a <= n || continue
+                            sc += 1
+                            aut.tmp_dom[sc] = Int32(a)
+                            aut.tmp_img[sc] = Int32(canon[ob + r])
+                        end
+                    end
+                    sc > 0 && _aut_push_unsorted_gen!(aut, sc)
+                end
+            end
+            i1 = i2 + 1
+        end
+    else
+        run = 1
+        for i in 2:count
+            run = _certificate_equal(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+            run > 1 && push!(cs.factors, run)
+        end
     end
+
     order = 1
     for factor in cs.factors
         order, overflowed = Base.mul_with_overflow(order, factor)
         overflowed && (order=0; break)
     end
-    # Concatenate the components in order, then sort stably by color.
-    resize!(cs.permutation, total)
-    resize!(cs.position, total)
-    resize!(cs.rank, total)
-    k = 0
-    for c in cs.order, i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-        k += 1
-        cs.permutation[k] = cs.canonical[i]
-        cs.position[cs.canonical[i]] = k
+
+    if compute_aut
+        if iszero(order)
+            @inbounds for f in cs.factors
+                f > 1 && push!(ws.aut.factors, f)
+            end
+        end
+        _aut_compute_orbits!(ws.aut, n)
     end
-    _heapsort!(cs.permutation, total, _ColorPosLess(colors, cs.position))
-    for i in 1:total
-        cs.rank[cs.permutation[i]] = i
+
+    if compute_canon
+        # Concatenate the components in order, then sort stably by color.
+        resize!(cs.permutation, total)
+        resize!(cs.position, total)
+        resize!(cs.rank, total)
+        k = 0
+        @inbounds for c in cs.order,
+            i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+
+            k += 1
+            cs.permutation[k] = cs.canonical[i]
+            cs.position[cs.canonical[i]] = k
+        end
+        _heapsort!(cs.permutation, total, _ColorPosLess(colors, cs.position))
+        @inbounds for i in 1:total
+            cs.rank[cs.permutation[i]] = i
+        end
     end
+    return order
+end
+
+function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total::Int)
+    order = _components_general_core!(ws, n, total; compute_canon=true, compute_aut=false)
+    cs = ws.components
     return Canonicalization(
         view(cs.permutation, 1:n),
         view(cs.rank, 1:n),
@@ -589,9 +777,15 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
     return count
 end
 
-function _canonicalize_components_uniform!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int, count::Int
-) where {D}
+function _components_uniform_core!(
+    ws::CanonicalizationWorkspace,
+    g::ColoredMultigraph{D},
+    n::Int,
+    count::Int;
+    compute_canon::Bool=true,
+    compute_aut::Bool=false,
+    twin_free::Bool=false,
+)::Int where {D}
     _reserve!(ws, n)
     cs = ws.components
     component = cs.component
@@ -618,64 +812,117 @@ function _canonicalize_components_uniform!(
     resize!(cs.certificate_offsets, count + 1)
     empty!(cs.certificates)
     empty!(cs.factors)
+    cert_mask = UInt64(0)
+    if compute_aut
+        _aut_reset!(ws.aut, n)
+        cert_mask = _cert_ht_reset!(cs, count)
+    end
     kernel, buffer = ws.kernels[1], ws.buffers[1]
     general = kernel.general
     offsets = g.offsets
     targets = g.targets
     mults = g.multiplicities
+    verts = cs.vertices
+    lidx = cs.local_index
 
     for c in 1:count
-        first_v = cs.vertex_offsets[c]
-        sz = cs.vertex_offsets[c + 1] - first_v
+        first_v = @inbounds cs.vertex_offsets[c]
+        sz = @inbounds cs.vertex_offsets[c + 1] - first_v
+        is_unique_size = @inbounds size_counts[sz] == 1
+        need_comp_canon = compute_canon || !is_unique_size
+        was_structural = false
+        struct_order = -1
         if sz == 1
-            @inbounds cs.canonical[first_v] = cs.vertices[first_v]
+            @inbounds cs.canonical[first_v] = verts[first_v]
         else
             resize!(cs.colors, sz)
             @inbounds for i in 1:sz
-                cs.colors[i] = gcolors[cs.vertices[first_v + i - 1]]
+                cs.colors[i] = gcolors[verts[first_v + i - 1]]
             end
             struct_order = _try_canonicalize_structural_component!(
                 ws.structural,
                 buffer,
                 general.order_factors,
                 g,
-                cs.vertices,
+                verts,
                 first_v,
                 sz,
-                cs.local_index,
-                cs.colors,
+                lidx,
+                cs.colors;
+                need_canon=need_comp_canon,
+                save_aut=compute_aut,
             )
-            if struct_order < 0
-                if sz <= 64
-                    empty!(cs.sources)
-                    empty!(cs.targets)
-                    @inbounds for i in 1:sz
-                        u = cs.vertices[first_v + i - 1]
-                        for idx in offsets[u]:(offsets[u + 1] - 1)
-                            lv = cs.local_index[targets[idx]]
-                            _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
+            if struct_order >= 0
+                was_structural = true
+            else
+                if compute_aut
+                    general.recording = true
+                    general.find_canonical = need_comp_canon
+                    general.known_twin_free = twin_free
+                    _clear_recorded!(general)
+                end
+                try
+                    if sz <= 64
+                        empty!(cs.sources)
+                        empty!(cs.targets)
+                        @inbounds for i in 1:sz
+                            u = verts[first_v + i - 1]
+                            for idx in offsets[u]:(offsets[u + 1] - 1)
+                                lv = lidx[targets[idx]]
+                                _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
+                            end
                         end
+                        dense = ws.dense
+                        length(dense) < sz * sz && resize!(dense, min(ws.capacity, 64)^2)
+                        fill!(view(dense, 1:(sz * sz)), 0)
+                        @inbounds for index in eachindex(cs.sources)
+                            dense[_directed_slot(
+                                cs.sources[index], cs.targets[index], sz
+                            )] += 1
+                        end
+                        graph = DirectedGCGraph(sz, dense)
+                        if compute_aut && !need_comp_canon
+                            _canonicalize_directed_queue!(buffer, kernel, graph, cs.colors)
+                        else
+                            try
+                                canonicalize_directed_simple!(
+                                    buffer, kernel, graph, cs.colors
+                                )
+                            catch error
+                                error isa OverflowError || rethrow()
+                                compute_aut && _clear_recorded!(general)
+                                _canonicalize_directed_queue!(
+                                    buffer, kernel, graph, cs.colors
+                                )
+                            end
+                        end
+                    else
+                        queue = _ensure_queue!(kernel)
+                        _directed_rows_from_component!(
+                            queue.rows, queue.cursor, g, verts, first_v, sz, lidx
+                        )
+                        sparse = DirectedSparseGCGraph(sz, queue.rows)
+                        _canonicalize_directed_queue!(
+                            buffer,
+                            kernel,
+                            queue.rows,
+                            sparse,
+                            cs.colors;
+                            compute_inverse=false,
+                        )
                     end
-                    _kernel!(ws, cs.colors, cs.sources, cs.targets, sz)
-                else
-                    queue = _ensure_queue!(kernel)
-                    _directed_rows_from_component!(
-                        queue.rows,
-                        queue.cursor,
-                        g,
-                        cs.vertices,
-                        first_v,
-                        sz,
-                        cs.local_index,
-                    )
-                    sparse = DirectedSparseGCGraph(sz, queue.rows)
-                    _canonicalize_directed_queue!(
-                        buffer, kernel, queue.rows, sparse, cs.colors; compute_inverse=false
-                    )
+                finally
+                    if compute_aut
+                        general.recording = false
+                        general.find_canonical = true
+                        general.known_twin_free = false
+                    end
                 end
             end
-            @inbounds for i in 1:sz
-                cs.canonical[first_v + i - 1] = cs.vertices[first_v + buffer.canonical_to_old[i] - 1]
+            if need_comp_canon
+                @inbounds for i in 1:sz
+                    cs.canonical[first_v + i - 1] = verts[first_v + buffer.canonical_to_old[i] - 1]
+                end
             end
             if iszero(buffer.automorphism_order)
                 append!(cs.factors, view(general.order_factors, 1:(sz + 1)))
@@ -684,9 +931,10 @@ function _canonicalize_components_uniform!(
             end
         end
         certificates = cs.certificates
-        cs.certificate_offsets[c] = length(certificates) + 1
+        cert_start = length(certificates) + 1
+        @inbounds cs.certificate_offsets[c] = cert_start
         push!(certificates, sz)
-        if @inbounds size_counts[sz] > 1
+        if !is_unique_size
             if sz == 1
                 u = @inbounds cs.canonical[first_v]
                 push!(certificates, @inbounds gcolors[u])
@@ -710,17 +958,17 @@ function _canonicalize_components_uniform!(
                     push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
                 end
                 @inbounds for i in 1:sz
-                    cs.local_index[cs.canonical[first_v + i - 1]] = i
+                    lidx[cs.canonical[first_v + i - 1]] = i
                 end
                 count_slot = length(certificates) + 1
                 push!(certificates, 0)
                 first_edge = length(certificates) + 1
                 @inbounds for i in 1:sz
-                    u = cs.vertices[first_v + i - 1]
-                    cu = cs.local_index[u]
+                    u = verts[first_v + i - 1]
+                    cu = lidx[u]
                     for idx in offsets[u]:(offsets[u + 1] - 1)
                         v = targets[idx]
-                        cv = cs.local_index[v]
+                        cv = lidx[v]
                         m = mults[idx]
                         code1 = (cu - 1) * sz + cv
                         code2 = (cv - 1) * sz + cu
@@ -734,59 +982,174 @@ function _canonicalize_components_uniform!(
                 sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
             end
         end
+        cert_end = length(certificates)
+        @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
+
+        if compute_aut && sz >= 2
+            need_gens = true
+            if !is_unique_size
+                h = UInt64(0xcbf29ce484222325)
+                @inbounds for idx in cert_start:cert_end
+                    h = (h ⊻ UInt64(certificates[idx])) * UInt64(0x100000001b3)
+                end
+                need_gens = _cert_ht_insert_new!(cs, c, h, cert_mask, true)
+            end
+            if need_gens
+                if was_structural
+                    if struct_order != 1
+                        _emit_structural_component_aut!(
+                            ws.structural, ws.aut, verts, first_v
+                        )
+                    end
+                else
+                    _aut_push_lifted_recorded!(ws.aut, general, verts, first_v, n)
+                end
+            end
+        end
     end
-    cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
+    @inbounds cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
     resize!(cs.order, count)
     @inbounds for c in 1:count
         cs.order[c] = c
     end
     sort!(cs.order; alg=QuickSort, lt=(a, b) -> _certificate_less_sized(cs, a, b))
-    run = 1
-    for i in 2:count
-        run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
-        run > 1 && push!(cs.factors, run)
+
+    if compute_aut
+        ord = cs.order
+        voff = cs.vertex_offsets
+        canon = cs.canonical
+        aut = ws.aut
+        i1 = 1
+        @inbounds while i1 <= count
+            c1 = ord[i1]
+            i2 = i1
+            while i2 < count && _certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
+                i2 += 1
+            end
+            m = i2 - i1 + 1
+            if m >= 2
+                for k in 2:m
+                    push!(cs.factors, k)
+                end
+                sz = voff[c1 + 1] - voff[c1]
+                c2 = ord[i1 + 1]
+                off1 = voff[c1]
+                off2 = voff[c2]
+                if sz == 1
+                    _aut_push_transposition!(aut, canon[off1], canon[off2])
+                else
+                    need = 2 * sz
+                    if length(aut.tmp_dom) < need
+                        resize!(aut.tmp_dom, need)
+                        resize!(aut.tmp_img, need)
+                    end
+                    pos = 0
+                    for r in 0:(sz - 1)
+                        a = Int32(canon[off1 + r])
+                        b = Int32(canon[off2 + r])
+                        pos += 1
+                        aut.tmp_dom[pos] = a
+                        aut.tmp_img[pos] = b
+                        pos += 1
+                        aut.tmp_dom[pos] = b
+                        aut.tmp_img[pos] = a
+                    end
+                    _aut_push_unsorted_gen!(aut, need)
+                end
+                if m >= 3
+                    need_c = m * sz
+                    if length(aut.tmp_dom) < need_c
+                        resize!(aut.tmp_dom, need_c)
+                        resize!(aut.tmp_img, need_c)
+                    end
+                    pos = 0
+                    for j in 0:(m - 1)
+                        ca = ord[i1 + j]
+                        cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
+                        oa = voff[ca]
+                        ob = voff[cb]
+                        for r in 0:(sz - 1)
+                            pos += 1
+                            aut.tmp_dom[pos] = Int32(canon[oa + r])
+                            aut.tmp_img[pos] = Int32(canon[ob + r])
+                        end
+                    end
+                    _aut_push_unsorted_gen!(aut, need_c)
+                end
+            end
+            i1 = i2 + 1
+        end
+    else
+        run = 1
+        for i in 2:count
+            run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+            run > 1 && push!(cs.factors, run)
+        end
     end
+
     order = 1
     for factor in cs.factors
         order, overflowed = Base.mul_with_overflow(order, factor)
         overflowed && (order=0; break)
     end
-    resize!(cs.permutation, n)
-    resize!(cs.rank, n)
-    uniform_colors = true
-    first_c = @inbounds gcolors[1]
-    @inbounds for v in 2:n
-        if gcolors[v] != first_c
-            uniform_colors = false
-            break
-        end
-    end
-    if uniform_colors
-        k = 0
-        @inbounds for c in cs.order
-            for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-                k += 1
-                v = cs.canonical[i]
-                cs.permutation[k] = v
-                cs.rank[v] = k
+
+    if compute_aut
+        if iszero(order)
+            @inbounds for f in cs.factors
+                f > 1 && push!(ws.aut.factors, f)
             end
         end
-    else
-        resize!(cs.position, n)
-        k = 0
-        @inbounds for c in cs.order
-            for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-                k += 1
-                v = cs.canonical[i]
-                cs.permutation[k] = v
-                cs.position[v] = k
+        _aut_compute_orbits!(ws.aut, n)
+    end
+
+    if compute_canon
+        resize!(cs.permutation, n)
+        resize!(cs.rank, n)
+        uniform_colors = true
+        first_c = @inbounds gcolors[1]
+        @inbounds for v in 2:n
+            if gcolors[v] != first_c
+                uniform_colors = false
+                break
             end
         end
-        _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
-        @inbounds for i in 1:n
-            cs.rank[cs.permutation[i]] = i
+        if uniform_colors
+            k = 0
+            @inbounds for c in cs.order
+                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                    k += 1
+                    v = cs.canonical[i]
+                    cs.permutation[k] = v
+                    cs.rank[v] = k
+                end
+            end
+        else
+            resize!(cs.position, n)
+            k = 0
+            @inbounds for c in cs.order
+                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                    k += 1
+                    v = cs.canonical[i]
+                    cs.permutation[k] = v
+                    cs.position[v] = k
+                end
+            end
+            _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
+            @inbounds for i in 1:n
+                cs.rank[cs.permutation[i]] = i
+            end
         end
     end
+    return order
+end
+
+function _canonicalize_components_uniform!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int, count::Int
+) where {D}
+    order = _components_uniform_core!(
+        ws, g, n, count; compute_canon=true, compute_aut=false
+    )
+    cs = ws.components
     return Canonicalization(
         view(cs.permutation, 1:n),
         view(cs.rank, 1:n),
@@ -1189,686 +1552,217 @@ function isomorphism(g::ColoredMultigraph{D}, h::ColoredMultigraph{D}) where {D}
     return canonical_permutation(cg)[invperm(canonical_permutation(ch))]
 end
 
-# --- Automorphism groups ---
+# --- Automorphism groups and single-pass canonicalize_with_group ---
 
-"""
-    AutomorphismGroup
-
-Result of [`automorphism_group`](@ref): the automorphism group of a graph.
-
-Read it with [`group_order`](@ref), [`has_trivial_automorphisms`](@ref), [`orbits`](@ref) and
-[`generators`](@ref).
-"""
-struct AutomorphismGroup
-    order::Int
-    factors::Vector{Int}
-    orbits::Vector{Int}
-    generators::Vector{Vector{Int}}
+function _aut_from_structural!(ws::CanonicalizationWorkspace, n::Int, order::Int)
+    aut = ws.aut
+    ss = ws.structural
+    _aut_reset!(aut, n)
+    order != 1 && _emit_structural_aut!(ss, aut)
+    if iszero(order)
+        @inbounds for f in ss.factors
+            f > 1 && push!(aut.factors, f)
+        end
+    end
+    _aut_compute_orbits!(aut, n)
+    return _aut_view(aut, n, order)
 end
 
-function _orbits_from_generators(n::Int, gens::Vector{Vector{Int}})::Vector{Int}
-    parent = Vector{Int}(undef, n)
-    @inbounds for v in 1:n
-        parent[v] = v
-    end
-    @inbounds for g in gens
-        for v in 1:n
-            u = g[v]
-            u == v && continue
-            a = _find_root(parent, v)
-            b = _find_root(parent, u)
-            if a < b
-                parent[b] = a
-            elseif b < a
-                parent[a] = b
-            end
-        end
-    end
-    @inbounds for v in 1:n
-        parent[v] = parent[parent[v]]
-    end
-    return parent
-end
-
-function _extract_recorded_generators(
-    recorded::Vector{Int}, n::Int, total::Int
-)::Vector{Vector{Int}}
-    gens = Vector{Vector{Int}}()
-    seen = Set{UInt64}()
-    len = length(recorded)
-    @inbounds for offset in 0:total:(len - 1)
-        is_id = true
-        h = UInt64(0xcbf29ce484222325)
-        for v in 1:n
-            img = recorded[offset + v]
-            img != v && (is_id = false)
-            h = (h ⊻ (img % UInt64)) * 0x100000001b3
-        end
-        is_id && continue
-        dup = false
-        if h in seen
-            for existing in gens
-                same = true
-                for v in 1:n
-                    if existing[v] != recorded[offset + v]
-                        same = false
-                        break
-                    end
-                end
-                if same
-                    dup = true
-                    break
-                end
-            end
-        end
-        dup && continue
-        push!(seen, h)
-        image = Vector{Int}(undef, n)
-        for v in 1:n
-            image[v] = recorded[offset + v]
-        end
-        push!(gens, image)
-    end
-    return gens
-end
-
-function _extract_component_graph(
-    g::ColoredMultigraph{D},
-    comp_vertices::Vector{Int},
-    first_v::Int,
-    sz::Int,
-    local_index::Vector{Int},
-)::ColoredMultigraph{D} where {D}
-    gcolors = g.colors
-    sub_colors = Vector{Int}(undef, sz)
-    @inbounds for i in 1:sz
-        sub_colors[i] = gcolors[comp_vertices[first_v + i - 1]]
-    end
-    sub_offsets = Vector{Int}(undef, sz + 1)
-    sub_targets = Int[]
-    sub_ec = Int[]
-    sub_mults = Int[]
-    offsets = g.offsets
-    targets = g.targets
-    ec = g.edge_colors
-    mults = g.multiplicities
-    total_edges = 0
-    if !D
-        # Re-normalize undirected edges to `lu <= lv` and sort per row.
-        deg = zeros(Int, sz)
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                lv = local_index[targets[idx]]
-                lu = min(i, lv)
-                deg[lu] += 1
-            end
-        end
-        @inbounds sub_offsets[1] = 1
-        @inbounds for i in 1:sz
-            sub_offsets[i + 1] = sub_offsets[i] + deg[i]
-        end
-        m_distinct = @inbounds sub_offsets[sz + 1] - 1
-        resize!(sub_targets, m_distinct)
-        resize!(sub_ec, m_distinct)
-        resize!(sub_mults, m_distinct)
-        cursor = copy(view(sub_offsets, 1:sz))
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                lv = local_index[targets[idx]]
-                lu = i <= lv ? i : lv
-                rv = i <= lv ? lv : i
-                pos = cursor[lu]
-                sub_targets[pos] = rv
-                sub_ec[pos] = ec[idx]
-                sub_mults[pos] = mults[idx]
-                cursor[lu] = pos + 1
-                total_edges += mults[idx]
-            end
-        end
-        @inbounds for i in 1:sz
-            lo = sub_offsets[i]
-            hi = sub_offsets[i + 1] - 1
-            for a in (lo + 1):hi
-                ta = sub_targets[a]
-                ea = sub_ec[a]
-                ma = sub_mults[a]
-                b = a - 1
-                while b >= lo && sub_targets[b] > ta
-                    sub_targets[b + 1] = sub_targets[b]
-                    sub_ec[b + 1] = sub_ec[b]
-                    sub_mults[b + 1] = sub_mults[b]
-                    b -= 1
-                end
-                sub_targets[b + 1] = ta
-                sub_ec[b + 1] = ea
-                sub_mults[b + 1] = ma
-            end
-        end
-    else
-        @inbounds for i in 1:sz
-            sub_offsets[i] = length(sub_targets) + 1
-            u = comp_vertices[first_v + i - 1]
-            row_start = length(sub_targets) + 1
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                lv = local_index[targets[idx]]
-                push!(sub_targets, lv)
-                push!(sub_ec, ec[idx])
-                push!(sub_mults, mults[idx])
-                total_edges += mults[idx]
-            end
-            row_end = length(sub_targets)
-            for a in (row_start + 1):row_end
-                ta = sub_targets[a]
-                ea = sub_ec[a]
-                ma = sub_mults[a]
-                b = a - 1
-                while b >= row_start && sub_targets[b] > ta
-                    sub_targets[b + 1] = sub_targets[b]
-                    sub_ec[b + 1] = sub_ec[b]
-                    sub_mults[b + 1] = sub_mults[b]
-                    b -= 1
-                end
-                sub_targets[b + 1] = ta
-                sub_ec[b + 1] = ea
-                sub_mults[b + 1] = ma
-            end
-        end
-        @inbounds sub_offsets[sz + 1] = length(sub_targets) + 1
-    end
-    return ColoredMultigraph{D}(
-        sub_colors, sub_offsets, sub_targets, sub_ec, sub_mults, total_edges
-    )
-end
-
-function _lift_recorded_component_generators!(
-    gens::Vector{Vector{Int}},
-    recorded::Vector{Int},
-    n::Int,
-    verts::Vector{Int},
-    first_v::Int,
-    sz::Int,
-)::Nothing
-    len = length(recorded)
-    len == 0 && return nothing
-    seen = Set{UInt64}()
-    base_len = length(gens)
-    @inbounds for offset in 0:sz:(len - 1)
-        h = UInt64(0xcbf29ce484222325)
-        is_id = true
-        for r in 1:sz
-            img = recorded[offset + r]
-            img != r && (is_id = false)
-            h = (h ⊻ UInt64(img)) * UInt64(0x100000001b3)
-        end
-        is_id && continue
-        if h in seen
-            dup = false
-            for idx in (base_len + 1):length(gens)
-                existing = gens[idx]
-                same = true
-                for r in 1:sz
-                    if existing[verts[first_v + r - 1]] !=
-                        verts[first_v + recorded[offset + r] - 1]
-                        same = false
-                        break
-                    end
-                end
-                if same
-                    dup = true
-                    break
-                end
-            end
-            dup && continue
-        end
-        push!(seen, h)
-        p = collect(1:n)
-        for r in 1:sz
-            p[verts[first_v + r - 1]] = verts[first_v + recorded[offset + r] - 1]
-        end
-        push!(gens, p)
-    end
+function _twin_save_partition!(level::TwinLevel, tw::TwinScratch, n::Int, q::Int)::Nothing
+    resize!(level.class_offsets, q + 1)
+    copyto!(level.class_offsets, 1, tw.class_offsets, 1, q + 1)
+    resize!(level.class_members, n)
+    copyto!(level.class_members, 1, tw.class_members, 1, n)
+    resize!(level.class_size, q)
+    copyto!(level.class_size, 1, tw.class_size, 1, q)
     return nothing
 end
 
-function _automorphism_group_components_uniform(
-    ws::CanonicalizationWorkspace,
-    g::ColoredMultigraph{D},
-    n::Int,
-    count::Int;
-    twin_free::Bool=false,
-)::AutomorphismGroup where {D}
-    _reserve!(ws, n)
-    cs = ws.components
-    component = cs.component
-    gcolors = g.colors
-    _group_by_component!(cs.vertex_offsets, cs.vertices, 1:n, v -> component[v], count)
-    resize!(cs.local_index, n)
-    @inbounds for c in 1:count
-        first_v = cs.vertex_offsets[c]
-        last_v = cs.vertex_offsets[c + 1] - 1
-        for i in first_v:last_v
-            cs.local_index[cs.vertices[i]] = i - first_v + 1
+# Lifts the quotient AutomorphismGroup currently in `ws.aut` (on `1:q`) back to `1:n` using
+# the saved partition in `level`, writing the lifted CSR generators, orbits, and factors
+# directly into `ws.aut` without allocating on warmed calls.
+function _twin_lift_aut!(
+    ws::CanonicalizationWorkspace, n::Int, q::Int, level::TwinLevel, Gq_order::Int
+)::Int
+    aut = ws.aut
+    # Snapshot quotient CSR buffers into `level`.
+    ngo = length(aut.gen_offsets)
+    ngd = length(aut.gen_domain)
+    resize!(level.q_gen_offsets, ngo)
+    copyto!(level.q_gen_offsets, 1, aut.gen_offsets, 1, ngo)
+    resize!(level.q_gen_domain, ngd)
+    ngd > 0 && copyto!(level.q_gen_domain, 1, aut.gen_domain, 1, ngd)
+    resize!(level.q_gen_images, ngd)
+    ngd > 0 && copyto!(level.q_gen_images, 1, aut.gen_images, 1, ngd)
+    resize!(level.q_orbits, q)
+    copyto!(level.q_orbits, 1, aut.orbits, 1, q)
+    nqf = length(aut.factors)
+    resize!(level.q_factors, nqf)
+    nqf > 0 && copyto!(level.q_factors, 1, aut.factors, 1, nqf)
+
+    _aut_reset!(aut, n)
+    coff = level.class_offsets
+    cmem = level.class_members
+    csize = level.class_size
+    q_off = level.q_gen_offsets
+    q_dom = level.q_gen_domain
+    q_img = level.q_gen_images
+    q_orbits = level.q_orbits
+    ng = ngo - 1
+
+    # Lift quotient generators block-wise over moved classes only.
+    @inbounds for k in 1:ng
+        lo = q_off[k]
+        hi = q_off[k + 1] - 1
+        total_s = 0
+        for j in lo:hi
+            total_s += csize[Int(q_dom[j])]
         end
-    end
-    size_counts = ws.edge_starts
-    resize!(size_counts, n)
-    fill!(size_counts, 0)
-    @inbounds for c in 1:count
-        sz = cs.vertex_offsets[c + 1] - cs.vertex_offsets[c]
-        size_counts[sz] += 1
-    end
-
-    resize!(cs.canonical, n)
-    resize!(cs.certificate_offsets, count + 1)
-    empty!(cs.certificates)
-    empty!(cs.factors)
-    kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.general
-    offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
-
-    gens = Vector{Vector{Int}}()
-    seen_certs = Dict{UInt64,Vector{Int}}()
-    verts = cs.vertices
-    lidx = cs.local_index
-
-    for c in 1:count
-        first_v = @inbounds cs.vertex_offsets[c]
-        sz = @inbounds cs.vertex_offsets[c + 1] - first_v
-        is_unique_size = @inbounds size_counts[sz] == 1
-        was_structural = false
-        struct_order = -1
-        if sz == 1
-            @inbounds cs.canonical[first_v] = verts[first_v]
-        else
-            resize!(cs.colors, sz)
-            @inbounds for i in 1:sz
-                cs.colors[i] = gcolors[verts[first_v + i - 1]]
-            end
-            struct_order = _try_canonicalize_structural_component!(
-                ws.structural,
-                buffer,
-                general.order_factors,
-                g,
-                verts,
-                first_v,
-                sz,
-                lidx,
-                cs.colors,
-            )
-            if struct_order >= 0
-                was_structural = true
-            else
-                general.recording = true
-                general.find_canonical = !is_unique_size
-                general.known_twin_free = twin_free
-                empty!(general.recorded)
-                try
-                    if sz <= 64
-                        empty!(cs.sources)
-                        empty!(cs.targets)
-                        @inbounds for i in 1:sz
-                            u = verts[first_v + i - 1]
-                            for idx in offsets[u]:(offsets[u + 1] - 1)
-                                lv = lidx[targets[idx]]
-                                _push_edge!(cs.sources, cs.targets, i, lv, mults[idx], D)
-                            end
-                        end
-                        dense = ws.dense
-                        length(dense) < sz * sz && resize!(dense, min(ws.capacity, 64)^2)
-                        fill!(view(dense, 1:(sz * sz)), 0)
-                        @inbounds for index in eachindex(cs.sources)
-                            dense[_directed_slot(
-                                cs.sources[index], cs.targets[index], sz
-                            )] += 1
-                        end
-                        graph = DirectedGCGraph(sz, dense)
-                        _canonicalize_directed_queue!(buffer, kernel, graph, cs.colors)
-                    else
-                        queue = _ensure_queue!(kernel)
-                        _directed_rows_from_component!(
-                            queue.rows, queue.cursor, g, verts, first_v, sz, lidx
-                        )
-                        sparse = DirectedSparseGCGraph(sz, queue.rows)
-                        _canonicalize_directed_queue!(
-                            buffer,
-                            kernel,
-                            queue.rows,
-                            sparse,
-                            cs.colors;
-                            compute_inverse=false,
-                        )
-                    end
-                finally
-                    general.recording = false
-                    general.find_canonical = true
-                    general.known_twin_free = false
-                end
-            end
-            if !is_unique_size
-                @inbounds for i in 1:sz
-                    cs.canonical[first_v + i - 1] = verts[first_v + buffer.canonical_to_old[i] - 1]
-                end
-            end
-            if iszero(buffer.automorphism_order)
-                append!(cs.factors, view(general.order_factors, 1:(sz + 1)))
-            else
-                push!(cs.factors, buffer.automorphism_order)
-            end
+        if length(aut.tmp_dom) < total_s
+            resize!(aut.tmp_dom, total_s)
+            resize!(aut.tmp_img, total_s)
         end
-
-        certificates = cs.certificates
-        cert_start = length(certificates) + 1
-        @inbounds cs.certificate_offsets[c] = cert_start
-        push!(certificates, sz)
-        if !is_unique_size
-            if sz == 1
-                u = @inbounds cs.canonical[first_v]
-                push!(certificates, @inbounds gcolors[u])
-                lo = @inbounds offsets[u]
-                hi = @inbounds offsets[u + 1] - 1
-                if lo > hi
-                    push!(certificates, 0)
-                else
-                    cnt = 0
-                    @inbounds for idx in lo:hi
-                        cnt += mults[idx]
-                    end
-                    push!(certificates, cnt)
-                    for _ in 1:cnt
-                        push!(certificates, 1)
-                    end
-                end
-            else
-                @inbounds for i in 1:sz
-                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-                end
-                @inbounds for i in 1:sz
-                    lidx[cs.canonical[first_v + i - 1]] = i
-                end
-                count_slot = length(certificates) + 1
-                push!(certificates, 0)
-                first_edge = length(certificates) + 1
-                @inbounds for i in 1:sz
-                    u = verts[first_v + i - 1]
-                    cu = lidx[u]
-                    for idx in offsets[u]:(offsets[u + 1] - 1)
-                        v = targets[idx]
-                        cv = lidx[v]
-                        m = mults[idx]
-                        code1 = (cu - 1) * sz + cv
-                        code2 = (cv - 1) * sz + cu
-                        for _ in 1:m
-                            push!(certificates, code1)
-                            (!D && u != v) && push!(certificates, code2)
-                        end
-                    end
-                end
-                @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
-                sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
-            end
-        end
-        cert_end = length(certificates)
-        @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
-
-        if sz >= 2
-            need_gens = true
-            if !is_unique_size
-                h = UInt64(0xcbf29ce484222325)
-                @inbounds for idx in cert_start:cert_end
-                    h = (h ⊻ UInt64(certificates[idx])) * UInt64(0x100000001b3)
-                end
-                bucket = get(seen_certs, h, nothing)
-                if bucket !== nothing
-                    for c0 in bucket
-                        if _certificate_equal_sized(cs, c0, c)
-                            need_gens = false
-                            break
-                        end
-                    end
-                    need_gens && push!(bucket, c)
-                else
-                    seen_certs[h] = Int[c]
-                end
-            end
-            if need_gens
-                if was_structural
-                    if struct_order != 1
-                        @inbounds for r in 1:sz
-                            lidx[verts[first_v + r - 1]] = r
-                        end
-                        sub_g = _extract_component_graph(g, verts, first_v, sz, lidx)
-                        sub_gens = Vector{Vector{Int}}()
-                        sub_order = _try_automorphism_group_structural!(
-                            ws.structural, sub_gens, sub_g, sz
-                        )
-                        if sub_order >= 0
-                            for p_sub in sub_gens
-                                p = collect(1:n)
-                                @inbounds for r in 1:sz
-                                    p[verts[first_v + r - 1]] = verts[first_v + p_sub[r] - 1]
-                                end
-                                push!(gens, p)
-                            end
-                        end
-                    end
-                else
-                    _lift_recorded_component_generators!(
-                        gens, general.recorded, n, verts, first_v, sz
-                    )
-                end
-            end
-        end
-    end
-
-    resize!(cs.order, count)
-    @inbounds for c in 1:count
-        cs.order[c] = c
-    end
-    sort!(cs.order; alg=QuickSort, lt=(a, b) -> _certificate_less_sized(cs, a, b))
-    ord = cs.order
-    voff = cs.vertex_offsets
-    canon = cs.canonical
-
-    i1 = 1
-    @inbounds while i1 <= count
-        c1 = ord[i1]
-        i2 = i1
-        while i2 < count && _certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
-            i2 += 1
-        end
-        m = i2 - i1 + 1
-        if m >= 2
-            for k in 2:m
-                push!(cs.factors, k)
-            end
-            sz = voff[c1 + 1] - voff[c1]
-            c2 = ord[i1 + 1]
-            off1 = voff[c1]
-            off2 = voff[c2]
-            p = collect(1:n)
-            for r in 0:(sz - 1)
-                a = canon[off1 + r]
-                b = canon[off2 + r]
-                p[a] = b
-                p[b] = a
-            end
-            push!(gens, p)
-            if m >= 3
-                pc = collect(1:n)
-                for j in 0:(m - 1)
-                    ca = ord[i1 + j]
-                    cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
-                    oa = voff[ca]
-                    ob = voff[cb]
-                    for r in 0:(sz - 1)
-                        pc[canon[oa + r]] = canon[ob + r]
-                    end
-                end
-                push!(gens, pc)
-            end
-        end
-        i1 = i2 + 1
-    end
-
-    order = 1
-    for factor in cs.factors
-        order, overflowed = Base.mul_with_overflow(order, factor)
-        overflowed && (order=0; break)
-    end
-    orbits = _orbits_from_generators(n, gens)
-    return AutomorphismGroup(order, collect(cs.factors), orbits, gens)
-end
-
-function _automorphism_group_twin_quotient(
-    ws::CanonicalizationWorkspace, ::ColoredMultigraph{D}, n::Int, q::Int
-)::AutomorphismGroup where {D}
-    tw = ws.twins
-    if q == 1
-        gens = Vector{Vector{Int}}()
-        p_swap = collect(1:n)
-        @inbounds p_swap[1], p_swap[2] = 2, 1
-        push!(gens, p_swap)
-        if n >= 3
-            p_cyc = Vector{Int}(undef, n)
-            @inbounds for v in 1:(n - 1)
-                p_cyc[v] = v + 1
-            end
-            @inbounds p_cyc[n] = 1
-            push!(gens, p_cyc)
-        end
-        factors = collect(2:n)
-        order = 1
-        for k in 2:n
-            order, overflowed = Base.mul_with_overflow(order, k)
-            overflowed && (order=0; break)
-        end
-        return AutomorphismGroup(order, factors, ones(Int, n), gens)
-    end
-
-    qgraph = _build_twin_quotient!(tw, Val(D), q)
-    if q >= 65
-        coff = copy(tw.class_offsets)
-        cmem = copy(tw.class_members)
-        csize = copy(tw.class_size)
-        q2 = _detect_twins!(tw, qgraph, q)
-        Gq = if q2 < q
-            _automorphism_group_twin_quotient(ws, qgraph, q, q2)
-        else
-            _automorphism_group_uniform_no_twins(ws, qgraph, q; twin_free=true)
-        end
-    else
-        coff = tw.class_offsets
-        cmem = tw.class_members
-        csize = tw.class_size
-        Gq = _automorphism_group_uniform_no_twins(ws, qgraph, q; twin_free=false)
-    end
-
-    gens = Vector{Vector{Int}}()
-    # Lift quotient generators block-wise to original vertices.
-    for pq in Gq.generators
-        p = Vector{Int}(undef, n)
-        @inbounds for c in 1:q
-            c2 = pq[c]
+        pos = 0
+        for j in lo:hi
+            c = Int(q_dom[j])
+            c2 = Int(q_img[j])
             o1 = coff[c]
             o2 = coff[c2]
             sz = csize[c]
             for r in 0:(sz - 1)
-                p[cmem[o1 + r]] = cmem[o2 + r]
+                pos += 1
+                aut.tmp_dom[pos] = Int32(cmem[o1 + r])
+                aut.tmp_img[pos] = Int32(cmem[o2 + r])
             end
         end
-        push!(gens, p)
+        _aut_push_unsorted_gen!(aut, total_s)
     end
-    # Emit internal S_k generators for one representative class per Gq-orbit.
-    q_orbits = Gq.orbits
+
+    # Emit internal S_k generators (support 2 and sz) for one representative class per orbit.
     @inbounds for c in 1:q
         q_orbits[c] == c || continue
         sz = csize[c]
         sz >= 2 || continue
         o = coff[c]
-        p_swap = collect(1:n)
-        a = cmem[o]
-        b = cmem[o + 1]
-        p_swap[a] = b
-        p_swap[b] = a
-        push!(gens, p_swap)
+        _aut_push_transposition!(aut, cmem[o], cmem[o + 1])
         if sz >= 3
-            p_cyc = collect(1:n)
-            for r in 0:(sz - 2)
-                p_cyc[cmem[o + r]] = cmem[o + r + 1]
+            if length(aut.tmp_dom) < sz
+                resize!(aut.tmp_dom, sz)
+                resize!(aut.tmp_img, sz)
             end
-            p_cyc[cmem[o + sz - 1]] = cmem[o]
-            push!(gens, p_cyc)
+            for r in 0:(sz - 2)
+                aut.tmp_dom[r + 1] = Int32(cmem[o + r])
+                aut.tmp_img[r + 1] = Int32(cmem[o + r + 1])
+            end
+            aut.tmp_dom[sz] = Int32(cmem[o + sz - 1])
+            aut.tmp_img[sz] = Int32(cmem[o])
+            _aut_push_unsorted_gen!(aut, sz)
         end
     end
 
     # Compute exact orbits directly from Gq-orbits and class memberships in O(n).
-    orbit_min = fill(typemax(Int), q)
+    orbit_min = ws.twins.orbit_min
+    resize!(orbit_min, q)
+    @inbounds for c in 1:q
+        orbit_min[c] = typemax(Int)
+    end
     @inbounds for c in 1:q
         rc = q_orbits[c]
-        o = coff[c]
         mv = orbit_min[rc]
-        for idx in o:(coff[c + 1] - 1)
+        for idx in coff[c]:(coff[c + 1] - 1)
             v = cmem[idx]
             v < mv && (mv = v)
         end
         orbit_min[rc] = mv
     end
-    orbits = Vector{Int}(undef, n)
+    orbs = aut.orbits
     @inbounds for c in 1:q
         mv = orbit_min[q_orbits[c]]
         for idx in coff[c]:(coff[c + 1] - 1)
-            orbits[cmem[idx]] = mv
+            orbs[cmem[idx]] = mv
         end
     end
 
-    factors = Int[]
-    order = Gq.order
+    order = Gq_order
     if iszero(order)
-        for f in Gq.factors
-            f > 1 && push!(factors, f)
+        @inbounds for f in level.q_factors
+            f > 1 && push!(aut.factors, f)
         end
     elseif order > 1
-        push!(factors, order)
+        push!(aut.factors, order)
     end
     @inbounds for c in 1:q
         sz = csize[c]
         sz >= 2 || continue
         for k in 2:sz
-            push!(factors, k)
+            push!(aut.factors, k)
             if !iszero(order)
                 order, overflowed = Base.mul_with_overflow(order, k)
                 overflowed && (order = 0)
             end
         end
     end
-    return AutomorphismGroup(order, factors, orbits, gens)
+    iszero(order) || empty!(aut.factors)
+    return order
 end
 
-function _automorphism_group_from_general(
-    general::DirectedCanonicalizationWorkspace, n::Int, total::Int
-)::AutomorphismGroup
-    gens = _extract_recorded_generators(general.recorded, n, total)
-    orbits = Int[_directed_orbit_root(general, v) for v in 1:n]
-    factors = collect(view(general.order_factors, 1:(total + 1)))
-    return AutomorphismGroup(_directed_reported_order(general), factors, orbits, gens)
+function _twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
+    _aut_reset!(aut, n)
+    _aut_push_transposition!(aut, 1, 2)
+    if n >= 3
+        if length(aut.tmp_dom) < n
+            resize!(aut.tmp_dom, n)
+            resize!(aut.tmp_img, n)
+        end
+        @inbounds for v in 1:(n - 1)
+            aut.tmp_dom[v] = Int32(v)
+            aut.tmp_img[v] = Int32(v + 1)
+        end
+        @inbounds aut.tmp_dom[n] = Int32(n)
+        @inbounds aut.tmp_img[n] = Int32(1)
+        _aut_push_sorted_gen!(aut, n)
+    end
+    @inbounds for v in 1:n
+        aut.orbits[v] = 1
+    end
+    order = 1
+    for k in 2:n
+        push!(aut.factors, k)
+        if !iszero(order)
+            order, overflowed = Base.mul_with_overflow(order, k)
+            overflowed && (order = 0)
+        end
+    end
+    iszero(order) || empty!(aut.factors)
+    return order
 end
 
-function _run_packed_automorphism_group(
+function _automorphism_group_components_uniform!(
+    ws::CanonicalizationWorkspace,
+    g::ColoredMultigraph{D},
+    n::Int,
+    count::Int;
+    twin_free::Bool=false,
+) where {D}
+    order = _components_uniform_core!(
+        ws, g, n, count; compute_canon=false, compute_aut=true, twin_free=twin_free
+    )
+    return _aut_view(ws.aut, n, order)
+end
+
+function _run_packed_automorphism_group!(
+    ws::CanonicalizationWorkspace,
     general::DirectedCanonicalizationWorkspace,
     buffer::DirectedCanonicalizationBuffer,
     p::PackedRefinementScratch{N,W,I},
     g::ColoredMultigraph{D},
     n::Int,
     twin_free::Bool,
-)::AutomorphismGroup where {N,W,I<:Unsigned,D}
+) where {N,W,I<:Unsigned,D}
     general.recording = true
     general.find_canonical = false
     general.known_twin_free = twin_free
-    empty!(general.recorded)
+    _clear_recorded!(general)
     try
         _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
     finally
@@ -1876,22 +1770,19 @@ function _run_packed_automorphism_group(
         general.find_canonical = true
         general.known_twin_free = false
     end
-    return _automorphism_group_from_general(general, n, n)
+    order = _aut_from_general!(ws.aut, general, n, n)
+    return _aut_view(ws.aut, n, order)
 end
 
-function _automorphism_group_uniform_no_twins(
+function _automorphism_group_uniform_no_twins!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
-)::AutomorphismGroup where {D}
+) where {D}
     if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-        gens = Vector{Vector{Int}}()
-        order = _try_automorphism_group_structural!(ws.structural, gens, g, n)
+        order = _try_canonicalize_structural_connected!(
+            ws.structural, g, n; need_canon=false, save_aut=true
+        )
         if order >= 0
-            return AutomorphismGroup(
-                order,
-                collect(ws.structural.factors),
-                _orbits_from_generators(n, gens),
-                gens,
-            )
+            return _aut_from_structural!(ws, n, order)
         end
     end
     if n <= 128 ||
@@ -1904,10 +1795,12 @@ function _automorphism_group_uniform_no_twins(
             p64 = _ensure_packed64!(kernel)
             status = _pb_load_multigraph!(p64, g, n)
             if status == 1
-                return _run_packed_automorphism_group(general, buffer, p64, g, n, twin_free)
+                return _run_packed_automorphism_group!(
+                    ws, general, buffer, p64, g, n, twin_free
+                )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
-                return _automorphism_group_components_uniform(
+                return _automorphism_group_components_uniform!(
                     ws, g, n, count; twin_free=twin_free
                 )
             end
@@ -1915,12 +1808,12 @@ function _automorphism_group_uniform_no_twins(
             p128 = _ensure_packed128!(kernel)
             status = _pb_load_multigraph!(p128, g, n)
             if status == 1
-                return _run_packed_automorphism_group(
-                    general, buffer, p128, g, n, twin_free
+                return _run_packed_automorphism_group!(
+                    ws, general, buffer, p128, g, n, twin_free
                 )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
-                return _automorphism_group_components_uniform(
+                return _automorphism_group_components_uniform!(
                     ws, g, n, count; twin_free=twin_free
                 )
             end
@@ -1928,12 +1821,12 @@ function _automorphism_group_uniform_no_twins(
             p256 = _ensure_packed256!(kernel)
             status = _pb_load_multigraph!(p256, g, n)
             if status == 1
-                return _run_packed_automorphism_group(
-                    general, buffer, p256, g, n, twin_free
+                return _run_packed_automorphism_group!(
+                    ws, general, buffer, p256, g, n, twin_free
                 )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
-                return _automorphism_group_components_uniform(
+                return _automorphism_group_components_uniform!(
                     ws, g, n, count; twin_free=twin_free
                 )
             end
@@ -1941,12 +1834,12 @@ function _automorphism_group_uniform_no_twins(
             p512 = _ensure_packed512!(kernel)
             status = _pb_load_multigraph!(p512, g, n)
             if status == 1
-                return _run_packed_automorphism_group(
-                    general, buffer, p512, g, n, twin_free
+                return _run_packed_automorphism_group!(
+                    ws, general, buffer, p512, g, n, twin_free
                 )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
-                return _automorphism_group_components_uniform(
+                return _automorphism_group_components_uniform!(
                     ws, g, n, count; twin_free=twin_free
                 )
             end
@@ -1955,7 +1848,7 @@ function _automorphism_group_uniform_no_twins(
 
     count = _weak_components_multigraph!(ws.components, g)
     if count > 1
-        return _automorphism_group_components_uniform(ws, g, n, count; twin_free=twin_free)
+        return _automorphism_group_components_uniform!(ws, g, n, count; twin_free=twin_free)
     end
     _reserve!(ws, n)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
@@ -1966,7 +1859,7 @@ function _automorphism_group_uniform_no_twins(
     general.recording = true
     general.find_canonical = false
     general.known_twin_free = twin_free
-    empty!(general.recorded)
+    _clear_recorded!(general)
     try
         _canonicalize_directed_queue!(
             buffer, kernel, queue.rows, sparse, g.colors; compute_inverse=false
@@ -1976,7 +1869,93 @@ function _automorphism_group_uniform_no_twins(
         general.find_canonical = true
         general.known_twin_free = false
     end
-    return _automorphism_group_from_general(general, n, n)
+    order = _aut_from_general!(ws.aut, general, n, n)
+    return _aut_view(ws.aut, n, order)
+end
+
+function _automorphism_group_twin_quotient!(
+    ws::CanonicalizationWorkspace, ::ColoredMultigraph{D}, n::Int, q::Int, depth::Int
+) where {D}
+    tw = ws.twins
+    if q == 1
+        order = _twin_fill_symmetric_group!(ws.aut, n)
+        return _aut_view(ws.aut, n, order)
+    end
+    level = _ensure_twin_level!(tw, depth)
+    _twin_save_partition!(level, tw, n, q)
+    qgraph = _build_twin_quotient!(tw, Val(D), q)
+    Gq = if q >= 65
+        q2 = _detect_twins!(tw, qgraph, q)
+        if q2 < q
+            _automorphism_group_twin_quotient!(ws, qgraph, q, q2, depth + 1)
+        else
+            _automorphism_group_uniform_no_twins!(ws, qgraph, q; twin_free=true)
+        end
+    else
+        _automorphism_group_uniform_no_twins!(ws, qgraph, q; twin_free=false)
+    end
+    order = _twin_lift_aut!(ws, n, q, level, Gq.order)
+    return _aut_view(ws.aut, n, order)
+end
+
+"""
+    automorphism_group!(ws, g)
+
+Compute the automorphism group of `g` using the reusable workspace `ws` and return an
+[`AutomorphismGroup`](@ref) viewing `ws`.
+
+The result equals that of [`automorphism_group`](@ref) and is valid until the next call on
+`ws`; `copy` detaches it. After warmup, repeated calls allocate zero bytes across connected,
+structural, twin-rich, disconnected, directed and large graphs.
+
+See also [`CanonicalizationWorkspace`](@ref), [`automorphism_group`](@ref),
+[`canonicalize_with_group!`](@ref).
+"""
+function automorphism_group!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
+) where {D}
+    n = num_vertices(g)
+    if n == 0
+        _aut_reset!(ws.aut, 0)
+        return _aut_view(ws.aut, 0, 1)
+    elseif n == 1
+        _aut_reset!(ws.aut, 1)
+        @inbounds ws.aut.orbits[1] = 1
+        return _aut_view(ws.aut, 1, 1)
+    end
+    if _uniform_edge_colors(g)
+        if _all_unit_multiplicities(g.multiplicities)
+            if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
+                order = _try_canonicalize_structural_connected!(
+                    ws.structural, g, n; need_canon=false, save_aut=true
+                )
+                if order >= 0
+                    return _aut_from_structural!(ws, n, order)
+                end
+            end
+            if n >= 65
+                q = _detect_twins!(ws.twins, g, n)
+                n - q >= max(16, n >> 4) &&
+                    return _automorphism_group_twin_quotient!(ws, g, n, q, 1)
+                return _automorphism_group_uniform_no_twins!(ws, g, n; twin_free=(q == n))
+            end
+        end
+        return _automorphism_group_uniform_no_twins!(ws, g, n; twin_free=false)
+    end
+    n_orig = _load_entries!(ws, g)
+    total = length(ws.colors)
+    _reserve!(ws, total)
+    if _weak_components!(ws.components, ws.sources, ws.targets, total) > 1
+        order = _components_general_core!(
+            ws, n_orig, total; compute_canon=false, compute_aut=true
+        )
+        return _aut_view(ws.aut, n_orig, order)
+    end
+    _kernel!(
+        ws, ws.colors, ws.sources, ws.targets, total; record=true, find_canonical=false
+    )
+    order = _aut_from_general!(ws.aut, ws.kernels[1].general, n_orig, total)
+    return _aut_view(ws.aut, n_orig, order)
 end
 
 """
@@ -1985,7 +1964,8 @@ end
 Return the automorphism group of the graph `g` as an [`AutomorphismGroup`](@ref).
 
 Automorphisms preserve vertex and edge colors. The group holds its exact order, the orbits of the
-vertices and a generating set.
+vertices and a sparse-support generating set. Loops use [`automorphism_group!`](@ref) with a
+reusable [`CanonicalizationWorkspace`](@ref).
 
 # Examples
 ```jldoctest
@@ -1995,99 +1975,367 @@ julia> group_order(G), orbits(G)
 (8, [1, 1, 1, 1])
 ```
 """
-function automorphism_group(g::ColoredMultigraph{D}) where {D}
+function automorphism_group(g::ColoredMultigraph)
     n = num_vertices(g)
-    n == 0 && return AutomorphismGroup(1, Int[], Int[], Vector{Int}[])
-    n == 1 && return AutomorphismGroup(1, Int[], [1], Vector{Int}[])
-    ws = CanonicalizationWorkspace()
-    if _uniform_edge_colors(g)
-        if _all_unit_multiplicities(g.multiplicities)
-            if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-                gens = Vector{Vector{Int}}()
-                order = _try_automorphism_group_structural!(ws.structural, gens, g, n)
-                if order >= 0
-                    return AutomorphismGroup(
-                        order,
-                        collect(ws.structural.factors),
-                        _orbits_from_generators(n, gens),
-                        gens,
-                    )
-                end
+    n == 0 && return AutomorphismGroup(0, 1, Int[], Int[], Int[1], Int32[], Int32[])
+    n == 1 && return AutomorphismGroup(1, 1, Int[], Int[1], Int[1], Int32[], Int32[])
+    return copy(automorphism_group!(CanonicalizationWorkspace(), g))
+end
+
+# --- Single-pass canonicalize_with_group! ---
+
+function _run_packed_with_group!(
+    ws::CanonicalizationWorkspace,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    buffer::DirectedCanonicalizationBuffer,
+    p::PackedRefinementScratch{N,W,I},
+    g::ColoredMultigraph{D},
+    n::Int,
+    twin_free::Bool,
+) where {N,W,I<:Unsigned,D}
+    if !D && (g.num_edges == n - 1 || g.num_edges == n)
+        ss = ws.structural
+        struct_order = _try_canonicalize_structural_connected!(
+            ss, g, n; need_canon=true, save_aut=true
+        )
+        if struct_order >= 0
+            G = _aut_from_structural!(ws, n, struct_order)
+            c = Canonicalization(
+                view(ss.ord, 1:n),
+                view(ss.rank, 1:n),
+                struct_order,
+                view(ws.aut.factors, 1:length(ws.aut.factors)),
+            )
+            return (c, G)
+        end
+    end
+    general = kernel.general
+    general.recording = true
+    general.find_canonical = true
+    general.known_twin_free = twin_free
+    _clear_recorded!(general)
+    try
+        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
+    finally
+        general.recording = false
+        general.find_canonical = true
+        general.known_twin_free = false
+    end
+    order = _aut_from_general!(ws.aut, general, n, n)
+    G = _aut_view(ws.aut, n, order)
+    c = Canonicalization(
+        view(buffer.canonical_to_old, 1:n),
+        view(buffer.old_to_canonical, 1:n),
+        order,
+        view(ws.aut.factors, 1:length(ws.aut.factors)),
+    )
+    return (c, G)
+end
+
+function _canonicalize_with_group_components_uniform!(
+    ws::CanonicalizationWorkspace,
+    g::ColoredMultigraph{D},
+    n::Int,
+    count::Int;
+    twin_free::Bool=false,
+) where {D}
+    order = _components_uniform_core!(
+        ws, g, n, count; compute_canon=true, compute_aut=true, twin_free=twin_free
+    )
+    cs = ws.components
+    G = _aut_view(ws.aut, n, order)
+    c = Canonicalization(
+        view(cs.permutation, 1:n),
+        view(cs.rank, 1:n),
+        order,
+        view(ws.aut.factors, 1:length(ws.aut.factors)),
+    )
+    return (c, G)
+end
+
+function _canonicalize_with_group_connected_uniform!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
+) where {D}
+    ss = ws.structural
+    struct_order = _try_canonicalize_structural_connected!(
+        ss, g, n; need_canon=true, save_aut=true
+    )
+    if struct_order >= 0
+        G = _aut_from_structural!(ws, n, struct_order)
+        c = Canonicalization(
+            view(ss.ord, 1:n),
+            view(ss.rank, 1:n),
+            struct_order,
+            view(ws.aut.factors, 1:length(ws.aut.factors)),
+        )
+        return (c, G)
+    end
+    _reserve!(ws, n)
+    kernel, buffer = ws.kernels[1], ws.buffers[1]
+    general = kernel.general
+    if n <= 64
+        _load_entries!(ws, g)
+        _kernel!(ws, ws.colors, ws.sources, ws.targets, n; record=true, find_canonical=true)
+    else
+        queue = _ensure_queue!(kernel)
+        _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
+        sparse = DirectedSparseGCGraph(n, queue.rows)
+        general.recording = true
+        general.find_canonical = true
+        general.known_twin_free = twin_free
+        _clear_recorded!(general)
+        try
+            _canonicalize_directed_queue!(buffer, kernel, queue.rows, sparse, g.colors)
+        finally
+            general.recording = false
+            general.find_canonical = true
+            general.known_twin_free = false
+        end
+    end
+    order = _aut_from_general!(ws.aut, general, n, n)
+    G = _aut_view(ws.aut, n, order)
+    c = Canonicalization(
+        view(buffer.canonical_to_old, 1:n),
+        view(buffer.old_to_canonical, 1:n),
+        order,
+        view(ws.aut.factors, 1:length(ws.aut.factors)),
+    )
+    return (c, G)
+end
+
+function _canonicalize_with_group_uniform_no_twins!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
+) where {D}
+    if n <= 128 ||
+        (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
+        (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
+        _reserve!(ws, n)
+        kernel, buffer = ws.kernels[1], ws.buffers[1]
+        if n <= 64
+            p64 = _ensure_packed64!(kernel)
+            status = _pb_load_multigraph!(p64, g, n)
+            if status == 1
+                return _run_packed_with_group!(ws, kernel, buffer, p64, g, n, twin_free)
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_with_group_components_uniform!(
+                    ws, g, n, count; twin_free=twin_free
+                )
             end
-            if n >= 65
-                q = _detect_twins!(ws.twins, g, n)
-                n - q >= max(16, n >> 4) &&
-                    return _automorphism_group_twin_quotient(ws, g, n, q)
-                return _automorphism_group_uniform_no_twins(ws, g, n; twin_free=(q == n))
+        elseif n <= 128
+            p128 = _ensure_packed128!(kernel)
+            status = _pb_load_multigraph!(p128, g, n)
+            if status == 1
+                return _run_packed_with_group!(ws, kernel, buffer, p128, g, n, twin_free)
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_with_group_components_uniform!(
+                    ws, g, n, count; twin_free=twin_free
+                )
+            end
+        elseif n <= 256
+            p256 = _ensure_packed256!(kernel)
+            status = _pb_load_multigraph!(p256, g, n)
+            if status == 1
+                return _run_packed_with_group!(ws, kernel, buffer, p256, g, n, twin_free)
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_with_group_components_uniform!(
+                    ws, g, n, count; twin_free=twin_free
+                )
+            end
+        else
+            p512 = _ensure_packed512!(kernel)
+            status = _pb_load_multigraph!(p512, g, n)
+            if status == 1
+                return _run_packed_with_group!(ws, kernel, buffer, p512, g, n, twin_free)
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_with_group_components_uniform!(
+                    ws, g, n, count; twin_free=twin_free
+                )
             end
         end
-        return _automorphism_group_uniform_no_twins(ws, g, n; twin_free=false)
+    end
+    if _uniform_edge_colors(g)
+        count = _weak_components_multigraph!(ws.components, g)
+        if count == 1
+            return _canonicalize_with_group_connected_uniform!(
+                ws, g, n; twin_free=twin_free
+            )
+        else
+            return _canonicalize_with_group_components_uniform!(
+                ws, g, n, count; twin_free=twin_free
+            )
+        end
     end
     n_orig = _load_entries!(ws, g)
     total = length(ws.colors)
     _reserve!(ws, total)
-    kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.general
-    general.recording = true
-    general.find_canonical = false
-    empty!(general.recorded)
-    try
-        if total <= 64
-            dense = ws.dense
-            length(dense) < total * total && resize!(dense, min(ws.capacity, 64)^2)
-            fill!(view(dense, 1:(total * total)), 0)
-            for index in eachindex(ws.sources)
-                dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
-            end
-            graph = DirectedGCGraph(total, dense)
-            _canonicalize_directed_queue!(buffer, kernel, graph, ws.colors)
-        else
-            queue = _ensure_queue!(kernel)
-            _directed_rows_from_edgelist!(
-                queue.rows,
-                queue.cursor,
-                ws.edge_starts,
-                ws.edge_by_target,
-                ws.edge_order,
-                ws.sources,
-                ws.targets,
-                total,
-            )
-            sparse = DirectedSparseGCGraph(total, queue.rows)
-            _canonicalize_directed_queue!(
-                buffer, kernel, queue.rows, sparse, ws.colors; compute_inverse=false
-            )
-        end
-    finally
-        general.recording = false
-        general.find_canonical = true
+    if _weak_components!(ws.components, ws.sources, ws.targets, total) > 1
+        order = _components_general_core!(
+            ws, n_orig, total; compute_canon=true, compute_aut=true
+        )
+        cs = ws.components
+        G = _aut_view(ws.aut, n_orig, order)
+        c = Canonicalization(
+            view(cs.permutation, 1:n_orig),
+            view(cs.rank, 1:n_orig),
+            order,
+            view(ws.aut.factors, 1:length(ws.aut.factors)),
+        )
+        return (c, G)
     end
-    return _automorphism_group_from_general(general, n_orig, total)
+    _kernel!(ws, ws.colors, ws.sources, ws.targets, total; record=true, find_canonical=true)
+    order = _aut_from_general!(ws.aut, ws.kernels[1].general, n_orig, total)
+    buffer = ws.buffers[1]
+    G = _aut_view(ws.aut, n_orig, order)
+    c = Canonicalization(
+        view(buffer.canonical_to_old, 1:n_orig),
+        view(buffer.old_to_canonical, 1:n_orig),
+        order,
+        view(ws.aut.factors, 1:length(ws.aut.factors)),
+    )
+    return (c, G)
 end
 
-function group_order(G::AutomorphismGroup)::BigInt
-    return iszero(G.order) ? prod(BigInt, G.factors) : BigInt(G.order)
+function _canonicalize_with_group_twin_quotient!(
+    ws::CanonicalizationWorkspace, ::ColoredMultigraph{D}, n::Int, q::Int
+) where {D}
+    tw = ws.twins
+    perm = tw.perm
+    rank = tw.rank
+    resize!(perm, n)
+    resize!(rank, n)
+    if q == 1
+        @inbounds for v in 1:n
+            perm[v] = v
+            rank[v] = v
+        end
+        order = _twin_fill_symmetric_group!(ws.aut, n)
+        G = _aut_view(ws.aut, n, order)
+        c = Canonicalization(
+            view(perm, 1:n),
+            view(rank, 1:n),
+            order,
+            view(ws.aut.factors, 1:length(ws.aut.factors)),
+        )
+        return (c, G)
+    end
+    level = _ensure_twin_level!(tw, 1)
+    _twin_save_partition!(level, tw, n, q)
+    qgraph = _build_twin_quotient!(tw, Val(D), q)
+    cQ, Gq = _canonicalize_with_group_uniform_no_twins!(ws, qgraph, q)
+    q_perm = canonical_permutation(cQ)
+    coff = level.class_offsets
+    cmem = level.class_members
+    pos = 0
+    @inbounds for qp in 1:q
+        c_id = q_perm[qp]
+        for idx in coff[c_id]:(coff[c_id + 1] - 1)
+            v = cmem[idx]
+            pos += 1
+            perm[pos] = v
+            rank[v] = pos
+        end
+    end
+    order = _twin_lift_aut!(ws, n, q, level, Gq.order)
+    G = _aut_view(ws.aut, n, order)
+    c = Canonicalization(
+        view(perm, 1:n),
+        view(rank, 1:n),
+        order,
+        view(ws.aut.factors, 1:length(ws.aut.factors)),
+    )
+    return (c, G)
 end
-function group_order(::Type{Int}, G::AutomorphismGroup)::Int
-    iszero(G.order) &&
-        throw(OverflowError("the automorphism group order does not fit in an Int"))
-    return G.order
+
+"""
+    canonicalize_with_group!(ws, g) -> Tuple{Canonicalization, AutomorphismGroup}
+
+Compute both the canonical labeling and the full automorphism group of `g` in a single pass
+using the reusable workspace `ws`.
+
+Both returned objects view `ws` and are valid until the next call on `ws`; `copy` detaches
+either one. After warmup, repeated calls allocate zero bytes.
+
+See also [`canonicalize_with_group`](@ref), [`canonicalize!`](@ref),
+[`automorphism_group!`](@ref).
+"""
+function canonicalize_with_group!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
+) where {D}
+    n = num_vertices(g)
+    if n == 0
+        empty_i = view(ws.colors, 1:0)
+        _aut_reset!(ws.aut, 0)
+        return (Canonicalization(empty_i, empty_i, 1, empty_i), _aut_view(ws.aut, 0, 1))
+    elseif n == 1
+        ss = ws.structural
+        resize!(ss.ord, 1)
+        resize!(ss.rank, 1)
+        @inbounds ss.ord[1] = 1
+        @inbounds ss.rank[1] = 1
+        _aut_reset!(ws.aut, 1)
+        @inbounds ws.aut.orbits[1] = 1
+        return (
+            Canonicalization(
+                view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ws.aut.factors, 1:0)
+            ),
+            _aut_view(ws.aut, 1, 1),
+        )
+    end
+    if 129 <= n <= 8192 &&
+        (D ? g.num_edges <= 36 * n : 2 * g.num_edges <= 72 * n) &&
+        _uniform_edge_colors(g) &&
+        _all_unit_multiplicities(g.multiplicities)
+        if !D && (g.num_edges == n - 1 || g.num_edges == n)
+            ss = ws.structural
+            struct_order = _try_canonicalize_structural_connected!(
+                ss, g, n; need_canon=true, save_aut=true
+            )
+            if struct_order >= 0
+                G = _aut_from_structural!(ws, n, struct_order)
+                c = Canonicalization(
+                    view(ss.ord, 1:n),
+                    view(ss.rank, 1:n),
+                    struct_order,
+                    view(ws.aut.factors, 1:length(ws.aut.factors)),
+                )
+                return (c, G)
+            end
+        end
+        if _has_low_degree_diversity!(ws.twins, g, n)
+            q = _detect_twins!(ws.twins, g, n)
+            n - q >= max(16, n >> 4) &&
+                return _canonicalize_with_group_twin_quotient!(ws, g, n, q)
+            q == n &&
+                return _canonicalize_with_group_uniform_no_twins!(ws, g, n; twin_free=true)
+        end
+    end
+    return _canonicalize_with_group_uniform_no_twins!(ws, g, n; twin_free=false)
 end
-has_trivial_automorphisms(G::AutomorphismGroup)::Bool = isone(G.order)
 
 """
-    orbits(G)
+    canonicalize_with_group(g) -> Tuple{Canonicalization, AutomorphismGroup}
 
-Return, for each vertex, the smallest vertex of its orbit under the automorphism group `G`.
+Return `(c, G)`, the canonical labeling and the automorphism group of `g`, computed in a
+single search pass.
+
+Each call allocates its own workspace and returns detached copies; loops use
+[`canonicalize_with_group!`](@ref).
+
+# Examples
+```jldoctest
+julia> g = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> c, G = canonicalize_with_group(g);
+
+julia> group_order(c) == group_order(G) == 8
+true
+```
 """
-orbits(G::AutomorphismGroup) = G.orbits
-
-"""
-    generators(G)
-
-Return permutations that generate the automorphism group `G`.
-
-Each permutation lists images: `p[v]` is the image of vertex `v`. The identity group has no
-generators.
-"""
-generators(G::AutomorphismGroup) = G.generators
+function canonicalize_with_group(g::ColoredMultigraph)
+    c, G = canonicalize_with_group!(CanonicalizationWorkspace(), g)
+    return (copy(c), copy(G))
+end
