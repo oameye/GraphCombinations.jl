@@ -196,11 +196,11 @@ function _directed_queue_prepare!(
 )::Nothing
     n = graph.num_vertices
     multiplicities = graph.multiplicities
-    if length(rows.out_targets) < n * n
-        for edges in (rows.out_targets, rows.out_weights, rows.in_sources, rows.in_weights)
-            resize!(edges, n * n)
-        end
-    end
+    needed = n * n
+    length(rows.out_targets) < needed && resize!(rows.out_targets, needed)
+    length(rows.out_weights) < needed && resize!(rows.out_weights, needed)
+    length(rows.in_sources) < needed && resize!(rows.in_sources, needed)
+    length(rows.in_weights) < needed && resize!(rows.in_weights, needed)
     rows.num_vertices = n
     @inbounds for vertex in 1:(n + 1)
         rows.in_offsets[vertex] = 0

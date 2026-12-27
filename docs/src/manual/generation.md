@@ -9,6 +9,7 @@ A generation problem fixes the vertices and how many edge ends each one carries.
 ```@docs
 generate_graphs
 foreach_graph
+canonical_generate
 GeneratedGraph
 Connectivity
 ```
