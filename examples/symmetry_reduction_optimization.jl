@@ -221,7 +221,7 @@ G_php = automorphism_group(g_php)
 # $x \le_{\mathrm{lex}} \sigma(x)$ along the non-fixed support of $\sigma$, using auxiliary
 # prefix-equality variables $y_j$ ($j = 1, \dots, s - 1$).
 
-function lex_leader_clauses(perm::Vector{Int}, nvars::Int, next_aux::Int)
+function lex_leader_clauses(perm::AbstractVector{<:Integer}, nvars::Int, next_aux::Int)
     ## Extract variable support (literals moved by perm, skipping pure fixed points)
     support = [v for v in 1:nvars if perm[v] != v]
     isempty(support) && return Vector{Int}[], next_aux

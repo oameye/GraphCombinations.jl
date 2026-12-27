@@ -123,7 +123,7 @@ G_riemann = automorphism_group(riemann_pure)
 # **Zero-tensor theorem:** If any generator $\sigma \in \operatorname{Aut}(T)$ satisfies
 # $\chi(\sigma) = -1$, then $T = \chi(\sigma)\,T = -T$, so $T \equiv 0$ identically!
 
-function parity_character(t1::TensorTerm, t2::TensorTerm, perm::Vector{Int})
+function parity_character(t1::TensorTerm, t2::TensorTerm, perm::AbstractVector{<:Integer})
     ## `perm` satisfies `relabel(t1.graph, perm) == t2.graph`, so vertex u in t1 maps to rank[u] in t2.
     rank = invperm(perm)
     fwd = Set(t2.antisym_pairs)
