@@ -47,6 +47,7 @@ mutable struct CanonicalizationWorkspace
     edge_order::Vector{Int}
     components::ComponentScratch
     structural::StructuralScratch
+    twins::TwinScratch
 end
 
 function CanonicalizationWorkspace()
@@ -63,6 +64,7 @@ function CanonicalizationWorkspace()
         Int[],
         ComponentScratch(),
         StructuralScratch(),
+        TwinScratch(),
     )
 end
 
@@ -351,6 +353,62 @@ end
 # assigned color by color and, within one color, by component order, so principle 6 holds and
 # isomorphic graphs get the same image. A run of `k` identical components contributes the
 # factors `2, ..., k` to the group order.
+# In-place O(n log n) worst-case, zero-allocation heapsort for permutation indices.
+function _heapsort!(v::Vector{Int}, n::Int, lt::F)::Nothing where {F}
+    n <= 1 && return nothing
+    @inbounds for start in (n >> 1):-1:1
+        root = start
+        val = v[root]
+        while true
+            child = root << 1
+            child > n && break
+            if child < n && lt(v[child], v[child + 1])
+                child += 1
+            end
+            if lt(val, v[child])
+                v[root] = v[child]
+                root = child
+            else
+                break
+            end
+        end
+        v[root] = val
+    end
+    @inbounds for last in n:-1:2
+        val = v[last]
+        v[last] = v[1]
+        root = 1
+        lim = last - 1
+        while true
+            child = root << 1
+            child > lim && break
+            if child < lim && lt(v[child], v[child + 1])
+                child += 1
+            end
+            if lt(val, v[child])
+                v[root] = v[child]
+                root = child
+            else
+                break
+            end
+        end
+        v[root] = val
+    end
+    return nothing
+end
+
+struct _ColorPosLess
+    colors::Vector{Int}
+    position::Vector{Int}
+end
+
+@inline function (lt::_ColorPosLess)(a::Int, b::Int)::Bool
+    @inbounds begin
+        ca, cb = lt.colors[a], lt.colors[b]
+        return ca != cb ? ca < cb : lt.position[a] < lt.position[b]
+    end
+end
+
 function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total::Int)
     cs = ws.components
     component, colors = cs.component, ws.colors
@@ -445,12 +503,7 @@ function _canonicalize_components!(ws::CanonicalizationWorkspace, n::Int, total:
         cs.permutation[k] = cs.canonical[i]
         cs.position[cs.canonical[i]] = k
     end
-    position = cs.position
-    sort!(
-        cs.permutation;
-        alg=QuickSort,
-        lt=(a, b) -> (colors[a], position[a]) < (colors[b], position[b]),
-    )
+    _heapsort!(cs.permutation, total, _ColorPosLess(colors, cs.position))
     for i in 1:total
         cs.rank[cs.permutation[i]] = i
     end
@@ -739,12 +792,7 @@ function _canonicalize_components_uniform!(
                 cs.position[v] = k
             end
         end
-        position = cs.position
-        sort!(
-            cs.permutation;
-            alg=QuickSort,
-            lt=(a, b) -> (gcolors[a], position[a]) < (gcolors[b], position[b]),
-        )
+        _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
         @inbounds for i in 1:n
             cs.rank[cs.permutation[i]] = i
         end
@@ -837,36 +885,9 @@ function _canonicalize_connected_uniform!(
     end
 end
 
-# --- Verbs ---
-
-"""
-    canonicalize!(ws, g)
-
-Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
-
-`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
-result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
-workspace canonicalizes a builder of one edge color without allocating; a builder with several
-edge colors is first converted to a graph.
-
-See also [`CanonicalizationWorkspace`](@ref).
-"""
-function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
-    n = num_vertices(g)
-    if n == 0
-        empty = view(ws.colors, 1:0)
-        return Canonicalization(empty, empty, 1, empty)
-    elseif n == 1
-        ss = ws.structural
-        resize!(ss.ord, 1)
-        resize!(ss.rank, 1)
-        @inbounds ss.ord[1] = 1
-        @inbounds ss.rank[1] = 1
-        empty!(ss.factors)
-        return Canonicalization(
-            view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
-        )
-    end
+function _canonicalize_uniform_no_twins!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int
+) where {D}
     if n <= 128 ||
         (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
         (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
@@ -983,6 +1004,131 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
         end
     end
     return _run_kernel!(ws, _load_entries!(ws, g))
+end
+
+function _canonicalize_twin_quotient!(
+    ws::CanonicalizationWorkspace, ::ColoredMultigraph{D}, n::Int, q::Int
+) where {D}
+    tw = ws.twins
+    perm = tw.perm
+    rank = tw.rank
+    factors = tw.factors
+    resize!(perm, n)
+    resize!(rank, n)
+    empty!(factors)
+
+    if q == 1
+        @inbounds for v in 1:n
+            perm[v] = v
+            rank[v] = v
+        end
+        order = 1
+        for k in 2:n
+            push!(factors, k)
+            if !iszero(order)
+                order, overflowed = Base.mul_with_overflow(order, k)
+                overflowed && (order = 0)
+            end
+        end
+        return Canonicalization(
+            view(perm, 1:n), view(rank, 1:n), order, view(factors, 1:length(factors))
+        )
+    end
+
+    qgraph = _build_twin_quotient!(tw, Val(D), q)
+    cQ = _canonicalize_uniform_no_twins!(ws, qgraph, q)
+    q_perm = canonical_permutation(cQ)
+
+    pos = 0
+    coff = tw.class_offsets
+    cmem = tw.class_members
+    @inbounds for qp in 1:q
+        c = q_perm[qp]
+        for idx in coff[c]:(coff[c + 1] - 1)
+            v = cmem[idx]
+            pos += 1
+            perm[pos] = v
+            rank[v] = pos
+        end
+    end
+
+    order = cQ.order
+    if iszero(order)
+        for f in cQ.factors
+            f > 1 && push!(factors, f)
+        end
+    elseif order > 1
+        push!(factors, order)
+    end
+    csize = tw.class_size
+    @inbounds for c in 1:q
+        sz = csize[c]
+        sz >= 2 || continue
+        for k in 2:sz
+            push!(factors, k)
+            if !iszero(order)
+                order, overflowed = Base.mul_with_overflow(order, k)
+                overflowed && (order = 0)
+            end
+        end
+    end
+    return Canonicalization(
+        view(perm, 1:n), view(rank, 1:n), order, view(factors, 1:length(factors))
+    )
+end
+
+# --- Verbs ---
+
+"""
+    canonicalize!(ws, g)
+
+Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
+
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
+result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. A warmed
+workspace canonicalizes a builder of one edge color without allocating; a builder with several
+edge colors is first converted to a graph.
+
+See also [`CanonicalizationWorkspace`](@ref).
+"""
+function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
+    n = num_vertices(g)
+    if n == 0
+        empty = view(ws.colors, 1:0)
+        return Canonicalization(empty, empty, 1, empty)
+    elseif n == 1
+        ss = ws.structural
+        resize!(ss.ord, 1)
+        resize!(ss.rank, 1)
+        @inbounds ss.ord[1] = 1
+        @inbounds ss.rank[1] = 1
+        empty!(ss.factors)
+        return Canonicalization(
+            view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
+        )
+    end
+    if 129 <= n <= 8192 &&
+        (D ? g.num_edges <= 36 * n : 2 * g.num_edges <= 72 * n) &&
+        _uniform_edge_colors(g) &&
+        _all_unit_multiplicities(g.multiplicities)
+        if !D && (g.num_edges == n - 1 || g.num_edges == n)
+            ss = ws.structural
+            struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+            if struct_order >= 0
+                return Canonicalization(
+                    view(ss.ord, 1:n),
+                    view(ss.rank, 1:n),
+                    struct_order,
+                    view(ss.factors, 1:length(ss.factors)),
+                )
+            end
+        end
+        if _has_low_degree_diversity!(ws.twins, g, n)
+            q = _detect_twins!(ws.twins, g, n)
+            n - q >= max(16, n >> 4) && return _canonicalize_twin_quotient!(ws, g, n, q)
+        end
+    end
+    return _canonicalize_uniform_no_twins!(ws, g, n)
 end
 
 function canonicalize!(ws::CanonicalizationWorkspace, b::GraphBuilder{G}) where {G}

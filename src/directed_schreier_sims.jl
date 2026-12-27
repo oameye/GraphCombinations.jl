@@ -1,6 +1,7 @@
 # --- Incremental Schreier-Sims BSGS and targeted experimental walks ---
 
-const _SS_MAX_PERMS = 512
+# Dynamic BSGS generator ceiling (scales with vertex count so huge bases never drop generators).
+@inline _ss_max_perms(n::Int)::Int = max(4096, 8 * n)
 
 @inline function _ss_rand!(ss::DirectedSchreierSimsScratch)::UInt64
     x = ss.rng_state + UInt64(0x9e3779b97f4a7c15)
@@ -97,9 +98,10 @@ end
 
 function _ss_alloc_perm!(ss::DirectedSchreierSimsScratch, n::Int, h::Vector{Int32})::Int
     p = ss.num_perms + 1
-    p > _SS_MAX_PERMS && return 0
+    max_p = _ss_max_perms(n)
+    p > max_p && return 0
     if p > ss.perm_cap || p * n > length(ss.perms)
-        new_cap = min(_SS_MAX_PERMS, max(p, 2 * ss.perm_cap, 32))
+        new_cap = min(max_p, max(p, 2 * ss.perm_cap, 32))
         ss.perm_cap = new_cap
         resize!(ss.perms, new_cap * n)
         resize!(ss.inv_perms, new_cap * n)
@@ -254,7 +256,7 @@ function _ss_sift_perm_and_add!(
             return d
         end
         wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
-        if wlen >= 128
+        if wlen >= 1024
             _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
             wlen = 0
         end
@@ -330,7 +332,7 @@ function _ss_sift_word_and_add!(
         end
         wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
         iszero(wlen) && !materialized && return 0
-        if wlen >= 128
+        if wlen >= 1024
             if !materialized
                 for v in 1:n
                     h[v] = Int32(v)
