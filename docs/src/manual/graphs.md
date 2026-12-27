@@ -66,3 +66,14 @@ foreach(color -> push_vertex!(b, color), [1, 2, 3])
 foreach(edge -> push!(b, edge), [1 => 3, 2 => 3, 3 => 3])
 ColoredGraph(b) == g
 ```
+
+## Interoperability with Graphs.jl
+
+When `Graphs.jl` is loaded, `ColoredGraph(g[, colors])` and `ColoredDiGraph(g[, colors])`
+convert from `Graphs.AbstractGraph`, and `Graphs.SimpleGraph(g)` / `Graphs.SimpleDiGraph(g)`
+convert simple graphs back. The canonicalization and symmetry verbs (`canonicalize`,
+`canonicalize!`, `canonical_form`, `canonical_hash128`, `canonical_hash128!`, `is_isomorphic`,
+`is_isomorphic!`, `isomorphism`, `isomorphism!`, `automorphism_group`, `automorphism_group!`,
+`canonicalize_with_group`, and `canonicalize_with_group!`) also accept `Graphs.SimpleGraph` and
+`Graphs.SimpleDiGraph` directly (with optional vertex color vectors), loading their adjacency
+lists into a [`CanonicalizationWorkspace`](@ref) without allocating on warmed calls.

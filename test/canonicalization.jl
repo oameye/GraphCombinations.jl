@@ -903,6 +903,7 @@ end
     G_big2 = automorphism_group(k22_22)
     @test group_order(restrict_to(G_big2, 1:22)) == factorial(big(22))
 end
+
 @testset "Frontier kernels: queue trace abort, walk leaf hashing, blueprint replay, shallow BFS" begin
     rng = Random.MersenneTwister(305)
 
@@ -1054,5 +1055,181 @@ end
             @test group_order(cp) == expected_order
             @test canonical_form(gp, cp) == cf
         end
+    end
+end
+
+@testset "canonical_hash128! and 5-stage zero-alloc is_isomorphic! / isomorphism!" begin
+    rng = Random.Xoshiro(401)
+
+    # Rook(4) vs Shrikhande: 16-vertex 6-regular cospectral strongly regular graphs (1-WL blind).
+    rook4_idx(r, c) = 4 * (r - 1) + c
+    rook4 = ColoredGraph(
+        16,
+        [
+            rook4_idx(r1, c1) => rook4_idx(r2, c2) for
+            r1 in 1:4, c1 in 1:4, r2 in 1:4, c2 in 1:4 if
+            (r1 == r2 && c1 < c2) || (c1 == c2 && r1 < r2)
+        ],
+    )
+    shrik_steps = ((1, 0), (0, 1), (1, 1))
+    shrik_edges = Pair{Int,Int}[]
+    for r in 0:3, c in 0:3
+        u = 4 * r + c + 1
+        for (dr, dc) in shrik_steps
+            v = 4 * mod(r + dr, 4) + mod(c + dc, 4) + 1
+            u < v && push!(shrik_edges, u => v)
+            v < u && push!(shrik_edges, v => u)
+        end
+    end
+    shrikhande = ColoredGraph(16, unique(shrik_edges))
+
+    @test canonical_hash128(rook4) != canonical_hash128(shrikhande)
+    @test !is_isomorphic(rook4, shrikhande)
+    @test isomorphism(rook4, shrikhande) === nothing
+
+    # Relabeling invariance and witness correctness on Rook(4) and Shrikhande.
+    ws = CanonicalizationWorkspace()
+    out16 = Vector{Int}(undef, 16)
+    for g in (rook4, shrikhande)
+        h_ref = canonical_hash128(g)
+        for _ in 1:5
+            p = Random.randperm(rng, 16)
+            gp = relabel(g, p)
+            @test canonical_hash128(gp) == h_ref
+            @test canonical_hash128!(ws, gp) == h_ref
+            c = canonicalize!(ws, gp)
+            @test canonical_hash128!(ws, gp, c) == h_ref
+            @test is_isomorphic!(ws, g, gp)
+            q = isomorphism!(ws, g, gp)
+            @test q !== nothing && relabel(g, q) == gp
+            @test isomorphism!(out16, ws, g, gp)
+            @test relabel(g, out16) == gp
+        end
+    end
+
+    # Distinct hashes across directed vs undirected, empty, single-vertex, loops, edge colors, multiedges.
+    @test canonical_hash128(ColoredGraph(0, Pair{Int,Int}[])) !=
+        canonical_hash128(ColoredDiGraph(0, Pair{Int,Int}[]))
+    @test canonical_hash128(ColoredGraph([1], [(1, 1, 1)])) !=
+        canonical_hash128(ColoredGraph([1], [(1, 1, 2)]))
+    @test canonical_hash128(ColoredGraph([1], [(1, 1, 1)])) !=
+        canonical_hash128(ColoredGraph([1], [(1, 1, 1), (1, 1, 1)]))
+    @test is_isomorphic!(
+        ws, ColoredGraph(0, Pair{Int,Int}[]), ColoredGraph(0, Pair{Int,Int}[])
+    )
+    @test is_isomorphic!(ws, ColoredGraph([2], [(1, 1, 3)]), ColoredGraph([2], [(1, 1, 3)]))
+    @test !is_isomorphic!(
+        ws, ColoredGraph([2], [(1, 1, 3)]), ColoredGraph([2], [(1, 1, 4)])
+    )
+    @test !is_isomorphic!(
+        ws, ColoredGraph([1, 2], Pair{Int,Int}[]), ColoredGraph([1, 1], Pair{Int,Int}[])
+    )
+    let g_empty = ColoredGraph([2, 1, 2, 1], Pair{Int,Int}[]),
+        h_empty = ColoredGraph([1, 2, 1, 2], Pair{Int,Int}[]),
+        out4 = Vector{Int}(undef, 4)
+
+        @test is_isomorphic!(ws, g_empty, h_empty)
+        @test isomorphism!(out4, ws, g_empty, h_empty)
+        @test relabel(g_empty, out4) == h_empty
+    end
+
+    # Stage 4 rejection: two non-isomorphic graphs with identical group order (trivial Aut),
+    # identical degree sequence and edge count.
+    noniso_a = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 3, 2 => 5])
+    noniso_b = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 4, 2 => 4])
+    @test !is_isomorphic!(ws, noniso_a, noniso_b)
+    @test isomorphism!(ws, noniso_a, noniso_b) === nothing
+
+    # Broad corpus for relabeling invariance + zero-allocation verification:
+    # undirected, directed, colored, multi-edge, disconnected, n = 16, 100, 200.
+    undir_16 = rook4
+    dir_16 = _random_graph(rng, ColoredDiGraph, 16, 40, 2, 1)
+    colored_multi_16 = _random_graph(rng, ColoredGraph, 16, 36, 3, 3)
+    disc_16 = ColoredGraph(
+        [1, 1, 1, 1, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 2],
+        [
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 1,
+            5 => 6,
+            6 => 7,
+            7 => 8,
+            9 => 10,
+            10 => 11,
+            11 => 12,
+            12 => 9,
+            13 => 14,
+            14 => 15,
+            15 => 16,
+        ],
+    )
+    undir_100 = ColoredGraph(
+        [mod1(i, 4) for i in 1:100],
+        [i => j for i in 1:100 for j in (i + 1):100 if rand(rng) < 0.08],
+    )
+    dir_100 = ColoredDiGraph(
+        [mod1(i, 3) for i in 1:100],
+        [i => j for i in 1:100 for j in 1:100 if i != j && rand(rng) < 0.05],
+    )
+    undir_200 = ColoredGraph(
+        [mod1(i, 5) for i in 1:200],
+        [i => j for i in 1:200 for j in (i + 1):200 if rand(rng) < 0.03],
+    )
+    dir_200 = ColoredDiGraph(
+        [mod1(i, 4) for i in 1:200],
+        [i => j for i in 1:200 for j in 1:200 if i != j && rand(rng) < 0.02],
+    )
+
+    alloc_cases = (
+        undir_16, dir_16, colored_multi_16, disc_16, undir_100, dir_100, undir_200, dir_200
+    )
+
+    ws_alloc = CanonicalizationWorkspace()
+    for g in alloc_cases
+        n = num_vertices(g)
+        p = Random.randperm(rng, n)
+        gp = relabel(g, p)
+        out = Vector{Int}(undef, n)
+
+        # Warm up.
+        h1 = canonical_hash128!(ws_alloc, g)
+        h2 = canonical_hash128!(ws_alloc, gp)
+        @test h1 == h2
+        @test is_isomorphic!(ws_alloc, g, gp)
+        @test isomorphism!(out, ws_alloc, g, gp)
+        @test relabel(g, out) == gp
+
+        # Also test non-isomorphic pair (flip color of one vertex or add edge).
+        mod_colors = copy(vertex_colors(gp))
+        mod_colors[1] += 100
+        g_diff = typeof(g)(mod_colors, expanded_edges(gp))
+        @test !is_isomorphic!(ws_alloc, g, g_diff)
+        @test !isomorphism!(out, ws_alloc, g, g_diff)
+        @test canonical_hash128!(ws_alloc, g) != canonical_hash128!(ws_alloc, g_diff)
+
+        # Verify 0 B allocations after warmup.
+        alloc_hash = @allocated canonical_hash128!(ws_alloc, g)
+        alloc_iso_pos = @allocated is_isomorphic!(ws_alloc, g, gp)
+        alloc_iso_neg = @allocated is_isomorphic!(ws_alloc, g, g_diff)
+        alloc_map_pos = @allocated isomorphism!(out, ws_alloc, g, gp)
+        alloc_map_neg = @allocated isomorphism!(out, ws_alloc, g, g_diff)
+        if iszero(Base.JLOptions().code_coverage)
+            @test alloc_hash == 0
+            @test alloc_iso_pos == 0
+            @test alloc_iso_neg == 0
+            @test alloc_map_pos == 0
+            @test alloc_map_neg == 0
+        end
+    end
+
+    # Also check 0 B on 1-WL-blind non-isomorphic pair (Rook(4) vs Shrikhande).
+    is_isomorphic!(ws_alloc, rook4, shrikhande)
+    isomorphism!(out16, ws_alloc, rook4, shrikhande)
+    alloc_srg_iso = @allocated is_isomorphic!(ws_alloc, rook4, shrikhande)
+    alloc_srg_map = @allocated isomorphism!(out16, ws_alloc, rook4, shrikhande)
+    if iszero(Base.JLOptions().code_coverage)
+        @test alloc_srg_iso == 0
+        @test alloc_srg_map == 0
     end
 end

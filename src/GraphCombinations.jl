@@ -41,6 +41,7 @@ include("automorphism_group.jl")
 include("canonical_structural.jl")
 include("canonical_twins.jl")
 include("canonicalization.jl")
+include("canonical_hash.jl")
 include("generation_api.jl")
 include("matching_signs.jl")
 include("lattice_clusters.jl")
@@ -70,12 +71,16 @@ export canonicalize,
     canonicalize_with_group!,
     CanonicalizationWorkspace,
     canonical_form,
+    canonical_hash128,
+    canonical_hash128!,
     canonical_permutation,
     canonical_rank,
     has_trivial_automorphisms,
     group_order,
     is_isomorphic,
+    is_isomorphic!,
     isomorphism,
+    isomorphism!,
     automorphism_group,
     automorphism_group!,
     AutomorphismGroup,

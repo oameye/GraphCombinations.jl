@@ -47,13 +47,34 @@ colored = ColoredGraph([2, 1, 1, 1, 1, 1], [i => mod1(i + 1, 6) for i in 1:6])
 group_order(c), group_order(canonicalize(colored))
 ```
 
+## Canonical hashing
+
+When graphs are deduplicated in large tables or streamed through a loop, building a relabeled
+canonical graph allocates a new value on every call. [`canonical_hash128`](@ref) and
+[`canonical_hash128!`](@ref) hash the canonical vertex colors and sorted canonical edges
+directly into a `UInt128` digest without materializing [`canonical_form`](@ref).
+
+```@docs
+canonical_hash128
+canonical_hash128!
+```
+
+```@example canon
+canonical_hash128(cycle) == canonical_hash128(scrambled)
+```
+
 ## Isomorphism
 
-Isomorphism tests are canonical forms compared. When we also need the map between two graphs, we compose one canonical permutation with the inverse of the other.
+Isomorphism tests filter non-isomorphic pairs through fast degree-multiset and 1-WL checks
+before canonicalizing, and verify candidate bijections directly against the adjacency lists.
+Loops reuse a [`CanonicalizationWorkspace`](@ref) via [`is_isomorphic!`](@ref) and
+[`isomorphism!`](@ref).
 
 ```@docs
 is_isomorphic
+is_isomorphic!
 isomorphism
+isomorphism!
 ```
 
 ```@example canon
