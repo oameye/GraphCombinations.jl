@@ -1,0 +1,5 @@
+Manifest.toml
+native_libs/
+src_cache/
+*.json
+*.csv
