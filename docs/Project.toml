@@ -11,9 +11,6 @@ Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Literate = "98b081ad-f1c9-55d3-8b20-4c87d4299306"
 
-[sources]
-GraphCombinations = {path = "/home/oameye/Projects/GraphCombinations.jl/.claude/worktrees/w1-docs-ex"}
-
 [compat]
 CairoMakie = "0.15.8"
 Documenter = "1.16.1"

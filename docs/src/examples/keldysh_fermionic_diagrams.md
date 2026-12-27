@@ -2,98 +2,184 @@
 EditURL = "../../../examples/keldysh_fermionic_diagrams.jl"
 ```
 
-# 2PI Vacuum Diagrams and Causal Keldysh Fermions
+# 2PI Vacuum Diagrams, Diagram Calculus, and Causal Keldysh Fermions
 
-This example demonstrates two workflows from many-body quantum field theory:
+This example demonstrates four workflows from many-body quantum field theory:
 
-1. Enumerating the 2-particle irreducible (2PI) Luttinger-Ward vacuum topologies
-   $\Phi[G]$ [Luttinger1960, Cornwall1974](@cite) of scalar $\phi^4$ theory from two
-   through five loops.
-2. Generating directed fermionic Keldysh diagrams via [`PortMatching`](@ref), combining
-   exact Grassmann parity cancellation ([`GraphCombinations.MatchingSigns`](@ref)) with
-   online causal pruning through a custom [`GraphCombinations.AbstractTransport`](@ref).
+1. Native in-flight 2PI pruning via [`generate_graphs`](@ref)`(p, Connected; irreducibility=TwoPI)`
+   and [`GraphConstraints`](@ref) for the Luttinger-Ward vacuum functional $\Phi[G]$
+   [Luttinger1960, Cornwall1974](@cite) from two through six loops, serialized with compact
+   [`nickel_index`](@ref) strings [Batkovich2014](@cite).
+2. Symbolic diagram calculus: computing the skeleton self-energy $\Sigma[G] = 2 \delta\Phi/\delta G$
+   and 2PI four-point kernel $\Gamma_{\text{2PI}}^{(4)}[G] = \delta\Sigma/\delta G$ with
+   [`functional_derivative`](@ref) and verifying exact [`cut_edges`](@ref) symmetry-factor
+   identities.
+3. Direct $(-N_f)^L$ fermion-loop weighting via [`FermionLoopTransport`](@ref) and exact
+   Grassmann parity cancellation via [`GraphCombinations.MatchingSigns`](@ref).
+4. Online causal pruning of directed spin-$\frac{1}{2}$ Keldysh Hubbard diagrams through a
+   custom [`GraphCombinations.AbstractTransport`](@ref).
 
 ````@example keldysh_fermionic_diagrams
 using GraphCombinations
 import GraphCombinations as GC
 ````
 
-## 2PI Luttinger-Ward Vacuum Topologies ($\Phi[G]$)
+## 1. Native In-Flight 2PI Pruning for $\Phi[G]$ (2 to 6 Loops)
 
 A vacuum diagram of $\phi^4$ theory with $k$ quartic interaction vertices has $2k$ edges
-and $L = 2k - k + 1 = k + 1$ loops. A connected vacuum diagram belongs to the 2PI
-Luttinger-Ward functional $\Phi[G]$ [Luttinger1960, Cornwall1974](@cite) if it cannot be
-disconnected by cutting any one propagator (no bridges) or any two propagators (no
-two-edge cut). On a single vertex ($k = 1$), the two-loop figure-eight double tadpole is
-trivially 2PI because deleting any edges leaves a single connected vertex.
+and $L = 2k - k + 1 = k + 1$ loops. It belongs to the 2-particle irreducible (2PI)
+Luttinger-Ward functional $\Phi[G]$ [Luttinger1960, Cornwall1974](@cite) if it is
+connected and cannot be disconnected by cutting any one or two propagators (3-edge-connected;
+on a single vertex, the 2-loop figure-eight double tadpole is trivially 2PI).
+
+Instead of enumerating all connected diagrams and filtering afterwards, passing
+`irreducibility=TwoPI` invokes McKay's edge-augmentation canonical construction path
+[McKay1998](@cite) with sound monotone in-flight 2PI pruning. We verify exact agreement
+against post-hoc [`satisfies_constraints`](@ref) filtering through 5 loops ($k = 1..4$)
+and extend to 6 loops ($k = 5$) in milliseconds.
 
 ````@example keldysh_fermionic_diagrams
-function is_connected_after_cut(n::Int, edges, skip1::Int, skip2::Int)
-    n <= 1 && return true
-    parent = collect(1:n)
-    function root(v::Int)
-        while parent[v] != v
-            parent[v] = parent[parent[v]]
-            v = parent[v]
-        end
-        return v
-    end
-    for (idx, (u, v, _)) in enumerate(edges)
-        (idx == skip1 || idx == skip2) && continue
-        ru, rv = root(u), root(v)
-        ru != rv && (parent[ru] = rv)
-    end
-    r1 = root(1)
-    return all(v -> root(v) == r1, 1:n)
-end
+two_pi_constraints = GraphConstraints(; connectivity=Connected, irreducibility=TwoPI)
+scratch = PruningScratch()
 
-function is_2pi(g::ColoredGraph)
-    n = num_vertices(g)
-    n <= 1 && return true
-    edges = expanded_edges(g)
-    m = length(edges)
-    for i in 1:m
-        is_connected_after_cut(n, edges, i, 0) || return false
-        for j in (i + 1):m
-            is_connected_after_cut(n, edges, i, j) || return false
-        end
-    end
-    return true
-end
-````
-
-We generate all connected $\phi^4$ vacuum topologies for $k = 1, 2, 3, 4$ ($L = 2, 3, 4, 5$
-loops), filter for 2PI topologies, and check their exact symmetry factors against the
-textbook values ($S = 8$ at 2 loops, $48$ at 3 loops, $48$ at 4 loops, and $32, 128$ at
-5 loops).
-
-````@example keldysh_fermionic_diagrams
 lw_table = NamedTuple[]
-for k in 1:4
+phi_terms_to_5loop = Tuple{ColoredGraph,Rational{BigInt}}[]
+
+for k in 1:5
     p = DegreeHistogram([0, 0, 0, k])
-    conn = generate_graphs(p, Connected)
-    two_pi = filter(r -> is_2pi(r.graph), conn)
+    two_pi = generate_graphs(p, Connected; irreducibility=TwoPI)
+    conn_count = if k <= 4
+        conn = generate_graphs(p, Connected)
+        post_filtered = filter(
+            r -> satisfies_constraints(scratch, r.graph, two_pi_constraints), conn
+        )
+        @assert [(r.graph, r.weight) for r in two_pi] == [(r.graph, r.weight) for r in post_filtered]
+        length(conn)
+    else
+        missing
+    end
     sym_factors = sort!([symmetry_factor(p, r) for r in two_pi])
+    nickels = [nickel_index(r.graph) for r in two_pi]
+    if k <= 4
+        for r in two_pi
+            push!(phi_terms_to_5loop, (r.graph, 1 // symmetry_factor(p, r)))
+        end
+    end
     push!(
         lw_table,
         (;
             loops=k + 1,
             vertices=k,
-            connected=length(conn),
+            connected=conn_count,
             two_pi=length(two_pi),
             symmetry_factors=sym_factors,
+            nickel_indices=nickels,
         ),
     )
 end
-@assert [row.two_pi for row in lw_table] == [1, 1, 1, 2]
-@assert [row.symmetry_factors for row in lw_table] == [BigInt[8], BigInt[48], BigInt[48], BigInt[32, 128]]
+
+@assert [row.two_pi for row in lw_table] == [1, 1, 1, 2, 4]
+@assert [row.symmetry_factors for row in lw_table] == [BigInt[8], BigInt[48], BigInt[48], BigInt[32, 128], BigInt[16, 32, 120, 320]]
+@assert lw_table[1].nickel_indices == ["00|"]
+@assert lw_table[2].nickel_indices == ["1111||"]
 lw_table
 ````
 
-## Keldysh Fermionic `PortMatching` and Parity Cancellation
+## 2. Symbolic Diagram Calculus: $\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]$
 
-In the real-time Keldysh formalism in the classical/quantum ($c, q$) basis, a spin-$\frac{1}{2}$
-fermion carries four port colors:
+Differentiating the Luttinger-Ward functional $\Phi[G]$ with respect to the full propagator
+$G$ produces the exact skeleton self-energy expansion $\Sigma[G] = 2 \delta\Phi/\delta G$,
+and a second functional derivative produces the 2PI four-point Bethe-Salpeter kernel
+$\Gamma_{\text{2PI}}^{(4)}[G] = \delta\Sigma/\delta G$.
+
+First we verify the exact [`cut_edges`](@ref) orbit symmetry-factor identity
+$M_{\text{orbit}} / S(g) = 1 / S(g_{\text{cut}})$ across every 2PI vacuum diagram up to
+5 loops:
+
+````@example keldysh_fermionic_diagrams
+for (g, inv_S) in phi_terms_to_5loop
+    cuts = cut_edges(g)
+    for (g_cut, mult_orbit) in cuts
+        @assert mult_orbit * inv_S == 1 // symmetry_factor(g_cut)
+    end
+end
+````
+
+Now we chain [`functional_derivative`](@ref) directly from $\Phi[G]$ to $\Sigma[G]$
+(`symmetry_convention=:real` applies the factor of 2 for real scalar fields) and then to
+$\Gamma_{\text{2PI}}^{(4)}[G]$. Every self-energy diagram obtained by cutting a single
+propagator of a 2PI vacuum graph is guaranteed to be 1PI ([`is_1pi`](@ref)):
+
+````@example keldysh_fermionic_diagrams
+sigma_terms = functional_derivative(phi_terms_to_5loop; symmetry_convention=:real)
+external_stubs(g::ColoredGraph) = findall(v -> vertex_color(g, v) > 1, 1:num_vertices(g))
+@assert all(
+    is_1pi(scratch, g; external_vertices=external_stubs(g)) for (g, _) in sigma_terms
+)
+
+# Check exact 1-loop tadpole (w = 1/2) and 2-loop sunset (w = 1/6) self-energy weights:
+sigma_by_vertices = Dict{Int,Vector{Rational{BigInt}}}()
+for (g, w) in sigma_terms
+    n_int = num_vertices(g) - 2
+    push!(get!(Vector{Rational{BigInt}}, sigma_by_vertices, n_int), w)
+end
+@assert sort!(sigma_by_vertices[1]) == Rational{BigInt}[1 // 2]
+@assert sort!(sigma_by_vertices[2]) == Rational{BigInt}[1 // 6]
+@assert sort!(sigma_by_vertices[3]) == Rational{BigInt}[1 // 4]
+
+# Second functional derivative on the 1-to-3-vertex self-energy diagrams -> 2PI 4-point kernel:
+sigma_low = filter(pair -> num_vertices(pair[1]) <= 5, sigma_terms)
+gamma4_terms = functional_derivative(sigma_low; symmetry_convention=:complex)
+
+(;
+    phi_vacuum_diagrams=length(phi_terms_to_5loop),
+    sigma_skeleton_diagrams=length(sigma_terms),
+    sigma_weights_by_order=sort!(collect(pairs(sigma_by_vertices)); by=first),
+    gamma4_2pi_diagrams=length(gamma4_terms),
+    gamma4_weights=sort!([w for (_, w) in gamma4_terms]),
+)
+````
+
+## 3. Fermion Loop Weighting (`FermionLoopTransport`) and Parity Cancellation
+
+For directed fermionic graphs where each vertex carries at most one incoming and one
+outgoing port per fermion flavor, [`FermionLoopTransport`](@ref)`(nf)` tracks closed
+directed fermion loops incrementally during generation and weights each topology by
+$(-N_f)^L$ times its matching multiplicity.
+
+Consider a 3-vertex vacuum problem where every vertex has one outgoing and one incoming
+fermion port (`nf = 2` for spin-$\frac{1}{2}$). Comparing `FermionLoopTransport(BigInt(2))`
+against [`GraphCombinations.Multiplicities`](@ref) and [`count_fermion_loops`](@ref) verifies exact
+$(-N_f)^L$ weighting on every topology:
+
+````@example keldysh_fermionic_diagrams
+p_loops = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+nf = BigInt(2)
+loop_plain = generate_graphs(p_loops, AnyConnectivity)
+loop_weighted = generate_graphs(p_loops, AnyConnectivity, FermionLoopTransport(nf))
+
+plain_by_graph = Dict(r.graph => r.weight for r in loop_plain)
+loop_rows = NamedTuple[]
+for r in loop_weighted
+    L = count_fermion_loops(r.graph)
+    expected = (-nf)^L * plain_by_graph[r.graph]
+    @assert r.weight == expected
+    push!(
+        loop_rows,
+        (;
+            nickel=nickel_index(r.graph),
+            fermion_loops=L,
+            multiplicity=plain_by_graph[r.graph],
+            weighted=r.weight,
+        ),
+    )
+end
+@assert length(loop_rows) == 3
+loop_rows
+````
+
+Next, in the real-time Keldysh formalism in the classical/quantum ($c, q$) basis, a
+spin-$\frac{1}{2}$ fermion carries four port colors:
 
 - `1`: $c_\uparrow$ (classical, spin up),
 - `2`: $q_\uparrow$ (quantum, spin up),
@@ -114,11 +200,10 @@ for offset in (0, 2)
 end
 ````
 
-First, we observe exact weight-0 Grassmann parity cancellation with `MatchingSigns`. If a
-vertex carries two interchangeable fermionic ports of the same color (as in a spinless
-interaction $\bar{\psi}_c \bar{\psi}_c \psi_c \psi_q$), bosonic `Multiplicities()` keeps
-all 15 connected topologies while `MatchingSigns` cancels every single class to weight zero
-by Pauli exclusion.
+When a vertex carries two interchangeable fermionic ports of the same color (as in a
+spinless interaction $\bar{\psi}_c \bar{\psi}_c \psi_c \psi_q$), bosonic `Multiplicities()`
+keeps all 15 connected topologies while `MatchingSigns` cancels every single class to
+weight zero by Pauli exclusion.
 
 ````@example keldysh_fermionic_diagrams
 src_pauli = [1 0; 0 0; 2 0; 1 1]
@@ -136,7 +221,7 @@ pauli_fermionic = generate_graphs(p_pauli, Connected, GC.MatchingSigns(p_pauli))
 )
 ````
 
-## Online Causal Pruning with `AbstractTransport{BigInt}`
+## 4. Online Causal Pruning with `AbstractTransport{BigInt}`
 
 For a physical spin-$\frac{1}{2}$ Hubbard interaction on the Keldysh contour, every
 interaction vertex carries an odd number of quantum fields (one $q$ port and three $c$
@@ -241,12 +326,7 @@ unpruned, stats_unpruned = GC.generation_statistics(
 causal, stats_causal = GC.generation_statistics(
     p_hubbard, Connected, CausalFermionTransport(GC.MatchingSigns(p_hubbard))
 )
-````
 
-Cross-check: filtering the unpruned results post-hoc for causal acyclicity matches the
-online-pruned diagrams and signed weights identically.
-
-````@example keldysh_fermionic_diagrams
 function is_causally_acyclic(edges, n::Int)
     for (idx, e) in enumerate(edges)
         has_causal_cycle(view(edges, 1:idx), n, e) && return false

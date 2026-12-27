@@ -52,7 +52,10 @@ group_order(c), group_order(canonicalize(colored))
 When graphs are deduplicated in large tables or streamed through a loop, building a relabeled
 canonical graph allocates a new value on every call. [`canonical_hash128`](@ref) and
 [`canonical_hash128!`](@ref) hash the canonical vertex colors and sorted canonical edges
-directly into a `UInt128` digest without materializing [`canonical_form`](@ref).
+directly into a `UInt128` digest without materializing [`canonical_form`](@ref). Both
+accept `Graphs.SimpleGraph` and `Graphs.SimpleDiGraph` directly with `0 B` warmed
+allocations (see [Graphs and builders](@ref) and
+[High-throughput ego-net hashing](../examples/high_throughput_hashing.md)).
 
 ```@docs
 canonical_hash128

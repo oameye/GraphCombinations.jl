@@ -4,14 +4,19 @@ CurrentModule = GraphCombinations
 
 # Workspaces and performance
 
-A diagram engine canonicalizes the same few shapes of graph again and again, often millions of times. At that rate the cost of allocating search storage and graph values dominates the search itself. The package therefore separates the storage from the call: a workspace holds every buffer of the search, and a [`GraphBuilder`](@ref) holds the input graph.
+A diagram engine or graph-mining loop canonicalizes millions of small or medium graphs. At
+that rate, allocating search storage and intermediate graph objects dominates the search
+itself. The package separates storage from computation: a [`CanonicalizationWorkspace`](@ref)
+holds every reusable search buffer, and a [`GraphBuilder`](@ref) (or a `Graphs.SimpleGraph`
+/ `Graphs.SimpleDiGraph` passed directly) supplies the input graph.
 
 ```@docs
 CanonicalizationWorkspace
 canonicalize!
 ```
 
-We refill one builder with a small diagram and canonicalize it with one workspace. After the first call has sized the buffers, further calls allocate nothing:
+We refill one builder with a small diagram and canonicalize it with one workspace. After the
+first call sizes the buffers, subsequent calls allocate nothing:
 
 ```@example perf
 using GraphCombinations
@@ -31,13 +36,77 @@ allocations(ws, b)
 allocations(ws, b)
 ```
 
-The result of `canonicalize!` lives in the workspace, so we read what we need before the next call:
+The result of `canonicalize!` aliases workspace buffers, so read what you need before the
+next mutating call:
 
 ```@example perf
 c = canonicalize!(ws, load!(b))
 group_order(Int, c), canonical_form(b, c) == canonical_form(ColoredGraph(b))
 ```
 
-## Choosing a kernel
+## Zero-allocation workspace verbs
 
-`canonicalize`, `canonicalize!`, and [`automorphism_group`](@ref) choose among several search kernels. Simple connected trees and simple directed or undirected cycles (including individual components of forests and cycle unions) are canonicalized directly in `O(n)` time via exact AHU subtree hashing and Booth minimal rotation, with `O(n)` minimal wreath generator extraction for `automorphism_group`. Twin-rich simple graphs (`129..8192` vertices with low degree diversity) pass through exact `O(n + m)` true/false twin module quotienting before search. General simple graphs up to 64 vertices run on a single-word (`UInt64`) bitset kernel loaded directly from CSR; simple graphs of 65 to 128 vertices use a two-word (`UInt128`) bitset kernel; dense or directed simple graphs of 129 to 256 vertices use a four-word (`256`-bit) bitset kernel; dense simple graphs of 257 to 512 vertices use an eight-word (`512`-bit) bitset kernel; all three multi-word bitset kernels support Traces-style step-by-step mid-refinement trace aborts for 1-WL-blind graphs. Larger, sparse, or multi-edged graphs take a compact 2-queue sparse individualization-refinement search with 4-way unrolled neighbor bitset accumulation, `bestcell` target selection, monotone partition-count tie-breaking, and unbounded incremental Schreier-Sims targeted walks for high-symmetry search trees, building on the individualization-refinement framework of nauty and Traces [McKay2014](@cite). `automorphism_group` runs in automorphism-only mode (`find_canonical = false`), pruning branches as soon as their refinement trace diverges from the first leaf. The choice depends only on isomorphism invariants of the graph, such as its size, degree distribution, and whether it has repeated edges, so it never breaks canonicity. Search workspaces scale dynamically with actual search depth (`O(n + m)` initial allocation instead of `O(n^2)`), sub-workspaces are allocated lazily on first use, and a warmed [`CanonicalizationWorkspace`](@ref) canonicalizes both small and large graphs without allocating. A disconnected graph is split into its components first, which keeps symmetric copies of one component cheap. [Comparison with nauty, Traces, bliss, and dejavu](@ref) reports how these kernels compare with native C/C++ solvers.
+Every in-place workspace entrypoint reuses the same [`CanonicalizationWorkspace`](@ref) with
+`0 B` warmed allocations across both [`ColoredGraph`](@ref)/[`ColoredDiGraph`](@ref) and
+direct `Graphs.SimpleGraph`/`Graphs.SimpleDiGraph` inputs:
+
+- [`canonicalize!`](@ref), [`automorphism_group!`](@ref), and
+  [`canonicalize_with_group!`](@ref) for canonical labelings, orbits, and sparse generators;
+- [`canonical_hash128!`](@ref) for 128-bit canonical digests without materializing
+  [`canonical_form`](@ref);
+- [`is_isomorphic!`](@ref) and [`isomorphism!`](@ref) for 5-stage filtered isomorphism
+  testing and witness extraction.
+
+Because a `CanonicalizationWorkspace` is single-threaded and cheap to construct, parallel
+workloads allocate one workspace per task (see
+[High-throughput ego-net hashing](../examples/high_throughput_hashing.md)).
+
+## Multi-kernel solver architecture
+
+[`canonicalize`](@ref), [`canonicalize!`](@ref), and [`automorphism_group`](@ref) dispatch
+automatically based solely on isomorphism invariants (size, directedness, degree profile,
+multiplicity, and component structure), so kernel selection never affects canonicity:
+
+1. **Connected-component decomposition.** Disconnected graphs split into components first,
+   keeping symmetric copies of identical components inexpensive.
+2. **Linear-time structural kernels.** Simple trees and simple directed or undirected cycles
+   are canonicalized directly in `O(n)` time via exact AHU subtree hashing [Aho1974](@cite)
+   and Booth minimal rotation [Booth1980](@cite), with `O(n)` minimal wreath generator
+   extraction for `automorphism_group`.
+3. **Exact twin-module quotienting.** Twin-rich simple graphs (`129..8192` vertices with low
+   degree diversity) undergo exact `O(n + m)` true/false twin quotienting before search,
+   collapsing wreath products and blowups prior to individualization-refinement
+   [Anders2023](@cite).
+4. **Parametric packed bitset kernels (`PackedRefinementScratch{N,W,I}`).** Dense and small
+   simple graphs up to 512 vertices run on a unified parametric bitset refinement engine
+   instantiated at 64-bit (`Packed64`, `n <= 64`), 128-bit (`Packed128`, `65..128`), 256-bit
+   (`Packed256`, `129..256`), and 512-bit (`Packed512`, `257..512`) word widths, loaded
+   directly from CSR adjacency. All multi-word kernels support Traces-style step-by-step
+   mid-refinement trace aborts and shallow-BFS strongly-regular-graph (SRG) lookahead to
+   prune 1-WL-blind search trees early [McKay2014](@cite).
+5. **Compact 2-queue sparse solver.** Larger, sparse, or multi-edged graphs use a 2-queue
+   sparse individualization-refinement engine with 4-way unrolled neighbor bitset
+   accumulation, `bestcell` target selection, monotone partition-count tie-breaking, and
+   dynamic Schreier-Sims targeted walks with birthday-paradox leaf hashing and blueprint
+   replay for high-symmetry search trees [McKay2014, Junttila2007, Anders2021](@cite).
+   [`automorphism_group`](@ref) runs in automorphism-only mode (`find_canonical = false`),
+   pruning branches as soon as their refinement trace diverges from the first leaf.
+
+Search workspaces scale with actual search depth (`O(n + m)` initial allocation instead of
+`O(n^2)`), and sub-workspaces are allocated lazily on first use.
+
+## Standalone C-ABI (`--trim=safe`) and benchmark suite
+
+The repository ships two companion infrastructure directories alongside the core Julia
+package:
+
+- **`cabi/` (standalone C-ABI shared library):** compiles `libgraphcombinations.so` (or
+  `.dylib`/`.dll`) via `JuliaC` with `--trim=safe` (`make cabi`), exposing zero-based CSR
+  entrypoints (`gc_canonicalize_csr`, `gc_canonical_hash128_csr`,
+  `gc_automorphism_group_csr`, `gc_is_isomorphic_csr`) with reusable per-thread workspaces
+  for C, C++, Python (`ctypes`), and Rust callers.
+- **`benchmarks/solver_suite/` (8-solver benchmark harness):** compiles pinned native `-O3`
+  builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, `dejavu`, `sassy+Traces`,
+  `sassy+nauty`, and `sassy+bliss`, cross-verifies exact `log10(|Aut|)` agreement and `0 B`
+  allocations across core, extreme-frontier, and external DIMACS corpora, and generates
+  Dolan-More performance profiles. See [Comparison with nauty, Traces, bliss, and dejavu](@ref).

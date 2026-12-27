@@ -10,13 +10,21 @@ pages = [
         "Workspaces and performance" => "manual/performance.md",
     ],
     "Examples" => [
-        "Feynman diagrams" => "examples/phi_four_topologies.md",
-        "2PI vacuum and Keldysh fermions" => "examples/keldysh_fermionic_diagrams.md",
-        "Quantum LDPC code automorphisms" => "examples/qldpc_code_automorphisms.md",
-        "Symmetry reduction in optimization" => "examples/symmetry_reduction_optimization.md",
-        "Molecular isomers and symmetry" => "examples/molecular_isomers_symmetry.md",
-        "Breaking 1-WL on SRGs" => "examples/breaking_1wl_srg.md",
-        "Symbolic tensor canonicalization" => "examples/butler_portugal_tensors.md",
+        "Quantum physics and statistical mechanics" => [
+            "Feynman diagrams" => "examples/phi_four_topologies.md",
+            "2PI vacuum and Keldysh fermions" => "examples/keldysh_fermionic_diagrams.md",
+            "NLCE on frustrated lattices" => "examples/nlce_frustrated_lattice.md",
+        ],
+        "Quantum information, optimization, and chemistry" => [
+            "Quantum LDPC code automorphisms" => "examples/qldpc_code_automorphisms.md",
+            "Symmetry reduction in optimization" => "examples/symmetry_reduction_optimization.md",
+            "Molecular isomers and symmetry" => "examples/molecular_isomers_symmetry.md",
+        ],
+        "Combinatorics, tensors, and graph computing" => [
+            "Breaking 1-WL on SRGs" => "examples/breaking_1wl_srg.md",
+            "Symbolic tensor canonicalization" => "examples/butler_portugal_tensors.md",
+            "High-throughput ego-net hashing" => "examples/high_throughput_hashing.md",
+        ],
     ],
     "Benchmarks & solver comparison" => "comparison.md",
     "Developer manual" => [
