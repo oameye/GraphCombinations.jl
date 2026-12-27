@@ -30,6 +30,10 @@ mutable struct DirectedSparseRows
     # A refinement key is `out_count * key_scale + in_count`: `key_scale` exceeds every in-count,
     # so keys order as the pairs (out_count, in_count).
     key_scale::Int
+    # When true, `out_weights`/`in_weights` store categorical edge bundle IDs in `1:max_label`
+    # instead of additive multiplicities.
+    edge_colored::Bool
+    max_label::Int
     out_bits::Vector{UInt64}
     in_bits::Vector{UInt64}
 end
@@ -54,6 +58,8 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         0,
         0,
         1,
+        false,
+        0,
         UInt64[],
         UInt64[],
     )
@@ -375,10 +381,85 @@ function _directed_rows_complete!(
     rows.key_scale = rows.symmetric ? 1 : max_in_weight + 1
     Base.checked_add(Base.checked_mul(max_out_weight, rows.key_scale), max_in_weight)
     rows.simple = simple
+    rows.edge_colored = false
+    rows.max_label = 0
     rows.max_out_degree = max_out_degree
     rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
     rows.bits_ready = rows.bits && out_bits_ready && rows.symmetric
+    return nothing
+end
+
+# Completes `rows` whose out-rows carry categorical edge bundle IDs in `1:max_label`
+# (`max_label >= 2`). Skips additive weight-sum checks and sets `edge_colored = true`.
+function _directed_rows_complete_colored!(
+    rows::DirectedSparseRows, cursor::Vector{Int}, known_symmetric::Bool, max_label::Int
+)::Nothing
+    n = rows.num_vertices
+    count = @inbounds rows.out_offsets[n + 1] - 1
+    rows.words = cld(n, 64)
+    rows.edges_per_vertex = iszero(n) ? 0 : cld(count, n)
+    if known_symmetric
+        rows.symmetric = true
+    else
+        @inbounds rows.in_offsets[1] = 1
+        @inbounds for vertex in 1:n
+            rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
+            cursor[vertex] = rows.in_offsets[vertex]
+        end
+        out_offsets = rows.out_offsets
+        out_targets = rows.out_targets
+        out_weights = rows.out_weights
+        in_sources = rows.in_sources
+        in_weights = rows.in_weights
+        @inbounds for source in 1:n
+            for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
+                target = out_targets[edge]
+                slot = cursor[target]
+                in_sources[slot] = source
+                in_weights[slot] = out_weights[edge]
+                cursor[target] = slot + 1
+            end
+        end
+        symmetric = true
+        @inbounds for index in 1:(n + 1)
+            if out_offsets[index] != rows.in_offsets[index]
+                symmetric = false
+                break
+            end
+        end
+        if symmetric
+            @inbounds for edge in 1:count
+                if out_targets[edge] != in_sources[edge] ||
+                    out_weights[edge] != in_weights[edge]
+                    symmetric = false
+                    break
+                end
+            end
+        end
+        rows.symmetric = symmetric
+    end
+    max_degree = 0
+    max_out_degree = 0
+    @inbounds for vertex in 1:n
+        out_deg = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
+        in_deg = if known_symmetric
+            out_deg
+        else
+            rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
+        end
+        degree = out_deg + in_deg
+        degree > max_degree && (max_degree = degree)
+        out_deg > max_out_degree && (max_out_degree = out_deg)
+    end
+    rows.key_scale = 1
+    rows.simple = false
+    rows.edge_colored = true
+    rows.max_label = max_label
+    rows.max_out_degree = max_out_degree
+    rows.low_degree = 16 * max_degree <= n
+    rows.bits = false
+    rows.bits_ready = false
     return nothing
 end
 
@@ -997,12 +1078,224 @@ function _directed_queue_order_cell!(
     return _directed_queue_sort_cell!(scratch, start, stop)
 end
 
+const _EC_HASH_MASK = (Int(1) << 42) - 1
+const _EC_COUNT_INC = Int(1) << 42
+const _EC_COUNT_MAX = Int(0x3ffff) << 42
+
+# Categorical edge-colored neighbor accumulation for `rows.edge_colored == true`.
+# Every touched vertex receives a strictly positive key in `1:typemax(Int)` that depends only
+# on its multiset of `(direction, bundle_id)` edges to the splitter cell (100% relabeling-
+# invariant): exact for singleton splitters and small `L`, and exact/saturated neighbor count
+# paired with a 42-bit commutative SplitMix64 multiset sum for large `L`.
+function _directed_queue_accumulate_colored!(
+    scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
+)::Int
+    splitter_end = @inbounds scratch.cell_end[splitter_start]
+    splitter_size = splitter_end - splitter_start + 1
+    lab = scratch.lab
+    vstart = scratch.vertex_start
+    touched = scratch.touched
+    keys = scratch.keys
+    out_offsets = rows.out_offsets
+    out_targets = rows.out_targets
+    out_weights = rows.out_weights
+    symmetric = rows.symmetric
+    L = rows.max_label
+    touched_count = 0
+
+    if splitter_size == 1
+        member = @inbounds lab[splitter_start]
+        if symmetric
+            @inbounds for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                target = out_targets[edge]
+                iszero(vstart[target]) && continue
+                touched_count += 1
+                touched[touched_count] = target
+                keys[target] = out_weights[edge]
+            end
+            return touched_count
+        elseif L <= 1_000_000_000
+            s = L + 1
+            in_offsets = rows.in_offsets
+            in_sources = rows.in_sources
+            in_weights = rows.in_weights
+            @inbounds for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                target = out_targets[edge]
+                iszero(vstart[target]) && continue
+                touched_count += 1
+                touched[touched_count] = target
+                keys[target] = out_weights[edge]
+            end
+            @inbounds for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
+                source = in_sources[edge]
+                iszero(vstart[source]) && continue
+                k = keys[source]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = source
+                end
+                keys[source] = k + in_weights[edge] * s
+            end
+            return touched_count
+        end
+    end
+
+    B = splitter_size + 1
+    if symmetric
+        if L == 2 && B <= 2_000_000_000
+            @inbounds for pos in splitter_start:splitter_end
+                member = lab[pos]
+                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                    target = out_targets[edge]
+                    iszero(vstart[target]) && continue
+                    k = keys[target]
+                    if iszero(k)
+                        touched_count += 1
+                        touched[touched_count] = target
+                    end
+                    keys[target] = k + ifelse(out_weights[edge] == 1, 1, B)
+                end
+            end
+            return touched_count
+        elseif L == 3 && B <= 1_600_000
+            B2 = B * B
+            @inbounds for pos in splitter_start:splitter_end
+                member = lab[pos]
+                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                    target = out_targets[edge]
+                    iszero(vstart[target]) && continue
+                    k = keys[target]
+                    if iszero(k)
+                        touched_count += 1
+                        touched[touched_count] = target
+                    end
+                    w = out_weights[edge]
+                    keys[target] = k + (w == 1 ? 1 : (w == 2 ? B : B2))
+                end
+            end
+            return touched_count
+        elseif L == 4 && B <= 46_000
+            B2 = B * B
+            B3 = B2 * B
+            @inbounds for pos in splitter_start:splitter_end
+                member = lab[pos]
+                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                    target = out_targets[edge]
+                    iszero(vstart[target]) && continue
+                    k = keys[target]
+                    if iszero(k)
+                        touched_count += 1
+                        touched[touched_count] = target
+                    end
+                    w = out_weights[edge]
+                    inc = w == 1 ? 1 : (w == 2 ? B : (w == 3 ? B2 : B3))
+                    keys[target] = k + inc
+                end
+            end
+            return touched_count
+        end
+        @inbounds for pos in splitter_start:splitter_end
+            member = lab[pos]
+            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                target = out_targets[edge]
+                iszero(vstart[target]) && continue
+                k = keys[target]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = target
+                end
+                h = Int(
+                    _splitmix64(UInt64(out_weights[edge]) * UInt64(0x9e3779b97f4a7c15)) &
+                    UInt64(_EC_HASH_MASK),
+                )
+                hi = k & ~_EC_HASH_MASK
+                new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
+                keys[target] = new_hi | ((k + h) & _EC_HASH_MASK)
+            end
+        end
+        return touched_count
+    end
+
+    in_offsets = rows.in_offsets
+    in_sources = rows.in_sources
+    in_weights = rows.in_weights
+    if L == 2 && B <= 46_000
+        B2 = B * B
+        B3 = B2 * B
+        @inbounds for pos in splitter_start:splitter_end
+            member = lab[pos]
+            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+                target = out_targets[edge]
+                iszero(vstart[target]) && continue
+                k = keys[target]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = target
+                end
+                keys[target] = k + ifelse(out_weights[edge] == 1, 1, B)
+            end
+            for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
+                source = in_sources[edge]
+                iszero(vstart[source]) && continue
+                k = keys[source]
+                if iszero(k)
+                    touched_count += 1
+                    touched[touched_count] = source
+                end
+                keys[source] = k + ifelse(in_weights[edge] == 1, B2, B3)
+            end
+        end
+        return touched_count
+    end
+
+    @inbounds for pos in splitter_start:splitter_end
+        member = lab[pos]
+        for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
+            target = out_targets[edge]
+            iszero(vstart[target]) && continue
+            k = keys[target]
+            if iszero(k)
+                touched_count += 1
+                touched[touched_count] = target
+            end
+            h = Int(
+                _splitmix64(UInt64(out_weights[edge]) * UInt64(0x9e3779b97f4a7c15)) &
+                UInt64(_EC_HASH_MASK),
+            )
+            hi = k & ~_EC_HASH_MASK
+            new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
+            keys[target] = new_hi | ((k + h) & _EC_HASH_MASK)
+        end
+        for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
+            source = in_sources[edge]
+            iszero(vstart[source]) && continue
+            k = keys[source]
+            if iszero(k)
+                touched_count += 1
+                touched[touched_count] = source
+            end
+            h = Int(
+                _splitmix64(
+                    (UInt64(in_weights[edge]) * UInt64(0xbf58476d1ce4e5b9)) ⊻
+                    UInt64(0x517cc1b727220a95),
+                ) & UInt64(_EC_HASH_MASK),
+            )
+            hi = k & ~_EC_HASH_MASK
+            new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
+            keys[source] = new_hi | ((k + h) & _EC_HASH_MASK)
+        end
+    end
+    return touched_count
+end
+
 # Adds every splitter member's edges to the keys of its neighbors and lists the touched
 # vertices; returns their number. `lab[splitter_start:splitter_end]` is read directly
 # because `_directed_queue_accumulate!` does not mutate `lab`.
 @inline function _directed_queue_accumulate!(
     scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
+    rows.edge_colored &&
+        return _directed_queue_accumulate_colored!(scratch, rows, splitter_start)
     splitter_end = @inbounds scratch.cell_end[splitter_start]
     splitter_size = splitter_end - splitter_start + 1
     lab = scratch.lab
