@@ -867,7 +867,9 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
             view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
         )
     end
-    if n <= 128 || (n <= 256 && (D || 2 * g.num_edges > 4 * n))
+    if n <= 128 ||
+        (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
+        (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
         _reserve!(ws, n)
         kernel, buffer = ws.kernels[1], ws.buffers[1]
         if n <= 64
@@ -926,7 +928,7 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
             end
-        else
+        elseif n <= 256
             p256 = _ensure_packed256!(kernel)
             status = _packed256_load_multigraph!(p256, g, n)
             if status == 1
@@ -944,6 +946,22 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
                 end
                 general = kernel.recursive.packed.workspace
                 _canonicalize_directed_packed256!(buffer, general, p256, n, g.colors)
+                return Canonicalization(
+                    view(buffer.canonical_to_old, 1:n),
+                    view(buffer.old_to_canonical, 1:n),
+                    buffer.automorphism_order,
+                    view(general.order_factors, 1:(n + 1)),
+                )
+            elseif status == 0
+                count = _weak_components_multigraph!(ws.components, g)
+                return _canonicalize_components_uniform!(ws, g, n, count)
+            end
+        else
+            p512 = _ensure_packed512!(kernel)
+            status = _packed512_load_multigraph!(p512, g, n)
+            if status == 1
+                general = kernel.recursive.packed.workspace
+                _canonicalize_directed_packed512!(buffer, general, p512, n, g.colors)
                 return Canonicalization(
                     view(buffer.canonical_to_old, 1:n),
                     view(buffer.old_to_canonical, 1:n),
