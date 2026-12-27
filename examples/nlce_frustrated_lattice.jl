@@ -13,26 +13,297 @@
 # $W_{\text{top}}(C)$ once per lattice, so any observable evaluates in one inner product
 # $O_{\text{lattice}} = \sum_C W_{\text{top}}(C)\, O(C)$.
 #
-# This example uses [`square_lattice`](@ref), [`honeycomb_lattice`](@ref),
-# [`enumerate_clusters`](@ref), [`count_embeddings`](@ref), [`embedding_matrix`](@ref),
-# and [`mobius_weights`](@ref) to:
+# This example builds a self-contained NLCE pipeline on top of `GraphCombinations.jl`'s core
+# primitives ([`CanonicalizationWorkspace`](@ref), [`GraphBuilder`](@ref),
+# [`canonicalize!`](@ref), and [`count_embeddings`](@ref)) to:
 #
-# 1. Reproduce exact 2D square site-cluster counts (OEIS A001168) [Redelmeier1981, Tang2013](@cite)
+# 1. Implement a compact 2D lattice builder, Redelmeier connected-cluster enumerator with
+#    `0 B` workspace deduplication, and upper-triangular Mobius inclusion-exclusion solver.
+# 2. Reproduce exact 2D square site-cluster counts (OEIS A001168) [Redelmeier1981, Tang2013](@cite)
 #    and verify the embedding matrix and Mobius inversion weights.
-# 2. Quantify bond-anisotropy cluster splitting on the Kitaev honeycomb lattice [Kitaev2006](@cite)
+# 3. Quantify bond-anisotropy cluster splitting on the Kitaev honeycomb lattice [Kitaev2006](@cite)
 #    with exact multiplicity conservation $\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C)$.
-# 3. Run an exact 2D classical Ising NLCE up to order 6 and verify convergence onto Onsager's
+# 4. Run an exact 2D classical Ising NLCE up to order 6 and verify convergence onto Onsager's
 #    exact thermodynamic-limit solution [Onsager1944](@cite).
 
 using GraphCombinations, Graphs, GraphMakie, CairoMakie
 import GraphMakie.NetworkLayout as NL
 
-# ## 1. 2D Square Lattice Site Clusters (OEIS A001168)
+# ## 1. Self-Contained Lattice Builder, Redelmeier Enumeration, and Mobius Inversion
 #
-# [`enumerate_clusters`](@ref) runs Redelmeier's connected-cluster algorithm [Redelmeier1981](@cite)
-# on an exact boundary-free lattice ball, deduplicating clusters on the fly into sorted
-# [`LatticeCluster`](@ref) entries carrying the canonical graph, exact lattice constant
-# $L(C)$, and automorphism order $|\operatorname{Aut}(C)|$.
+# A translation-invariant 2D lattice is defined by the number of sublattice sites per unit
+# cell and a list of undirected bonds `(src_sub, dst_sub, (dx, dy), edge_color)`. Expanding
+# a finite ball of graph radius `max_size - 1` around the origin unit cell and ordering sites
+# lexicographically by `(x, y, sub)` guarantees that every translational equivalence class of
+# connected clusters has a unique representative whose minimum vertex lies in the origin cell.
+
+struct PeriodicLattice2D
+    num_sublattices::Int
+    bonds::Vector{Tuple{Int,Int,Tuple{Int,Int},Int}}
+end
+
+square_lattice() = PeriodicLattice2D(1, [(1, 1, (1, 0), 1), (1, 1, (0, 1), 1)])
+
+function honeycomb_lattice(; edge_colored::Bool=false)
+    c2 = edge_colored ? 2 : 1
+    c3 = edge_colored ? 3 : 1
+    return PeriodicLattice2D(2, [(1, 2, (0, 0), 1), (1, 2, (1, 0), c2), (1, 2, (0, 1), c3)])
+end
+
+function build_lattice_ball(lat::PeriodicLattice2D, radius::Int)
+    steps = [Tuple{Tuple{Int,Int},Int,Int}[] for _ in 1:(lat.num_sublattices)]
+    for (s1, s2, delta, col) in lat.bonds
+        push!(steps[s1], (delta, s2, col))
+        push!(steps[s2], ((-delta[1], -delta[2]), s1, col))
+    end
+
+    seen = Set{Tuple{Int,Int,Int}}()
+    sites = Tuple{Int,Int,Int}[]
+    dists = Int[]
+    for sub in 1:(lat.num_sublattices)
+        key = (0, 0, sub)
+        push!(seen, key)
+        push!(sites, key)
+        push!(dists, 0)
+    end
+
+    head = 1
+    while head <= length(sites)
+        x, y, sub = sites[head]
+        dist = dists[head]
+        head += 1
+        dist == radius && continue
+        for ((dx, dy), target_sub, _) in steps[sub]
+            nxt = (x + dx, y + dy, target_sub)
+            if !(nxt in seen)
+                push!(seen, nxt)
+                push!(sites, nxt)
+                push!(dists, dist + 1)
+            end
+        end
+    end
+
+    sort!(sites)
+    idx_of = Dict{Tuple{Int,Int,Int},Int}(site => i for (i, site) in enumerate(sites))
+    n = length(sites)
+    adj = [Tuple{Int,Int}[] for _ in 1:n]
+    for (u, (x, y, sub)) in enumerate(sites)
+        for ((dx, dy), target_sub, col) in steps[sub]
+            v = get(idx_of, (x + dx, y + dy, target_sub), 0)
+            v > 0 && push!(adj[u], (v, col))
+        end
+        sort!(adj[u])
+    end
+    roots = [idx_of[(0, 0, sub)] for sub in 1:(lat.num_sublattices)]
+    return adj, roots
+end
+
+struct LatticeCluster
+    graph::ColoredGraph
+    lattice_constant::BigInt
+    automorphism_order::BigInt
+end
+
+# Redelmeier's algorithm [Redelmeier1981](@cite) visits each rooted connected subgraph once.
+# To deduplicate isomorphic clusters without allocating on hits, we reuse a single
+# [`CanonicalizationWorkspace`](@ref) and [`GraphBuilder`](@ref), hash the canonical edge
+# list from [`canonicalize!`](@ref), and materialize [`canonical_form`](@ref) only when a
+# new topological class is first discovered.
+
+function _matches_canon(
+    g::ColoredGraph, nv::Int, ne::Int, canon_edges::Vector{NTuple{3,Int}}
+)
+    num_vertices(g) == nv && num_edges(g) == ne || return false
+    pos = 1
+    for e in edge_entries(g)
+        for _ in 1:(e.multiplicity)
+            pos <= ne || return false
+            canon_edges[pos] == (e.src, e.dst, e.color) || return false
+            pos += 1
+        end
+    end
+    return pos == ne + 1
+end
+
+function enumerate_clusters(lat::PeriodicLattice2D, max_size::Int)
+    adj, roots = build_lattice_ball(lat, max(0, max_size - 1))
+    n = length(adj)
+
+    ws = CanonicalizationWorkspace()
+    builder = GraphBuilder{ColoredGraph}()
+    canon_edges = NTuple{3,Int}[]
+    graphs = ColoredGraph[]
+    counts = BigInt[]
+    aut_orders = BigInt[]
+    buckets = Dict{UInt64,Vector{Int}}()
+
+    local_id = zeros(Int, n)
+    selected = Int[]
+
+    function record_selected!()
+        empty!(builder)
+        k = length(selected)
+        for _ in 1:k
+            push_vertex!(builder, 1)
+        end
+        for i in 1:k
+            u = selected[i]
+            for (v, col) in adj[u]
+                j = local_id[v]
+                j > i && push!(builder, (i, j, col))
+            end
+        end
+
+        c = canonicalize!(ws, builder)
+        ne = length(builder.sources)
+        resize!(canon_edges, ne)
+        for idx in 1:ne
+            ru = canonical_rank(c, builder.sources[idx])
+            rv = canonical_rank(c, builder.targets[idx])
+            u, v = ru <= rv ? (ru, rv) : (rv, ru)
+            canon_edges[idx] = (u, v, builder.edge_colors[idx])
+        end
+        ne > 1 && sort!(canon_edges)
+
+        h = UInt64(0xcbf29ce484222325)
+        mix(x, v) = (x ⊻ reinterpret(UInt64, Int64(v))) * UInt64(0x100000001b3)
+        h = mix(mix(h, k), ne)
+        for (eu, ev, ec) in canon_edges
+            h = mix(mix(mix(h, eu), ev), ec)
+        end
+
+        bucket = get(buckets, h, nothing)
+        if bucket !== nothing
+            for cid in bucket
+                if _matches_canon(graphs[cid], k, ne, canon_edges)
+                    counts[cid] += 1
+                    return nothing
+                end
+            end
+            push!(graphs, canonical_form(builder, c))
+            push!(counts, BigInt(1))
+            push!(aut_orders, group_order(c))
+            push!(bucket, length(graphs))
+        else
+            push!(graphs, canonical_form(builder, c))
+            push!(counts, BigInt(1))
+            push!(aut_orders, group_order(c))
+            buckets[h] = Int[length(graphs)]
+        end
+        return nothing
+    end
+
+    seen = falses(n)
+    untried = Int[]
+    popped = Int[]
+
+    function redelmeier_dfs!(root::Int)
+        popped_mark = length(popped)
+        while !isempty(untried)
+            v = pop!(untried)
+            push!(popped, v)
+            push!(selected, v)
+            local_id[v] = length(selected)
+
+            record_selected!()
+
+            if length(selected) < max_size
+                untried_mark = length(untried)
+                for (w, _) in adj[v]
+                    if w > root && !seen[w]
+                        seen[w] = true
+                        push!(untried, w)
+                    end
+                end
+                redelmeier_dfs!(root)
+                while length(untried) > untried_mark
+                    w = pop!(untried)
+                    seen[w] = false
+                end
+            end
+
+            pop!(selected)
+            local_id[v] = 0
+        end
+        while length(popped) > popped_mark
+            push!(untried, pop!(popped))
+        end
+        return nothing
+    end
+
+    for root in roots
+        fill!(seen, false)
+        empty!(untried)
+        empty!(popped)
+        empty!(selected)
+        seen[root] = true
+        push!(selected, root)
+        local_id[root] = 1
+        record_selected!()
+        if max_size > 1
+            for (w, _) in adj[root]
+                if w > root && !seen[w]
+                    seen[w] = true
+                    push!(untried, w)
+                end
+            end
+            redelmeier_dfs!(root)
+        end
+        local_id[root] = 0
+    end
+
+    clusters = [
+        LatticeCluster(graphs[i], counts[i], aut_orders[i]) for i in eachindex(graphs)
+    ]
+    sort!(clusters; by=c -> (num_vertices(c.graph), num_edges(c.graph), c.graph))
+    return clusters
+end
+
+# Subcluster embedding counts use [`count_embeddings`](@ref) (Grochow-Kellis BSGS
+# symmetry-breaking [Grochow2007](@cite)), and the topological NLCE weights solve the unit
+# upper-triangular Mobius inclusion-exclusion system $M W_{\text{top}} = L$ by
+# back-substitution:
+
+function embedding_matrix(clusters::AbstractVector{LatticeCluster})
+    m = length(clusters)
+    M = zeros(BigInt, m, m)
+    for i in 1:m
+        M[i, i] = BigInt(1)
+    end
+    for j in 1:m
+        nv_j = num_vertices(clusters[j].graph)
+        ne_j = num_edges(clusters[j].graph)
+        for i in 1:(j - 1)
+            nv_i = num_vertices(clusters[i].graph)
+            ne_i = num_edges(clusters[i].graph)
+            if nv_i < nv_j && ne_i <= ne_j
+                M[i, j] = count_embeddings(
+                    clusters[i].graph, clusters[j].graph; induced=true
+                )
+            end
+        end
+    end
+    return M
+end
+
+function mobius_weights(M::AbstractMatrix, L::AbstractVector)
+    m = length(L)
+    T = promote_type(eltype(M), eltype(L))
+    W = Vector{T}(undef, m)
+    for i in m:-1:1
+        acc = convert(T, L[i])
+        for j in (i + 1):m
+            iszero(M[i, j]) || (acc -= M[i, j] * W[j])
+        end
+        W[i] = acc
+    end
+    return W
+end
+
+# ## 2. 2D Square Lattice Site Clusters (OEIS A001168)
+#
+# Running `enumerate_clusters` on the 2D square lattice through order 6 reproduces the exact
+# fixed polyomino counts (OEIS A001168) and distinct topological cluster counts.
 
 sq_lat = square_lattice()
 sq_clusters = enumerate_clusters(sq_lat, 6)
@@ -56,20 +327,18 @@ end
 sq_summary
 
 # Next we build the exact induced subcluster embedding matrix $M_{ij} = M(C_i, C_j)$ using
-# Grochow-Kellis BSGS symmetry-breaking ([`count_embeddings`](@ref)) [Grochow2007](@cite) and
-# solve for the topological NLCE weights $W_{\text{top}} = M^{-1} L$ via poset Mobius
-# inversion ([`mobius_weights`](@ref)).
+# [`count_embeddings`](@ref) and solve for the topological NLCE weights
+# $W_{\text{top}} = M^{-1} L$.
 
 M_sq = embedding_matrix(sq_clusters)
 L_sq = [c.lattice_constant for c in sq_clusters]
-W_sq = mobius_weights(sq_clusters)
+W_sq = mobius_weights(M_sq, L_sq)
 
 ## Verify unit upper-triangular structure and exact Mobius inversion M * W_top == L:
 m_sq = length(sq_clusters)
 @assert all(M_sq[i, i] == 1 for i in 1:m_sq)
 @assert all(iszero(M_sq[i, j]) for i in 1:m_sq for j in 1:(i - 1))
 @assert M_sq * W_sq == L_sq
-@assert W_sq == mobius_weights(M_sq, L_sq)
 
 ## Spot-check: the 2-site dimer embeds 4 times into the 4-site square plaquette:
 dimer_idx = findfirst(c -> num_vertices(c.graph) == 2, sq_clusters)
@@ -79,23 +348,22 @@ plaquette_idx = findfirst(
 @assert count_embeddings(sq_clusters[dimer_idx].graph, sq_clusters[plaquette_idx].graph) ==
     4
 
+ord4_idxs = findall(c -> num_vertices(c.graph) <= 4, sq_clusters)
 (;
     total_classes=m_sq,
     dimers_in_plaquette=M_sq[dimer_idx, plaquette_idx],
-    topological_weights_order4=mobius_weights(
-        filter(c -> num_vertices(c.graph) <= 4, sq_clusters)
-    ),
+    topological_weights_order4=mobius_weights(M_sq[ord4_idxs, ord4_idxs], L_sq[ord4_idxs]),
 )
 
-# ## 2. Isotropic vs. Kitaev Honeycomb Cluster Splitting
+# ## 3. Isotropic vs. Kitaev Honeycomb Cluster Splitting
 #
 # In the Kitaev honeycomb model [Kitaev2006](@cite), the three nearest-neighbor bond
 # directions carry distinct spin interactions $J_x, J_y, J_z$. Passing `edge_colored=true`
-# to [`honeycomb_lattice`](@ref) assigns native edge colors `1`, `2`, `3` to the three
-# geometric edge orientations of the hexagonal lattice, modeling the $J_x, J_y, J_z$ bonds.
-# Because edge colors break the $C_3$ rotational symmetry of the honeycomb lattice, each
-# isotropic cluster $C$ splits into several colored Kitaev clusters $C'$ while conserving
-# total embeddings per unit cell:
+# to `honeycomb_lattice` assigns native edge colors `1`, `2`, `3` to the three geometric edge
+# orientations of the hexagonal lattice, modeling the $J_x, J_y, J_z$ bonds. Because edge
+# colors break the $C_3$ rotational symmetry of the honeycomb lattice, each isotropic cluster
+# $C$ splits into several colored Kitaev clusters $C'$ while conserving total embeddings per
+# unit cell:
 #
 # $$\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C).$$
 
@@ -122,7 +390,7 @@ end
 ## Verify Kitaev embedding matrix and Mobius inversion as well:
 M_kit = embedding_matrix(hc_kit)
 L_kit = [c.lattice_constant for c in hc_kit]
-W_kit = mobius_weights(hc_kit)
+W_kit = mobius_weights(M_kit, L_kit)
 @assert M_kit * W_kit == L_kit
 
 hc_comparison = NamedTuple[]
@@ -204,7 +472,7 @@ for (idx, cl) in enumerate(kitaev_showcase)
 end
 fig_kit
 
-# ## 3. 2D Square Ising Model NLCE vs. Exact Onsager Solution
+# ## 4. 2D Square Ising Model NLCE vs. Exact Onsager Solution
 #
 # To verify the full NLCE pipeline end-to-end, we compute the free energy per site
 # $-\beta f(\beta) = \lim_{N \to \infty} \frac{1}{N} \ln Z_N(\beta)$ and internal energy per

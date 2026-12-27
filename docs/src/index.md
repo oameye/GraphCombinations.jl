@@ -5,7 +5,7 @@ layout: home
 hero:
   name: GraphCombinations.jl
   text: Canonical forms, automorphism groups, and isomorphism-free generation of colored multigraphs
-  tagline: Pure-Julia canonical labeling, exact BSGS permutation groups and signed double cosets, periodic lattice clusters, and isomorphism-free multigraph generation with 0 B warmed allocations.
+  tagline: Pure-Julia canonical labeling, exact BSGS permutation groups and signed double cosets, exact subgraph embeddings, and isomorphism-free multigraph generation with 0 B warmed allocations.
   actions:
     - theme: brand
       text: Get started
@@ -31,8 +31,8 @@ features:
     title: Isomorphism-free multigraph generation
     details: McKay edge- and vertex-augmentation canonical construction paths enumerate degree sequences, port matchings, and simple/bipartite graphs with in-flight edge-connectivity and girth pruning, custom AbstractTransport weights, threading, and sharding.
   - icon: "⬡"
-    title: Periodic lattices & subgraph posets
-    details: Redelmeier connected-cluster enumeration on square, triangular, honeycomb (including 3-edge-colored), kagome, and cubic lattices with Grochow-Kellis BSGS count_embeddings, embedding_matrix, and exact poset mobius_weights.
+    title: Exact subgraph embeddings
+    details: count_embeddings counts induced and non-induced unlabeled embeddings on colored multigraphs and digraphs using Grochow-Kellis BSGS symmetry-breaking, RI matching order, and bitset intersection.
   - icon: "⚡"
     title: Faster than native C/C++ solvers
     details: 0.53x geometric mean vs the fastest of nauty, Traces, and bliss on the 65-graph core suite and 0.41x on the 44-graph extreme frontier (up to 50,000 vertices), plus a standalone --trim=safe C-ABI library in cabi/.
@@ -80,7 +80,7 @@ Nine executable worked examples demonstrate `GraphCombinations.jl` across quantu
 
 - [Feynman diagrams](examples/phi_four_topologies.md): scalar ``\phi^4`` propagator topologies, exact Wick weights, and symmetry factors from first through fourth order.
 - [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 3-edge-connected (2PI) Luttinger-Ward vacuum topologies through 6 loops via `min_edge_connectivity=3`, orbit-cutting functional derivatives ($\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]$) using [`edge_orbits`](@ref), custom $(-N_f)^L$ [`AbstractTransport`](@ref) weighting, Grassmann [`MatchingSigns`](@ref), and online causal pruning.
-- [NLCE on frustrated lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168), isotropic vs. 3-color Kitaev honeycomb cluster splitting (`edge_colored=true`), Grochow-Kellis [`count_embeddings`](@ref), [`mobius_weights`](@ref), and exact 2D Ising NLCE convergence onto Onsager's solution.
+- [NLCE on frustrated lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168) and isotropic vs. 3-color Kitaev honeycomb cluster splitting built with [`canonicalize!`](@ref), Grochow-Kellis [`count_embeddings`](@ref), poset Mobius inversion, and exact 2D Ising NLCE convergence onto Onsager's solution.
 
 ### Quantum information, optimization, and chemistry
 

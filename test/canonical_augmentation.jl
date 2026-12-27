@@ -257,7 +257,7 @@ end
     ) == 47
 end
 
-@testset "Streaming canonical_generate, threads=true, and deterministic sharding" begin
+@testset "Streaming foreach_graph, threads=true, and deterministic sharding" begin
     problems_undir = (
         DegreeHistogram([2, 0, 0, 3]),
         DegreeHistogram([0, 0, 0, 4]),
@@ -271,7 +271,7 @@ end
 
         # Streaming callback matches exactly
         streamed = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
-        canonical_generate(r -> push!(streamed, r), p, conn)
+        foreach_graph(r -> push!(streamed, r), p, conn)
         sort!(streamed; by=r -> r.graph)
         @test [(r.graph, r.weight) for r in streamed] == [(r.graph, r.weight) for r in serial]
 
@@ -293,6 +293,12 @@ end
     ref_3ec = generate_graphs(p_3ec, Connected; min_edge_connectivity=3, threads=false)
     threaded_3ec = generate_graphs(p_3ec, Connected; min_edge_connectivity=3, threads=true)
     @test [(r.graph, r.weight) for r in threaded_3ec] == [(r.graph, r.weight) for r in ref_3ec]
+    streamed_3ec = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+    foreach_graph(
+        r -> push!(streamed_3ec, r), p_3ec, Connected; min_edge_connectivity=3, threads=true
+    )
+    sort!(streamed_3ec; by=r -> r.graph)
+    @test [(r.graph, r.weight) for r in streamed_3ec] == [(r.graph, r.weight) for r in ref_3ec]
     for M in (3, 5)
         parts = vcat(
             [
@@ -318,7 +324,7 @@ end
         @test [(r.graph, r.weight) for r in threaded] == [(r.graph, r.weight) for r in serial]
 
         streamed = empty(serial)
-        canonical_generate(r -> push!(streamed, r), p_port, Connected, transport)
+        foreach_graph(r -> push!(streamed, r), p_port, Connected, transport)
         sort!(streamed; by=r -> r.graph)
         @test [(r.graph, r.weight) for r in streamed] == [(r.graph, r.weight) for r in serial]
 

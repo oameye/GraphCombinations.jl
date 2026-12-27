@@ -131,37 +131,7 @@ for connectivity in (Connected, AnyConnectivity)
 end
 allowed_loops(looped), allowed_loops(signed)
 
-# --- Lattice clusters and subgraph embeddings ---
-
-for lat in (
-    square_lattice(),
-    triangular_lattice(),
-    honeycomb_lattice(),
-    honeycomb_lattice(; edge_colored=true),
-    kagome_lattice(),
-    cubic_lattice(),
-)
-    show(devnull, lat)
-    lat == lat, hash(lat)
-    ball, roots = build_lattice_ball(lat, 2)
-    enumerate_clusters(ball, 2; roots=roots, mode=:site)
-end
-
-custom_lat = PeriodicLattice(2, [(1, 2, (0, 0), 1), (1, 2, (1, 0), 2)])
-build_lattice_ball(custom_lat, 1)
-
-sq_site = enumerate_clusters(square_lattice(), 4; mode=:site, threads=false)
-enumerate_clusters(square_lattice(), 4; mode=:site, threads=true)
-sq_bond = enumerate_clusters(square_lattice(), 3; mode=:bond, threads=false)
-enumerate_clusters(square_lattice(), 3; mode=:bond, threads=true)
-show(devnull, first(sq_site))
-first(sq_site) == first(sq_site), hash(first(sq_site))
-
-M_site = embedding_matrix(sq_site; induced=true)
-mobius_weights(sq_site; induced=true)
-mobius_weights(M_site, Float64[Float64(c.lattice_constant) for c in sq_site])
-M_bond = embedding_matrix(sq_bond; induced=false)
-mobius_weights(sq_bond; induced=false)
+# --- Subgraph embeddings ---
 
 p_simple = ColoredGraph(3, [1 => 2, 2 => 3])
 h_simple = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3])
@@ -330,14 +300,14 @@ ccp_hist = DegreeHistogram([2, 0, 0, 2])
 ccp_seq = DegreeSequence([3, 3, 2, 2, 2], [1, 1, 2, 2, 2])
 ccp_port = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 ccp_count = Ref(0)
-canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected)
-canonical_generate(r -> (ccp_count[] += 1), ccp_seq, Connected; min_edge_connectivity=2)
-canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; constraints=constraints)
-canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; threads=true)
-canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; shard=(0, 3))
-canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected)
-canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected, GC.MatchingSigns(ccp_port))
-canonical_generate(
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected)
+foreach_graph(r -> (ccp_count[] += 1), ccp_seq, Connected; min_edge_connectivity=2)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; constraints=constraints)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; threads=true)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; shard=(0, 3))
+foreach_graph(r -> (ccp_count[] += 1), ccp_port, Connected)
+foreach_graph(r -> (ccp_count[] += 1), ccp_port, Connected, GC.MatchingSigns(ccp_port))
+foreach_graph(
     r -> (ccp_count[] += 1), ccp_port, Connected, GC.PrunedMultiplicities(TrimNoLoops())
 )
 generate_graphs(ccp_hist, Connected; min_edge_connectivity=3, threads=false)

@@ -9,7 +9,7 @@
 [![jet](https://img.shields.io/badge/%F0%9F%9B%A9%EF%B8%8F_tested_with_JET.jl-233f9a)](https://github.com/aviatesk/JET.jl)
 [![StrictMode](https://img.shields.io/badge/tested_with-StrictMode.jl-blue)](https://github.com/el-oso/StrictMode.jl)
 
-GraphCombinations.jl is a pure-Julia, zero-dependency engine for exact canonical labeling, automorphism groups, certified permutation BSGS and signed double-coset canonicalization, periodic lattice cluster enumeration, subgraph-poset Mobius inversion, and isomorphism-free multigraph generation on colored graphs and digraphs.
+GraphCombinations.jl is a pure-Julia, zero-dependency engine for exact canonical labeling, automorphism groups, certified permutation BSGS and signed double-coset canonicalization, exact subgraph embedding counting, and isomorphism-free multigraph generation on colored graphs and digraphs.
 
 Across native `-O3` C/C++ builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`, `canonicalize!` achieves a **0.53x** geometric-mean runtime ratio against the fastest reference canonicalizer on the 65-graph core suite (`n = 10..10000`) and **0.41x** on the 44-graph extreme frontier suite (`n = 70..50000`), with **0 B** warmed allocations and exact `group_order` agreement across all solvers.
 
@@ -34,7 +34,7 @@ Convert any `AutomorphismGroup` or signed generator set into a certified base an
 
 ## Isomorphism-free multigraph generation and structural constraints
 
-`generate_graphs` and streaming `canonical_generate` / `foreach_graph` enumerate isomorphism classes via McKay edge-augmentation and vertex-augmentation canonical construction paths (`DegreeHistogram`, `DegreeSequence`, `PortMatching`, `SimpleGraphs`, `BipartiteGraphs`, `Multigraphs`) with optional multithreading (`threads=true`) and disjoint sharding (`shard=(res, mod)`):
+`generate_graphs` and streaming `foreach_graph` enumerate isomorphism classes via McKay edge-augmentation and vertex-augmentation canonical construction paths (`DegreeHistogram`, `DegreeSequence`, `PortMatching`, `SimpleGraphs`, `BipartiteGraphs`, `Multigraphs`) with optional multithreading (`threads=true`) and disjoint sharding (`shard=(res, mod)`):
 
 ```julia
 p = DegreeHistogram([2, 0, 0, 2])
@@ -43,9 +43,9 @@ graphs = generate_graphs(p, Connected)
 
 Each result `r` holds `r.graph`, the class's `canonical_form`, and `r.weight`, the exact number of labeled half-edge matchings in the class (`symmetry_factor(p, r)` returns the multigraph symmetry factor). Pass `min_edge_connectivity=2` or `3`, `bridge_free=true`, `min_girth`, `allow_loops=false`, or `GraphConstraints` for sound monotone in-flight pruning (`is_bridge_free`, `is_2edge_connected`, `is_3edge_connected`, `satisfies_constraints`), `MatchingSigns` for permutation-parity signed matchings, or any custom `AbstractTransport{W}` for algebraic weights and online pruning.
 
-## Periodic lattice clusters and subgraph-poset Mobius inversion
+## Exact subgraph embedding counting
 
-Built-in `PeriodicLattice` constructors (`square_lattice`, `triangular_lattice`, `honeycomb_lattice(; edge_colored=true)`, `kagome_lattice`, `cubic_lattice`) pair Redelmeier connected-cluster enumeration (`enumerate_clusters`) with Grochow-Kellis BSGS symmetry-broken subgraph embedding counts (`count_embeddings`, `embedding_matrix`) and exact poset Mobius inversion (`mobius_weights`).
+`count_embeddings` counts exact unlabeled induced (`induced=true`) and edge-monomorphic (`induced=false`) subgraph embeddings across vertex-colored and edge-colored multigraphs and digraphs using Grochow-Kellis BSGS symmetry-breaking, RI connectivity-first matching order, and bitset intersection.
 
 ## Standalone C-ABI and 8-solver benchmark harness
 
@@ -58,7 +58,7 @@ Nine executable, self-contained `Literate.jl` examples in `examples/` cover quan
 
 - **Feynman diagrams (`examples/phi_four_topologies.jl`):** scalar $\phi^4$ propagator topologies, Wick weights, and symmetry factors through fourth order.
 - **2PI vacuum and Keldysh fermions (`examples/keldysh_fermionic_diagrams.jl`):** native in-flight 3-edge-connected (2PI) Luttinger-Ward topologies through 6 loops (`min_edge_connectivity=3`), orbit-cutting functional derivatives ($\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]$) built on `edge_orbits`, custom $(-N_f)^L$ `AbstractTransport` weighting, `MatchingSigns` cancellation, and online causal pruning.
-- **NLCE on frustrated lattices (`examples/nlce_frustrated_lattice.jl`):** exact 2D square site clusters (OEIS A001168), isotropic vs. 3-color Kitaev honeycomb cluster splitting (`edge_colored=true`) with exact multiplicity conservation, Grochow-Kellis `count_embeddings`, `mobius_weights`, and exact 2D Ising NLCE convergence onto Onsager's solution.
+- **NLCE on frustrated lattices (`examples/nlce_frustrated_lattice.jl`):** self-contained Redelmeier lattice-cluster enumeration deduplicated via `canonicalize!`, exact 2D square site clusters (OEIS A001168), isotropic vs. 3-color Kitaev honeycomb cluster splitting with exact multiplicity conservation, Grochow-Kellis `count_embeddings`, upper-triangular Mobius inversion, and exact 2D Ising NLCE convergence onto Onsager's solution.
 - **Quantum LDPC codes (`examples/qldpc_code_automorphisms.jl`):** exact CSS and ZX-duality automorphism groups for Steane `[[7,1,3]]`, Reed-Muller `[[15,1,3]]`, Bring's `[[30,8,3]]`, IBM Bivariate Bicycle `[[72,12,6]]`, and Gross `[[144,12,12]]`, with $\mathbb{F}_2$ extraction of transversal logical Clifford gates.
 - **Optimization symmetry reduction (`examples/symmetry_reduction_optimization.jl`):** exact 2-orbit SDP reduction for Lovasz $\vartheta$, spurious-symmetry-free SAT CNF graphs with `BreakID`-style lex-leader clauses, and reflection-symmetry MIP detection graphs.
 - **Molecular isomers and symmetry (`examples/molecular_isomers_symmetry.jl`):** alkane ($\mathrm{C}_k\mathrm{H}_{2k+2}$), $\mathrm{C}_4\mathrm{H}_{10}\mathrm{O}$, and $\mathrm{C}_4\mathrm{H}_6$ constitutional isomers, statistical-mechanics symmetry numbers, and ethanol reaction-network deduplication.

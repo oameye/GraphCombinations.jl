@@ -2303,44 +2303,9 @@ function _prepare_matching_signs(
     return (true, _MatchingSignsEmitter(src_slot, tgt_slot))
 end
 
-# --- Public API: canonical_generate and generate_graphs ---
+# --- Public API: foreach_graph and generate_graphs ---
 
-"""
-    canonical_generate(
-        f,
-        problem,
-        connectivity=Connected[,
-        transport=Multiplicities()];
-        constraints=nothing,
-        max_multiplicity=nothing,
-        allow_loops=nothing,
-        bridge_free=nothing,
-        min_edge_connectivity=nothing,
-        min_girth=nothing,
-        max_degree=nothing,
-        boundary_vertices=nothing,
-        threads=false,
-        shard=nothing,
-    )
-
-Stream every isomorphism class of `problem` directly to the callback `f(result::GeneratedGraph)`
-using McKay's edge-augmentation canonical construction path in `O(E)` memory.
-
-`problem` is a [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), or [`PortMatching`](@ref).
-Optional structural constraints may be passed either as a [`GraphConstraints`](@ref)
-object or via the keyword shortcuts `max_multiplicity`, `allow_loops`, `bridge_free`,
-`min_edge_connectivity`, `min_girth`, and `max_degree`, and are pruned in-flight during search.
-When `boundary_vertices` is `nothing`, degree-1 vertices with a unique vertex color are treated
-as boundary leaves.
-
-Setting `threads=true` distributes deterministic depth-`k` frontier subtrees across worker threads
-with task-local workspaces and invokes `f` on the main thread in canonical `graph` order.
-Setting `shard=(res, mod)` (`0 <= res < mod`) restricts traversal to a deterministic disjoint
-slice of the search tree whose union over `res = 0:(mod - 1)` is exact.
-
-See also [`generate_graphs`](@ref), [`GraphConstraints`](@ref).
-"""
-Base.@constprop :aggressive function canonical_generate(
+Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::DegreeSequence,
     connectivity::Connectivity=Connected;
@@ -2371,7 +2336,7 @@ Base.@constprop :aggressive function canonical_generate(
     return nothing
 end
 
-Base.@constprop :aggressive function canonical_generate(
+Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::DegreeHistogram,
     connectivity::Connectivity=Connected;
@@ -2386,7 +2351,7 @@ Base.@constprop :aggressive function canonical_generate(
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
-    return canonical_generate(
+    return foreach_graph(
         f,
         _sequence(p),
         connectivity;
@@ -2403,7 +2368,7 @@ Base.@constprop :aggressive function canonical_generate(
     )
 end
 
-Base.@constprop :aggressive function canonical_generate(
+Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::PortMatching,
     connectivity::Connectivity=Connected,
@@ -2435,7 +2400,7 @@ Base.@constprop :aggressive function canonical_generate(
     return nothing
 end
 
-Base.@constprop :aggressive function canonical_generate(
+Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::PortMatching,
     connectivity::Connectivity,
@@ -2467,7 +2432,7 @@ Base.@constprop :aggressive function canonical_generate(
     return nothing
 end
 
-Base.@constprop :aggressive function canonical_generate(
+Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::PortMatching,
     connectivity::Connectivity,
@@ -2502,7 +2467,7 @@ Base.@constprop :aggressive function canonical_generate(
 end
 
 # Arbitrary custom AbstractTransport{W}: retain frontier-DAG backend unchanged.
-function canonical_generate(
+function foreach_graph(
     f::F,
     p::PortMatching,
     connectivity::Connectivity,
@@ -2605,7 +2570,7 @@ Base.@constprop :aggressive function generate_graphs(
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{GeneratedGraph{ColoredGraph,BigInt,Nothing}}
     results = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
-    canonical_generate(
+    foreach_graph(
         Base.Fix1(push!, results),
         p,
         connectivity;
@@ -2669,7 +2634,7 @@ Base.@constprop :aggressive function generate_graphs(
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}} where {W}
     results = GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}[]
-    canonical_generate(
+    foreach_graph(
         Base.Fix1(push!, results),
         p,
         connectivity,

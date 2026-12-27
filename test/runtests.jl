@@ -178,8 +178,8 @@ else
         include("unconnected_graphs.jl")
     end
 
-    @testset "lattice clusters and embeddings" begin
-        include("lattice_clusters.jl")
+    @testset "subgraph embeddings" begin
+        include("subgraph_embeddings.jl")
     end
 
     @testset "permutation BSGS" begin

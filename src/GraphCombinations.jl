@@ -46,7 +46,6 @@ include("canonical_hash.jl")
 include("generation_api.jl")
 include("vertex_augmentation.jl")
 include("matching_signs.jl")
-include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
 include("permutation_bsgs.jl")
 include("double_coset.jl")
@@ -103,7 +102,6 @@ export DegreeHistogram,
     Multigraphs,
     generate_graphs,
     foreach_graph,
-    canonical_generate,
     GeneratedGraph,
     Connectivity,
     Connected,
@@ -117,18 +115,7 @@ export DegreeHistogram,
     allowed_loops,
     source_ports,
     target_ports
-export PeriodicLattice,
-    LatticeCluster,
-    square_lattice,
-    triangular_lattice,
-    honeycomb_lattice,
-    kagome_lattice,
-    cubic_lattice,
-    build_lattice_ball,
-    enumerate_clusters,
-    count_embeddings,
-    embedding_matrix,
-    mobius_weights
+export count_embeddings
 export PermutationBSGS,
     bsgs,
     base_points,

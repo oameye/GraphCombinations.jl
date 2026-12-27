@@ -9,7 +9,6 @@ A generation problem fixes the vertices and how many edge ends each one carries.
 ```@docs
 generate_graphs
 foreach_graph
-canonical_generate
 GeneratedGraph
 Connectivity
 ```
@@ -88,25 +87,6 @@ m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 ```
 
 The weights add up to ``3! = 6``, the number of labeled matchings. [Weights and transports](@ref) explains what the weights count and how to replace them.
-
-## Periodic lattice clusters and subgraph embeddings
-
-For lattice-animal enumeration, motif counting, and subgraph-poset Mobius inversion on periodic or finite colored graphs, enumerate connected clusters with exact unit-cell multiplicities and compute BSGS symmetry-broken subgraph embedding counts:
-
-```@docs
-PeriodicLattice
-square_lattice
-triangular_lattice
-honeycomb_lattice
-kagome_lattice
-cubic_lattice
-build_lattice_ball
-LatticeCluster
-enumerate_clusters
-count_embeddings
-embedding_matrix
-mobius_weights
-```
 
 ## Structural constraints and edge connectivity
 

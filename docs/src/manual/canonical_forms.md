@@ -85,6 +85,23 @@ p = isomorphism(cycle, scrambled)
 is_isomorphic(cycle, colored), relabel(cycle, p) == scrambled
 ```
 
+## Subgraph embeddings
+
+[`count_embeddings`](@ref) counts exact unlabeled induced or edge-monomorphic embeddings of a
+pattern graph inside a host graph, preserving vertex colors, edge colors, and multiplicities.
+Grochow-Kellis symmetry-breaking constraints derived from [`automorphism_group`](@ref) ensure
+every unlabeled embedding is visited once with exact `|Aut(pattern)|` speedup.
+
+```@docs
+count_embeddings
+```
+
+```@example canon
+tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
+k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4])
+count_embeddings(tri, k4; induced=true)
+```
+
 ## Dynamic canonicalization and incremental edits
 
 For local search, branch-and-bound, and Markov-chain graph updates, [`DynamicCanonicalState`](@ref) tracks an editable graph with nested [`checkpoint!`](@ref) and [`rollback!`](@ref), `O(1)` restoration of cached canonical states, surviving-automorphism filtering, exact single-edge stabilizers, orbit-reduced edge proposals, and exact multigraph symmetry-factor ratios:

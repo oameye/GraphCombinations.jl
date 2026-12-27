@@ -62,7 +62,6 @@ end
     _check_nondiff(isomorphism, g, h)
     _check_nondiff(generate_graphs, DegreeSequence([2, 2, 2]), Connected; eq=_eq_gen)
     _check_nondiff(bsgs, G; eq=_eq_bsgs)
-    _check_nondiff(enumerate_clusters, square_lattice(), 2)
     _check_nondiff(count_embeddings, ColoredGraph(2, [1 => 2]), g)
     _check_nondiff(is_2edge_connected, g)
     _check_nondiff(is_3edge_connected, g)
