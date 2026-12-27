@@ -247,7 +247,7 @@ function _collect_typed_row_reduced(
     topologies = Dict{GraphRep,Int}()
     stats = _foreach_typed_row_reduced_multigraph(problem) do state
         graph = state.canonical
-        if connected && !is_connected(build_internal_graph(graph, num_vertices))
+        if connected && !_is_connected_graph_rep(graph, num_vertices)
             return nothing
         end
         haskey(topologies, graph) &&

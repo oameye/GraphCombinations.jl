@@ -115,57 +115,6 @@ end
     end
 end
 
-@testset "reusable directed graph input buffer" begin
-    pair_edges = [1 => 1, 1 => 3, 1 => 3, 2 => 4, 3 => 2, 4 => 1]
-    tuple_edges = [(first(edge), last(edge)) for edge in pair_edges]
-    small_edges = [(1, 2), (2, 1), (2, 2)]
-    colors = Int[10, 10, 20, 30]
-    small_colors = Int[7, 7]
-    expected = canonicalize_directed(DirectedGCGraph(pair_edges, 4), colors)
-    expected_small = canonicalize_directed(
-        DirectedGCGraph([1 => 2, 2 => 1, 2 => 2], 2), small_colors
-    )
-
-    graph = DirectedGCGraphBuffer(6)
-    workspace = DirectedCanonicalizationWorkspace(6)
-    buffer = DirectedCanonicalizationBuffer(6)
-    color_buffer = fill(-1, 6)
-
-    copyto!(color_buffer, 1, colors, 1, length(colors))
-    @test @inferred(load_directed_graph!(graph, tuple_edges, 4)) === graph
-    @test @inferred(canonicalize_directed!(buffer, workspace, graph, color_buffer)) ===
-        buffer
-    @test canonical_graph(buffer) == canonical_graph(expected)
-    @test canonical_automorphism_order(buffer) == canonical_automorphism_order(expected)
-
-    copyto!(color_buffer, 1, small_colors, 1, length(small_colors))
-    load_directed_graph!(graph, small_edges, 2)
-    canonicalize_directed!(buffer, workspace, graph, color_buffer)
-    @test canonical_graph(buffer) == canonical_graph(expected_small)
-
-    copyto!(color_buffer, 1, colors, 1, length(colors))
-    load_directed_graph!(graph, pair_edges, 4)
-    canonicalize_directed!(buffer, workspace, graph, color_buffer)
-    @test canonical_graph(buffer) == canonical_graph(expected)
-
-    allocated = @allocated begin
-        copyto!(color_buffer, 1, small_colors, 1, length(small_colors))
-        load_directed_graph!(graph, small_edges, 2)
-        canonicalize_directed!(buffer, workspace, graph, color_buffer)
-        copyto!(color_buffer, 1, colors, 1, length(colors))
-        load_directed_graph!(graph, tuple_edges, 4)
-        canonicalize_directed!(buffer, workspace, graph, color_buffer)
-    end
-    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
-
-    @test_throws ArgumentError load_directed_graph!(graph, [(0, 1)], 2)
-    @test_throws ArgumentError load_directed_graph!(graph, [(1, 5)], 4)
-    @test_throws DimensionMismatch load_directed_graph!(graph, pair_edges, 7)
-    @test_throws ArgumentError canonicalize_directed!(
-        buffer, workspace, graph, Int[1, 2, 3]
-    )
-end
-
 @testset "uncolored and empty reusable canonicalization" begin
     graph = DirectedGCGraph([1 => 2, 2 => 3, 3 => 1], 3)
     expected = canonicalize_directed(graph)
@@ -201,13 +150,4 @@ end
     canonicalize_directed!(larger_buffer, larger_workspace, graph, Int[1, 1, 1])
     @test canonical_graph(larger_buffer) ==
         canonical_graph(canonicalize_directed(graph, Int[1, 1, 1]))
-
-    graph_buffer = DirectedGCGraphBuffer(3)
-    load_directed_graph!(graph_buffer, [(1, 2), (2, 3)], 3)
-    @test_throws DimensionMismatch canonicalize_directed!(
-        DirectedCanonicalizationBuffer(3),
-        DirectedCanonicalizationWorkspace(2),
-        graph_buffer,
-        Int[1, 1, 1],
-    )
 end

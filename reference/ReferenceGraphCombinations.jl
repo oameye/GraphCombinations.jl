@@ -62,8 +62,7 @@ end
 function filter_graphs(all_pairings, num_total_vertices)::Vector{GraphRep}
     connected_graphs = Vector{GraphRep}()
     for graph_rep in all_pairings
-        g = GC.build_internal_graph(graph_rep, num_total_vertices)
-        if GC.is_connected(g)
+        if GC._is_connected_graph_rep(graph_rep, num_total_vertices)
             push!(connected_graphs, GC.sort_graph_edges(graph_rep))
         end
     end

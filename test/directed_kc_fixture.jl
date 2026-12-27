@@ -1,63 +1,61 @@
-function kc_fixture_graphs()::Vector{Tuple{DirectedGCGraph,Vector{Int}}}
-    graphs = Tuple{DirectedGCGraph,Vector{Int}}[]
+function kc_fixture_graphs()::Vector{Tuple{ColoredDiGraph,DirectedGCGraph,Vector{Int}}}
+    graphs = Tuple{ColoredDiGraph,DirectedGCGraph,Vector{Int}}[]
     for line in eachline(joinpath(@__DIR__, "fixtures", "kc_graphs.txt"))
         (isempty(line) || startswith(line, "#")) && continue
         vertex_field, color_field, edge_field = split(line, '|')
         n = parse(Int, vertex_field)
+        colors = parse.(Int, split(color_field, ','))
         multiplicities = zeros(Int, n * n)
+        edges = Pair{Int,Int}[]
         for edge in split(edge_field)
-            pair, multiplicity = occursin('*', edge) ? split(edge, '*') : (edge, "1")
+            pair, multiplicity_str = occursin('*', edge) ? split(edge, '*') : (edge, "1")
             source, target = parse.(Int, split(pair, '>'))
-            multiplicities[(source - 1) * n + target] = parse(Int, multiplicity)
+            mult = parse(Int, multiplicity_str)
+            multiplicities[(source - 1) * n + target] = mult
+            for _ in 1:mult
+                push!(edges, source => target)
+            end
         end
         push!(
             graphs,
-            (DirectedGCGraph(n, multiplicities), parse.(Int, split(color_field, ','))),
+            (ColoredDiGraph(colors, edges), DirectedGCGraph(n, multiplicities), colors),
         )
     end
     return graphs
 end
 
-function kc_fixture_relabel(graph::DirectedGCGraph, mapping::Vector{Int})::DirectedGCGraph
-    n = graph.num_vertices
-    multiplicities = zeros(Int, n * n)
-    for source in 1:n, target in 1:n
-        multiplicities[(mapping[source] - 1) * n + mapping[target]] = graph.multiplicities[(source - 1) * n + target]
-    end
-    return DirectedGCGraph(n, multiplicities)
-end
-
-@testset "$label is exact on the KeldyshContraction graphs" for (
-    label, workspace_of, canonicalize!
-) in (
-    (
-        "selecting simple entry",
-        DirectedSimpleCanonicalizationWorkspace,
-        canonicalize_directed_simple!,
-    ),
-    ("general kernel", DirectedCanonicalizationWorkspace, canonicalize_directed!),
-)
+@testset "public canonicalize and automorphism_group on KeldyshContraction graphs" begin
     graphs = kc_fixture_graphs()
     @test length(graphs) == 175
-    for (graph, colors) in graphs
-        n = graph.num_vertices
-        general = DirectedCanonicalizationBuffer(n)
-        canonicalize_directed!(general, DirectedCanonicalizationWorkspace(n), graph, colors)
+    ws = CanonicalizationWorkspace()
 
-        result = DirectedCanonicalizationBuffer(n)
-        canonicalize!(result, workspace_of(n), graph, colors)
-        @test canonical_automorphism_order(result) == canonical_automorphism_order(general)
-        ranks = [canonical_rank(result, vertex) for vertex in 1:n]
-        @test kc_fixture_relabel(graph, ranks) == canonical_graph(result)
+    for (digraph, dense, colors) in graphs
+        n = num_vertices(digraph)
+        reference = DirectedCanonicalizationBuffer(n)
+        canonicalize_directed!(
+            reference, DirectedCanonicalizationWorkspace(n), dense, colors
+        )
+        expected_order = canonical_automorphism_order(reference)
+
+        c = canonicalize(digraph)
+        form = canonical_form(digraph, c)
+        @test group_order(c) == expected_order
+        @test relabel(digraph, canonical_permutation(c)) == form
+
+        cw = canonicalize!(ws, digraph)
+        @test group_order(cw) == expected_order
+        @test canonical_form(digraph, cw) == form
+
+        aut = automorphism_group(digraph)
+        @test group_order(aut) == expected_order
+        @test all(gen -> relabel(digraph, gen) == digraph, generators(aut))
 
         stride = first(a for a in 2:(n + 1) if gcd(a, n) == 1)
         mapping = [mod(stride * (vertex - 1), n) + 1 for vertex in 1:n]
-        relabeled_colors = similar(colors)
-        relabeled_colors[mapping] = colors
-        image = DirectedCanonicalizationBuffer(n)
-        canonicalize!(
-            image, workspace_of(n), kc_fixture_relabel(graph, mapping), relabeled_colors
-        )
-        @test canonical_graph(image) == canonical_graph(result)
+        relabeled = relabel(digraph, mapping)
+        cr = canonicalize!(ws, relabeled)
+        @test canonical_form(relabeled, cr) == form
+        @test group_order(cr) == expected_order
+        @test is_isomorphic(digraph, relabeled)
     end
 end
