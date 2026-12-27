@@ -251,3 +251,42 @@ generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(big(2)))
 generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(2.0, trues(1, 1)))
 count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]))
 count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]); edge_colors=[1])
+# --- Vertex-augmentation simple, bipartite, and multigraph generation ---
+
+simple_problems = (
+    SimpleGraphs(4),
+    SimpleGraphs(4; connectivity=AnyConnectivity, edges=0:4, min_girth=4),
+    SimpleGraphs(
+        4; colors=[1, 1, 2, 2], allowed=Bool[1 1; 1 0], min_degree=1, max_degree=3
+    ),
+    BipartiteGraphs(2, 3),
+    BipartiteGraphs(2, 2; connectivity=AnyConnectivity, edges=0:4),
+    SimpleGraphs(70; edges=0:1, connectivity=AnyConnectivity),
+)
+for p in simple_problems
+    vertex_colors(p), allowed_pairs(p)
+    generate_graphs(p)
+    generate_graphs(p; shard=(0, 2))
+    foreach_graph(_ -> nothing, p)
+    foreach_graph(_ -> nothing, p; shard=(0, 2))
+end
+
+multigraph_problems = (
+    Multigraphs(3; edges=2:3, max_multiplicity=2),
+    Multigraphs(
+        3; edges=0:2, max_multiplicity=2, allow_loops=true, connectivity=AnyConnectivity
+    ),
+    Multigraphs(3; colors=[1, 1, 2], allowed=Bool[0 1; 1 0], edges=2:3, max_multiplicity=2),
+)
+for p in multigraph_problems
+    vertex_colors(p), allowed_pairs(p)
+    generate_graphs(p)
+    generate_graphs(p; shard=(0, 2))
+    foreach_graph(_ -> nothing, p)
+    foreach_graph(_ -> nothing, p; shard=(0, 2))
+end
+
+foreach_graph(_ -> nothing, histogram, Connected)
+foreach_graph(_ -> nothing, first(sequences), AnyConnectivity)
+foreach_graph(_ -> nothing, first(matchings), Connected)
+foreach_graph(_ -> nothing, signed, Connected, GC.MatchingSigns(signed))

@@ -42,6 +42,7 @@ include("canonical_structural.jl")
 include("canonical_twins.jl")
 include("canonicalization.jl")
 include("generation_api.jl")
+include("vertex_augmentation.jl")
 include("matching_signs.jl")
 include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
@@ -91,7 +92,11 @@ export canonicalize,
 export DegreeHistogram,
     DegreeSequence,
     PortMatching,
+    SimpleGraphs,
+    BipartiteGraphs,
+    Multigraphs,
     generate_graphs,
+    foreach_graph,
     GeneratedGraph,
     Connectivity,
     Connected,

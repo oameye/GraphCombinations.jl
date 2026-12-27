@@ -150,6 +150,10 @@ else
         include("generation_api.jl")
     end
 
+    @testset "simple and multigraph generation" begin
+        include("simple_generation.jl")
+    end
+
     @testset "matching signs" begin
         include("matching_signs.jl")
     end
