@@ -4,6 +4,29 @@
 
 ### Changed
 
+- **Dedicated `Packed64` kernel and direct CSR bitset loading (#285):** added a single-word
+  `UInt64` bitset refinement kernel for simple graphs up to 64 vertices and fused CSR loading with
+  word-level BFS connectivity directly into the 64-bit and 128-bit kernels, bypassing intermediate
+  dense multiplicity matrices.
+- **4-word `Packed256` kernel and fast bitset automorphism verification (#286):** added a
+  4-word (`256`-bit) bitset refinement kernel for `129..256`-vertex simple graphs (`rook-12`,
+  `rook-16`, `johnson-11-3`, `paley-197`, `Q_8`, `hadamard-64`, `random-di-200`) and specialized
+  bitwise automorphism verification for sparse bitmatrix graphs.
+- **Incremental Schreier-Sims BSGS and targeted experimental walks (#287):** added an
+  allocation-free incremental Schreier-Sims stabilizer chain driven by targeted experimental walks
+  at the first leaf across all four refinement kernels, saturating deep symmetric bases (`rook`,
+  `johnson`, `hadamard`, `hypercube`, `pg2`, `cfi`, `miyazaki`) without exploring redundant
+  first-path subtrees.
+- **Compact 2-queue sparse refinement, monotone tie-breaking, and lazy Schreier-Sims (#288):**
+  replaced the sparse splitter queue with a LIFO singleton stack plus `2n` FIFO cell queue,
+  inlined simple-symmetric singleton splitting with `vertex_start[v] = 0` sentinel and `Val{ROOT}`
+  specialization, packed `num_cells` into the upper bits of node invariants for monotone
+  tie-breaking, added O(n) single-pass component labeling and unrolled bitmatrix accumulation, and
+  raised Schreier-Sims word materialization thresholds with adjacent-inverse cancellation. Across a
+  65-graph benchmark suite on a single Intel Xeon E5-2680 v3 node (`n = 10..10000`), `canonicalize!`
+  now outperforms all five native C/C++ solvers (`densenauty`, `sparsenauty`, `Traces`, `bliss`,
+  `dejavu`) on 65 / 65 graphs (`0.51x` geometric mean vs fastest canonicalizer, `0.52x` vs all
+  five, `0 B` warmed allocations).
 - **Dynamic `O(n + m)` workspaces and direct CSR loading (#277):** replaced upfront `O(n^2)`
   depth and generator tables above 64 vertices with dynamically grown depth storage, lazy dense
   scratch, and direct CSR loading for single-edge-color graphs (both connected and disconnected),
