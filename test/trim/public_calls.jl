@@ -251,6 +251,7 @@ generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(big(2)))
 generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(2.0, trues(1, 1)))
 count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]))
 count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]); edge_colors=[1])
+
 # --- Vertex-augmentation simple, bipartite, and multigraph generation ---
 
 simple_problems = (
@@ -290,3 +291,50 @@ foreach_graph(_ -> nothing, histogram, Connected)
 foreach_graph(_ -> nothing, first(sequences), AnyConnectivity)
 foreach_graph(_ -> nothing, first(matchings), Connected)
 foreach_graph(_ -> nothing, signed, Connected, GC.MatchingSigns(signed))
+
+# --- Dynamic canonicalization and lazy canonical cache ---
+
+for g_dyn in (
+    ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1]),
+    ColoredDiGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]),
+)
+    st = DynamicCanonicalState(g_dyn)
+    show(devnull, st)
+    current_graph(st)
+    canonicalize!(st)
+    canonical_form(st)
+    G_dyn = automorphism_group(st)
+    B_dyn = bsgs(G_dyn)
+    edge_stabilizer(B_dyn, 1, 2; directed=g_dyn isa ColoredDiGraph)
+    equivalent_edge_orbit(st, 1, 2)
+    symmetry_factor_ratio(st, 1, 3; add=true)
+    symmetry_factor_ratio(st, 1, 2; add=false)
+    mk = checkpoint!(st)
+    insert_edge!(st, 1, 3, 2)
+    set_vertex_color!(st, 1, 3)
+    surviving_automorphisms(st)
+    remove_edge!(st, 1, 3, 2)
+    rollback!(st, mk)
+    canonicalize!(st)
+end
+
+cache_u = CanonicalCache(ColoredGraph, Float64)
+g_cu1 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+g_cu2 = relabel(g_cu1, [2, 3, 4, 1])
+cache_u[g_cu1] = 1.5
+haskey(cache_u, g_cu2)
+cache_u[g_cu2]
+get(cache_u, g_cu2, 0.0)
+get(() -> 0.0, cache_u, g_cu2)
+get!(cache_u, g_cu1, 2.0)
+get!(() -> 3.0, cache_u, ColoredGraph(4, [1 => 2, 2 => 3]))
+length(cache_u)
+cache_stats(cache_u)
+show(devnull, cache_u)
+empty!(cache_u)
+
+cache_d = CanonicalCache{true,Int}()
+g_cd1 = ColoredDiGraph(3, [1 => 2, 2 => 3, 3 => 1])
+cache_d[g_cd1] = 7
+haskey(cache_d, relabel(g_cd1, [2, 3, 1]))
+cache_stats(cache_d)

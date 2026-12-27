@@ -60,3 +60,30 @@ isomorphism
 p = isomorphism(cycle, scrambled)
 is_isomorphic(cycle, colored), relabel(cycle, p) == scrambled
 ```
+
+## Dynamic canonicalization and MCMC moves
+
+For local search, branch-and-bound, and diagrammatic Monte Carlo (DiagMC), [`DynamicCanonicalState`](@ref) tracks an editable graph with nested [`checkpoint!`](@ref) and [`rollback!`](@ref), `O(1)` restoration of cached canonical states, surviving-automorphism filtering, exact single-edge stabilizers, orbit-reduced edge proposals, and exact symmetry-factor ratios:
+
+```@docs
+DynamicCanonicalState
+current_graph
+insert_edge!
+remove_edge!
+checkpoint!
+rollback!
+canonical_form(::DynamicCanonicalState)
+surviving_automorphisms
+edge_stabilizer
+symmetry_factor_ratio
+equivalent_edge_orbit
+```
+
+## Two-tier lazy canonical cache
+
+[`CanonicalCache`](@ref) acts as an isomorphism-invariant transposition table keyed first by an `O(n + m)` 1-WL color-refinement signature, deferring exact canonicalization until a second graph hits the same 1-WL bucket:
+
+```@docs
+CanonicalCache
+cache_stats
+```

@@ -1,0 +1,526 @@
+using Test
+using GraphCombinations
+using Random: Random
+
+function _dyn_petersen()
+    return ColoredGraph(
+        10,
+        [
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 5,
+            5 => 1,
+            1 => 6,
+            2 => 7,
+            3 => 8,
+            4 => 9,
+            5 => 10,
+            6 => 8,
+            8 => 10,
+            10 => 7,
+            7 => 9,
+            9 => 6,
+        ],
+    )
+end
+
+function _dyn_hypercube(d::Int)
+    n = 1 << d
+    edges = Pair{Int,Int}[]
+    for u in 0:(n - 1), bit in 0:(d - 1)
+        v = u ⊻ (1 << bit)
+        u < v && push!(edges, (u + 1) => (v + 1))
+    end
+    return ColoredGraph(n, edges)
+end
+
+function _dyn_grid(rows::Int, cols::Int)
+    edges = Pair{Int,Int}[]
+    idx(r, c) = (r - 1) * cols + c
+    for r in 1:rows, c in 1:cols
+        r < rows && push!(edges, idx(r, c) => idx(r + 1, c))
+        c < cols && push!(edges, idx(r, c) => idx(r, c + 1))
+    end
+    return ColoredGraph(rows * cols, edges)
+end
+
+function _dyn_rook4()
+    edges = Pair{Int,Int}[]
+    idx(r, c) = (r - 1) * 4 + c
+    for r in 1:4, c in 1:4
+        u = idx(r, c)
+        for c2 in (c + 1):4
+            push!(edges, u => idx(r, c2))
+        end
+        for r2 in (r + 1):4
+            push!(edges, u => idx(r2, c))
+        end
+    end
+    return ColoredGraph(16, edges)
+end
+
+function _dyn_shrikhande()
+    edges = Pair{Int,Int}[]
+    idx(x, y) = mod(x, 4) * 4 + mod(y, 4) + 1
+    deltas = ((1, 0), (0, 1), (1, 1))
+    for x in 0:3, y in 0:3
+        u = idx(x, y)
+        for (dx, dy) in deltas
+            v = idx(x + dx, y + dy)
+            push!(edges, min(u, v) => max(u, v))
+        end
+    end
+    return ColoredGraph(16, edges)
+end
+
+function _random_graph(
+    rng, ::Val{D}, n::Int, m::Int, n_vcolors::Int, n_ecolors::Int
+) where {D}
+    colors = Int[rand(rng, 1:n_vcolors) for _ in 1:n]
+    edges = NTuple{3,Int}[]
+    for _ in 1:m
+        u = rand(rng, 1:n)
+        v = rand(rng, 1:n)
+        ec = rand(rng, 1:n_ecolors)
+        push!(edges, (u, v, ec))
+    end
+    return GraphCombinations.ColoredMultigraph{D}(colors, edges)
+end
+
+@testset "DynamicCanonicalState basics and error handling" begin
+    g = ColoredGraph([1, 1, 2, 2], [1 => 2, 2 => 3, (3, 4, 2)])
+    st = DynamicCanonicalState(g)
+    @test current_graph(st) == g
+    @test !st.canon_valid
+    @test occursin("DynamicCanonicalState{false}", sprint(show, st))
+
+    c = canonicalize!(st)
+    @test st.canon_valid
+    @test canonical_form(st) == canonical_form(g)
+    @test group_order(c) == group_order(canonicalize(g))
+    @test canonicalize!(st) == c
+
+    # Undirected normalization: adding (3, 2) increments (2, 3).
+    insert_edge!(st, 3, 2, 1)
+    @test !st.canon_valid
+    @test multiplicity(current_graph(st), 2, 3, 1) == 2
+
+    # Removing decrements back to 1.
+    remove_edge!(st, 2, 3, 1)
+    @test multiplicity(current_graph(st), 2, 3, 1) == 1
+    @test current_graph(st) == g
+
+    # Removing absent edge throws ArgumentError.
+    @test_throws ArgumentError remove_edge!(st, 1, 4, 1)
+    @test_throws ArgumentError insert_edge!(st, 0, 1)
+    @test_throws ArgumentError insert_edge!(st, 1, 5)
+    @test_throws ArgumentError remove_edge!(st, 1, 5)
+    @test_throws ArgumentError set_vertex_color!(st, 0, 1)
+    @test_throws ArgumentError rollback!(st, -1)
+    @test_throws ArgumentError rollback!(st, 100)
+
+    # No-op vertex color set preserves canon_valid.
+    canonicalize!(st)
+    @test st.canon_valid
+    set_vertex_color!(st, 1, 1)
+    @test st.canon_valid
+end
+
+@testset "Checkpoint and O(1) rollback canonical restoration" begin
+    g = _dyn_petersen()
+    st = DynamicCanonicalState(g)
+    c0 = canonicalize!(st)
+    @test st.canon_valid
+    h0 = st.cached_hash
+
+    m0 = checkpoint!(st)
+    insert_edge!(st, 1, 3)
+    @test !st.canon_valid
+    c1 = canonicalize!(st)
+    @test st.canon_valid
+    m1 = checkpoint!(st)
+
+    insert_edge!(st, 2, 4, 2)
+    set_vertex_color!(st, 5, 3)
+    @test !st.canon_valid
+    c2 = canonicalize!(st)
+    @test group_order(c2) == group_order(canonicalize(current_graph(st)))
+
+    # Rollback to m1 restores c1 with canon_valid == true immediately.
+    rollback!(st, m1)
+    @test st.canon_valid
+    @test st.aut_valid
+    @test group_order(canonicalize!(st)) == group_order(c1)
+    @test canonical_form(st) == canonical_form(current_graph(st))
+
+    # Rollback to m0 restores c0 with canon_valid == true immediately.
+    rollback!(st, m0)
+    @test st.canon_valid
+    @test st.aut_valid
+    @test st.cached_hash == h0
+    @test current_graph(st) == g
+    @test group_order(canonicalize!(st)) == 120
+
+    # Repeated rollbacks to the same checkpoint mark (MCMC/branch-and-bound loop).
+    for (u, v) in ((1, 3), (1, 4), (2, 5))
+        insert_edge!(st, u, v)
+        @test !st.canon_valid
+        rollback!(st, m0)
+        @test st.canon_valid
+        @test current_graph(st) == g
+    end
+
+    # Checkpoint taken before canonicalize! gets upgraded when canonicalize! runs at same position.
+    st2 = DynamicCanonicalState(g)
+    m_pre = checkpoint!(st2)
+    @test !st2.canon_valid
+    canonicalize!(st2)
+    @test st2.canon_valid
+    insert_edge!(st2, 1, 3)
+    @test !st2.canon_valid
+    rollback!(st2, m_pre)
+    @test st2.canon_valid
+    @test current_graph(st2) == g
+end
+
+@testset "1,000-step randomized fuzz test (undirected and directed)" begin
+    rng = Random.Xoshiro(20261227)
+
+    for (D, n, n_vcolors, n_ecolors, steps) in ((false, 9, 3, 2, 500), (true, 8, 3, 2, 500))
+        g0 = _random_graph(rng, Val(D), n, 10, n_vcolors, n_ecolors)
+        st = DynamicCanonicalState(g0)
+        marks = Int[checkpoint!(st)]
+
+        for step in 1:steps
+            op = rand(rng, 1:10)
+            if op <= 4
+                # Add edge (including occasional self-loops and multi-edges).
+                u = rand(rng, 1:n)
+                v = rand(rng, 1:n)
+                ec = rand(rng, 1:n_ecolors)
+                insert_edge!(st, u, v, ec)
+            elseif op <= 7
+                # Remove an existing edge if present, else add one.
+                cur = current_graph(st)
+                entries = edge_entries(cur)
+                if !isempty(entries)
+                    e = entries[rand(rng, eachindex(entries))]
+                    remove_edge!(st, e.src, e.dst, e.color)
+                else
+                    insert_edge!(st, rand(rng, 1:n), rand(rng, 1:n), rand(rng, 1:n_ecolors))
+                end
+            elseif op == 8
+                # Change vertex color.
+                set_vertex_color!(st, rand(rng, 1:n), rand(rng, 1:n_vcolors))
+            elseif op == 9
+                # Push nested checkpoint.
+                push!(marks, checkpoint!(st))
+            else
+                # Rollback to a random earlier mark (possibly skipping nested marks).
+                pick = rand(rng, 1:length(marks))
+                target_mark = marks[pick]
+                rollback!(st, target_mark)
+                resize!(marks, pick)
+            end
+
+            g_cur = current_graph(st)
+            c_st = canonicalize!(st)
+            c_ref = canonicalize(g_cur)
+            G_st = automorphism_group(st)
+            G_ref = automorphism_group(g_cur)
+
+            @test canonical_form(st) == canonical_form(g_cur, c_ref)
+            @test group_order(c_st) == group_order(c_ref)
+            @test orbits(G_st) == orbits(G_ref)
+            @test group_order(G_st) == group_order(G_ref)
+        end
+    end
+end
+
+@testset "Surviving automorphisms and Single-Edge Stabilizer Invariance Theorem" begin
+    for (name, g, edit_u, edit_v) in (
+        ("Petersen", _dyn_petersen(), 1, 3),
+        ("Hypercube Q4", _dyn_hypercube(4), 1, 4),
+        ("Grid 3x3", _dyn_grid(3, 3), 1, 9),
+    )
+        st = DynamicCanonicalState(g)
+        G_before = automorphism_group(st)
+        B_before = bsgs(G_before)
+
+        # Single edge addition.
+        insert_edge!(st, edit_u, edit_v)
+        g_after = current_graph(st)
+        surv = surviving_automorphisms(st)
+        for p in surv
+            @test relabel(g_after, p) == g_after
+        end
+
+        # Verify Single-Edge Stabilizer Invariance Theorem: Aut(G) ∩ Aut(G') == Aut(G)_e == Aut(G')_e.
+        B_after = bsgs(automorphism_group(g_after))
+        stab_before = edge_stabilizer(B_before, edit_u, edit_v; directed=false)
+        stab_after = edge_stabilizer(B_after, edit_u, edit_v; directed=false)
+        @test group_order(stab_before) == group_order(stab_after)
+        for _ in 1:10
+            p = rand(stab_before)
+            @test p in B_before
+            @test p in B_after
+            @test relabel(g_after, p) == g_after
+        end
+
+        # Also check surviving automorphisms on vertex-color edit.
+        set_vertex_color!(st, edit_u, 2)
+        g_colored = current_graph(st)
+        surv_colored = surviving_automorphisms(st)
+        for p in surv_colored
+            @test relabel(g_colored, p) == g_colored
+        end
+    end
+
+    # Directed single-edge stabilizer check on directed 6-cycle.
+    dc6 = ColoredDiGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
+    st_d = DynamicCanonicalState(dc6)
+    B_d = bsgs(automorphism_group(st_d))
+    stab_d = edge_stabilizer(B_d, 1, 3; directed=true)
+    @test group_order(stab_d) == 1
+    insert_edge!(st_d, 1, 3)
+    @test group_order(
+        edge_stabilizer(bsgs(automorphism_group(st_d)), 1, 3; directed=true)
+    ) == 1
+
+    # Non-trivial surviving generators on hypercube Q4 when adding a symmetric diagonal.
+    q4 = _dyn_hypercube(4)
+    st_q = DynamicCanonicalState(q4)
+    automorphism_group(st_q)
+    insert_edge!(st_q, 1, 16) # opposite corners of Q4: preserves S_4 x Z_2 symmetries
+    g_q_after = current_graph(st_q)
+    surv_q = surviving_automorphisms(st_q)
+    @test !isempty(surv_q)
+    @test all(p -> relabel(g_q_after, p) == g_q_after, surv_q)
+end
+
+@testset "MCMC symmetry_factor_ratio" begin
+    rng = Random.Xoshiro(777)
+
+    # Test undirected graphs: simple, multi-edge, self-loop, colored edges, symmetric & asymmetric.
+    undirected_cases = [
+        _dyn_petersen(),
+        ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]),
+        ColoredGraph([1, 1, 2, 2], [1 => 2, 1 => 2, 2 => 3, 3 => 3, (3, 4, 2)]),
+        ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4]),
+        _random_graph(rng, Val(false), 7, 10, 2, 2),
+    ]
+    for g in undirected_cases
+        st = DynamicCanonicalState(g)
+        canonicalize!(st)
+        sf_g = symmetry_factor(g)
+        n = num_vertices(g)
+
+        # Test additions (including loops, multi-edge increments, new edge colors).
+        for u in 1:min(n, 4), v in u:min(n, 4), ec in 1:2
+            ratio = symmetry_factor_ratio(st, u, v, ec; add=true)
+            @test st.canon_valid
+            @test current_graph(st) == g
+
+            mk = checkpoint!(st)
+            insert_edge!(st, u, v, ec)
+            sf_gp = symmetry_factor(current_graph(st))
+            rollback!(st, mk)
+            @test ratio == sf_gp // sf_g
+        end
+
+        # Test removals of all existing distinct edges.
+        for e in edge_entries(g)
+            ratio = symmetry_factor_ratio(st, e.src, e.dst, e.color; add=false)
+            @test st.canon_valid
+            @test current_graph(st) == g
+
+            mk = checkpoint!(st)
+            remove_edge!(st, e.src, e.dst, e.color)
+            sf_gp = symmetry_factor(current_graph(st))
+            rollback!(st, mk)
+            @test ratio == sf_gp // sf_g
+        end
+    end
+
+    # Test directed graphs: cycle, colored multigraph with loops, random directed.
+    directed_cases = [
+        ColoredDiGraph(5, [i => mod1(i + 1, 5) for i in 1:5]),
+        ColoredDiGraph([1, 1, 2], [1 => 2, 2 => 1, 1 => 1, (2, 3, 2), (2, 3, 2)]),
+        _random_graph(rng, Val(true), 6, 9, 2, 2),
+    ]
+    for g in directed_cases
+        st = DynamicCanonicalState(g)
+        canonicalize!(st)
+        sf_g = symmetry_factor(g)
+        n = num_vertices(g)
+        for u in 1:min(n, 4), v in 1:min(n, 4), ec in 1:2
+            ratio = symmetry_factor_ratio(st, u, v, ec; add=true)
+            @test st.canon_valid
+            @test current_graph(st) == g
+            mk = checkpoint!(st)
+            insert_edge!(st, u, v, ec)
+            sf_gp = symmetry_factor(current_graph(st))
+            rollback!(st, mk)
+            @test ratio == sf_gp // sf_g
+        end
+        for e in edge_entries(g)
+            ratio = symmetry_factor_ratio(st, e.src, e.dst, e.color; add=false)
+            @test st.canon_valid
+            @test current_graph(st) == g
+            mk = checkpoint!(st)
+            remove_edge!(st, e.src, e.dst, e.color)
+            sf_gp = symmetry_factor(current_graph(st))
+            rollback!(st, mk)
+            @test ratio == sf_gp // sf_g
+        end
+    end
+
+    # Absent edge removal raises ArgumentError.
+    st_err = DynamicCanonicalState(ColoredGraph(3, [1 => 2]))
+    @test_throws ArgumentError symmetry_factor_ratio(st_err, 2, 3; add=false)
+end
+
+@testset "equivalent_edge_orbit" begin
+    # 6-cycle: all edges (distance 1) share orbit (1, 2); all distance-2 pairs share (1, 3);
+    # all diagonals (distance 3) share (1, 4); all loops share (1, 1).
+    c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
+    st = DynamicCanonicalState(c6)
+    reps_nonedge = Set(equivalent_edge_orbit(st, u, v) for u in 1:6 for v in (u + 1):6)
+    @test reps_nonedge == Set([(1, 2), (1, 3), (1, 4)])
+    @test all(v -> equivalent_edge_orbit(st, v, v) == (1, 1), 1:6)
+
+    # Adding two edges in the same orbit yields isomorphic graphs.
+    @test equivalent_edge_orbit(st, 2, 4) == equivalent_edge_orbit(st, 5, 1)
+    mk = checkpoint!(st)
+    insert_edge!(st, 2, 4)
+    g1 = canonical_form(st)
+    rollback!(st, mk)
+    insert_edge!(st, 5, 1)
+    g2 = canonical_form(st)
+    rollback!(st, mk)
+    @test g1 == g2
+
+    # Directed 4-cycle: (1, 2) and (2, 1) are in DIFFERENT orbits!
+    dc4 = ColoredDiGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+    st_d = DynamicCanonicalState(dc4)
+    @test equivalent_edge_orbit(st_d, 1, 2) == (1, 2)
+    @test equivalent_edge_orbit(st_d, 3, 4) == (1, 2)
+    @test equivalent_edge_orbit(st_d, 2, 1) == (1, 4)
+    @test equivalent_edge_orbit(st_d, 4, 3) == (1, 4)
+    @test equivalent_edge_orbit(st_d, 1, 2) != equivalent_edge_orbit(st_d, 2, 1)
+end
+
+@testset "CanonicalCache two-tier lazy deduplication and 1-WL bypass" begin
+    # Basic API checks.
+    cache = CanonicalCache(ColoredGraph, Int)
+    @test length(cache) == 0
+    @test occursin("CanonicalCache(undirected", sprint(show, cache))
+
+    c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+    c4_rot = relabel(c4, [2, 3, 4, 1])
+    p4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4])
+
+    @test !haskey(cache, c4)
+    @test_throws KeyError cache[c4]
+    @test get(cache, c4, -1) == -1
+    @test get(() -> -2, cache, c4) == -2
+
+    cache[c4] = 42
+    @test length(cache) == 1
+    @test cache_stats(cache).full_canon_calls == 0 # Tier-1 miss never canonicalized!
+    @test cache_stats(cache).wl1_shortcuts > 0
+
+    # Exact raw hit also bypasses canonicalization!
+    @test cache[c4] == 42
+    @test cache_stats(cache).full_canon_calls == 0
+
+    # Relabeled hit triggers lazy promotion and resolves to same value.
+    @test haskey(cache, c4_rot)
+    @test cache[c4_rot] == 42
+    @test get(cache, c4_rot, -1) == 42
+    @test get(() -> -1, cache, c4_rot) == 42
+    @test get!(cache, c4_rot, 99) == 42
+    @test get!(() -> 99, cache, c4_rot) == 42
+    @test length(cache) == 1
+
+    # Overwriting via relabeled key preserves length == 1.
+    cache[c4_rot] = 100
+    @test length(cache) == 1
+    @test cache[c4] == 100
+
+    # New non-isomorphic graph via get!.
+    @test get!(() -> 7, cache, p4) == 7
+    @test length(cache) == 2
+    @test cache[relabel(p4, [4, 3, 2, 1])] == 7
+
+    empty!(cache)
+    @test length(cache) == 0
+    @test cache_stats(cache) == (hits=0, misses=0, wl1_shortcuts=0, full_canon_calls=0)
+
+    # 1-WL-blind pair: Rook(4) vs Shrikhande (both 6-regular on 16 vertices).
+    rook4 = _dyn_rook4()
+    shrik = _dyn_shrikhande()
+    @test GraphCombinations._wl1_signature_hash(rook4) ==
+        GraphCombinations._wl1_signature_hash(shrik)
+    @test !is_isomorphic(rook4, shrik)
+
+    cache_srg = CanonicalCache{false,Int}()
+    cache_srg[rook4] = 1
+    @test !haskey(cache_srg, shrik)
+    cache_srg[shrik] = 2
+    @test length(cache_srg) == 2
+    @test cache_srg[relabel(rook4, collect(16:-1:1))] == 1
+    @test cache_srg[relabel(shrik, collect(16:-1:1))] == 2
+
+    # 500 random + isomorphic + 1-WL-blind workload verifying exact canonical deduplication
+    # AND >95% full-canonicalization bypass rate on unique random graphs!
+    rng = Random.Xoshiro(12345)
+    distinct_cache = CanonicalCache{false,Int}()
+    distinct_ref = Dict{ColoredGraph,Int}()
+    for i in 1:400
+        g = _random_graph(rng, Val(false), 12, 18, 2, 2)
+        val_c = get!(() -> i, distinct_cache, g)
+        val_r = get!(() -> i, distinct_ref, canonical_form(g))
+        @test val_c == val_r
+    end
+    st_distinct = cache_stats(distinct_cache)
+    @test length(distinct_cache) == length(distinct_ref)
+    @test st_distinct.wl1_shortcuts > 0
+    bypass_rate = st_distinct.wl1_shortcuts / 400
+    @test bypass_rate > 0.95
+
+    # Mixed workload: 100 random graphs + relabeled isomorphic copies + Rook(4) + Shrikhande.
+    mixed_cache = CanonicalCache{false,Int}()
+    mixed_ref = Dict{ColoredGraph,Int}()
+    pool = ColoredGraph[rook4, shrik]
+    for _ in 1:100
+        push!(pool, _random_graph(rng, Val(false), 10, 14, 2, 2))
+    end
+    for (id, g) in enumerate(pool)
+        val1 = get!(() -> id, mixed_cache, g)
+        ref1 = get!(() -> id, mixed_ref, canonical_form(g))
+        @test val1 == ref1
+        # Query 4 random relabelings of g.
+        n = num_vertices(g)
+        for _ in 1:4
+            p = Random.randperm(rng, n)
+            g_iso = relabel(g, p)
+            @test haskey(mixed_cache, g_iso)
+            @test mixed_cache[g_iso] == ref1
+        end
+    end
+    @test length(mixed_cache) == length(mixed_ref)
+
+    # Directed CanonicalCache workload.
+    dcache = CanonicalCache{true,Float64}()
+    dref = Dict{ColoredDiGraph,Float64}()
+    for i in 1:100
+        g = _random_graph(rng, Val(true), 10, 15, 2, 2)
+        vc = get!(() -> Float64(i), dcache, g)
+        vr = get!(() -> Float64(i), dref, canonical_form(g))
+        @test vc == vr
+    end
+    @test length(dcache) == length(dref)
+    @test cache_stats(dcache).wl1_shortcuts > 90
+end

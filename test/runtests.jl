@@ -34,6 +34,10 @@ else
         include("PermutationGroupsExt.jl")
     end
 
+    @testset "ChainRulesCore extension" begin
+        include("ChainRulesCoreExt.jl")
+    end
+
     @testset "colored graphs" begin
         include("colored_graph.jl")
     end
@@ -192,6 +196,10 @@ else
 
     @testset "diagram calculus" begin
         include("diagram_calculus.jl")
+    end
+
+    @testset "dynamic canonicalization and lazy cache" begin
+        include("dynamic_canonical.jl")
     end
 
     @testset "Doctests" begin
