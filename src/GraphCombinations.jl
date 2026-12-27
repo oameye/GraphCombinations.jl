@@ -37,6 +37,7 @@ include("typed_packed_row_state_reduction.jl")
 include("typed_native_multiplicity_reduction.jl")
 include("typed_native_dispatch.jl")
 include("generation.jl")
+include("automorphism_group.jl")
 include("canonical_structural.jl")
 include("canonical_twins.jl")
 include("canonicalization.jl")
@@ -65,6 +66,8 @@ export ColoredGraph,
     relabel
 export canonicalize,
     canonicalize!,
+    canonicalize_with_group,
+    canonicalize_with_group!,
     CanonicalizationWorkspace,
     canonical_form,
     canonical_permutation,
@@ -74,9 +77,17 @@ export canonicalize,
     is_isomorphic,
     isomorphism,
     automorphism_group,
+    automorphism_group!,
     AutomorphismGroup,
+    SparsePermutation,
     orbits,
-    generators
+    vertex_orbits,
+    edge_orbits,
+    generators,
+    sparse_generators,
+    num_generators,
+    generator,
+    restrict_to
 export DegreeHistogram,
     DegreeSequence,
     PortMatching,
@@ -128,6 +139,8 @@ export ParticleIrreducibility,
 export FermionLoopTransport, count_fermion_loops
 export cut_edges, functional_derivative, amputate, attach_legs, nickel_index
 public Canonicalization, ColoredMultigraph
+public Canonicalization,
+    ColoredMultigraph, SparseGeneratorList, support_size, support_domain, support_images
 public ColoredPortState,
     ColoredPortEdge,
     PortRelabeling,

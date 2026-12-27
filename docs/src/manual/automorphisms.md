@@ -8,9 +8,23 @@ The order of the automorphism group answers how many symmetries a graph has. Som
 
 ```@docs
 automorphism_group
+automorphism_group!
+canonicalize_with_group
+canonicalize_with_group!
 AutomorphismGroup
+SparsePermutation
+SparseGeneratorList
 orbits
+vertex_orbits
+edge_orbits
 generators
+sparse_generators
+num_generators
+generator
+support_size
+support_domain
+support_images
+restrict_to
 ```
 
 The Petersen graph is the standard test: every vertex is equivalent to every other, and its 120 symmetries follow from a handful of generators.

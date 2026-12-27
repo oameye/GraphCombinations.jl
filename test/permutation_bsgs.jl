@@ -16,7 +16,9 @@ function Base.isapprox(a::_TestDual, b::_TestDual; kwargs...)
 end
 
 # Brute-force closure of a permutation group of small degree for exact oracle checks.
-function _brute_force_group(n::Int, gens::Vector{Vector{Int}})::Set{Vector{Int}}
+function _brute_force_group(
+    n::Int, gens::AbstractVector{<:AbstractVector{<:Integer}}
+)::Set{Vector{Int}}
     id = collect(1:n)
     group = Set{Vector{Int}}([id])
     queue = Vector{Int}[id]

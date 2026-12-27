@@ -8,9 +8,20 @@ function PG.PermGroup(G::GC.AutomorphismGroup)
     if isempty(gens)
         return PG.PermGroup(PG.Perm{Int}[PG.Perm{Int}(Int[])])
     end
+    n = length(first(gens))
     perms = Vector{PG.Perm{Int}}(undef, length(gens))
     @inbounds for i in eachindex(gens)
-        perms[i] = PG.Perm{Int}(copy(gens[i]))
+        p = gens[i]
+        dense = Vector{Int}(undef, n)
+        for v in 1:n
+            dense[v] = v
+        end
+        dom = GC.support_domain(p)
+        img = GC.support_images(p)
+        for k in eachindex(dom)
+            dense[Int(dom[k])] = Int(img[k])
+        end
+        perms[i] = PG.Perm{Int}(dense)
     end
     return PG.PermGroup(perms)
 end
