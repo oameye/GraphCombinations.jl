@@ -76,11 +76,11 @@ end
     DegreeHistogram(counts)
 
 Generation problem of all undirected multigraphs with `counts[k]` vertices of degree `k`, the
-degree-1 (external) vertices fixed.
+degree-1 vertices fixed.
 
-It is the [`DegreeSequence`](@ref) with the vertices sorted by degree, in which the `k` externals
-have the colors `1, ..., k` and every other vertex has color `k + 1`. Negative counts raise
-`ArgumentError`.
+It is the [`DegreeSequence`](@ref) with the vertices sorted by degree, in which the `k` degree-1
+vertices have the colors `1, ..., k` and every other vertex has color `k + 1`. Negative counts
+raise `ArgumentError`.
 
 # Examples
 ```jldoctest
@@ -387,7 +387,7 @@ end
     symmetry_factor(g::ColoredMultigraph)
     symmetry_factor(p, r)
 
-Return the exact Feynman symmetry factor as a `BigInt`.
+Return the exact multigraph symmetry factor as a `BigInt`.
 
 For an undirected [`ColoredGraph`](@ref) `g`, this is
 `|Aut(g)| ∏_e (m_e! * (u == v ? 2^m_e : 1))` over distinct edge entries. For a directed

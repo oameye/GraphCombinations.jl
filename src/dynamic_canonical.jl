@@ -1,4 +1,4 @@
-# --- Incremental dynamic canonicalization, edge stabilizers, MCMC ratios, and lazy cache ---
+# --- Incremental dynamic canonicalization, edge stabilizers, symmetry ratios, and lazy cache ---
 
 const _EDIT_ADD_EDGE = UInt8(1)
 const _EDIT_REMOVE_EDGE = UInt8(2)
@@ -32,7 +32,7 @@ end
 Mutable graph state supporting incremental edits ([`insert_edge!`](@ref), [`remove_edge!`](@ref),
 [`set_vertex_color!`](@ref)), nested [`checkpoint!`](@ref) and [`rollback!`](@ref), cached
 canonicalization and automorphism queries, surviving-automorphism filtering, orbit-reduced edge
-proposals, and exact Metropolis-Hastings symmetry-factor ratios.
+proposals, and exact multigraph symmetry-factor ratios.
 
 Rolling back to a canonicalized checkpoint restores the cached canonical state in `O(1)` time
 without re-running canonicalization.
@@ -594,7 +594,7 @@ function _ensure_cached_bsgs!(st::DynamicCanonicalState)::PermutationBSGS
     return @inbounds st.cached_bsgs[1]
 end
 
-# --- Single-Edge Stabilizer Invariance, Surviving Automorphisms, MCMC Ratio & Edge Orbits ---
+# --- Single-Edge Stabilizer Invariance, Surviving Automorphisms, Symmetry Ratios & Edge Orbits ---
 
 function _preserves_dirty_edits(
     st::DynamicCanonicalState{D}, p::Vector{Int}, invp::Vector{Int}, start_pos::Int
@@ -727,7 +727,7 @@ end
         add::Bool=true,
     ) -> Rational{BigInt}
 
-Compute the exact Metropolis-Hastings symmetry-factor ratio `symmetry_factor(g') // symmetry_factor(g)`
+Compute the exact multigraph symmetry-factor ratio `symmetry_factor(g') // symmetry_factor(g)`
 for adding (`add=true`) or removing (`add=false`) one copy of edge `(u, v, edge_color)` on `st`,
 leaving `st` unchanged via [`checkpoint!`](@ref) and [`rollback!`](@ref).
 

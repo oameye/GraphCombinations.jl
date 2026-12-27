@@ -4,7 +4,7 @@ CurrentModule = GraphCombinations
 
 # Workspaces and performance
 
-A diagram engine or graph-mining loop canonicalizes millions of small or medium graphs. At
+A graph-generation or graph-mining loop canonicalizes millions of small or medium graphs. At
 that rate, allocating search storage and intermediate graph objects dominates the search
 itself. The package separates storage from computation: a [`CanonicalizationWorkspace`](@ref)
 holds every reusable search buffer, and a [`GraphBuilder`](@ref) (or a `Graphs.SimpleGraph`
@@ -15,7 +15,7 @@ CanonicalizationWorkspace
 canonicalize!
 ```
 
-We refill one builder with a small diagram and canonicalize it with one workspace. After the
+We refill one builder with a small multigraph and canonicalize it with one workspace. After the
 first call sizes the buffers, subsequent calls allocate nothing:
 
 ```@example perf

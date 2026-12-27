@@ -23,7 +23,7 @@ its workspace-reusing verbs ([`canonical_hash128!`](@ref), [`canonicalize!`](@re
    [`CanonicalizationWorkspace`](@ref)s with deterministic merging.
 4. Certifies zero hash collisions and zero false splits across all 20,000 subgraphs using
    exact [`is_isomorphic!`](@ref), and reports the top-5 local motifs with their
-   automorphism orders and compact [`nickel_index`](@ref) strings [Batkovich2014](@cite).
+   automorphism orders and sorted degree sequences.
 
 ````@example high_throughput_hashing
 using GraphCombinations, Graphs
@@ -253,8 +253,7 @@ zero_collisions, zero_false_splits = certify_deduplication(ego_nets, classes_par
 ## 5. Top-5 Most Frequent Local Motifs
 
 Finally, we rank the isomorphism classes by frequency and inspect the five most common
-local ego-net motifs, including their exact automorphism group orders and canonical
-[`nickel_index`](@ref) strings [Batkovich2014](@cite).
+local ego-net motifs, including their exact automorphism group orders and degree sequences.
 
 ````@example high_throughput_hashing
 ranked = sort!(collect(values(classes_parallel)); by=x -> (-x[1], x[2]))
@@ -272,7 +271,7 @@ for (rank_idx, (cnt, rep_idx)) in enumerate(ranked[1:5])
             vertices=Graphs.nv(g),
             edges=Graphs.ne(g),
             aut_order=group_order(c),
-            nickel=nickel_index(ColoredGraph(g)),
+            degrees=sort!(Graphs.degree(g); rev=true),
         ),
     )
 end

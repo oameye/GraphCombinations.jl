@@ -50,10 +50,8 @@ include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
 include("permutation_bsgs.jl")
 include("double_coset.jl")
-include("physics_pruning.jl")
-include("fermion_loops.jl")
+include("graph_constraints.jl")
 include("canonical_augmentation.jl")
-include("diagram_calculus.jl")
 include("dynamic_canonical.jl")
 
 export ColoredGraph,
@@ -129,8 +127,8 @@ export PeriodicLattice,
     build_lattice_ball,
     enumerate_clusters,
     count_embeddings,
-    nlce_embedding_matrix,
-    nlce_subcluster_weights
+    embedding_matrix,
+    mobius_weights
 export PermutationBSGS,
     bsgs,
     base_points,
@@ -138,20 +136,14 @@ export PermutationBSGS,
     stabilizer,
     setwise_pair_stabilizer,
     project_invariant,
-    DummySymmetry,
+    PairSymmetry,
     double_coset_canonicalize
-export ParticleIrreducibility,
-    AnyReducibility,
-    OnePI,
-    TwoPI,
-    GraphConstraints,
+export GraphConstraints,
     PruningScratch,
-    is_tadpole_free,
-    is_1pi,
-    is_2pi,
+    is_bridge_free,
+    is_2edge_connected,
+    is_3edge_connected,
     satisfies_constraints
-export FermionLoopTransport, count_fermion_loops
-export cut_edges, functional_derivative, amputate, attach_legs, nickel_index
 export DynamicCanonicalState,
     current_graph,
     insert_edge!,

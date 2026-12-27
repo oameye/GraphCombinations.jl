@@ -4,18 +4,18 @@ CurrentModule = GraphCombinations
 
 # Weights and transports
 
-Every generated class carries a weight. By default it is the number of labeled pairings of edge ends that produce the class, which is exactly what Wick's theorem sums. A diagram engine usually wants more: a sign from fermion loops, a factor from vertex types, or the removal of diagrams it knows to vanish. Transports let it attach such a weight to the generation itself.
+Every generated class carries a weight. By default it is the number of labeled pairings of edge ends that produce the class. Custom transports let callers attach algebraic weights, signs, or monotone online pruning rules directly to the generation traversal.
 
 ## Symmetry factors
 
-For the undirected problems the weight turns into the symmetry factor of a diagram. Dividing the number of all labeled pairings, counted with the problem's relabelings, by the pairings in one class leaves the order of its symmetries, edge exchanges included.
+For undirected problems the multiplicity weight turns into the multigraph symmetry factor. Dividing the total labeled pairing count of the problem by the pairings in one class leaves the order of its symmetries, edge and loop-end exchanges included.
 
 ```@docs
 combinatoric_factor(::DegreeSequence)
 symmetry_factor
 ```
 
-The three second-order propagator diagrams of ``\phi^4`` theory have the textbook symmetry factors:
+The three connected multigraphs of `DegreeHistogram([2, 0, 0, 2])` have symmetry factors:
 
 ```@example weights
 using GraphCombinations
@@ -59,21 +59,12 @@ GC.keep(::NoLoops, _, edge) = edge.source != edge.target
 [(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, GC.PrunedMultiplicities(NoLoops()))]
 ```
 
-## Signs of anticommuting fields
+## Signed matchings
 
-Wick's theorem for anticommuting fields gives every pairing the sign of the permutation that brings the paired fields next to each other. `MatchingSigns` carries that sign through the generation, so the weight of a class is the signed number of its labeled matchings and classes that cancel disappear.
+`MatchingSigns` weights every labeled bijection between ordered source and target ports by its permutation parity ``\operatorname{sign}(\sigma)``, so the weight of a class is the signed count of its labeled matchings and classes whose signs cancel disappear.
 
 ```@docs
 MatchingSigns
-```
-
-## Fermion loops
-
-When fermion lines have at most one incoming and one outgoing port per vertex and flavor, [`FermionLoopTransport`](@ref) tracks closed directed cycles incrementally during generation and weights each diagram by ``(-N_f)^L`` for any numeric or algebraic weight type.
-
-```@docs
-FermionLoopTransport
-count_fermion_loops
 ```
 
 The 2-cycle on two vertices and the pair of loops each consist of one labeled matching, of opposite signs:

@@ -137,7 +137,7 @@ for lat in (
     square_lattice(),
     triangular_lattice(),
     honeycomb_lattice(),
-    honeycomb_lattice(; kitaev=true),
+    honeycomb_lattice(; edge_colored=true),
     kagome_lattice(),
     cubic_lattice(),
 )
@@ -157,11 +157,11 @@ enumerate_clusters(square_lattice(), 3; mode=:bond, threads=true)
 show(devnull, first(sq_site))
 first(sq_site) == first(sq_site), hash(first(sq_site))
 
-M_site = nlce_embedding_matrix(sq_site; induced=true)
-nlce_subcluster_weights(sq_site; induced=true)
-nlce_subcluster_weights(M_site, Float64[Float64(c.lattice_constant) for c in sq_site])
-M_bond = nlce_embedding_matrix(sq_bond; induced=false)
-nlce_subcluster_weights(sq_bond; induced=false)
+M_site = embedding_matrix(sq_site; induced=true)
+mobius_weights(sq_site; induced=true)
+mobius_weights(M_site, Float64[Float64(c.lattice_constant) for c in sq_site])
+M_bond = embedding_matrix(sq_bond; induced=false)
+mobius_weights(sq_bond; induced=false)
 
 p_simple = ColoredGraph(3, [1 => 2, 2 => 3])
 h_simple = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3])
@@ -208,53 +208,34 @@ B_riem = bsgs(
     4, [[2, 1, 3, 4], [1, 2, 4, 3], [3, 4, 1, 2]]; known_order=8, signs=[-1, -1, 1]
 )
 B_unk = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, -1])
-D_sym = DummySymmetry([(1, 2), (3, 4)])
-D_asym = DummySymmetry([(1, 2)]; antisymmetric=true)
-D_dir = DummySymmetry([(1, 2), (3, 4)], [1, 1], [false], [false])
-D_empty = DummySymmetry()
+D_sym = PairSymmetry([(1, 2), (3, 4)])
+D_asym = PairSymmetry([(1, 2)]; antisymmetric=true)
+D_dir = PairSymmetry([(1, 2), (3, 4)], [1, 1], [false], [false])
+D_empty = PairSymmetry()
 show(devnull, D_sym)
 double_coset_canonicalize(B_riem, D_sym, [1, 3, 2, 4])
 double_coset_canonicalize(B_riem, D_empty, [2, 1, 3, 4])
 double_coset_canonicalize(B_unk, D_asym, [1, 2, 3, 4])
 double_coset_canonicalize(B_unk, D_dir, [1, 3, 2, 4])
-# --- Physics pruning, fermion loops, and diagram calculus ---
+# --- Graph constraints and edge-connectivity predicates ---
 
 scratch = PruningScratch()
 constraints = GraphConstraints(;
     connectivity=Connected,
     max_multiplicity=4,
     allow_loops=true,
-    tadpole_free=false,
-    irreducibility=TwoPI,
+    bridge_free=false,
+    min_edge_connectivity=3,
     min_girth=0,
     max_degree=8,
 )
 for graphs in (undirected, directed), g in graphs
     symmetry_factor(g)
-    is_tadpole_free(g), is_tadpole_free(scratch, g)
-    is_1pi(g), is_1pi(scratch, g)
-    is_2pi(g), is_2pi(scratch, g)
+    is_bridge_free(g), is_bridge_free(scratch, g)
+    is_2edge_connected(g), is_2edge_connected(scratch, g)
+    is_3edge_connected(g), is_3edge_connected(scratch, g)
     satisfies_constraints(g, constraints), satisfies_constraints(scratch, g, constraints)
-    cut_edges(g)
-    nickel_index(g)
 end
-
-g_calc = ColoredGraph([1, 1], [1 => 2, 1 => 2, 1 => 2, 1 => 2])
-g_legs = attach_legs(g_calc, [(1, 2), (2, 3)])
-amputate(g_legs, [3, 4])
-functional_derivative(
-    [(g_calc, big(1) // symmetry_factor(g_calc))]; symmetry_convention=:real
-)
-functional_derivative(
-    [(g_calc, big(1) // symmetry_factor(g_calc))]; symmetry_convention=:complex
-)
-functional_derivative([(ColoredDiGraph([1, 1], [1 => 2, 2 => 1]), big(1) // 2)])
-
-p_fermion = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))
-generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(big(2)))
-generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(2.0, trues(1, 1)))
-count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]))
-count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]); edge_colors=[1])
 
 # --- Vertex-augmentation simple, bipartite, and multigraph generation ---
 
@@ -350,19 +331,16 @@ ccp_seq = DegreeSequence([3, 3, 2, 2, 2], [1, 1, 2, 2, 2])
 ccp_port = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 ccp_count = Ref(0)
 canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected)
-canonical_generate(r -> (ccp_count[] += 1), ccp_seq, Connected; irreducibility=OnePI)
+canonical_generate(r -> (ccp_count[] += 1), ccp_seq, Connected; min_edge_connectivity=2)
 canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; constraints=constraints)
 canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; threads=true)
 canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; shard=(0, 3))
 canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected)
 canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected, GC.MatchingSigns(ccp_port))
 canonical_generate(
-    r -> (ccp_count[] += 1), ccp_port, Connected, FermionLoopTransport(big(2))
-)
-canonical_generate(
     r -> (ccp_count[] += 1), ccp_port, Connected, GC.PrunedMultiplicities(TrimNoLoops())
 )
-generate_graphs(ccp_hist, Connected; irreducibility=TwoPI, threads=false)
-generate_graphs(ccp_hist, Connected; irreducibility=TwoPI, threads=true)
-generate_graphs(ccp_hist, Connected; tadpole_free=true, shard=(0, 2))
+generate_graphs(ccp_hist, Connected; min_edge_connectivity=3, threads=false)
+generate_graphs(ccp_hist, Connected; min_edge_connectivity=3, threads=true)
+generate_graphs(ccp_hist, Connected; bridge_free=true, shard=(0, 2))
 generate_graphs(ccp_port, Connected; constraints=constraints, threads=true, shard=(0, 2))

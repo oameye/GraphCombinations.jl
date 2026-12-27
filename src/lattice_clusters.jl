@@ -149,16 +149,17 @@ function triangular_lattice()::PeriodicLattice{2}
 end
 
 """
-    honeycomb_lattice(; kitaev=false)
+    honeycomb_lattice(; edge_colored=false)
 
 Return the 2D honeycomb lattice (`PeriodicLattice{2}`) with 2 sites and 3 bonds per unit cell.
 
-When `kitaev=true`, the three bond orientations carry distinct edge colors `1`, `2`, and `3`.
+When `edge_colored=true`, the three bond orientations of the hexagonal lattice carry distinct
+edge colors `1`, `2`, and `3`.
 """
-function honeycomb_lattice(; kitaev::Bool=false)::PeriodicLattice{2}
+function honeycomb_lattice(; edge_colored::Bool=false)::PeriodicLattice{2}
     c1 = 1
-    c2 = kitaev ? 2 : 1
-    c3 = kitaev ? 3 : 1
+    c2 = edge_colored ? 2 : 1
+    c3 = edge_colored ? 3 : 1
     return PeriodicLattice(
         [1, 1], [(1, 2, (0, 0), c1), (1, 2, (1, 0), c2), (1, 2, (0, 1), c3)]
     )
@@ -1465,7 +1466,7 @@ Redelmeier's algorithm, deduplicated on the fly into [`LatticeCluster`](@ref) en
 
 - In `:site` mode, enumerates connected vertex-induced clusters with `1:max_size` vertices.
 - In `:bond` mode, enumerates connected edge-induced clusters with `0:max_size` edges (including
-  the 0-edge single-site clusters needed for bond-NLCE Mobius inversion).
+  the 0-edge single-site clusters needed for bond-mode poset Mobius inversion).
 - For a [`PeriodicLattice`](@ref), `lattice_constant` is the exact number of translational
   equivalence classes of embeddings per unit cell (divide by `lat.num_sublattices` for embeddings
   per site).

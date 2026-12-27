@@ -1,17 +1,19 @@
 # # 2PI Vacuum Diagrams, Diagram Calculus, and Causal Keldysh Fermions
 #
-# This example demonstrates four workflows from many-body quantum field theory:
+# This example demonstrates four workflows from many-body quantum field theory built directly
+# on top of `GraphCombinations.jl`'s pure graph-theory core:
 #
-# 1. Native in-flight 2PI pruning via [`generate_graphs`](@ref)`(p, Connected; irreducibility=TwoPI)`
-#    and [`GraphConstraints`](@ref) for the Luttinger-Ward vacuum functional $\Phi[G]$
-#    [Luttinger1960, Cornwall1974](@cite) from two through six loops, serialized with compact
-#    [`nickel_index`](@ref) strings [Batkovich2014](@cite).
+# 1. Native in-flight 3-edge-connected (2PI) pruning via
+#    [`generate_graphs`](@ref)`(p, Connected; min_edge_connectivity=3)` and
+#    [`GraphConstraints`](@ref) for the Luttinger-Ward vacuum functional $\Phi[G]$
+#    [Luttinger1960, Cornwall1974](@cite) from two through six loops, serialized with a compact
+#    Nickel-index helper [Batkovich2014](@cite) over [`canonical_form`](@ref).
 # 2. Symbolic diagram calculus: computing the skeleton self-energy $\Sigma[G] = 2 \delta\Phi/\delta G$
-#    and 2PI four-point kernel $\Gamma_{\text{2PI}}^{(4)}[G] = \delta\Sigma/\delta G$ with
-#    [`functional_derivative`](@ref) and verifying exact [`cut_edges`](@ref) symmetry-factor
-#    identities.
-# 3. Direct $(-N_f)^L$ fermion-loop weighting via [`FermionLoopTransport`](@ref) and exact
-#    Grassmann parity cancellation via [`GraphCombinations.MatchingSigns`](@ref).
+#    and 2PI four-point kernel $\Gamma_{\text{2PI}}^{(4)}[G] = \delta\Sigma/\delta G$ directly
+#    from [`edge_orbits`](@ref) and [`symmetry_factor`](@ref).
+# 3. Direct $(-N_f)^L$ fermion-loop weighting via a compact user-defined
+#    [`GraphCombinations.AbstractTransport`](@ref) and exact Grassmann parity cancellation via
+#    [`GraphCombinations.MatchingSigns`](@ref).
 # 4. Online causal pruning of directed spin-$\frac{1}{2}$ Keldysh Hubbard diagrams through a
 #    custom [`GraphCombinations.AbstractTransport`](@ref).
 
@@ -24,15 +26,33 @@ import GraphCombinations as GC
 # and $L = 2k - k + 1 = k + 1$ loops. It belongs to the 2-particle irreducible (2PI)
 # Luttinger-Ward functional $\Phi[G]$ [Luttinger1960, Cornwall1974](@cite) if it is
 # connected and cannot be disconnected by cutting any one or two propagators (3-edge-connected;
-# on a single vertex, the 2-loop figure-eight double tadpole is trivially 2PI).
+# on a single vertex, the 2-loop figure-eight double tadpole is vacuously 3-edge-connected).
 #
 # Instead of enumerating all connected diagrams and filtering afterwards, passing
-# `irreducibility=TwoPI` invokes McKay's edge-augmentation canonical construction path
-# [McKay1998](@cite) with sound monotone in-flight 2PI pruning. We verify exact agreement
-# against post-hoc [`satisfies_constraints`](@ref) filtering through 5 loops ($k = 1..4$)
-# and extend to 6 loops ($k = 5$) in milliseconds.
+# `min_edge_connectivity=3` invokes McKay's edge-augmentation canonical construction path
+# [McKay1998](@cite) with sound monotone in-flight 3-edge-connectivity pruning. We serialize
+# each canonical topology with a short Nickel-index helper [Batkovich2014](@cite), verify
+# exact agreement against post-hoc [`satisfies_constraints`](@ref) filtering through 5 loops
+# ($k = 1..4$), and extend to 6 loops ($k = 5$) in milliseconds.
 
-two_pi_constraints = GraphConstraints(; connectivity=Connected, irreducibility=TwoPI)
+function nickel_index(g::GC.ColoredMultigraph)
+    canon = canonical_form(g)
+    io = IOBuffer()
+    g isa ColoredDiGraph && print(io, "d:")
+    adj = [Int[] for _ in 1:num_vertices(canon)]
+    for (u, v, _) in expanded_edges(canon)
+        push!(adj[u], v - 1)
+    end
+    for nbrs in adj
+        for v in nbrs
+            print(io, v < 10 ? Char('0' + v) : Char('A' + v - 10))
+        end
+        print(io, '|')
+    end
+    return String(take!(io))
+end
+
+two_pi_constraints = GraphConstraints(; connectivity=Connected, min_edge_connectivity=3)
 scratch = PruningScratch()
 
 lw_table = NamedTuple[]
@@ -40,7 +60,7 @@ phi_terms_to_5loop = Tuple{ColoredGraph,Rational{BigInt}}[]
 
 for k in 1:5
     p = DegreeHistogram([0, 0, 0, k])
-    two_pi = generate_graphs(p, Connected; irreducibility=TwoPI)
+    two_pi = generate_graphs(p, Connected; min_edge_connectivity=3)
     conn_count = if k <= 4
         conn = generate_graphs(p, Connected)
         post_filtered = filter(
@@ -84,26 +104,77 @@ lw_table
 # and a second functional derivative produces the 2PI four-point Bethe-Salpeter kernel
 # $\Gamma_{\text{2PI}}^{(4)}[G] = \delta\Sigma/\delta G$.
 #
-# First we verify the exact [`cut_edges`](@ref) orbit symmetry-factor identity
+# Using [`edge_orbits`](@ref), [`canonical_form`](@ref), and [`symmetry_factor`](@ref), we
+# write a compact orbit-cutting functional derivative directly in user code:
+
+function external_stubs(g::ColoredGraph)
+    deg = zeros(Int, num_vertices(g))
+    for (u, v, _) in expanded_edges(g)
+        deg[u] += 1
+        deg[v] += 1
+    end
+    cols = vertex_colors(g)
+    return [v for v in 1:num_vertices(g) if deg[v] == 1 && count(==(cols[v]), cols) == 1]
+end
+
+function cut_one_edge_per_orbit(g::ColoredGraph; skip_vertices::Vector{Int}=Int[])
+    n = num_vertices(g)
+    skip = Set(skip_vertices)
+    cmax = maximum(vertex_colors(g); init=0)
+    new_cols = vcat(vertex_colors(g), [cmax + 1, cmax + 2])
+    merged = Dict{ColoredGraph,Int}()
+    for orb in edge_orbits(g)
+        u, v, ec = first(orb)
+        (u in skip || v in skip) && continue
+        mult_orb = sum(multiplicity(g, a, b, c) for (a, b, c) in orb)
+        base_edges = collect(expanded_edges(g))
+        deleteat!(base_edges, findfirst(==((u, v, ec)), base_edges))
+        orientations =
+            u == v ? ((u, u, 2 * mult_orb),) : ((u, v, mult_orb), (v, u, mult_orb))
+        for (a, b, m) in orientations
+            cut_g = canonical_form(
+                ColoredGraph(new_cols, vcat(base_edges, [(a, n + 1, ec), (b, n + 2, ec)]))
+            )
+            merged[cut_g] = get(merged, cut_g, 0) + m
+        end
+    end
+    return sort!(collect(merged); by=first)
+end
+
+function functional_derivative(diagrams; factor::Rational{BigInt}=1 // 1)
+    accum = Dict{ColoredGraph,Rational{BigInt}}()
+    for (g, w) in diagrams
+        for (g_cut, mult_orbit) in
+            cut_one_edge_per_orbit(g; skip_vertices=external_stubs(g))
+            accum[g_cut] = get(accum, g_cut, 0 // 1) + factor * w * (mult_orbit // 2)
+        end
+    end
+    return sort!(collect(accum); by=first)
+end
+
+# First we verify the exact orbit symmetry-factor identity
 # $M_{\text{orbit}} / S(g) = 1 / S(g_{\text{cut}})$ across every 2PI vacuum diagram up to
 # 5 loops:
 
 for (g, inv_S) in phi_terms_to_5loop
-    cuts = cut_edges(g)
-    for (g_cut, mult_orbit) in cuts
+    for (g_cut, mult_orbit) in cut_one_edge_per_orbit(g)
         @assert mult_orbit * inv_S == 1 // symmetry_factor(g_cut)
     end
 end
 
-# Now we chain [`functional_derivative`](@ref) directly from $\Phi[G]$ to $\Sigma[G]$
-# (`symmetry_convention=:real` applies the factor of 2 for real scalar fields) and then to
-# $\Gamma_{\text{2PI}}^{(4)}[G]$. Every self-energy diagram obtained by cutting a single
-# propagator of a 2PI vacuum graph is guaranteed to be 1PI ([`is_1pi`](@ref)):
+# Now we chain `functional_derivative` directly from $\Phi[G]$ to $\Sigma[G]$ (`factor = 2`
+# for real scalar fields) and then to $\Gamma_{\text{2PI}}^{(4)}[G]$ (`factor = 1`). Every
+# self-energy diagram obtained by cutting one propagator of a 3-edge-connected vacuum graph
+# is guaranteed to be 2-edge-connected (1PI, [`is_2edge_connected`](@ref)), and those without
+# self-loops are also [`is_bridge_free`](@ref):
 
-sigma_terms = functional_derivative(phi_terms_to_5loop; symmetry_convention=:real)
-external_stubs(g::ColoredGraph) = findall(v -> vertex_color(g, v) > 1, 1:num_vertices(g))
+sigma_terms = functional_derivative(phi_terms_to_5loop; factor=big(2) // 1)
 @assert all(
-    is_1pi(scratch, g; external_vertices=external_stubs(g)) for (g, _) in sigma_terms
+    is_2edge_connected(scratch, g; boundary_vertices=external_stubs(g)) for
+    (g, _) in sigma_terms
+)
+@assert is_bridge_free(
+    scratch, sigma_terms[2][1]; boundary_vertices=external_stubs(sigma_terms[2][1])
 )
 
 ## Check exact 1-loop tadpole (w = 1/2) and 2-loop sunset (w = 1/6) self-energy weights:
@@ -118,7 +189,7 @@ end
 
 ## Second functional derivative on the 1-to-3-vertex self-energy diagrams -> 2PI 4-point kernel:
 sigma_low = filter(pair -> num_vertices(pair[1]) <= 5, sigma_terms)
-gamma4_terms = functional_derivative(sigma_low; symmetry_convention=:complex)
+gamma4_terms = functional_derivative(sigma_low; factor=big(1) // 1)
 
 (;
     phi_vacuum_diagrams=length(phi_terms_to_5loop),
@@ -128,17 +199,59 @@ gamma4_terms = functional_derivative(sigma_low; symmetry_convention=:complex)
     gamma4_weights=sort!([w for (_, w) in gamma4_terms]),
 )
 
-# ## 3. Fermion Loop Weighting (`FermionLoopTransport`) and Parity Cancellation
+# ## 3. Fermion Loop Weighting via `AbstractTransport` and Parity Cancellation
 #
-# For directed fermionic graphs where each vertex carries at most one incoming and one
-# outgoing port per fermion flavor, [`FermionLoopTransport`](@ref)`(nf)` tracks closed
-# directed fermion loops incrementally during generation and weights each topology by
-# $(-N_f)^L$ times its matching multiplicity.
-#
+# Downstream physics packages can attach $(-N_f)^L$ closed fermion-loop weights directly
+# during port-matching generation by subtyping [`GraphCombinations.AbstractTransport`](@ref).
+# Each time a newly added directed edge closes a cycle in the partial matching,
+# `transport_weight` multiplies the accumulated weight by $-N_f$:
+
+struct FermionLoopTransport <: GC.AbstractTransport{BigInt}
+    nf::BigInt
+end
+
+function closes_directed_cycle(edges, added::GC.ColoredPortEdge)
+    added.source == added.target && return true
+    cur = added.target
+    for _ in 1:(length(edges) - 1)
+        idx = findfirst(e -> e.source == cur, view(edges, 1:(length(edges) - 1)))
+        idx === nothing && return false
+        cur = edges[idx].target
+        cur == added.source && return true
+    end
+    return false
+end
+
+function GC.transport_weight(
+    t::FermionLoopTransport, parent_weight::BigInt, mult::Int, added, raw_child, _, _
+)
+    w = parent_weight * mult
+    return closes_directed_cycle(GC.port_edges(raw_child), added) ? (-t.nf) * w : w
+end
+
+function count_directed_cycles(g::ColoredDiGraph)
+    next_v = zeros(Int, num_vertices(g))
+    for (u, v, _) in expanded_edges(g)
+        next_v[u] = v
+    end
+    seen = zeros(Int, num_vertices(g))
+    loops = 0
+    for s in 1:num_vertices(g)
+        (seen[s] != 0 || next_v[s] == 0) && continue
+        cur = s
+        while cur != 0 && seen[cur] == 0
+            seen[cur] = s
+            cur = next_v[cur]
+        end
+        cur != 0 && seen[cur] == s && (loops += 1)
+    end
+    return loops
+end
+
 # Consider a 3-vertex vacuum problem where every vertex has one outgoing and one incoming
 # fermion port (`nf = 2` for spin-$\frac{1}{2}$). Comparing `FermionLoopTransport(BigInt(2))`
-# against [`GraphCombinations.Multiplicities`](@ref) and [`count_fermion_loops`](@ref) verifies exact
-# $(-N_f)^L$ weighting on every topology:
+# against [`GraphCombinations.Multiplicities`](@ref) verifies exact $(-N_f)^L$ weighting on
+# every topology:
 
 p_loops = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 nf = BigInt(2)
@@ -148,7 +261,7 @@ loop_weighted = generate_graphs(p_loops, AnyConnectivity, FermionLoopTransport(n
 plain_by_graph = Dict(r.graph => r.weight for r in loop_plain)
 loop_rows = NamedTuple[]
 for r in loop_weighted
-    L = count_fermion_loops(r.graph)
+    L = count_directed_cycles(r.graph)
     expected = (-nf)^L * plain_by_graph[r.graph]
     @assert r.weight == expected
     push!(

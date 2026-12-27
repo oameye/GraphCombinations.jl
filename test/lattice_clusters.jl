@@ -102,7 +102,7 @@ function _onsager_neg_beta_f(K::Float64; nquad::Int=2000)::Float64
     return log(2.0 * cosh(2.0 * K)) + 0.5 * (acc / nquad)
 end
 
-# Minimal dual number type to verify AD-transparency of nlce_subcluster_weights.
+# Minimal dual number type to verify AD-transparency of mobius_weights.
 struct _TestDual <: Real
     val::Float64
     deriv::Float64
@@ -200,8 +200,8 @@ end
 end
 
 @testset "Honeycomb isotropic vs Kitaev 3-edge-color conservation" begin
-    hc_iso = honeycomb_lattice(; kitaev=false)
-    hc_kit = honeycomb_lattice(; kitaev=true)
+    hc_iso = honeycomb_lattice(; edge_colored=false)
+    hc_kit = honeycomb_lattice(; edge_colored=true)
 
     iso_clusters = enumerate_clusters(hc_iso, 6; mode=:site)
     kit_clusters = enumerate_clusters(hc_kit, 6; mode=:site)
@@ -431,8 +431,8 @@ end
     sq = square_lattice()
     for order in 1:7
         clusters = enumerate_clusters(sq, order; mode=:site)
-        M = nlce_embedding_matrix(clusters; induced=true)
-        W = nlce_subcluster_weights(clusters; induced=true)
+        M = embedding_matrix(clusters; induced=true)
+        W = mobius_weights(clusters; induced=true)
         L = BigInt[c.lattice_constant for c in clusters]
 
         # Matrix equation M * W == L.
@@ -450,12 +450,12 @@ end
     # Multi-sublattice lattices (honeycomb isotropic, honeycomb Kitaev, kagome, triangular).
     for (lat, ord) in (
         (honeycomb_lattice(), 5),
-        (honeycomb_lattice(; kitaev=true), 5),
+        (honeycomb_lattice(; edge_colored=true), 5),
         (kagome_lattice(), 4),
         (triangular_lattice(), 4),
     )
         clusters = enumerate_clusters(lat, ord; mode=:site)
-        W = nlce_subcluster_weights(clusters; induced=true)
+        W = mobius_weights(clusters; induced=true)
         @test sum(W[i] * num_vertices(clusters[i].graph) for i in eachindex(clusters)) ==
             lat.num_sublattices
         @test sum(W[i] * num_edges(clusters[i].graph) for i in eachindex(clusters)) ==
@@ -465,8 +465,8 @@ end
     # Bond-mode NLCE Mobius identity (induced=false).
     for ord in 1:5
         clusters = enumerate_clusters(sq, ord; mode=:bond)
-        M = nlce_embedding_matrix(clusters; induced=false)
-        W = nlce_subcluster_weights(clusters; induced=false)
+        M = embedding_matrix(clusters; induced=false)
+        W = mobius_weights(clusters; induced=false)
         L = BigInt[c.lattice_constant for c in clusters]
         @test M * W == L
         @test sum(W[i] * num_vertices(clusters[i].graph) for i in eachindex(clusters)) ==
@@ -475,23 +475,23 @@ end
             length(sq.bonds)
     end
 
-    # Unsorted clusters passed to nlce_subcluster_weights still give identical weights.
+    # Unsorted clusters passed to mobius_weights still give identical weights.
     c5 = enumerate_clusters(sq, 5; mode=:site)
-    W_sorted = nlce_subcluster_weights(c5; induced=true)
+    W_sorted = mobius_weights(c5; induced=true)
     perm_rev = reverse(collect(1:length(c5)))
-    W_rev = nlce_subcluster_weights(c5[perm_rev]; induced=true)
+    W_rev = mobius_weights(c5[perm_rev]; induced=true)
     @test W_rev == W_sorted[perm_rev]
 
-    # Type-generic nlce_subcluster_weights with Rational{BigInt}, Float64, and AD duals.
-    M5 = nlce_embedding_matrix(c5; induced=true)
+    # Type-generic mobius_weights with Rational{BigInt}, Float64, and AD duals.
+    M5 = embedding_matrix(c5; induced=true)
     L_rat = Rational{BigInt}[c.lattice_constant // 1 for c in c5]
-    W_rat = nlce_subcluster_weights(M5, L_rat)
+    W_rat = mobius_weights(M5, L_rat)
     @test eltype(W_rat) == Rational{BigInt}
     @test W_rat == Rational{BigInt}.(W_sorted)
 
     M5_f64 = Float64.(M5)
     L_dual = [_TestDual(Float64(c.lattice_constant), 1.0) for c in c5]
-    W_dual = nlce_subcluster_weights(M5_f64, L_dual)
+    W_dual = mobius_weights(M5_f64, L_dual)
     @test eltype(W_dual) == _TestDual
     @test all(i -> isapprox(W_dual[i].val, Float64(W_sorted[i]); atol=1e-12), eachindex(c5))
 
@@ -500,13 +500,13 @@ end
     exact_val = _onsager_neg_beta_f(K)
 
     c4 = enumerate_clusters(sq, 4; mode=:site)
-    W4 = nlce_subcluster_weights(c4; induced=true)
+    W4 = mobius_weights(c4; induced=true)
     nlce4 = sum(
         Float64(W4[i]) * _ising_log_partition(c4[i].graph, K) for i in eachindex(c4)
     )
 
     c6 = enumerate_clusters(sq, 6; mode=:site)
-    W6 = nlce_subcluster_weights(c6; induced=true)
+    W6 = mobius_weights(c6; induced=true)
     nlce6 = sum(
         Float64(W6[i]) * _ising_log_partition(c6[i].graph, K) for i in eachindex(c6)
     )
@@ -526,7 +526,7 @@ end
     @test enumerate_clusters(sq, 4; mode=:bond, threads=true) ==
         enumerate_clusters(sq, 4; mode=:bond, threads=false)
 
-    hc_kit = honeycomb_lattice(; kitaev=true)
+    hc_kit = honeycomb_lattice(; edge_colored=true)
     @test enumerate_clusters(hc_kit, 5; mode=:site, threads=true) ==
         enumerate_clusters(hc_kit, 5; mode=:site, threads=false)
 end

@@ -10,13 +10,13 @@ with signs $\chi_S$) and **dummy-index relabelings** $D$ (contraction permutatio
 metric flips with signs $\chi_D$) [Portugal1998, Manssur2002, MartinGarcia2008](@cite).
 
 `GraphCombinations.jl` provides native signed double-coset canonicalization through
-[`PermutationBSGS`](@ref) ([`bsgs`](@ref)), [`DummySymmetry`](@ref), and
+[`PermutationBSGS`](@ref) ([`bsgs`](@ref)), [`PairSymmetry`](@ref), and
 [`double_coset_canonicalize`](@ref), including Niehoff-style polynomial-time symmetric-block
 orbit collapse [Niehoff2017](@cite). This example demonstrates:
 
 1. Building a certified [`PermutationBSGS`](@ref) for the Riemann tensor $R_{abcd}$ ($D_4$,
    $|S| = 8$) both directly with $\mathbb{Z}_2$ characters and from a colored symmetry gadget.
-2. Symmetric, antisymmetric (symplectic), and directed [`DummySymmetry`](@ref) contractions
+2. Symmetric, antisymmetric (symplectic), and directed [`PairSymmetry`](@ref) contractions
    with exact `sign == 0` zero-tensor certificates ($R_{aabc} = 0$, $F^{ab} S_{ab} = 0$,
    $\epsilon^{ab} S_{ab} = 0$, and $R_{abcd} R^{abdc} + R_{abcd} R^{abcd} = 0$).
 3. Polynomial-time canonicalization of a totally symmetric rank-12 tensor ($|S_{12}| = 12!$)
@@ -63,7 +63,7 @@ B_gadget = bsgs(automorphism_group(riemann_pure))
 )
 ````
 
-## 2. `DummySymmetry` and Exact Zero-Tensor Certificates
+## 2. `PairSymmetry` and Exact Zero-Tensor Certificates
 
 [`double_coset_canonicalize`](@ref)`(S, D, g)` computes the signed lexicographically minimal
 representative `(canon_g, sgn)` in the double coset $S \cdot g \cdot D$, where slot
@@ -74,26 +74,26 @@ vanishes identically.
 
 ````@example butler_portugal_tensors
 # Test 1: R_{aabc} = 0 (symmetric metric contraction of the first antisymmetric pair)
-D_aabc = DummySymmetry([(1, 2)]; symmetric=true)
+D_aabc = PairSymmetry([(1, 2)]; symmetric=true)
 _, sgn_R_aabc = double_coset_canonicalize(S_riemann, D_aabc, [1, 2, 3, 4])
 @assert sgn_R_aabc == 0
 
 # Test 2: Symplectic (antisymmetric metric) contraction eps^{ab} S_{ab} = 0
 S_sym2 = bsgs(2, [[2, 1]]; signs=[1])
-D_symplectic = DummySymmetry([(1, 2)]; antisymmetric=true)
+D_symplectic = PairSymmetry([(1, 2)]; antisymmetric=true)
 _, sgn_eps_S = double_coset_canonicalize(S_sym2, D_symplectic, [1, 2])
 @assert sgn_eps_S == 0
 
 # Test 3: F^{ab} S_{ab} = 0 (antisymmetric 2-tensor contracted with symmetric 2-tensor)
 S_FS = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, 1])
-D_FS = DummySymmetry([(1, 3), (2, 4)]; symmetric=true)
+D_FS = PairSymmetry([(1, 3), (2, 4)]; symmetric=true)
 _, sgn_FS = double_coset_canonicalize(S_FS, D_FS, [1, 2, 3, 4])
 @assert sgn_FS == 0
 
 # Test 4: Directed non-metric contractions (symmetric=false, antisymmetric=false)
 # Upper/lower contractions T^a{}_b U^b{}_a allow permuting dummy pairs without flipping them.
 S_triv4 = bsgs(4, Vector{Int}[]; signs=Int[])
-D_directed = DummySymmetry([(1, 4), (2, 3)]; symmetric=false, antisymmetric=false)
+D_directed = PairSymmetry([(1, 4), (2, 3)]; symmetric=false, antisymmetric=false)
 c_dir1, s_dir1 = double_coset_canonicalize(S_triv4, D_directed, [1, 2, 3, 4])
 c_dir2, s_dir2 = double_coset_canonicalize(S_triv4, D_directed, [2, 1, 4, 3])
 @assert c_dir1 == c_dir2 && s_dir1 == 1 && s_dir2 == 1
@@ -129,7 +129,7 @@ end
 
 S_R2 = riemann_product_bsgs(2)
 @assert group_order(S_R2) == 128
-D_R2 = DummySymmetry([(1, 5), (2, 6), (3, 7), (4, 8)]; symmetric=true)
+D_R2 = PairSymmetry([(1, 5), (2, 6), (3, 7), (4, 8)]; symmetric=true)
 
 c_R2_plus, s_R2_plus = double_coset_canonicalize(S_R2, D_R2, [1, 2, 3, 4, 5, 6, 7, 8])
 c_R2_minus, s_R2_minus = double_coset_canonicalize(S_R2, D_R2, [1, 2, 3, 4, 5, 6, 8, 7])
@@ -168,7 +168,7 @@ S_sym12 = bsgs(
 S_asym12 = bsgs(
     n_block, adj_swaps; known_order=factorial(big(n_block)), signs=fill(-1, n_block - 1)
 )
-D_6pairs = DummySymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
+D_6pairs = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
 
 g_scrambled = [11, 4, 9, 2, 7, 12, 1, 6, 3, 10, 5, 8]
 t0 = time_ns()
@@ -210,7 +210,7 @@ cubic_expressions = [
 # Method A: Native Butler-Portugal double-coset canonicalization on 12 slots
 S_R3 = riemann_product_bsgs(3)
 @assert group_order(S_R3) == 3072
-D_R3 = DummySymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
+D_R3 = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
 
 function indices_to_perm(syms::Vector{Symbol})
     # Map the 6 distinct dummy labels to pairs (1,2), (3,4), ..., (11,12)

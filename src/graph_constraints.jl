@@ -1,31 +1,26 @@
-# --- Physics pruning, irreducibility predicates and partial-state bounds ---
-
-"""
-    ParticleIrreducibility
-
-Topological particle-irreducibility requirement for [`GraphConstraints`](@ref):
-`AnyReducibility`, `OnePI` (1-particle irreducible), or `TwoPI` (2-particle irreducible).
-"""
-@enum ParticleIrreducibility AnyReducibility OnePI TwoPI
+# --- Graph structural constraints, edge-connectivity predicates, and partial-state bounds ---
 
 """
     GraphConstraints(;
         connectivity=Connected,
         max_multiplicity=typemax(Int),
         allow_loops=true,
-        tadpole_free=false,
-        irreducibility=AnyReducibility,
+        bridge_free=false,
+        min_edge_connectivity=0,
         min_girth=0,
         max_degree=typemax(Int),
     )
 
-Structural and physics constraints checked by [`satisfies_constraints`](@ref).
+Structural graph constraints checked by [`satisfies_constraints`](@ref).
 
 - `connectivity`: `Connected` or `AnyConnectivity`.
 - `max_multiplicity`: maximum multiplicity allowed on any distinct edge entry.
 - `allow_loops`: whether self-loops are permitted.
-- `tadpole_free`: whether to forbid self-loops and bridges isolating a purely internal component.
-- `irreducibility`: `AnyReducibility`, `OnePI`, or `TwoPI`.
+- `bridge_free`: whether to forbid self-loops and bridges isolating a component disjoint from
+  `boundary_vertices`.
+- `min_edge_connectivity`: required edge connectivity in `0:3` (`0` disables the check, `1`
+  requires weak connectivity, `2` requires 2-edge-connectivity of the interior subgraph, and `3`
+  requires 3-edge-connectivity after contracting boundary attachments).
 - `min_girth`: minimum undirected cycle length (`0` disables the girth check).
 - `max_degree`: maximum total vertex degree (`typemax(Int)` disables the degree bound).
 """
@@ -33,8 +28,8 @@ struct GraphConstraints
     connectivity::Connectivity
     max_multiplicity::Int
     allow_loops::Bool
-    tadpole_free::Bool
-    irreducibility::ParticleIrreducibility
+    bridge_free::Bool
+    min_edge_connectivity::Int
     min_girth::Int
     max_degree::Int
 
@@ -42,21 +37,26 @@ struct GraphConstraints
         connectivity::Connectivity,
         max_multiplicity::Int,
         allow_loops::Bool,
-        tadpole_free::Bool,
-        irreducibility::ParticleIrreducibility,
+        bridge_free::Bool,
+        min_edge_connectivity::Int,
         min_girth::Int,
         max_degree::Int,
     )
         max_multiplicity >= 0 ||
             throw(ArgumentError("max_multiplicity must be non-negative."))
+        0 <= min_edge_connectivity <= 3 || throw(
+            ArgumentError(
+                "min_edge_connectivity must be in 0:3; got $min_edge_connectivity."
+            ),
+        )
         min_girth >= 0 || throw(ArgumentError("min_girth must be non-negative."))
         max_degree >= 0 || throw(ArgumentError("max_degree must be non-negative."))
         return new(
             connectivity,
             max_multiplicity,
             allow_loops,
-            tadpole_free,
-            irreducibility,
+            bridge_free,
+            min_edge_connectivity,
             min_girth,
             max_degree,
         )
@@ -67,8 +67,8 @@ function GraphConstraints(;
     connectivity::Connectivity=Connected,
     max_multiplicity::Integer=typemax(Int),
     allow_loops::Bool=true,
-    tadpole_free::Bool=false,
-    irreducibility::ParticleIrreducibility=AnyReducibility,
+    bridge_free::Bool=false,
+    min_edge_connectivity::Integer=0,
     min_girth::Integer=0,
     max_degree::Integer=typemax(Int),
 )
@@ -76,8 +76,8 @@ function GraphConstraints(;
         connectivity,
         Int(max_multiplicity),
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        Int(min_edge_connectivity),
         Int(min_girth),
         Int(max_degree),
     )
@@ -86,13 +86,13 @@ end
 """
     PruningScratch()
 
-Reusable storage for linear-time irreducibility and constraint checks
-([`is_tadpole_free`](@ref), [`is_1pi`](@ref), [`is_2pi`](@ref),
+Reusable storage for linear-time edge-connectivity and constraint checks
+([`is_bridge_free`](@ref), [`is_2edge_connected`](@ref), [`is_3edge_connected`](@ref),
 [`satisfies_constraints`](@ref)). After warmup on graphs of a given size, repeated calls allocate
 nothing. A `PruningScratch` belongs to one task.
 """
 mutable struct PruningScratch
-    is_ext::Vector{Bool}
+    is_bnd::Vector{Bool}
     is_attached::Vector{Bool}
     is_open::Vector{Bool}
     vmap::Vector{Int}
@@ -110,7 +110,7 @@ mutable struct PruningScratch
     parent_eid::Vector{Int}
     order::Vector{Int}
     stack::Vector{Int}
-    sub_ext::Vector{Int}
+    sub_bnd::Vector{Int}
     cover_count::Vector{Int}
     xor1::Vector{UInt64}
     xor2::Vector{UInt64}
@@ -155,16 +155,16 @@ function PruningScratch()
     )
 end
 
-function _mark_externals!(
-    scratch::PruningScratch, n::Int, external_vertices::AbstractVector{<:Integer}
+function _mark_boundary!(
+    scratch::PruningScratch, n::Int, boundary_vertices::AbstractVector{<:Integer}
 )::Nothing
-    is_ext = scratch.is_ext
-    resize!(is_ext, n)
-    fill!(is_ext, false)
-    @inbounds for raw_v in external_vertices
+    is_bnd = scratch.is_bnd
+    resize!(is_bnd, n)
+    fill!(is_bnd, false)
+    @inbounds for raw_v in boundary_vertices
         v = Int(raw_v)
-        1 <= v <= n || throw(ArgumentError("External vertex $v is outside 1:$n."))
-        is_ext[v] = true
+        1 <= v <= n || throw(ArgumentError("Boundary vertex $v is outside 1:$n."))
+        is_bnd[v] = true
     end
     return nothing
 end
@@ -507,18 +507,18 @@ function _is_3_edge_connected!(scratch::PruningScratch, m::Int)::Bool
     return true
 end
 
-# Populates `vmap[1:n]` for the amputated internal subgraph (stripping degree-1 external vertices)
-# and `is_attached[1:n]` marking internal vertices attached to an external leg (or non-degree-1
-# external vertices). Returns the number of internal vertices `m`.
-function _prepare_internal_vertices!(
+# Populates `vmap[1:n]` for the interior subgraph (stripping degree-1 boundary leaves)
+# and `is_attached[1:n]` marking interior vertices adjacent to a boundary leaf (or non-degree-1
+# boundary vertices). Returns the number of interior vertices `m`.
+function _prepare_interior_vertices!(
     scratch::PruningScratch,
     g::ColoredMultigraph,
-    external_vertices::AbstractVector{<:Integer},
+    boundary_vertices::AbstractVector{<:Integer},
 )::Int
     n = num_vertices(g)
-    _mark_externals!(scratch, n, external_vertices)
+    _mark_boundary!(scratch, n, boundary_vertices)
     _compute_degrees!(scratch, g)
-    is_ext = scratch.is_ext
+    is_bnd = scratch.is_bnd
     deg = scratch.deg
     is_attached = scratch.is_attached
     vmap = scratch.vmap
@@ -526,17 +526,17 @@ function _prepare_internal_vertices!(
     fill!(is_attached, false)
     resize!(vmap, n)
 
-    # First identify which vertices are amputated degree-1 external stubs.
+    # First identify which vertices are stripped degree-1 boundary leaves.
     @inbounds for v in 1:n
-        if is_ext[v] && deg[v] == 1
+        if is_bnd[v] && deg[v] == 1
             vmap[v] = 0
         else
             vmap[v] = 1
-            is_ext[v] && (is_attached[v] = true)
+            is_bnd[v] && (is_attached[v] = true)
         end
     end
 
-    # Mark internal neighbors of amputated degree-1 external stubs.
+    # Mark interior neighbors of stripped degree-1 boundary leaves.
     offsets = g.offsets
     targets = g.targets
     @inbounds for u in 1:n
@@ -550,7 +550,7 @@ function _prepare_internal_vertices!(
         end
     end
 
-    # Assign dense indices `1:m` to remaining internal vertices.
+    # Assign dense indices `1:m` to remaining interior vertices.
     m = 0
     @inbounds for v in 1:n
         if vmap[v] != 0
@@ -574,37 +574,37 @@ function _has_self_loop(g::ColoredMultigraph)::Bool
 end
 
 """
-    is_tadpole_free(g::ColoredMultigraph; external_vertices=Int[]) -> Bool
-    is_tadpole_free(scratch::PruningScratch, g::ColoredMultigraph; external_vertices=Int[]) -> Bool
+    is_bridge_free(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
+    is_bridge_free(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether `g` is free of tadpoles: it contains no self-loops and no internal bridge isolating a
-purely internal component with no attachment to `external_vertices`.
+Return whether `g` is loopless and contains no interior bridge isolating a component disjoint from
+`boundary_vertices`.
 
-For vacuum diagrams (`isempty(external_vertices)`), every bridge isolates purely internal
-components, so `is_tadpole_free` forbids both self-loops and bridges. Runs in `O(V + E)` time.
+When `isempty(boundary_vertices)`, every bridge isolates components disjoint from the boundary, so
+`is_bridge_free` forbids both self-loops and bridges. Runs in `O(V + E)` time.
 """
-function is_tadpole_free(
+function is_bridge_free(
     scratch::PruningScratch,
     g::ColoredMultigraph;
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
     _has_self_loop(g) && return false
     n = num_vertices(g)
     n <= 1 && return true
-    m = _prepare_internal_vertices!(scratch, g, external_vertices)
+    m = _prepare_interior_vertices!(scratch, g, boundary_vertices)
     m <= 1 && return true
     _build_mapped_undirected_csr!(scratch, g, m)
     _dfs_cover_analysis!(scratch, m; all_components=true)
 
     vmap = scratch.vmap
     is_attached = scratch.is_attached
-    sub_ext = scratch.sub_ext
-    resize!(sub_ext, m)
-    fill!(sub_ext, 0)
+    sub_bnd = scratch.sub_bnd
+    resize!(sub_bnd, m)
+    fill!(sub_bnd, 0)
     @inbounds for v in 1:n
         mv = vmap[v]
         if mv != 0 && is_attached[v]
-            sub_ext[mv] = 1
+            sub_bnd[mv] = 1
         end
     end
 
@@ -614,12 +614,12 @@ function is_tadpole_free(
     comp = scratch.comp
     resize!(comp, m)
 
-    # Propagate subtree external counts bottom-up and record component roots.
+    # Propagate subtree boundary counts bottom-up and record component roots.
     @inbounds for idx in m:-1:1
         u = order[idx]
         p = parent[u]
         if p != 0
-            sub_ext[p] += sub_ext[u]
+            sub_bnd[p] += sub_bnd[u]
         end
     end
     @inbounds for idx in 1:m
@@ -631,8 +631,8 @@ function is_tadpole_free(
         u = order[idx]
         parent[u] == 0 && continue
         if cover_count[u] == 0
-            total_ext = sub_ext[comp[u]]
-            if sub_ext[u] == 0 || sub_ext[u] == total_ext
+            total_bnd = sub_bnd[comp[u]]
+            if sub_bnd[u] == 0 || sub_bnd[u] == total_bnd
                 return false
             end
         end
@@ -640,28 +640,28 @@ function is_tadpole_free(
     return true
 end
 
-function is_tadpole_free(
-    g::ColoredMultigraph; external_vertices::AbstractVector{<:Integer}=1:0
+function is_bridge_free(
+    g::ColoredMultigraph; boundary_vertices::AbstractVector{<:Integer}=1:0
 )::Bool
-    return is_tadpole_free(PruningScratch(), g; external_vertices)
+    return is_bridge_free(PruningScratch(), g; boundary_vertices)
 end
 
 """
-    is_1pi(g::ColoredMultigraph; external_vertices=Int[]) -> Bool
-    is_1pi(scratch::PruningScratch, g::ColoredMultigraph; external_vertices=Int[]) -> Bool
+    is_2edge_connected(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
+    is_2edge_connected(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether `g` is 1-particle irreducible (1PI): `g` is weakly connected and its amputated
-internal subgraph has no bridge. Runs in `O(V + E)` time.
+Return whether `g` is weakly connected and its interior subgraph (after stripping degree-1 vertices
+in `boundary_vertices`) is 2-edge-connected (has no bridge). Runs in `O(V + E)` time.
 """
-function is_1pi(
+function is_2edge_connected(
     scratch::PruningScratch,
     g::ColoredMultigraph;
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
     n = num_vertices(g)
     n <= 1 && return true
     _is_weakly_connected!(scratch, g) || return false
-    m = _prepare_internal_vertices!(scratch, g, external_vertices)
+    m = _prepare_interior_vertices!(scratch, g, boundary_vertices)
     m <= 1 && return true
     _build_mapped_undirected_csr!(scratch, g, m)
     visited_count = _dfs_cover_analysis!(scratch, m; all_components=false)
@@ -674,35 +674,35 @@ function is_1pi(
     return true
 end
 
-function is_1pi(
-    g::ColoredMultigraph; external_vertices::AbstractVector{<:Integer}=1:0
+function is_2edge_connected(
+    g::ColoredMultigraph; boundary_vertices::AbstractVector{<:Integer}=1:0
 )::Bool
-    return is_1pi(PruningScratch(), g; external_vertices)
+    return is_2edge_connected(PruningScratch(), g; boundary_vertices)
 end
 
 """
-    is_2pi(g::ColoredMultigraph; external_vertices=Int[]) -> Bool
-    is_2pi(scratch::PruningScratch, g::ColoredMultigraph; external_vertices=Int[]) -> Bool
+    is_3edge_connected(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
+    is_3edge_connected(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether `g` is 2-particle irreducible (2PI): `g` is 1PI, and after contracting external
-attachments into a single supervertex (when `external_vertices` is non-empty), no 1-edge or 2-edge
-cut isolates a non-empty subset of internal vertices (3-edge-connected).
+Return whether `g` is 2-edge-connected on its interior subgraph and, after contracting all vertices
+attached to `boundary_vertices` into a single supervertex (when `boundary_vertices` is non-empty),
+the resulting graph is 3-edge-connected (no 1-edge or 2-edge cut isolates a non-empty subset of
+interior vertices).
 
-For vacuum diagrams (`isempty(external_vertices)`), a 1-vertex diagram such as the figure-8 has no
-non-empty proper bipartition and is 2PI, while a 2-vertex double-scoop has a 2-edge cut and is 2PR.
-Runs in `O(V + E)` time.
+When `isempty(boundary_vertices)`, a 1-vertex multigraph has no non-empty proper bipartition and
+is vacuously 3-edge-connected. Runs in `O(V + E)` time.
 """
-function is_2pi(
+function is_3edge_connected(
     scratch::PruningScratch,
     g::ColoredMultigraph;
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    is_1pi(scratch, g; external_vertices) || return false
+    is_2edge_connected(scratch, g; boundary_vertices) || return false
     n = num_vertices(g)
     n <= 1 && return true
 
-    # `_prepare_internal_vertices!` was already run by `is_1pi`; rebuild contracted map over
-    # `vmap` and `is_attached`.
+    # `_prepare_interior_vertices!` was already run by `is_2edge_connected`; rebuild contracted
+    # map over `vmap` and `is_attached`.
     vmap = scratch.vmap
     is_attached = scratch.is_attached
     has_attached = false
@@ -739,10 +739,10 @@ function is_2pi(
     return _is_3_edge_connected!(scratch, m)
 end
 
-function is_2pi(
-    g::ColoredMultigraph; external_vertices::AbstractVector{<:Integer}=1:0
+function is_3edge_connected(
+    g::ColoredMultigraph; boundary_vertices::AbstractVector{<:Integer}=1:0
 )::Bool
-    return is_2pi(PruningScratch(), g; external_vertices)
+    return is_3edge_connected(PruningScratch(), g; boundary_vertices)
 end
 
 # Undirected girth of `g`: 1 for a self-loop, 2 for parallel undirected edges, otherwise the length
@@ -819,8 +819,8 @@ function _undirected_girth!(scratch::PruningScratch, g::ColoredMultigraph)::Int
 end
 
 """
-    satisfies_constraints(g::ColoredMultigraph, c::GraphConstraints; external_vertices=Int[]) -> Bool
-    satisfies_constraints(scratch::PruningScratch, g::ColoredMultigraph, c::GraphConstraints; external_vertices=Int[]) -> Bool
+    satisfies_constraints(g::ColoredMultigraph, c::GraphConstraints; boundary_vertices=Int[]) -> Bool
+    satisfies_constraints(scratch::PruningScratch, g::ColoredMultigraph, c::GraphConstraints; boundary_vertices=Int[]) -> Bool
 
 Return whether `g` satisfies all constraints specified in `c`.
 """
@@ -828,7 +828,7 @@ function satisfies_constraints(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     c::GraphConstraints;
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
     if !c.allow_loops && _has_self_loop(g)
         return false
@@ -846,16 +846,17 @@ function satisfies_constraints(
             deg[v] > c.max_degree && return false
         end
     end
-    if c.connectivity == Connected && !_is_weakly_connected!(scratch, g)
+    if (c.connectivity == Connected || c.min_edge_connectivity >= 1) &&
+        !_is_weakly_connected!(scratch, g)
         return false
     end
-    if c.tadpole_free && !is_tadpole_free(scratch, g; external_vertices)
+    if c.bridge_free && !is_bridge_free(scratch, g; boundary_vertices)
         return false
     end
-    if c.irreducibility == OnePI
-        is_1pi(scratch, g; external_vertices) || return false
-    elseif c.irreducibility == TwoPI
-        is_2pi(scratch, g; external_vertices) || return false
+    if c.min_edge_connectivity == 2
+        is_2edge_connected(scratch, g; boundary_vertices) || return false
+    elseif c.min_edge_connectivity == 3
+        is_3edge_connected(scratch, g; boundary_vertices) || return false
     end
     if c.min_girth > 1
         _undirected_girth!(scratch, g) >= c.min_girth || return false
@@ -866,9 +867,9 @@ end
 function satisfies_constraints(
     g::ColoredMultigraph,
     c::GraphConstraints;
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    return satisfies_constraints(PruningScratch(), g, c; external_vertices)
+    return satisfies_constraints(PruningScratch(), g, c; boundary_vertices)
 end
 
 # --- Internal monotone partial-state pruning helpers (return `true` when proven infeasible) ---
@@ -932,21 +933,21 @@ function _prune_partial_connectivity(
     return rem_edges < num_comps - 1
 end
 
-# Identifies internal vertices for a partial graph (degree-1 external stubs have final degree
-# `deg[v] + remaining_degrees[v] == 1`). Populates `vmap[1:n]` (0 for stubs, 1:m for internals)
-# and `is_attached[1:n]`. Returns `(m, rem_ext_stubs)`.
-function _prepare_partial_internal!(
+# Identifies interior vertices for a partial graph (degree-1 boundary leaves have final degree
+# `deg[v] + remaining_degrees[v] == 1`). Populates `vmap[1:n]` (0 for boundary leaves, 1:m for
+# interior vertices) and `is_attached[1:n]`. Returns `(m, rem_bnd_leaves)`.
+function _prepare_partial_interior!(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     remaining_degrees::AbstractVector{Int},
-    external_vertices::AbstractVector{<:Integer},
+    boundary_vertices::AbstractVector{<:Integer},
 )::Tuple{Int,Int}
     n = num_vertices(g)
     length(remaining_degrees) == n ||
         throw(ArgumentError("remaining_degrees must have length $n."))
-    _mark_externals!(scratch, n, external_vertices)
+    _mark_boundary!(scratch, n, boundary_vertices)
     _compute_degrees!(scratch, g)
-    is_ext = scratch.is_ext
+    is_bnd = scratch.is_bnd
     deg = scratch.deg
     is_attached = scratch.is_attached
     vmap = scratch.vmap
@@ -954,14 +955,14 @@ function _prepare_partial_internal!(
     fill!(is_attached, false)
     resize!(vmap, n)
 
-    rem_ext_stubs = 0
+    rem_bnd_leaves = 0
     @inbounds for v in 1:n
-        if is_ext[v] && deg[v] + remaining_degrees[v] == 1
+        if is_bnd[v] && deg[v] + remaining_degrees[v] == 1
             vmap[v] = 0
-            rem_ext_stubs += remaining_degrees[v]
+            rem_bnd_leaves += remaining_degrees[v]
         else
             vmap[v] = 1
-            is_ext[v] && (is_attached[v] = true)
+            is_bnd[v] && (is_attached[v] = true)
         end
     end
 
@@ -985,28 +986,29 @@ function _prepare_partial_internal!(
             vmap[v] = m
         end
     end
-    return m, rem_ext_stubs
+    return m, rem_bnd_leaves
 end
 
 # Returns `true` if no completion of the partial graph `g` using `remaining_degrees` open
-# half-edges can be 1PI. Uses open-supervertex contraction + Eswaran-Tarjan augmentation budget.
-function _prune_partial_1pi(
+# half-edges can be 2-edge-connected on its interior subgraph. Uses open-supervertex contraction
+# and the Eswaran-Tarjan augmentation budget.
+function _prune_partial_2edge_connected(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     remaining_degrees::AbstractVector{Int};
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
     _prune_partial_connectivity(scratch, g, remaining_degrees) && return true
     n = num_vertices(g)
     n <= 1 && return false
 
-    m, rem_ext_stubs = _prepare_partial_internal!(
-        scratch, g, remaining_degrees, external_vertices
+    m, rem_bnd_leaves = _prepare_partial_interior!(
+        scratch, g, remaining_degrees, boundary_vertices
     )
     m <= 1 && return false
 
     vmap = scratch.vmap
-    # 1. Eswaran-Tarjan 2-edge-connectivity augmentation budget on the internal graph.
+    # 1. Eswaran-Tarjan 2-edge-connectivity augmentation budget on the interior graph.
     _build_mapped_undirected_csr!(scratch, g, m)
     _dfs_cover_analysis!(scratch, m; all_components=true)
 
@@ -1049,7 +1051,7 @@ function _prune_partial_1pi(
             rem_int_half += rv
             block_rem[comp[mv]] += rv
         end
-        rem_int_half -= rem_ext_stubs
+        rem_int_half -= rem_bnd_leaves
         rem_int_half < 0 && return true
         rem_int_edges = rem_int_half >> 1
 
@@ -1071,7 +1073,7 @@ function _prune_partial_1pi(
         rem_int_edges < min_needed && return true
     end
 
-    # 2. Open-supervertex contraction: fuse all open internal vertices into one supervertex.
+    # 2. Open-supervertex contraction: fuse all open interior vertices into one supervertex.
     has_open = false
     @inbounds for v in 1:n
         if vmap[v] != 0 && remaining_degrees[v] > 0
@@ -1102,29 +1104,30 @@ function _prune_partial_1pi(
 end
 
 # Returns `true` if no completion of the partial graph `g` using `remaining_degrees` open
-# half-edges can be 2PI. Contracts all externally attached and open internal vertices into a single
-# supervertex and checks for unrepairable 1-edge or 2-edge cuts in O(V + E).
-function _prune_partial_2pi(
+# half-edges can be 3-edge-connected. Contracts all boundary-attached and open interior vertices
+# into a single supervertex and checks for unrepairable 1-edge or 2-edge cuts in O(V + E).
+function _prune_partial_3edge_connected(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     remaining_degrees::AbstractVector{Int};
-    external_vertices::AbstractVector{<:Integer}=1:0,
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    _prune_partial_1pi(scratch, g, remaining_degrees; external_vertices) && return true
+    _prune_partial_2edge_connected(scratch, g, remaining_degrees; boundary_vertices) &&
+        return true
     n = num_vertices(g)
     n <= 1 && return false
 
-    m, rem_ext_stubs = _prepare_partial_internal!(
-        scratch, g, remaining_degrees, external_vertices
+    m, rem_bnd_leaves = _prepare_partial_interior!(
+        scratch, g, remaining_degrees, boundary_vertices
     )
     m <= 1 && return false
 
     vmap = scratch.vmap
     is_attached = scratch.is_attached
 
-    # If no unplaced external stubs remain, every non-attached internal vertex must reach at least
-    # 3 non-loop incident internal edges by completion.
-    if rem_ext_stubs == 0
+    # If no unplaced boundary leaves remain, every non-attached interior vertex must reach at least
+    # 3 non-loop incident interior edges by completion.
+    if rem_bnd_leaves == 0
         nonloop_deg = scratch.nonloop_deg
         resize!(nonloop_deg, n)
         fill!(nonloop_deg, 0)
@@ -1148,7 +1151,7 @@ function _prune_partial_2pi(
         end
     end
 
-    # Contract A ∪ O (externally attached or open internal vertices) into supervertex 1.
+    # Contract A ∪ O (boundary-attached or open interior vertices) into supervertex 1.
     has_super = false
     @inbounds for v in 1:n
         if vmap[v] != 0 && (is_attached[v] || remaining_degrees[v] > 0)

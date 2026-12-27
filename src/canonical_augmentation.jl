@@ -24,8 +24,8 @@ function _resolve_constraints(
     constraints::Union{Nothing,GraphConstraints},
     max_multiplicity::Union{Nothing,Integer},
     allow_loops::Union{Nothing,Bool},
-    tadpole_free::Union{Nothing,Bool},
-    irreducibility::Union{Nothing,ParticleIrreducibility},
+    bridge_free::Union{Nothing,Bool},
+    min_edge_connectivity::Union{Nothing,Integer},
     min_girth::Union{Nothing,Integer},
     max_degree::Union{Nothing,Integer},
 )::Tuple{GraphConstraints,Bool}
@@ -33,21 +33,21 @@ function _resolve_constraints(
         constraints !== nothing ||
         max_multiplicity !== nothing ||
         allow_loops !== nothing ||
-        tadpole_free !== nothing ||
-        irreducibility !== nothing ||
+        bridge_free !== nothing ||
+        min_edge_connectivity !== nothing ||
         min_girth !== nothing ||
         max_degree !== nothing
     if !has_extra
         return GraphConstraints(; connectivity), false
     end
     base = constraints === nothing ? GraphConstraints(; connectivity) : constraints
-    eff_irred = irreducibility === nothing ? base.irreducibility : irreducibility
+    eff_min_ec = if min_edge_connectivity === nothing
+        base.min_edge_connectivity
+    else
+        Int(min_edge_connectivity)
+    end
     eff_conn =
-        if (
-            connectivity == Connected ||
-            base.connectivity == Connected ||
-            eff_irred != AnyReducibility
-        )
+        if (connectivity == Connected || base.connectivity == Connected || eff_min_ec >= 1)
             Connected
         else
             AnyConnectivity
@@ -55,78 +55,78 @@ function _resolve_constraints(
     eff_max_mult =
         max_multiplicity === nothing ? base.max_multiplicity : Int(max_multiplicity)
     eff_allow_loops = allow_loops === nothing ? base.allow_loops : allow_loops
-    eff_tadpole = tadpole_free === nothing ? base.tadpole_free : tadpole_free
+    eff_bridge_free = bridge_free === nothing ? base.bridge_free : bridge_free
     eff_min_girth = min_girth === nothing ? base.min_girth : Int(min_girth)
     eff_max_deg = max_degree === nothing ? base.max_degree : Int(max_degree)
     resolved = GraphConstraints(;
         connectivity=eff_conn,
         max_multiplicity=eff_max_mult,
         allow_loops=eff_allow_loops,
-        tadpole_free=eff_tadpole,
-        irreducibility=eff_irred,
+        bridge_free=eff_bridge_free,
+        min_edge_connectivity=eff_min_ec,
         min_girth=eff_min_girth,
         max_degree=eff_max_deg,
     )
     is_nontrivial =
         resolved.max_multiplicity < typemax(Int) ||
         !resolved.allow_loops ||
-        resolved.tadpole_free ||
-        resolved.irreducibility != AnyReducibility ||
+        resolved.bridge_free ||
+        resolved.min_edge_connectivity >= 2 ||
         resolved.min_girth > 1 ||
         resolved.max_degree < typemax(Int)
     return resolved, is_nontrivial
 end
 
-function _resolve_external_vertices(
+function _resolve_boundary_vertices(
     colors::Vector{Int},
     target_deg::Vector{Int},
     kappa::Vector{Int},
     num_kappa::Int,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}},
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
 )::Tuple{Vector{Int},Vector{Bool}}
     n = length(colors)
-    is_ext = fill(false, n)
-    if external_vertices === nothing
+    is_bnd = fill(false, n)
+    if boundary_vertices === nothing
         color_counts = zeros(Int, isempty(colors) ? 0 : maximum(colors))
         @inbounds for v in 1:n
             color_counts[colors[v]] += 1
         end
-        ext = Int[]
+        bnd = Int[]
         @inbounds for v in 1:n
             if target_deg[v] == 1 && color_counts[colors[v]] == 1
-                is_ext[v] = true
-                push!(ext, v)
+                is_bnd[v] = true
+                push!(bnd, v)
             end
         end
-        return ext, is_ext
+        return bnd, is_bnd
     end
-    ext = Int[]
-    @inbounds for raw_v in external_vertices
+    bnd = Int[]
+    @inbounds for raw_v in boundary_vertices
         v = Int(raw_v)
-        1 <= v <= n || throw(ArgumentError("External vertex $v is outside 1:$n."))
-        if !is_ext[v]
-            is_ext[v] = true
-            push!(ext, v)
+        1 <= v <= n || throw(ArgumentError("Boundary vertex $v is outside 1:$n."))
+        if !is_bnd[v]
+            is_bnd[v] = true
+            push!(bnd, v)
         end
     end
-    sort!(ext)
-    # Verify H_prob invariance: every vertex in the same kappa-class must agree on is_ext.
+    sort!(bnd)
+    # Verify H_prob invariance: every vertex in the same kappa-class must agree on is_bnd.
     class_state = zeros(Int8, num_kappa)
     @inbounds for v in 1:n
         k = kappa[v]
-        st = is_ext[v] ? Int8(1) : Int8(-1)
+        st = is_bnd[v] ? Int8(1) : Int8(-1)
         prev = class_state[k]
         if prev == 0
             class_state[k] = st
         elseif prev != st
             throw(
                 ArgumentError(
-                    "external_vertices must be invariant under the problem's vertex symmetries.",
+                    "boundary_vertices must be invariant under the problem's vertex symmetries.",
                 ),
             )
         end
     end
-    return ext, is_ext
+    return bnd, is_bnd
 end
 
 function _group_kappa_classes(
@@ -201,8 +201,8 @@ struct _EdgeProblemSpec{D}
     eff_allow_loops::Bool
     eff_max_mult::Int
     forbid_parallel_pairs::Bool
-    external_vertices::Vector{Int}
-    is_external::Vector{Bool}
+    boundary_vertices::Vector{Int}
+    is_boundary::Vector{Bool}
     combinatoric::BigInt
 end
 
@@ -210,7 +210,7 @@ function _build_undirected_spec(
     p::DegreeSequence,
     c::GraphConstraints,
     has_constraints::Bool,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}},
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
 )::_EdgeProblemSpec{false}
     n = length(p.degrees)
     total_deg = sum(p.degrees; init=0)
@@ -231,13 +231,13 @@ function _build_undirected_spec(
         kappa[v] = k
     end
     kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    ext, is_ext = _resolve_external_vertices(
-        p.colors, p.degrees, kappa, num_kappa, external_vertices
+    bnd, is_bnd = _resolve_boundary_vertices(
+        p.colors, p.degrees, kappa, num_kappa, boundary_vertices
     )
     root_v = _select_root_vertex(
         c.connectivity, kappa_offsets, kappa_members, p.degrees, num_kappa
     )
-    eff_allow_loops = c.allow_loops && !c.tadpole_free && c.min_girth <= 1
+    eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
     return _EdgeProblemSpec{false}(
@@ -264,8 +264,8 @@ function _build_undirected_spec(
         eff_allow_loops,
         eff_max_mult,
         forbid_parallel,
-        ext,
-        is_ext,
+        bnd,
+        is_bnd,
         combinatoric_factor(p),
     )
 end
@@ -274,7 +274,7 @@ function _build_directed_spec(
     p::PortMatching,
     c::GraphConstraints,
     has_constraints::Bool,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}},
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
 )::_EdgeProblemSpec{true}
     sources = p.problem.source_ports
     targets = p.problem.target_ports
@@ -304,13 +304,13 @@ function _build_directed_spec(
         kappa[v] = k
     end
     kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    ext, is_ext = _resolve_external_vertices(
-        p.colors, target_deg, kappa, num_kappa, external_vertices
+    bnd, is_bnd = _resolve_boundary_vertices(
+        p.colors, target_deg, kappa, num_kappa, boundary_vertices
     )
     root_v = _select_root_vertex(
         c.connectivity, kappa_offsets, kappa_members, target_deg, num_kappa
     )
-    eff_allow_loops = c.allow_loops && !c.tadpole_free && c.min_girth <= 1
+    eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
     return _EdgeProblemSpec{true}(
@@ -337,8 +337,8 @@ function _build_directed_spec(
         eff_allow_loops,
         eff_max_mult,
         forbid_parallel,
-        ext,
-        is_ext,
+        bnd,
+        is_bnd,
         combinatoric_factor(p),
     )
 end
@@ -353,11 +353,6 @@ struct _MatchingSignsEmitter
     tgt_slot::Matrix{Int}
 end
 
-struct _FermionLoopEmitter{W}
-    nf::W
-    traced_colors::Vector{Int}
-end
-
 struct _PrunedPortEmitter{R}
     rule::R
 end
@@ -370,8 +365,6 @@ end
     GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
 @inline _result_type(::_MatchingSignsEmitter) =
     GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
-@inline _result_type(::_FermionLoopEmitter{W}) where {W} =
-    GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}
 @inline _result_type(::_PrunedPortEmitter) =
     GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
 
@@ -434,7 +427,7 @@ mutable struct _AugmentationWorkspace{D}
     act_mult::Vector{Int}
     act_cursor::Vector{Int}
 
-    # Full-graph CSR buffers (for in-flight physics pruning & leaves).
+    # Full-graph CSR buffers (for in-flight constraint pruning & leaves).
     full_offsets::Vector{Int}
     full_targets::Vector{Int}
     full_ec::Vector{Int}
@@ -458,7 +451,7 @@ mutable struct _AugmentationWorkspace{D}
     sign_perm::Vector{Int}
     sign_seen::Vector{Bool}
 
-    # Task-local canonicalization and physics-pruning workspaces.
+    # Task-local canonicalization and constraint-pruning workspaces.
     canon_ws::CanonicalizationWorkspace
     pruning_scratch::PruningScratch
 end
@@ -1365,20 +1358,20 @@ function _tier2_canonical_test!(
     return (false, G_y)
 end
 
-# --- In-flight monotone physics pruning ---
+# --- In-flight monotone structural constraint pruning ---
 
-# Sound partial tadpole check for non-vacuum diagrams (external_vertices non-empty):
-# fuses all externally attached and open internal vertices into supervertex 1; any bridge
-# isolating a closed unattached internal subtree is permanently unrepairable.
-function _prune_partial_tadpole(
+# Sound partial bridge-free check when boundary_vertices is non-empty:
+# fuses all boundary-attached and open interior vertices into supervertex 1; any bridge
+# isolating a closed unattached interior subtree is permanently unrepairable.
+function _prune_partial_bridge_free(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     remaining_degrees::Vector{Int},
-    external_vertices::Vector{Int},
+    boundary_vertices::Vector{Int},
 )::Bool
     n = num_vertices(g)
     n <= 1 && return false
-    m, _ = _prepare_partial_internal!(scratch, g, remaining_degrees, external_vertices)
+    m, _ = _prepare_partial_interior!(scratch, g, remaining_degrees, boundary_vertices)
     m <= 1 && return false
 
     vmap = scratch.vmap
@@ -1419,34 +1412,31 @@ function _in_flight_prune!(
     ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
 )::Bool where {D}
     c = spec.constraints
-    irred = c.irreducibility
-    need_1pi =
-        irred == OnePI || (
-            c.tadpole_free &&
-            isempty(spec.external_vertices) &&
-            spec.connectivity == Connected
-        )
-    need_2pi = irred == TwoPI
-    need_tadpole =
-        c.tadpole_free &&
-        !isempty(spec.external_vertices) &&
-        irred == AnyReducibility &&
+    min_ec = c.min_edge_connectivity
+    need_2ec =
+        min_ec == 2 ||
+        (c.bridge_free && isempty(spec.boundary_vertices) && spec.connectivity == Connected)
+    need_3ec = min_ec == 3
+    need_bridge_free =
+        c.bridge_free &&
+        !isempty(spec.boundary_vertices) &&
+        min_ec < 2 &&
         spec.connectivity == Connected
     need_girth = c.min_girth >= 4
-    (need_1pi || need_2pi || need_tadpole || need_girth) || return false
+    (need_2ec || need_3ec || need_bridge_free || need_girth) || return false
 
     g_full = _build_full_graph!(ws, spec; sorted=false)
     scratch = ws.pruning_scratch
-    if need_2pi
-        _prune_partial_2pi(
-            scratch, g_full, ws.rem_deg; external_vertices=spec.external_vertices
+    if need_3ec
+        _prune_partial_3edge_connected(
+            scratch, g_full, ws.rem_deg; boundary_vertices=spec.boundary_vertices
         ) && return true
-    elseif need_1pi
-        _prune_partial_1pi(
-            scratch, g_full, ws.rem_deg; external_vertices=spec.external_vertices
+    elseif need_2ec
+        _prune_partial_2edge_connected(
+            scratch, g_full, ws.rem_deg; boundary_vertices=spec.boundary_vertices
         ) && return true
-    elseif need_tadpole
-        _prune_partial_tadpole(scratch, g_full, ws.rem_deg, spec.external_vertices) &&
+    elseif need_bridge_free
+        _prune_partial_bridge_free(scratch, g_full, ws.rem_deg, spec.boundary_vertices) &&
             return true
     end
     if need_girth
@@ -1762,33 +1752,6 @@ function _matching_sign_at_leaf(
     return iseven(total_e - cycles) ? 1 : -1
 end
 
-@inline function _scale_fermion_weight(w::W, mult::BigInt)::W where {W}
-    if W === BigInt
-        return w * mult
-    elseif W <: Base.BitInteger
-        m_val = convert(W, mult)
-        return Base.checked_mul(w, m_val)
-    elseif W <: AbstractFloat
-        return w * convert(W, mult)
-    elseif mult <= typemax(Int)
-        return w * Int(mult)
-    else
-        acc = zero(W)
-        base = w
-        rem_m = mult
-        while rem_m > 0
-            if isodd(rem_m)
-                acc = acc + base
-            end
-            rem_m >>= 1
-            if rem_m > 0
-                base = base + base
-            end
-        end
-        return acc
-    end
-end
-
 function _emit_leaf!(
     sink::F,
     ws::_AugmentationWorkspace{false},
@@ -1801,7 +1764,7 @@ function _emit_leaf!(
             ws.pruning_scratch,
             g_leaf,
             spec.constraints;
-            external_vertices=spec.external_vertices,
+            boundary_vertices=spec.boundary_vertices,
         ) || return nothing
     end
     c_leaf = canonicalize!(ws.canon_ws, g_leaf)
@@ -1826,7 +1789,7 @@ function _emit_leaf!(
             ws.pruning_scratch,
             g_leaf,
             spec.constraints;
-            external_vertices=spec.external_vertices,
+            boundary_vertices=spec.boundary_vertices,
         ) || return nothing
     end
     c_leaf = canonicalize!(ws.canon_ws, g_leaf)
@@ -1856,7 +1819,7 @@ function _emit_leaf!(
             ws.pruning_scratch,
             g_leaf,
             spec.constraints;
-            external_vertices=spec.external_vertices,
+            boundary_vertices=spec.boundary_vertices,
         ) || return nothing
     end
     c_leaf = canonicalize!(ws.canon_ws, g_leaf)
@@ -1886,7 +1849,7 @@ function _emit_leaf!(
             ws.pruning_scratch,
             g_leaf,
             spec.constraints;
-            external_vertices=spec.external_vertices,
+            boundary_vertices=spec.boundary_vertices,
         ) || return nothing
     end
     c_leaf = canonicalize!(ws.canon_ws, g_leaf)
@@ -1903,40 +1866,6 @@ function _emit_leaf!(
             canon_g, weight, pedges
         ),
     )
-    return nothing
-end
-
-function _emit_leaf!(
-    sink::F,
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
-    emitter::_FermionLoopEmitter{W},
-)::Nothing where {F,W}
-    g_leaf = _build_full_graph!(ws, spec; sorted=true)
-    if spec.has_constraints
-        satisfies_constraints(
-            ws.pruning_scratch,
-            g_leaf,
-            spec.constraints;
-            external_vertices=spec.external_vertices,
-        ) || return nothing
-    end
-    c_leaf = canonicalize!(ws.canon_ws, g_leaf)
-    canon_g = canonical_form(g_leaf, c_leaf)
-    sym_f = _symmetry_factor_from_canon(g_leaf, c_leaf)
-    mult, remainder = divrem(spec.combinatoric, sym_f)
-    iszero(remainder) ||
-        error("Internal error: symmetry factor does not divide combinatoric factor.")
-    loops = count_fermion_loops(canon_g; edge_colors=emitter.traced_colors)
-    loop_factor = one(W)
-    neg_nf = -emitter.nf
-    for _ in 1:loops
-        loop_factor = neg_nf * loop_factor
-    end
-    weight = _scale_fermion_weight(loop_factor, mult)
-    iszero(weight) && return nothing
-    pedges = _materialize_port_edges(ws, spec)
-    sink(GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}(canon_g, weight, pedges))
     return nothing
 end
 
@@ -2374,23 +2303,6 @@ function _prepare_matching_signs(
     return (true, _MatchingSignsEmitter(src_slot, tgt_slot))
 end
 
-function _prepare_fermion_loop(
-    p::PortMatching, t::FermionLoopTransport{W,M}
-)::_FermionLoopEmitter{W} where {W,M}
-    sources = p.problem.source_ports
-    targets = p.problem.target_ports
-    _validate_fermion_ports(t.fermion_ports, sources, targets)
-    ns = size(sources, 2)
-    nt = size(targets, 2)
-    traced = Int[]
-    @inbounds for tc in 1:nt, sc in 1:ns
-        if _is_fermion_port(t.fermion_ports, sc, tc)
-            push!(traced, sc + (tc - 1) * ns)
-        end
-    end
-    return _FermionLoopEmitter{W}(t.nf, traced)
-end
-
 # --- Public API: canonical_generate and generate_graphs ---
 
 """
@@ -2402,11 +2314,11 @@ end
         constraints=nothing,
         max_multiplicity=nothing,
         allow_loops=nothing,
-        tadpole_free=nothing,
-        irreducibility=nothing,
+        bridge_free=nothing,
+        min_edge_connectivity=nothing,
         min_girth=nothing,
         max_degree=nothing,
-        external_vertices=nothing,
+        boundary_vertices=nothing,
         threads=false,
         shard=nothing,
     )
@@ -2415,11 +2327,11 @@ Stream every isomorphism class of `problem` directly to the callback `f(result::
 using McKay's edge-augmentation canonical construction path in `O(E)` memory.
 
 `problem` is a [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), or [`PortMatching`](@ref).
-Optional physics and structural constraints may be passed either as a [`GraphConstraints`](@ref)
-object or via the keyword shortcuts `max_multiplicity`, `allow_loops`, `tadpole_free`,
-`irreducibility`, `min_girth`, and `max_degree`, and are pruned in-flight during search.
-When `external_vertices` is `nothing`, degree-1 vertices with a unique vertex color are treated
-as external stubs.
+Optional structural constraints may be passed either as a [`GraphConstraints`](@ref)
+object or via the keyword shortcuts `max_multiplicity`, `allow_loops`, `bridge_free`,
+`min_edge_connectivity`, `min_girth`, and `max_degree`, and are pruned in-flight during search.
+When `boundary_vertices` is `nothing`, degree-1 vertices with a unique vertex color are treated
+as boundary leaves.
 
 Setting `threads=true` distributes deterministic depth-`k` frontier subtrees across worker threads
 with task-local workspaces and invokes `f` on the main thread in canonical `graph` order.
@@ -2435,11 +2347,11 @@ Base.@constprop :aggressive function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2449,12 +2361,12 @@ Base.@constprop :aggressive function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
     )
-    spec = _build_undirected_spec(p, resolved_c, has_c, external_vertices)
+    spec = _build_undirected_spec(p, resolved_c, has_c, boundary_vertices)
     _run_ccp!(f, spec, _UndirectedEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
@@ -2466,11 +2378,11 @@ Base.@constprop :aggressive function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2481,11 +2393,11 @@ Base.@constprop :aggressive function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
-        external_vertices,
+        boundary_vertices,
         threads,
         shard,
     )
@@ -2499,11 +2411,11 @@ Base.@constprop :aggressive function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2513,12 +2425,12 @@ Base.@constprop :aggressive function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
     )
-    spec = _build_directed_spec(p, resolved_c, has_c, external_vertices)
+    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     _run_ccp!(f, spec, _PortMultEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
@@ -2531,11 +2443,11 @@ Base.@constprop :aggressive function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2545,12 +2457,12 @@ Base.@constprop :aggressive function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
     )
-    spec = _build_directed_spec(p, resolved_c, has_c, external_vertices)
+    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     _run_ccp!(f, spec, _PrunedPortEmitter(transport.rule), threads, shard_res, shard_mod)
     return nothing
 end
@@ -2563,11 +2475,11 @@ Base.@constprop :aggressive function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2577,47 +2489,14 @@ Base.@constprop :aggressive function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
     )
-    spec = _build_directed_spec(p, resolved_c, has_c, external_vertices)
+    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     nonzero, emitter = _prepare_matching_signs(p, transport, spec)
     nonzero || return nothing
-    _run_ccp!(f, spec, emitter, threads, shard_res, shard_mod)
-    return nothing
-end
-
-Base.@constprop :aggressive function canonical_generate(
-    f::F,
-    p::PortMatching,
-    connectivity::Connectivity,
-    transport::FermionLoopTransport;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
-        connectivity,
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        tadpole_free,
-        irreducibility,
-        min_girth,
-        max_degree,
-    )
-    spec = _build_directed_spec(p, resolved_c, has_c, external_vertices)
-    emitter = _prepare_fermion_loop(p, transport)
     _run_ccp!(f, spec, emitter, threads, shard_res, shard_mod)
     return nothing
 end
@@ -2631,11 +2510,11 @@ function canonical_generate(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing where {F}
@@ -2645,21 +2524,21 @@ function canonical_generate(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
     )
     raw, _ = _port_matchings(p, transport)
     results = _port_results(p, resolved_c.connectivity, raw)
     if has_c
-        spec = _build_directed_spec(p, resolved_c, has_c, external_vertices)
+        spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
         scratch = PruningScratch()
         filtered = similar(results, 0)
         for r in results
             g_orig = _port_graph(p, r.port_edges)
             if satisfies_constraints(
-                scratch, g_orig, resolved_c; external_vertices=spec.external_vertices
+                scratch, g_orig, resolved_c; boundary_vertices=spec.boundary_vertices
             )
                 push!(filtered, r)
             end
@@ -2682,11 +2561,11 @@ end
         constraints=nothing,
         max_multiplicity=nothing,
         allow_loops=nothing,
-        tadpole_free=nothing,
-        irreducibility=nothing,
+        bridge_free=nothing,
+        min_edge_connectivity=nothing,
         min_girth=nothing,
         max_degree=nothing,
-        external_vertices=nothing,
+        boundary_vertices=nothing,
         threads=false,
         shard=nothing,
     )
@@ -2700,8 +2579,8 @@ their order and their weights are deterministic and exact. A `PortMatching` take
 [`AbstractTransport`](@ref) for custom weights and pruning, by default
 [`Multiplicities`](@ref)`()`.
 
-Optional structural and physics constraints may be supplied via `constraints::GraphConstraints` or
-the keyword shortcuts `max_multiplicity`, `allow_loops`, `tadpole_free`, `irreducibility`,
+Optional structural constraints may be supplied via `constraints::GraphConstraints` or
+the keyword shortcuts `max_multiplicity`, `allow_loops`, `bridge_free`, `min_edge_connectivity`,
 `min_girth`, and `max_degree`. Pass `threads=true` for deterministic multithreaded traversal, or
 `shard=(res, mod)` for deterministic disjoint sharding.
 
@@ -2717,11 +2596,11 @@ Base.@constprop :aggressive function generate_graphs(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{GeneratedGraph{ColoredGraph,BigInt,Nothing}}
@@ -2733,11 +2612,11 @@ Base.@constprop :aggressive function generate_graphs(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
-        external_vertices,
+        boundary_vertices,
         threads,
         shard,
     )
@@ -2750,11 +2629,11 @@ Base.@constprop :aggressive function generate_graphs(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{GeneratedGraph{ColoredGraph,BigInt,Nothing}}
@@ -2764,11 +2643,11 @@ Base.@constprop :aggressive function generate_graphs(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
-        external_vertices,
+        boundary_vertices,
         threads,
         shard,
     )
@@ -2781,11 +2660,11 @@ Base.@constprop :aggressive function generate_graphs(
     constraints::Union{Nothing,GraphConstraints}=nothing,
     max_multiplicity::Union{Nothing,Integer}=nothing,
     allow_loops::Union{Nothing,Bool}=nothing,
-    tadpole_free::Union{Nothing,Bool}=nothing,
-    irreducibility::Union{Nothing,ParticleIrreducibility}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
     min_girth::Union{Nothing,Integer}=nothing,
     max_degree::Union{Nothing,Integer}=nothing,
-    external_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}} where {W}
@@ -2798,11 +2677,11 @@ Base.@constprop :aggressive function generate_graphs(
         constraints,
         max_multiplicity,
         allow_loops,
-        tadpole_free,
-        irreducibility,
+        bridge_free,
+        min_edge_connectivity,
         min_girth,
         max_degree,
-        external_vertices,
+        boundary_vertices,
         threads,
         shard,
     )

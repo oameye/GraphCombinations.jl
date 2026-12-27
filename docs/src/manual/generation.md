@@ -26,13 +26,13 @@ Multigraphs
 
 ## Degree histograms
 
-The Feynman-diagram setting needs only a count of vertices per degree. Legs are the vertices of degree one, and they stay distinguishable, as the fields at fixed external points do.
+A degree histogram prescribes only the count of vertices of each degree, keeping every degree-1 boundary vertex distinguishable by assigning it a unique vertex color.
 
 ```@docs
 DegreeHistogram
 ```
 
-At second order in ``\phi^4`` theory we find three connected propagator diagrams. Dropping the connectivity requirement adds the disconnected ones, in which a vacuum bubble floats beside a free propagator:
+With two degree-1 vertices and two degree-4 vertices, there are three connected multigraph topologies. Dropping the connectivity requirement adds the disconnected ones:
 
 ```@example gen
 using GraphCombinations
@@ -62,7 +62,7 @@ q = DegreeSequence(vertex_degrees(p), vertex_colors(p))
 [r.graph for r in generate_graphs(q, Connected)] == [r.graph for r in generate_graphs(p, Connected)]
 ```
 
-Forbidding an edge between the two legs, colors 1 and 2, removes the diagrams in which the legs join directly. All of them are disconnected:
+Forbidding an edge between the two degree-1 vertices, colors 1 and 2, removes the multigraphs in which they join directly. All of them are disconnected:
 
 ```@example gen
 allowed = trues(3, 3)
@@ -72,7 +72,7 @@ length(generate_graphs(DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed), AnyC
 
 ## Port matchings
 
-Diagram engines such as KeldyshContraction.jl need more structure than a degree. A propagator joins an outgoing field to an incoming one, and both ends have types. A [`PortMatching`](@ref) describes each vertex by its typed source and target ports and generates the directed graphs that match every source to a target.
+A [`PortMatching`](@ref) describes each vertex by its typed source and target ports and generates the directed multigraphs that match every source port to one target port.
 
 ```@docs
 PortMatching
@@ -89,9 +89,9 @@ m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 
 The weights add up to ``3! = 6``, the number of labeled matchings. [Weights and transports](@ref) explains what the weights count and how to replace them.
 
-## Lattice clusters and subgraph embeddings
+## Periodic lattice clusters and subgraph embeddings
 
-For numerical linked-cluster expansions (NLCE) and motif counting on periodic or finite colored lattices, enumerate connected clusters with exact lattice constants and compute BSGS symmetry-broken subcluster embeddings:
+For lattice-animal enumeration, motif counting, and subgraph-poset Mobius inversion on periodic or finite colored graphs, enumerate connected clusters with exact unit-cell multiplicities and compute BSGS symmetry-broken subgraph embedding counts:
 
 ```@docs
 PeriodicLattice
@@ -104,32 +104,19 @@ build_lattice_ball
 LatticeCluster
 enumerate_clusters
 count_embeddings
-nlce_embedding_matrix
-nlce_subcluster_weights
+embedding_matrix
+mobius_weights
 ```
 
-## Physics pruning and irreducibility
+## Structural constraints and edge connectivity
 
-Generated diagrams can be filtered by topological irreducibility (1PI and 2PI), tadpole absence, girth, multiplicity, and degree bounds in linear time using a reusable [`PruningScratch`](@ref).
+Generated multigraphs can be constrained in-flight or checked in linear time by edge connectivity (1-, 2-, or 3-edge-connected interior subgraphs), bridge absence, girth, multiplicity, and degree bounds using a reusable [`PruningScratch`](@ref).
 
 ```@docs
-ParticleIrreducibility
 GraphConstraints
 PruningScratch
-is_tadpole_free
-is_1pi
-is_2pi
+is_bridge_free
+is_2edge_connected
+is_3edge_connected
 satisfies_constraints
-```
-
-## Diagram calculus and Nickel indices
-
-Functional differentiation with respect to a propagator cuts one edge per automorphism orbit and attaches labeled external leg stubs, composing directly from vacuum functionals to self-energies and 2PI four-point kernels.
-
-```@docs
-cut_edges
-functional_derivative
-amputate
-attach_legs
-nickel_index
 ```

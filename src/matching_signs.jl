@@ -6,8 +6,8 @@ Transport whose weight is the signed number of labeled matchings of a class.
 
 `sources` and `targets` list the source and the target ports as `(vertex, port_color)` pairs, in
 the order that defines the sign: the labeled matching that pairs the `i`th source with the
-`σ(i)`th target counts `sign(σ)`. This is the sign of a Wick contraction of anticommuting fields
-written in that order. `MatchingSigns(p)` orders the ports of `p` by vertex, then by port color.
+`σ(i)`th target counts `sign(σ)`. `MatchingSigns(p)` orders the ports of `p` by vertex, then by
+port color.
 
 The weight type is `BigInt`. A class whose signs cancel is dropped, as is every class of a problem
 in which two interchangeable ports make all signs cancel. Lists that do not name every port of the

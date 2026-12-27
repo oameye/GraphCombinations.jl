@@ -1,4 +1,4 @@
-# --- Exact subgraph embedding counting with Grochow-Kellis BSGS symmetry-breaking and NLCE weights ---
+# --- Exact subgraph embedding counting with Grochow-Kellis BSGS symmetry-breaking and Mobius weights ---
 
 mutable struct _BigCounter
     lo::UInt128
@@ -1303,18 +1303,18 @@ function count_embeddings(
     end
 end
 
-# --- NLCE subcluster embedding matrix and topological weights ---
+# --- Subgraph poset embedding matrix and Mobius inversion weights ---
 
 """
-    nlce_embedding_matrix(clusters::AbstractVector{<:LatticeCluster}; induced=true) -> Matrix{BigInt}
+    embedding_matrix(clusters::AbstractVector{<:LatticeCluster}; induced=true) -> Matrix{BigInt}
 
-Build the exact subcluster embedding count matrix `M` where
+Build the exact subgraph embedding count matrix `M` where
 `M[i, j] = count_embeddings(clusters[i].graph, clusters[j].graph; induced)`.
 
 When `clusters` is sorted by `(num_vertices, num_edges)` (as returned by
 [`enumerate_clusters`](@ref)), `M` is unit upper-triangular (`M[i, i] == 1`).
 """
-function nlce_embedding_matrix(
+function embedding_matrix(
     clusters::AbstractVector{<:LatticeCluster}; induced::Bool=true
 )::Matrix{BigInt}
     m = length(clusters)
@@ -1344,29 +1344,25 @@ function nlce_embedding_matrix(
 end
 
 """
-    nlce_subcluster_weights(clusters::AbstractVector{<:LatticeCluster}; induced=true) -> Vector{BigInt}
-    nlce_subcluster_weights(M::AbstractMatrix, lattice_constants::AbstractVector) -> Vector
+    mobius_weights(clusters::AbstractVector{<:LatticeCluster}; induced=true) -> Vector{BigInt}
+    mobius_weights(M::AbstractMatrix, f::AbstractVector) -> Vector
 
-Compute the exact topological NLCE weights `W_top` satisfying
-`W_top[i] = L(C_i) - sum_{j != i} M[i, j] * W_top[j]` (solving `M * W_top = L`), so any extensive
-observable per unit cell evaluates directly as `sum(W_top[i] * O(C_i))`.
+Compute the exact poset Mobius inversion weights `w` solving the unit upper-triangular system
+`M * w = f`, i.e., `w[i] = f[i] - sum_{j != i} M[i, j] * w[j]`.
 
-The two-argument method is type-generic over `M` and `lattice_constants`, preserving `BigInt`,
-`Rational{BigInt}`, `Float64`, and automatic differentiation dual types.
+For a vector of [`LatticeCluster`](@ref)s, `M = embedding_matrix(clusters; induced)` and
+`f[i] = clusters[i].lattice_constant`. The two-argument method is type-generic over `M` and `f`,
+preserving `BigInt`, `Rational{BigInt}`, `Float64`, and automatic differentiation dual types.
 """
-function nlce_subcluster_weights(
-    M::AbstractMatrix{TM}, lattice_constants::AbstractVector{TL}
-) where {TM,TL}
-    m = length(lattice_constants)
+function mobius_weights(M::AbstractMatrix{TM}, f::AbstractVector{TL}) where {TM,TL}
+    m = length(f)
     size(M) == (m, m) || throw(
-        DimensionMismatch(
-            "Embedding matrix size $(size(M)) must match lattice_constants length $m."
-        ),
+        DimensionMismatch("Embedding matrix size $(size(M)) must match vector length $m."),
     )
     T = promote_type(TM, TL)
     W = Vector{T}(undef, m)
     for i in m:-1:1
-        acc = convert(T, lattice_constants[i])
+        acc = convert(T, f[i])
         for j in (i + 1):m
             mij = M[i, j]
             iszero(mij) && continue
@@ -1377,12 +1373,12 @@ function nlce_subcluster_weights(
     return W
 end
 
-function nlce_subcluster_weights(
+function mobius_weights(
     clusters::AbstractVector{<:LatticeCluster}; induced::Bool=true
 )::Vector{BigInt}
     m = length(clusters)
     m == 0 && return BigInt[]
-    M = nlce_embedding_matrix(clusters; induced=induced)
+    M = embedding_matrix(clusters; induced=induced)
     ord = sortperm(
         1:m; by=i -> (num_vertices(clusters[i].graph), num_edges(clusters[i].graph))
     )

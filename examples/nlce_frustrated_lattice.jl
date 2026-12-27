@@ -14,8 +14,8 @@
 # $O_{\text{lattice}} = \sum_C W_{\text{top}}(C)\, O(C)$.
 #
 # This example uses [`square_lattice`](@ref), [`honeycomb_lattice`](@ref),
-# [`enumerate_clusters`](@ref), [`count_embeddings`](@ref), [`nlce_embedding_matrix`](@ref),
-# and [`nlce_subcluster_weights`](@ref) to:
+# [`enumerate_clusters`](@ref), [`count_embeddings`](@ref), [`embedding_matrix`](@ref),
+# and [`mobius_weights`](@ref) to:
 #
 # 1. Reproduce exact 2D square site-cluster counts (OEIS A001168) [Redelmeier1981, Tang2013](@cite)
 #    and verify the embedding matrix and Mobius inversion weights.
@@ -57,18 +57,19 @@ sq_summary
 
 # Next we build the exact induced subcluster embedding matrix $M_{ij} = M(C_i, C_j)$ using
 # Grochow-Kellis BSGS symmetry-breaking ([`count_embeddings`](@ref)) [Grochow2007](@cite) and
-# solve for the topological NLCE weights $W_{\text{top}} = M^{-1} L$.
+# solve for the topological NLCE weights $W_{\text{top}} = M^{-1} L$ via poset Mobius
+# inversion ([`mobius_weights`](@ref)).
 
-M_sq = nlce_embedding_matrix(sq_clusters)
+M_sq = embedding_matrix(sq_clusters)
 L_sq = [c.lattice_constant for c in sq_clusters]
-W_sq = nlce_subcluster_weights(sq_clusters)
+W_sq = mobius_weights(sq_clusters)
 
 ## Verify unit upper-triangular structure and exact Mobius inversion M * W_top == L:
 m_sq = length(sq_clusters)
 @assert all(M_sq[i, i] == 1 for i in 1:m_sq)
 @assert all(iszero(M_sq[i, j]) for i in 1:m_sq for j in 1:(i - 1))
 @assert M_sq * W_sq == L_sq
-@assert W_sq == nlce_subcluster_weights(M_sq, L_sq)
+@assert W_sq == mobius_weights(M_sq, L_sq)
 
 ## Spot-check: the 2-site dimer embeds 4 times into the 4-site square plaquette:
 dimer_idx = findfirst(c -> num_vertices(c.graph) == 2, sq_clusters)
@@ -81,7 +82,7 @@ plaquette_idx = findfirst(
 (;
     total_classes=m_sq,
     dimers_in_plaquette=M_sq[dimer_idx, plaquette_idx],
-    topological_weights_order4=nlce_subcluster_weights(
+    topological_weights_order4=mobius_weights(
         filter(c -> num_vertices(c.graph) <= 4, sq_clusters)
     ),
 )
@@ -89,16 +90,17 @@ plaquette_idx = findfirst(
 # ## 2. Isotropic vs. Kitaev Honeycomb Cluster Splitting
 #
 # In the Kitaev honeycomb model [Kitaev2006](@cite), the three nearest-neighbor bond
-# directions carry distinct spin interactions $J_x, J_y, J_z$. Passing `kitaev=true` to
-# [`honeycomb_lattice`](@ref) assigns native edge colors `1`, `2`, `3` to the three bond
-# orientations. Because edge colors break the $C_3$ rotational symmetry of the honeycomb
-# lattice, each isotropic cluster $C$ splits into several colored Kitaev clusters $C'$ while
-# conserving total embeddings per unit cell:
+# directions carry distinct spin interactions $J_x, J_y, J_z$. Passing `edge_colored=true`
+# to [`honeycomb_lattice`](@ref) assigns native edge colors `1`, `2`, `3` to the three
+# geometric edge orientations of the hexagonal lattice, modeling the $J_x, J_y, J_z$ bonds.
+# Because edge colors break the $C_3$ rotational symmetry of the honeycomb lattice, each
+# isotropic cluster $C$ splits into several colored Kitaev clusters $C'$ while conserving
+# total embeddings per unit cell:
 #
 # $$\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C).$$
 
 hc_iso = enumerate_clusters(honeycomb_lattice(), 5)
-hc_kit = enumerate_clusters(honeycomb_lattice(; kitaev=true), 5)
+hc_kit = enumerate_clusters(honeycomb_lattice(; edge_colored=true), 5)
 
 function strip_edge_colors(g::ColoredGraph)
     uncolored_edges = [(u, v, 1) for (u, v, _) in expanded_edges(g)]
@@ -118,9 +120,9 @@ for c in hc_iso
 end
 
 ## Verify Kitaev embedding matrix and Mobius inversion as well:
-M_kit = nlce_embedding_matrix(hc_kit)
+M_kit = embedding_matrix(hc_kit)
 L_kit = [c.lattice_constant for c in hc_kit]
-W_kit = nlce_subcluster_weights(hc_kit)
+W_kit = mobius_weights(hc_kit)
 @assert M_kit * W_kit == L_kit
 
 hc_comparison = NamedTuple[]
@@ -269,8 +271,7 @@ end
 orders = [2, 3, 4, 5, 6]
 order_indices = [findall(c -> num_vertices(c.graph) <= ord, sq_clusters) for ord in orders]
 order_weights = [
-    Float64.(nlce_subcluster_weights(M_sq[idxs, idxs], L_sq[idxs])) for
-    idxs in order_indices
+    Float64.(mobius_weights(M_sq[idxs, idxs], L_sq[idxs])) for idxs in order_indices
 ]
 
 betas = collect(range(0.05, 0.42; length=38))

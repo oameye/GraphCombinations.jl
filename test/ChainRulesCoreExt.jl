@@ -64,9 +64,9 @@ end
     _check_nondiff(bsgs, G; eq=_eq_bsgs)
     _check_nondiff(enumerate_clusters, square_lattice(), 2)
     _check_nondiff(count_embeddings, ColoredGraph(2, [1 => 2]), g)
-    _check_nondiff(is_1pi, g)
-    _check_nondiff(is_2pi, g)
-    _check_nondiff(is_tadpole_free, g)
+    _check_nondiff(is_2edge_connected, g)
+    _check_nondiff(is_3edge_connected, g)
+    _check_nondiff(is_bridge_free, g)
 
     # Also verify DynamicCanonicalState canonicalize! / canonical_form / automorphism_group.
     st = DynamicCanonicalState(g)
