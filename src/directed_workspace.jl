@@ -795,7 +795,7 @@ function _record_directed_workspace_leaf!(
         L = depth - 1
         if _directed_supports_walks(refine!) && L >= 3
             total_targets = @inbounds workspace.target_offsets[depth]
-            if total_targets - L >= 10
+            if total_targets - L >= 7
                 return _directed_run_schreier_sims!(refine!, workspace, graph, depth)
             end
         end

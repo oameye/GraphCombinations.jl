@@ -721,7 +721,7 @@ function _directed_run_schreier_sims!(
                 if added > 0
                     found_new = true
                     _ss_schreier_closure!(
-                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : (L <= 12 ? 40 : 16)
+                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
                     )
                 end
             end
