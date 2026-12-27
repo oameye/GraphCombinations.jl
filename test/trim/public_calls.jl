@@ -3,6 +3,7 @@
 # problems are data and change no signature. A new public feature enters through a call below.
 using GraphCombinations
 import GraphCombinations as GC
+using Random: Random
 
 # --- Graphs ---
 
@@ -160,3 +161,38 @@ h_big = ColoredGraph(70, [i => mod1(i + 1, 70) for i in 1:70])
 count_embeddings(p_simple, h_big; induced=true)
 h_huge = ColoredGraph(135, [i => mod1(i + 1, 135) for i in 1:135])
 count_embeddings(p_simple, h_huge; induced=true)
+# --- PermutationBSGS and Butler-Portugal double-coset canonicalization ---
+
+g_c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
+G_aut = automorphism_group(g_c6)
+B_aut = bsgs(G_aut)
+show(devnull, B_aut)
+group_order(B_aut), group_order(Int, B_aut), has_trivial_automorphisms(B_aut)
+base_points(B_aut), orbit(B_aut, 1), orbits(B_aut)
+collect(1:6) in B_aut
+stabilizer(B_aut, 1), stabilizer(B_aut, [1, 2])
+setwise_pair_stabilizer(B_aut, 1, 2)
+rand(B_aut)
+rng_trim = Random.MersenneTwister(1)
+rand(rng_trim, B_aut)
+buf_trim = Vector{Int}(undef, 6)
+Random.rand!(rng_trim, buf_trim, B_aut)
+Random.rand!(buf_trim, B_aut)
+project_invariant(G_aut, Float64[1, 2, 3, 4, 5, 6])
+project_invariant(B_aut, ComplexF64[1 + 0im, 2, 3, 4, 5, 6])
+project_invariant(G_aut, reshape(Float64.(1:36), 6, 6))
+project_invariant(B_aut, reshape(ComplexF64.(1:36), 6, 6))
+
+B_riem = bsgs(
+    4, [[2, 1, 3, 4], [1, 2, 4, 3], [3, 4, 1, 2]]; known_order=8, signs=[-1, -1, 1]
+)
+B_unk = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, -1])
+D_sym = DummySymmetry([(1, 2), (3, 4)])
+D_asym = DummySymmetry([(1, 2)]; antisymmetric=true)
+D_dir = DummySymmetry([(1, 2), (3, 4)], [1, 1], [false], [false])
+D_empty = DummySymmetry()
+show(devnull, D_sym)
+double_coset_canonicalize(B_riem, D_sym, [1, 3, 2, 4])
+double_coset_canonicalize(B_riem, D_empty, [2, 1, 3, 4])
+double_coset_canonicalize(B_unk, D_asym, [1, 2, 3, 4])
+double_coset_canonicalize(B_unk, D_dir, [1, 3, 2, 4])

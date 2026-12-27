@@ -44,6 +44,8 @@ include("generation_api.jl")
 include("matching_signs.jl")
 include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
+include("permutation_bsgs.jl")
+include("double_coset.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -101,6 +103,15 @@ export PeriodicLattice,
     count_embeddings,
     nlce_embedding_matrix,
     nlce_subcluster_weights
+export PermutationBSGS,
+    bsgs,
+    base_points,
+    orbit,
+    stabilizer,
+    setwise_pair_stabilizer,
+    project_invariant,
+    DummySymmetry,
+    double_coset_canonicalize
 public Canonicalization, ColoredMultigraph
 public ColoredPortState,
     ColoredPortEdge,

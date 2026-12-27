@@ -6,12 +6,15 @@ version = "0.7.1"
 [weakdeps]
 Graphs = "86223c79-3864-5bf0-83f7-82e725a168b6"
 PermutationGroups = "8bc5a954-2dfc-11e9-10e6-cd969bffa420"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [extensions]
 GraphsExt = "Graphs"
 PermutationGroupsExt = "PermutationGroups"
+RandomExt = "Random"
 
 [compat]
 Graphs = "1.12"
 PermutationGroups = "0.5, 0.6"
+Random = "1"
 julia = "1.12"
