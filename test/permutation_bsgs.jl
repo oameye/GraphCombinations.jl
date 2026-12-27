@@ -1,0 +1,432 @@
+using Test
+using Random
+using GraphCombinations
+
+# Custom forward-mode dual number to test generic differentiability of `project_invariant`.
+struct _TestDual <: Real
+    val::Float64
+    der::Float64
+end
+Base.zero(::Type{_TestDual}) = _TestDual(0.0, 0.0)
+Base.zero(::_TestDual) = _TestDual(0.0, 0.0)
+Base.:+(a::_TestDual, b::_TestDual) = _TestDual(a.val + b.val, a.der + b.der)
+Base.:/(a::_TestDual, k::Integer) = _TestDual(a.val / k, a.der / k)
+function Base.isapprox(a::_TestDual, b::_TestDual; kwargs...)
+    return isapprox(a.val, b.val; kwargs...) && isapprox(a.der, b.der; kwargs...)
+end
+
+# Brute-force closure of a permutation group of small degree for exact oracle checks.
+function _brute_force_group(n::Int, gens::Vector{Vector{Int}})::Set{Vector{Int}}
+    id = collect(1:n)
+    group = Set{Vector{Int}}([id])
+    queue = Vector{Int}[id]
+    qpos = 1
+    while qpos <= length(queue)
+        cur = queue[qpos]
+        qpos += 1
+        for g in gens
+            nxt = Int[g[cur[v]] for v in 1:n]
+            if !(nxt in group)
+                push!(group, nxt)
+                push!(queue, nxt)
+            end
+        end
+    end
+    return group
+end
+
+function _all_perms(n::Int)::Vector{Vector{Int}}
+    n == 0 && return Vector{Int}[Int[]]
+    p = collect(1:n)
+    res = Vector{Vector{Int}}()
+    while true
+        push!(res, copy(p))
+        GraphCombinations._next_permutation!(p) || break
+    end
+    return res
+end
+
+function _petersen_graph()::ColoredGraph
+    edges = Pair{Int,Int}[
+        1 => 2,
+        2 => 3,
+        3 => 4,
+        4 => 5,
+        5 => 1,
+        6 => 8,
+        8 => 10,
+        10 => 7,
+        7 => 9,
+        9 => 6,
+        1 => 6,
+        2 => 7,
+        3 => 8,
+        4 => 9,
+        5 => 10,
+    ]
+    return ColoredGraph(10, edges)
+end
+
+function _hypercube_graph(d::Int)::ColoredGraph
+    n = 1 << d
+    edges = Pair{Int,Int}[]
+    for mask in 0:(n - 1)
+        for bit in 0:(d - 1)
+            nb = mask ⊻ (1 << bit)
+            if mask < nb
+                push!(edges, (mask + 1) => (nb + 1))
+            end
+        end
+    end
+    return ColoredGraph(n, edges)
+end
+
+@testset "PermutationBSGS edge cases" begin
+    B0 = bsgs(0, Vector{Int}[])
+    @test group_order(B0) == 1
+    @test group_order(Int, B0) == 1
+    @test has_trivial_automorphisms(B0)
+    @test isempty(base_points(B0))
+    @test Int[] in B0
+    @test orbits(B0) == Int[]
+    @test rand(B0) == Int[]
+    @test project_invariant(B0, Float64[]) == Float64[]
+    @test size(project_invariant(B0, zeros(Float64, 0, 0))) == (0, 0)
+
+    B1 = bsgs(4, Vector{Int}[])
+    @test group_order(B1) == 1
+    @test has_trivial_automorphisms(B1)
+    @test [1, 2, 3, 4] in B1
+    @test !([2, 1, 3, 4] in B1)
+    @test orbit(B1, 3) == [3]
+    @test orbits(B1) == [1, 2, 3, 4]
+    @test group_order(stabilizer(B1, 2)) == 1
+    @test group_order(setwise_pair_stabilizer(B1, 1, 4)) == 1
+    @test rand(B1) == [1, 2, 3, 4]
+
+    # Invalid inputs rejected.
+    @test_throws ArgumentError bsgs(-1, Vector{Int}[])
+    @test_throws ArgumentError bsgs(3, [[1, 1, 2]])
+    @test_throws ArgumentError bsgs(3, [[1, 2]])
+    @test_throws ArgumentError bsgs(3, [[2, 1, 3]]; known_order=5)
+    @test_throws ArgumentError bsgs(3, [[2, 1, 3]]; signs=[2])
+    @test_throws ArgumentError bsgs(3, [[2, 1, 3]]; signs=[1, -1])
+end
+
+@testset "PermutationBSGS vs brute-force (n <= 8)" begin
+    cases = [
+        ("S4", 4, [[2, 1, 3, 4], [2, 3, 4, 1]]),
+        ("A4", 4, [[2, 3, 1, 4], [2, 1, 4, 3]]),
+        ("D4", 4, [[2, 3, 4, 1], [1, 4, 3, 2]]),
+        ("C5", 5, [[2, 3, 4, 5, 1]]),
+        ("S5", 5, [[2, 1, 3, 4, 5], [2, 3, 4, 5, 1]]),
+        ("S3xS2", 5, [[2, 1, 3, 4, 5], [2, 3, 1, 4, 5], [1, 2, 3, 5, 4]]),
+        ("diag_swap", 4, [[2, 1, 4, 3]]),
+        ("D6", 6, [[2, 3, 4, 5, 6, 1], [6, 5, 4, 3, 2, 1]]),
+        ("C2_wr_C3", 6, [[2, 1, 3, 4, 5, 6], [3, 4, 5, 6, 1, 2]]),
+        ("intransitive_7", 7, [[2, 3, 1, 4, 5, 6, 7], [1, 2, 3, 5, 4, 7, 6]]),
+        ("C8_and_flip", 8, [[2, 3, 4, 5, 6, 7, 8, 1], [8, 7, 6, 5, 4, 3, 2, 1]]),
+        (
+            "product_8",
+            8,
+            [[2, 1, 3, 4, 5, 6, 7, 8], [1, 2, 4, 3, 5, 6, 7, 8], [1, 2, 3, 4, 6, 7, 8, 5]],
+        ),
+    ]
+
+    for (name, n, gens) in cases
+        exact = _brute_force_group(n, gens)
+        ord = length(exact)
+        B_det = bsgs(n, gens)
+        B_lv = bsgs(n, gens; known_order=ord)
+        for B in (B_det, B_lv)
+            @test group_order(B) == ord
+            @test group_order(Int, B) == ord
+
+            # Exact membership check.
+            for g in exact
+                @test g in B
+            end
+            if n <= 5
+                for p in _all_perms(n)
+                    @test (p in B) == (p in exact)
+                end
+            else
+                # Test non-members and malformed vectors.
+                @test !(fill(1, n) in B)
+                @test !(collect(1:(n - 1)) in B)
+                @test !([0; collect(2:n)] in B)
+            end
+
+            # Exact orbit and orbits checks.
+            expected_orbits = zeros(Int, n)
+            for v in 1:n
+                orb_exact = sort!(unique(Int[g[v] for g in exact]))
+                @test orbit(B, v) == orb_exact
+                expected_orbits[v] = orb_exact[1]
+            end
+            @test orbits(B) == expected_orbits
+
+            # Exact point stabilizer for every point `v in 1:n`.
+            for v in 1:n
+                stab_exact = Set(g for g in exact if g[v] == v)
+                B_v = stabilizer(B, v)
+                @test group_order(B_v) == length(stab_exact)
+                for g in exact
+                    @test (g in B_v) == (g in stab_exact)
+                end
+            end
+
+            # Multi-point stabilizer.
+            pts2 = [n, 1]
+            stab2_exact = Set(
+                g for g in exact if g[pts2[1]] == pts2[1] && g[pts2[2]] == pts2[2]
+            )
+            B_pts2 = stabilizer(B, pts2)
+            @test group_order(B_pts2) == length(stab2_exact)
+            for g in exact
+                @test (g in B_pts2) == (g in stab2_exact)
+            end
+
+            # Exact setwise pair stabilizer for all pairs (u, v) on n <= 6 (and sample on n > 6).
+            if n <= 6
+                for u in 1:n, v in u:n
+                    sp_exact = Set(
+                        g for
+                        g in exact if (g[u] == u && g[v] == v) || (g[u] == v && g[v] == u)
+                    )
+                    B_uv = setwise_pair_stabilizer(B, u, v)
+                    @test group_order(B_uv) == length(sp_exact)
+                    for g in exact
+                        @test (g in B_uv) == (g in sp_exact)
+                    end
+                end
+            else
+                for (u, v) in ((1, 2), (1, 5), (3, 7), (4, n))
+                    sp_exact = Set(
+                        g for
+                        g in exact if (g[u] == u && g[v] == v) || (g[u] == v && g[v] == u)
+                    )
+                    B_uv = setwise_pair_stabilizer(B, u, v)
+                    @test group_order(B_uv) == length(sp_exact)
+                    for g in exact
+                        @test (g in B_uv) == (g in sp_exact)
+                    end
+                end
+            end
+        end
+    end
+end
+
+@testset "PermutationBSGS on classic graphs and shallow trees" begin
+    g_pet = _petersen_graph()
+    g_k6 = ColoredGraph(6, [i => j for i in 1:6 for j in (i + 1):6])
+    g_q5 = _hypercube_graph(5)
+    g_c60 = ColoredGraph(60, [i => mod1(i + 1, 60) for i in 1:60])
+    # Wreath-like 4 disjoint triangles: order 4! * 6^4 = 31104.
+    g_wreath = ColoredGraph(
+        12,
+        [
+            1 => 2,
+            2 => 3,
+            3 => 1,
+            4 => 5,
+            5 => 6,
+            6 => 4,
+            7 => 8,
+            8 => 9,
+            9 => 7,
+            10 => 11,
+            11 => 12,
+            12 => 10,
+        ],
+    )
+    # Disconnected mixed components: K_3 U K_3 U P_4 U K_1 -> 2 * 6 * 6 * 2 = 144.
+    g_disc = ColoredGraph(
+        11, [1 => 2, 2 => 3, 3 => 1, 4 => 5, 5 => 6, 6 => 4, 7 => 8, 8 => 9, 9 => 10]
+    )
+
+    graph_cases = [
+        ("Petersen", g_pet, BigInt(120)),
+        ("K6", g_k6, BigInt(720)),
+        ("Q5", g_q5, BigInt(3840)),
+        ("C60", g_c60, BigInt(120)),
+        ("4K3_wreath", g_wreath, BigInt(31104)),
+        ("disconnected", g_disc, BigInt(144)),
+    ]
+
+    for (name, g, expected_ord) in graph_cases
+        G = automorphism_group(g)
+        @test group_order(G) == expected_ord
+        B = bsgs(G)
+        @test group_order(B) == expected_ord
+        @test orbits(B) == orbits(G)
+        for gen in generators(G)
+            @test gen in B
+        end
+
+        # Verify shallow Schreier tree depth bound on every level.
+        n = B.n
+        for lvl in 1:length(B.base)
+            lo = B.orbit_offsets[lvl]
+            hi = B.orbit_offsets[lvl + 1] - 1
+            ol = hi - lo + 1
+            limit = 2 * ceil(Int, log2(max(2, ol))) + 4
+            base_pt = Int(B.base[lvl])
+            off = (lvl - 1) * n
+            max_d = 0
+            for idx in lo:hi
+                cur = Int(B.orbit_pts[idx])
+                d = 0
+                while cur != base_pt
+                    d += 1
+                    cur = Int(B.schreier_prev[off + cur])
+                end
+                d > max_d && (max_d = d)
+            end
+            @test max_d <= limit
+        end
+    end
+
+    # Long prefix stabilizer exercising Las Vegas base change on S_12.
+    B_s12 = bsgs(
+        12,
+        [[2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1]];
+        known_order=factorial(12),
+    )
+    @test group_order(B_s12) == factorial(12)
+    B_stab6 = stabilizer(B_s12, [12, 10, 8, 6, 4, 2])
+    @test group_order(B_stab6) == factorial(6)
+    for _ in 1:20
+        p = rand(MersenneTwister(17), B_stab6)
+        @test p in B_s12
+        for fixed_pt in (12, 10, 8, 6, 4, 2)
+            @test p[fixed_pt] == fixed_pt
+        end
+    end
+    # Check Q5 stabilizer and setwise pair stabilizer orders.
+    B_q5 = bsgs(automorphism_group(g_q5))
+    @test group_order(stabilizer(B_q5, 1)) == 120
+    # Adjacent edge (1, 2) in Q5: 5 neighbors, swap preserves edge -> 2 * (120 / 5) = 48.
+    @test group_order(setwise_pair_stabilizer(B_q5, 1, 2)) == 48
+    # Antipodal pair (1, 32) in Q5: fixing 1 fixes 32, swap exists -> 2 * 120 = 240.
+    @test group_order(setwise_pair_stabilizer(B_q5, 1, 32)) == 240
+end
+
+@testset "PermutationBSGS Z_2 signed characters" begin
+    # Consistent parity sign on S4.
+    B_s4 = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]; known_order=24, signs=[-1, -1])
+    @test B_s4.has_character
+    @test !B_s4.vanishes
+    @test group_order(B_s4) == 24
+    # Stabilizer preserves sign consistency.
+    B_s3 = stabilizer(B_s4, 4)
+    @test B_s3.has_character && !B_s3.vanishes && group_order(B_s3) == 6
+
+    # Odd cycle with sign -1 must vanish (both known_order and unknown_order!).
+    B_c3_det = bsgs(3, [[2, 3, 1]]; signs=[-1])
+    B_c3_lv = bsgs(3, [[2, 3, 1]]; known_order=3, signs=[-1])
+    @test B_c3_det.vanishes
+    @test B_c3_lv.vanishes
+
+    # Even cycle with sign -1 is consistent.
+    B_c4 = bsgs(4, [[2, 3, 4, 1]]; known_order=4, signs=[-1])
+    @test !B_c4.vanishes
+
+    # Conjugate transpositions in S3 with opposite signs must vanish.
+    B_bad_s3 = bsgs(3, [[2, 1, 3], [1, 3, 2]]; signs=[1, -1])
+    @test B_bad_s3.vanishes
+
+    # Identity generator with sign -1 must vanish.
+    B_bad_id = bsgs(3, [[1, 2, 3]]; signs=[-1])
+    @test B_bad_id.vanishes
+end
+
+@testset "Uniform random sampling (rand / rand!)" begin
+    gens_d4 = [[2, 3, 4, 1], [1, 4, 3, 2]]
+    B_d4 = bsgs(4, gens_d4; known_order=8)
+    rng = MersenneTwister(2026)
+    counts = Dict{Vector{Int},Int}()
+    n_samples = 8000
+    buf = Vector{Int}(undef, 4)
+    for idx in 1:n_samples
+        p = isodd(idx) ? rand(rng, B_d4) : copy(rand!(rng, buf, B_d4))
+        @test p in B_d4
+        counts[p] = get(counts, p, 0) + 1
+    end
+    @test length(counts) == 8
+    expected = n_samples / 8
+    chi2 = sum((c - expected)^2 / expected for c in values(counts))
+    # 7 degrees of freedom: chi2 < 30 holds with p > 0.9999 for uniform draws.
+    @test chi2 < 30.0
+
+    # Reproducibility with seeded RNG.
+    @test rand(MersenneTwister(99), B_d4) == rand(MersenneTwister(99), B_d4)
+    out1 = Vector{Int}(undef, 4)
+    out2 = Vector{Int}(undef, 4)
+    @test rand!(MersenneTwister(99), out1, B_d4) == rand!(MersenneTwister(99), out2, B_d4)
+    @test rand!(buf, B_d4) in B_d4
+    @test_throws DimensionMismatch rand!(MersenneTwister(1), Vector{Int}(undef, 3), B_d4)
+end
+
+@testset "project_invariant (vectors, matrices, generic types)" begin
+    g_house = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 1, 1 => 5, 2 => 5])
+    G = automorphism_group(g_house)
+    B = bsgs(G)
+    exact = _brute_force_group(5, generators(G))
+
+    x_f64 = Float64[1.2, -3.4, 5.6, 7.8, -0.5]
+    expected_x = [sum(x_f64[g[i]] for g in exact) / length(exact) for i in 1:5]
+    px_G = project_invariant(G, x_f64)
+    px_B = project_invariant(B, x_f64)
+    @test px_G ≈ expected_x
+    @test px_B ≈ expected_x
+    @test project_invariant(B, px_B) ≈ px_B
+    for g in exact
+        @test [px_B[g[i]] for i in 1:5] ≈ px_B
+    end
+
+    # ComplexF64 vector and matrix.
+    x_c64 = ComplexF64[1 + 2im, 3 - 1im, -2 + 4im, 0.5im, 7 - 3im]
+    px_c64 = project_invariant(B, x_c64)
+    @test eltype(px_c64) == ComplexF64
+    @test px_c64 ≈ [sum(x_c64[g[i]] for g in exact) / length(exact) for i in 1:5]
+
+    M_f64 = reshape(Float64.(1:25), 5, 5) .+ 0.25 .* Float64[i - 2j for i in 1:5, j in 1:5]
+    expected_M = [
+        sum(M_f64[g[i], g[j]] for g in exact) / length(exact) for i in 1:5, j in 1:5
+    ]
+    pM_G = project_invariant(G, M_f64)
+    pM_B = project_invariant(B, M_f64)
+    @test pM_G ≈ expected_M
+    @test pM_B ≈ expected_M
+    @test project_invariant(B, pM_B) ≈ pM_B
+    for g in exact
+        @test [pM_B[g[i], g[j]] for i in 1:5, j in 1:5] ≈ pM_B
+    end
+
+    M_c64 = ComplexF64.(M_f64) .+ im .* transpose(M_f64)
+    pM_c64 = project_invariant(G, M_c64)
+    @test eltype(pM_c64) == ComplexF64
+    @test pM_c64 ≈ project_invariant(B, M_c64)
+
+    # Differentiability via custom forward-mode dual numbers.
+    x_dual = [_TestDual(x_f64[i], Float64(i)) for i in 1:5]
+    px_dual = project_invariant(B, x_dual)
+    @test eltype(px_dual) == _TestDual
+    expected_der = [sum(Float64(g[i]) for g in exact) / length(exact) for i in 1:5]
+    @test [d.val for d in px_dual] ≈ expected_x
+    @test [d.der for d in px_dual] ≈ expected_der
+
+    M_dual = [_TestDual(M_f64[i, j], Float64(i + 3j)) for i in 1:5, j in 1:5]
+    pM_dual = project_invariant(B, M_dual)
+    @test eltype(pM_dual) == _TestDual
+    expected_M_der = [
+        sum(Float64(g[i] + 3g[j]) for g in exact) / length(exact) for i in 1:5, j in 1:5
+    ]
+    @test [d.val for d in pM_dual] ≈ expected_M
+    @test [d.der for d in pM_dual] ≈ expected_M_der
+
+    # Dimension checks.
+    @test_throws DimensionMismatch project_invariant(B, ones(3))
+    @test_throws DimensionMismatch project_invariant(B, ones(4, 5))
+end

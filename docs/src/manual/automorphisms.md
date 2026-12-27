@@ -43,3 +43,26 @@ The group order is exact however large it is. The empty graph on 25 vertices has
 ```@example aut
 group_order(automorphism_group(ColoredGraph(25, Pair{Int,Int}[]))) == factorial(big(25))
 ```
+
+## Certified BSGS and subgroup queries
+
+For membership testing, point and pair stabilizers, uniform group sampling, and orbit-averaging projection, convert an [`AutomorphismGroup`](@ref) (or custom generators) into a certified base and strong generating set ([`PermutationBSGS`](@ref)):
+
+```@docs
+PermutationBSGS
+bsgs
+base_points
+orbit
+stabilizer
+setwise_pair_stabilizer
+project_invariant
+```
+
+## Signed double-coset canonicalization
+
+Monoterm tensor index symmetries with signed characters and dummy-index contractions are canonicalized via Butler-Portugal double-coset search:
+
+```@docs
+DummySymmetry
+double_coset_canonicalize
+```
