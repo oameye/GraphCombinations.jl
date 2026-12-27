@@ -411,7 +411,6 @@ end
 
     in_rows = p128.in_rows
     keys = p128.keys
-    scale = n + 1
     k1 = iszero(untouched) ? -1 : 0
     k2 = -1
     more_than_two = false
@@ -421,7 +420,7 @@ end
     @inbounds while !iszero(lo)
         u = trailing_zeros(lo) + 1
         lo &= lo - UInt64(1)
-        k = count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
+        k = (count_ones(out_rows[u] & splitter) << 8) | count_ones(in_rows[u] & splitter)
         keys[u] = k
         min_k = min(min_k, k)
         if k != k1 && k != k2
@@ -438,7 +437,7 @@ end
     @inbounds while !iszero(hi)
         u = trailing_zeros(hi) + 65
         hi &= hi - UInt64(1)
-        k = count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
+        k = (count_ones(out_rows[u] & splitter) << 8) | count_ones(in_rows[u] & splitter)
         keys[u] = k
         min_k = min(min_k, k)
         if k != k1 && k != k2
@@ -488,7 +487,7 @@ end
     @inbounds while !iszero(lo2)
         tz = trailing_zeros(lo2)
         lo2 &= lo2 - UInt64(1)
-        ok = keys[tz + 1] ÷ scale
+        ok = keys[tz + 1] >> 8
         min_out = min(min_out, ok)
         max_out = max(max_out, ok)
         buckets[ok + 1] |= UInt128(UInt64(1) << tz)
@@ -497,7 +496,7 @@ end
     @inbounds while !iszero(hi2)
         tz = trailing_zeros(hi2)
         hi2 &= hi2 - UInt64(1)
-        ok = keys[tz + 65] ÷ scale
+        ok = keys[tz + 65] >> 8
         min_out = min(min_out, ok)
         max_out = max(max_out, ok)
         buckets[ok + 1] |= UInt128(UInt64(1) << tz) << 64
@@ -1526,21 +1525,20 @@ end
 function _packed128_load_multigraph!(
     p128::Packed128RefinementScratch, g::ColoredMultigraph{D}, n::Int
 )::Int where {D}
+    (_uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)) || return -1
     out_rows = p128.out_rows
     in_rows = p128.in_rows
-    @inbounds for v in 1:n
-        out_rows[v] = UInt128(0)
-    end
     if D
         @inbounds for v in 1:n
             in_rows[v] = UInt128(0)
         end
+    else
+        @inbounds for v in 1:n
+            out_rows[v] = UInt128(0)
+        end
     end
     offsets = g.offsets
     targets = g.targets
-    ec = g.edge_colors
-    mults = g.multiplicities
-    first_ec = isempty(ec) ? 0 : @inbounds ec[1]
     if !D
         @inbounds for u in 1:64
             u_bit = UInt128(UInt64(1) << (u - 1))
@@ -1550,7 +1548,6 @@ function _packed128_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 64 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 row_lo |= UInt64(1) << (v - 1)
                 u != v && (out_rows[v] |= u_bit)
                 idx += 1
@@ -1558,7 +1555,6 @@ function _packed128_load_multigraph!(
             row_hi = UInt64(0)
             while idx <= hi
                 v = targets[idx]
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 row_hi |= UInt64(1) << (v - 65)
                 out_rows[v] |= u_bit
                 idx += 1
@@ -1569,7 +1565,6 @@ function _packed128_load_multigraph!(
             u_bit = UInt128(UInt64(1) << (u - 65)) << 64
             row_hi = UInt64(0)
             for idx in offsets[u]:(offsets[u + 1] - 1)
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 v = targets[idx]
                 row_hi |= UInt64(1) << (v - 65)
                 u != v && (out_rows[v] |= u_bit)
@@ -1585,7 +1580,6 @@ function _packed128_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 64 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 row_lo |= UInt64(1) << (v - 1)
                 in_rows[v] |= u_bit
                 idx += 1
@@ -1593,7 +1587,6 @@ function _packed128_load_multigraph!(
             row_hi = UInt64(0)
             while idx <= hi
                 v = targets[idx]
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 row_hi |= UInt64(1) << (v - 65)
                 in_rows[v] |= u_bit
                 idx += 1
@@ -1621,17 +1614,24 @@ function _packed128_load_multigraph!(
         end
         frontier = next & ~visited
         visited |= frontier
+        visited == all_mask && break
     end
     visited == all_mask || return 0
 
     max_deg = 0
     sym = true
-    @inbounds for v in 1:n
-        r = out_rows[v]
-        d = count_ones(r)
-        d > max_deg && (max_deg = d)
-        if D && r != in_rows[v]
-            sym = false
+    if D
+        @inbounds for v in 1:n
+            d = offsets[v + 1] - offsets[v]
+            d > max_deg && (max_deg = d)
+            if sym && out_rows[v] != in_rows[v]
+                sym = false
+            end
+        end
+    else
+        @inbounds for v in 1:n
+            d = count_ones(out_rows[v])
+            d > max_deg && (max_deg = d)
         end
     end
     p128.symmetric = !D || sym

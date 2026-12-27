@@ -264,28 +264,35 @@ end
     p256.undo_top = top
 
     start_bit = _bit256(start)
-    was_queued = !_iszero256(_and256(p256.queued, start_bit))
-    p256.non_singletons = _andnot256(p256.non_singletons, start_bit)
+    cell_starts = p256.cell_starts
+    queued = p256.queued
+    queued_singletons = p256.queued_singletons
+    was_queued = !_iszero256(_and256(queued, start_bit))
+    non_singletons = _andnot256(p256.non_singletons, start_bit)
+    ns_verts = p256.non_singleton_vertices
+    start_masks = p256.start_masks
+    vstart = p256.vertex_start
+    frag_masks = p256.frag_masks
     largest_start = start
     largest_size = 0
     frag_start = start
     @inbounds for i in 1:fragments
-        m = p256.frag_masks[i]
+        m = frag_masks[i]
         sz = _popcnt256(m)
         fbit = _bit256(frag_start)
-        i > 1 && (p256.cell_starts = _or256(p256.cell_starts, fbit))
-        p256.start_masks[frag_start] = m
+        i > 1 && (cell_starts = _or256(cell_starts, fbit))
+        start_masks[frag_start] = m
         if sz == 1
-            p256.non_singleton_vertices = _andnot256(p256.non_singleton_vertices, m)
-            i > 1 && (p256.vertex_start[_first_bit256(m)] = UInt8(frag_start - 1))
+            ns_verts = _andnot256(ns_verts, m)
+            i > 1 && (vstart[_first_bit256(m)] = UInt8(frag_start - 1))
+            queued_singletons = _or256(queued_singletons, fbit)
         else
-            p256.non_singletons = _or256(p256.non_singletons, fbit)
+            non_singletons = _or256(non_singletons, fbit)
             if i > 1
-                _packed256_set_vertex_start!(p256.vertex_start, m, UInt8(frag_start - 1))
+                _packed256_set_vertex_start!(vstart, m, UInt8(frag_start - 1))
             end
         end
-        p256.queued = _or256(p256.queued, fbit)
-        sz == 1 && (p256.queued_singletons = _or256(p256.queued_singletons, fbit))
+        queued = _or256(queued, fbit)
         if sz > largest_size
             largest_size = sz
             largest_start = frag_start
@@ -294,21 +301,20 @@ end
     end
     if !was_queued
         lbit = _bit256(largest_start)
-        p256.queued = _andnot256(p256.queued, lbit)
-        p256.queued_singletons = _andnot256(p256.queued_singletons, lbit)
+        queued = _andnot256(queued, lbit)
+        queued_singletons = _andnot256(queued_singletons, lbit)
     end
+    p256.cell_starts = cell_starts
+    p256.non_singletons = non_singletons
+    p256.non_singleton_vertices = ns_verts
+    p256.queued = queued
+    p256.queued_singletons = queued_singletons
     return fragments - 1
 end
 
-@inline function _packed256_split_cell_sym!(
-    p256::Packed256RefinementScratch, start::Int, nbrs::Bit256
+@inline function _packed256_apply_2way!(
+    p256::Packed256RefinementScratch, start::Int, cell::Bit256, miss::Bit256, hit::Bit256
 )::Int
-    cell = @inbounds p256.start_masks[start]
-    hit = _and256(cell, nbrs)
-    _iszero256(hit) && return 0
-    miss = _andnot256(cell, hit)
-    _iszero256(miss) && return 0
-
     top = p256.undo_top + 1
     @inbounds p256.undo_start[top] = UInt8(start - 1)
     @inbounds p256.undo_mask[top] = cell
@@ -319,7 +325,8 @@ end
     mid = start + miss_sz
     start_bit = _bit256(start)
     mid_bit = _bit256(mid)
-    was_queued = !_iszero256(_and256(p256.queued, start_bit))
+    queued = p256.queued
+    was_queued = !_iszero256(_and256(queued, start_bit))
 
     @inbounds p256.start_masks[start] = miss
     @inbounds p256.start_masks[mid] = hit
@@ -337,16 +344,27 @@ end
     end
     if was_queued
         miss_sz == 1 && (p256.queued_singletons = _or256(p256.queued_singletons, start_bit))
-        p256.queued = _or256(p256.queued, mid_bit)
+        p256.queued = _or256(queued, mid_bit)
         hit_sz == 1 && (p256.queued_singletons = _or256(p256.queued_singletons, mid_bit))
     elseif miss_sz < hit_sz
-        p256.queued = _or256(p256.queued, start_bit)
+        p256.queued = _or256(queued, start_bit)
         miss_sz == 1 && (p256.queued_singletons = _or256(p256.queued_singletons, start_bit))
     else
-        p256.queued = _or256(p256.queued, mid_bit)
+        p256.queued = _or256(queued, mid_bit)
         hit_sz == 1 && (p256.queued_singletons = _or256(p256.queued_singletons, mid_bit))
     end
     return 1
+end
+
+@inline function _packed256_split_cell_sym!(
+    p256::Packed256RefinementScratch, start::Int, nbrs::Bit256
+)::Int
+    cell = @inbounds p256.start_masks[start]
+    hit = _and256(cell, nbrs)
+    _iszero256(hit) && return 0
+    miss = _andnot256(cell, hit)
+    _iszero256(miss) && return 0
+    return _packed256_apply_2way!(p256, start, cell, miss, hit)
 end
 
 function _packed256_split_singleton_sym!(
@@ -391,9 +409,13 @@ end
     h_from = _and256(cell, from_v)
     if _iszero256(h_to)
         _iszero256(h_from) && return 0
-        return _packed256_split_cell_sym!(p256, start, from_v)
+        miss = _andnot256(cell, h_from)
+        _iszero256(miss) && return 0
+        return _packed256_apply_2way!(p256, start, cell, miss, h_from)
     elseif _iszero256(h_from)
-        return _packed256_split_cell_sym!(p256, start, to_v)
+        miss = _andnot256(cell, h_to)
+        _iszero256(miss) && return 0
+        return _packed256_apply_2way!(p256, start, cell, miss, h_to)
     end
     m0 = _andnot256(_andnot256(cell, to_v), from_v)
     m1 = _andnot256(h_from, h_to)
@@ -531,7 +553,6 @@ end
 
     in_rows = p256.in_rows
     keys = p256.keys
-    scale = n + 1
     k1 = _iszero256(untouched) ? -1 : 0
     k2 = -1
     more_than_two = false
@@ -543,7 +564,7 @@ end
             u = trailing_zeros(w) + base
             w &= w - UInt64(1)
             k =
-                _popcnt256(_and256(out_rows[u], splitter)) * scale +
+                (_popcnt256(_and256(out_rows[u], splitter)) << 9) |
                 _popcnt256(_and256(in_rows[u], splitter))
             keys[u] = k
             min_k = min(min_k, k)
@@ -610,7 +631,7 @@ end
         while !iszero(w)
             tz = trailing_zeros(w)
             w &= w - UInt64(1)
-            ok = keys[tz + base] ÷ scale
+            ok = keys[tz + base] >> 9
             min_out = min(min_out, ok)
             max_out = max(max_out, ok)
             buckets_u64[ok * 4 + wi + 1] |= UInt64(1) << tz
@@ -639,33 +660,80 @@ end
                 continue
             end
         end
-        cnt = 0
+        min_ik = typemax(Int)
+        max_ik = 0
         for wi in 0:3
             bw = m[wi + 1]
             base = wi * 64 + 1
             while !iszero(bw)
                 u = trailing_zeros(bw) + base
                 bw &= bw - UInt64(1)
-                ku = keys[u]
-                idx = cnt
-                while idx > 0 && keys[order[idx]] > ku
-                    order[idx + 1] = order[idx]
-                    idx -= 1
-                end
-                order[idx + 1] = u
-                cnt += 1
+                ik = keys[u] & 511
+                ik < min_ik && (min_ik = ik)
+                ik > max_ik && (max_ik = ik)
             end
         end
-        prev_k = -1
-        for i in 1:cnt
-            u = order[i]
-            ku = keys[u]
-            if ku != prev_k
-                fragments += 1
-                p256.frag_masks[fragments] = _zero256()
-                prev_k = ku
+        if min_ik == max_ik
+            fragments += 1
+            p256.frag_masks[fragments] = m
+            continue
+        end
+        ik_span = max_ik - min_ik + 1
+        frag_u64 = reinterpret(UInt64, p256.frag_masks)
+        if fragments + ik_span <= n
+            z = _zero256()
+            for slot in (fragments + 1):(fragments + ik_span)
+                p256.frag_masks[slot] = z
             end
-            p256.frag_masks[fragments] = _or256(p256.frag_masks[fragments], _bit256(u))
+            for wi in 0:3
+                bw = m[wi + 1]
+                base = wi * 64 + 1
+                while !iszero(bw)
+                    tz = trailing_zeros(bw)
+                    bw &= bw - UInt64(1)
+                    ik = keys[tz + base] & 511
+                    frag_u64[(fragments + ik - min_ik) * 4 + wi + 1] |= UInt64(1) << tz
+                end
+            end
+            dst = fragments
+            for slot in (fragments + 1):(fragments + ik_span)
+                fm = p256.frag_masks[slot]
+                if !_iszero256(fm)
+                    dst += 1
+                    dst != slot && (p256.frag_masks[dst] = fm)
+                end
+            end
+            fragments = dst
+        else
+            cnt = 0
+            for wi in 0:3
+                bw = m[wi + 1]
+                base = wi * 64 + 1
+                while !iszero(bw)
+                    u = trailing_zeros(bw) + base
+                    bw &= bw - UInt64(1)
+                    ku = keys[u]
+                    idx = cnt
+                    while idx > 0 && keys[order[idx]] > ku
+                        order[idx + 1] = order[idx]
+                        idx -= 1
+                    end
+                    order[idx + 1] = u
+                    cnt += 1
+                end
+            end
+            prev_k = -1
+            for i in 1:cnt
+                u = order[i]
+                ku = keys[u]
+                if ku != prev_k
+                    fragments += 1
+                    p256.frag_masks[fragments] = _zero256()
+                    prev_k = ku
+                end
+                u0 = u - 1
+                frag_u64[(fragments - 1) * 4 + (u0 >> 6) + 1] |= UInt64(1) << (u0 & 63)
+            end
         end
     end
     return _packed256_apply_fragments!(p256, start, cell, fragments)
@@ -1002,14 +1070,18 @@ function _packed256_refine!(
             num_colors = max(num_colors, color_stack[v, depth])
         end
         z = _zero256()
-        @inbounds for c in 1:num_colors
-            p256.frag_masks[c] = z
-        end
-        frag_u64 = reinterpret(UInt64, p256.frag_masks)
-        @inbounds for v in 1:n
-            c = color_stack[v, depth]
-            v0 = v - 1
-            frag_u64[(c - 1) * 4 + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
+        if num_colors == 1
+            @inbounds p256.frag_masks[1] = _all_mask256(n)
+        else
+            @inbounds for c in 1:num_colors
+                p256.frag_masks[c] = z
+            end
+            frag_u64 = reinterpret(UInt64, p256.frag_masks)
+            @inbounds for v in 1:n
+                c = color_stack[v, depth]
+                v0 = v - 1
+                frag_u64[(c - 1) * 4 + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
+            end
         end
         cell_starts = z
         non_singletons = z
@@ -1579,24 +1651,23 @@ end
 function _packed256_load_multigraph!(
     p256::Packed256RefinementScratch, g::ColoredMultigraph{D}, n::Int
 )::Int where {D}
+    (_uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)) || return -1
     out_rows = p256.out_rows
     in_rows = p256.in_rows
     z = _zero256()
-    @inbounds for v in 1:n
-        out_rows[v] = z
-    end
     if D
         @inbounds for v in 1:n
             in_rows[v] = z
+        end
+    else
+        @inbounds for v in 1:n
+            out_rows[v] = z
         end
     end
     out_u64 = reinterpret(UInt64, out_rows)
     in_u64 = reinterpret(UInt64, in_rows)
     offsets = g.offsets
     targets = g.targets
-    ec = g.edge_colors
-    mults = g.multiplicities
-    first_ec = isempty(ec) ? 0 : @inbounds ec[1]
 
     if !D
         @inbounds for u in 1:n
@@ -1609,7 +1680,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 64 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r1 |= UInt64(1) << (v - 1)
                 u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
                 idx += 1
@@ -1618,7 +1688,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 128 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r2 |= UInt64(1) << (v - 65)
                 u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
                 idx += 1
@@ -1627,7 +1696,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 192 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r3 |= UInt64(1) << (v - 129)
                 u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
                 idx += 1
@@ -1635,7 +1703,6 @@ function _packed256_load_multigraph!(
             r4 = UInt64(0)
             while idx <= hi
                 v = targets[idx]
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r4 |= UInt64(1) << (v - 193)
                 u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
                 idx += 1
@@ -1654,7 +1721,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 64 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r1 |= UInt64(1) << (v - 1)
                 in_u64[(v - 1) * 4 + u_word] |= u_mask
                 idx += 1
@@ -1663,7 +1729,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 128 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r2 |= UInt64(1) << (v - 65)
                 in_u64[(v - 1) * 4 + u_word] |= u_mask
                 idx += 1
@@ -1672,7 +1737,6 @@ function _packed256_load_multigraph!(
             while idx <= hi
                 v = targets[idx]
                 v > 192 && break
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r3 |= UInt64(1) << (v - 129)
                 in_u64[(v - 1) * 4 + u_word] |= u_mask
                 idx += 1
@@ -1680,7 +1744,6 @@ function _packed256_load_multigraph!(
             r4 = UInt64(0)
             while idx <= hi
                 v = targets[idx]
-                (ec[idx] == first_ec && mults[idx] == 1) || return -1
                 r4 |= UInt64(1) << (v - 193)
                 in_u64[(v - 1) * 4 + u_word] |= u_mask
                 idx += 1
@@ -1705,17 +1768,24 @@ function _packed256_load_multigraph!(
         end
         frontier = _andnot256(next, visited)
         visited = _or256(visited, frontier)
+        visited == all_mask && break
     end
     visited == all_mask || return 0
 
     max_deg = 0
     sym = true
-    @inbounds for v in 1:n
-        r = out_rows[v]
-        d = _popcnt256(r)
-        d > max_deg && (max_deg = d)
-        if D && r != in_rows[v]
-            sym = false
+    if D
+        @inbounds for v in 1:n
+            d = offsets[v + 1] - offsets[v]
+            d > max_deg && (max_deg = d)
+            if sym && out_rows[v] != in_rows[v]
+                sym = false
+            end
+        end
+    else
+        @inbounds for v in 1:n
+            d = _popcnt256(out_rows[v])
+            d > max_deg && (max_deg = d)
         end
     end
     p256.symmetric = !D || sym

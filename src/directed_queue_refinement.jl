@@ -440,17 +440,30 @@ function _directed_rows_from_multigraph!(
                 out_bits = rows.out_bits
                 fill!(view(out_bits, 1:needed_bits), UInt64(0))
                 @inbounds for u in 1:n
+                    lo = g_offsets[u]
+                    hi = g_offsets[u + 1] - 1
+                    lo > hi && continue
                     u_base = (u - 1) * words
                     u0 = u - 1
                     u_w = (u0 >> 6) + 1
                     u_b = UInt64(1) << (u0 & 63)
-                    for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                    su = cursor[u]
+                    cur_w = 0
+                    cur_mask = UInt64(0)
+                    for idx in lo:hi
                         v = g_targets[idx]
-                        su = cursor[u]
                         out_targets[su] = v
-                        cursor[u] = su + 1
+                        su += 1
                         v0 = v - 1
-                        out_bits[u_base + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
+                        vw = (v0 >> 6) + 1
+                        vb = UInt64(1) << (v0 & 63)
+                        if vw == cur_w
+                            cur_mask |= vb
+                        else
+                            cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
+                            cur_w = vw
+                            cur_mask = vb
+                        end
                         if u != v
                             sv = cursor[v]
                             out_targets[sv] = u
@@ -458,20 +471,26 @@ function _directed_rows_from_multigraph!(
                             out_bits[(v - 1) * words + u_w] |= u_b
                         end
                     end
+                    cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
+                    cursor[u] = su
                 end
             else
                 @inbounds for u in 1:n
-                    for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                    lo = g_offsets[u]
+                    hi = g_offsets[u + 1] - 1
+                    lo > hi && continue
+                    su = cursor[u]
+                    for idx in lo:hi
                         v = g_targets[idx]
-                        su = cursor[u]
                         out_targets[su] = v
-                        cursor[u] = su + 1
+                        su += 1
                         if u != v
                             sv = cursor[v]
                             out_targets[sv] = u
                             cursor[v] = sv + 1
                         end
                     end
+                    cursor[u] = su
                 end
             end
             _directed_rows_complete!(
@@ -571,17 +590,21 @@ function _directed_rows_from_component!(
         if simple
             @inbounds for i in 1:sz
                 u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
+                lo = offsets[u]
+                hi = offsets[u + 1] - 1
+                lo > hi && continue
+                su = cursor[i]
+                for idx in lo:hi
                     lv = local_index[targets[idx]]
-                    su = cursor[i]
                     out_targets[su] = lv
-                    cursor[i] = su + 1
+                    su += 1
                     if i != lv
                         sv = cursor[lv]
                         out_targets[sv] = i
                         cursor[lv] = sv + 1
                     end
                 end
+                cursor[i] = su
             end
         else
             length(rows.out_weights) < total && resize!(rows.out_weights, total)
@@ -1010,7 +1033,8 @@ end
         return touched_count
     end
     words = rows.words
-    if rows.bits && 4 * splitter_size * rows.edges_per_vertex > n * words
+    bit_thresh = words <= 8 ? 8 : 4
+    if rows.bits && bit_thresh * splitter_size * rows.edges_per_vertex > n * words
         _ensure_row_bits!(rows)
         # A large splitter: each vertex outside the singleton cells counts its neighbors in
         # the splitter by bits. The keys are those of the edge loop below.
@@ -1024,17 +1048,93 @@ end
         end
         out_bits = rows.out_bits
         if symmetric
-            @inbounds for vertex in 1:n
-                iszero(vstart[vertex]) && continue
-                offset = (vertex - 1) * words
-                out_key = 0
-                for word in 1:words
-                    out_key += count_ones(out_bits[offset + word] & splitter_bits[word])
+            if words == 5
+                sb1, sb2, sb3, sb4, sb5 = @inbounds (
+                    splitter_bits[1],
+                    splitter_bits[2],
+                    splitter_bits[3],
+                    splitter_bits[4],
+                    splitter_bits[5],
+                )
+                @inbounds for vertex in 1:n
+                    iszero(vstart[vertex]) && continue
+                    o = (vertex - 1) * 5
+                    out_key =
+                        count_ones(out_bits[o + 1] & sb1) +
+                        count_ones(out_bits[o + 2] & sb2) +
+                        count_ones(out_bits[o + 3] & sb3) +
+                        count_ones(out_bits[o + 4] & sb4) +
+                        count_ones(out_bits[o + 5] & sb5)
+                    iszero(out_key) && continue
+                    touched_count += 1
+                    touched[touched_count] = vertex
+                    keys[vertex] = out_key
                 end
-                iszero(out_key) && continue
-                touched_count += 1
-                touched[touched_count] = vertex
-                keys[vertex] = out_key
+            elseif words == 6
+                sb1, sb2, sb3, sb4, sb5, sb6 = @inbounds (
+                    splitter_bits[1],
+                    splitter_bits[2],
+                    splitter_bits[3],
+                    splitter_bits[4],
+                    splitter_bits[5],
+                    splitter_bits[6],
+                )
+                @inbounds for vertex in 1:n
+                    iszero(vstart[vertex]) && continue
+                    o = (vertex - 1) * 6
+                    out_key =
+                        count_ones(out_bits[o + 1] & sb1) +
+                        count_ones(out_bits[o + 2] & sb2) +
+                        count_ones(out_bits[o + 3] & sb3) +
+                        count_ones(out_bits[o + 4] & sb4) +
+                        count_ones(out_bits[o + 5] & sb5) +
+                        count_ones(out_bits[o + 6] & sb6)
+                    iszero(out_key) && continue
+                    touched_count += 1
+                    touched[touched_count] = vertex
+                    keys[vertex] = out_key
+                end
+            elseif words == 8
+                sb1, sb2, sb3, sb4, sb5, sb6, sb7, sb8 = @inbounds (
+                    splitter_bits[1],
+                    splitter_bits[2],
+                    splitter_bits[3],
+                    splitter_bits[4],
+                    splitter_bits[5],
+                    splitter_bits[6],
+                    splitter_bits[7],
+                    splitter_bits[8],
+                )
+                @inbounds for vertex in 1:n
+                    iszero(vstart[vertex]) && continue
+                    o = (vertex - 1) * 8
+                    out_key =
+                        count_ones(out_bits[o + 1] & sb1) +
+                        count_ones(out_bits[o + 2] & sb2) +
+                        count_ones(out_bits[o + 3] & sb3) +
+                        count_ones(out_bits[o + 4] & sb4) +
+                        count_ones(out_bits[o + 5] & sb5) +
+                        count_ones(out_bits[o + 6] & sb6) +
+                        count_ones(out_bits[o + 7] & sb7) +
+                        count_ones(out_bits[o + 8] & sb8)
+                    iszero(out_key) && continue
+                    touched_count += 1
+                    touched[touched_count] = vertex
+                    keys[vertex] = out_key
+                end
+            else
+                @inbounds for vertex in 1:n
+                    iszero(vstart[vertex]) && continue
+                    offset = (vertex - 1) * words
+                    out_key = 0
+                    for word in 1:words
+                        out_key += count_ones(out_bits[offset + word] & splitter_bits[word])
+                    end
+                    iszero(out_key) && continue
+                    touched_count += 1
+                    touched[touched_count] = vertex
+                    keys[vertex] = out_key
+                end
             end
         else
             in_bits = rows.in_bits
@@ -2849,13 +2949,24 @@ function _directed_bit_automorphism(
                 fb = fixed_bits[w]
                 (out_bits[src_off + w] & fb) == (out_bits[img_off + w] & fb) || return false
             end
-            for edge in hi:-1:lo
-                target = out_targets[edge]
-                target < source && break
-                t0 = perm0[target]
-                w = out_bits[img_off + (t0 >> 6) + 1]
-                iszero(w & (UInt64(1) << (t0 & 63))) && return false
+            # Binary search first `edge` in `lo:hi` with `out_targets[edge] >= source`,
+            # then stream forward branchlessly with no `target < source` check.
+            bl = lo
+            bh = hi + 1
+            while bl < bh
+                mid = (bl + bh) >>> 1
+                if out_targets[mid] < source
+                    bl = mid + 1
+                else
+                    bh = mid
+                end
             end
+            ok = UInt64(1)
+            for edge in bl:hi
+                t0 = perm0[out_targets[edge]]
+                ok &= out_bits[img_off + (t0 >> 6) + 1] >> (t0 & 63)
+            end
+            iszero(ok & UInt64(1)) && return false
         end
     else
         in_bits = rows.in_bits
@@ -2873,11 +2984,12 @@ function _directed_bit_automorphism(
                 (out_bits[src_off + w] & fb) == (out_bits[img_off + w] & fb) || return false
                 (in_bits[src_off + w] & fb) == (in_bits[img_off + w] & fb) || return false
             end
+            ok = UInt64(1)
             for edge in lo:hi
                 t0 = perm0[out_targets[edge]]
-                w = out_bits[img_off + (t0 >> 6) + 1]
-                iszero(w & (UInt64(1) << (t0 & 63))) && return false
+                ok &= out_bits[img_off + (t0 >> 6) + 1] >> (t0 & 63)
             end
+            iszero(ok & UInt64(1)) && return false
         end
     end
     return true

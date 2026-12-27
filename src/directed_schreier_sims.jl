@@ -286,11 +286,41 @@ function _ss_sift_word_and_add!(
         off = (d - 1) * n
         if iszero(sgen[off + w])
             if !materialized
-                for v in 1:n
-                    h[v] = Int32(v)
+                if wlen > 0
+                    id1 = Int(word_ids[1])
+                    if id1 > 0
+                        o1 = (id1 - 1) * n
+                        for v in 1:n
+                            h[v] = perms[o1 + v]
+                        end
+                    else
+                        o1 = (-id1 - 1) * n
+                        for v in 1:n
+                            h[v] = inv_perms[o1 + v]
+                        end
+                    end
+                    for i in 2:wlen
+                        id = Int(word_ids[i])
+                        if id > 0
+                            oi = (id - 1) * n
+                            for v in 1:n
+                                h[v] = perms[oi + Int(h[v])]
+                            end
+                        else
+                            oi = (-id - 1) * n
+                            for v in 1:n
+                                h[v] = inv_perms[oi + Int(h[v])]
+                            end
+                        end
+                    end
+                else
+                    for v in 1:n
+                        h[v] = Int32(v)
+                    end
                 end
+            else
+                wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
             end
-            wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
             p = _ss_alloc_perm!(ss, n, h)
             iszero(p) && return 0
             ss.perm_next[p] = ss.level_head[d]
@@ -690,7 +720,9 @@ function _directed_run_schreier_sims!(
                 added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d0)
                 if added > 0
                     found_new = true
-                    _ss_schreier_closure!(ss, first_path, t_offsets, n, L, 40)
+                    _ss_schreier_closure!(
+                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : (L <= 12 ? 40 : 16)
+                    )
                 end
             end
         end
