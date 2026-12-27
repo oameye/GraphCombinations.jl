@@ -1039,6 +1039,16 @@ function _packed128_refine!(
 
     symmetric = p128.symmetric
     trace = UInt64(0xcbf29ce484222325)
+    do_trace = compute_target && 2 <= depth <= _TRACE_MAX_DEPTH && !iszero(target_start)
+    use_trace = do_trace && workspace.has_best
+    eq_first = use_trace && @inbounds workspace.equal_first[depth - 1]
+    vs_best = use_trace ? (@inbounds workspace.versus_best[depth - 1]) : 0
+    first_len = use_trace ? (@inbounds workspace.first_trace_len[depth]) : 0
+    cur_trace = workspace.cur_trace
+    first_trace = workspace.first_trace
+    best_trace = workspace.best_trace
+    step_idx = 0
+    aborted = false
     while !iszero(p128.non_singletons)
         qs = p128.queued_singletons
         if !iszero(qs)
@@ -1059,6 +1069,31 @@ function _packed128_refine!(
                         trace ⊻ (start % UInt64) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
+                if do_trace && step_idx < _TRACE_MAX_STEPS - 1
+                    step_idx += 1
+                    step_sig =
+                        (UInt64(1) << 63) | ((p128.num_cells % UInt64) << 42) |
+                        (trace & ((UInt64(1) << 42) - UInt64(1)))
+                    @inbounds cur_trace[step_idx, depth] = step_sig
+                    if use_trace
+                        if eq_first && (
+                            step_idx > first_len ||
+                            @inbounds(first_trace[step_idx, depth]) != step_sig
+                        )
+                            eq_first = false
+                        end
+                        if iszero(vs_best)
+                            bt = @inbounds best_trace[step_idx, depth]
+                            if step_sig != bt
+                                vs_best = step_sig > bt ? -1 : 1
+                            end
+                        end
+                        if !eq_first && vs_best > 0
+                            aborted = true
+                            break
+                        end
+                    end
+                end
             end
         else
             q = p128.queued
@@ -1074,21 +1109,89 @@ function _packed128_refine!(
                         trace ⊻ (start % UInt64) ⊻ (cs_now % UInt64) ⊻
                         ((cs_now >> 64) % UInt64)
                     ) * 0x100000001b3
+                if do_trace && step_idx < _TRACE_MAX_STEPS - 1
+                    step_idx += 1
+                    step_sig =
+                        (UInt64(1) << 63) | ((p128.num_cells % UInt64) << 42) |
+                        (trace & ((UInt64(1) << 42) - UInt64(1)))
+                    @inbounds cur_trace[step_idx, depth] = step_sig
+                    if use_trace
+                        if eq_first && (
+                            step_idx > first_len ||
+                            @inbounds(first_trace[step_idx, depth]) != step_sig
+                        )
+                            eq_first = false
+                        end
+                        if iszero(vs_best)
+                            bt = @inbounds best_trace[step_idx, depth]
+                            if step_sig != bt
+                                vs_best = step_sig > bt ? -1 : 1
+                            end
+                        end
+                        if !eq_first && vs_best > 0
+                            aborted = true
+                            break
+                        end
+                    end
+                end
             end
         end
+    end
+
+    if aborted
+        workspace.trace_active = true
+        workspace.trace_aborted = true
+        p128.target = 0
+        workspace.refinement_rounds += 1
+        return nothing
     end
 
     ns = p128.non_singletons
     if iszero(ns)
         p128.target = 0
         h = (trace ⊻ (n % UInt64)) * 0x100000001b3
-        p128.code = reinterpret(
-            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
-        )
+        code_u = ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        p128.code = reinterpret(Int, code_u)
     else
+        cs = p128.cell_starts
+        h = (trace ⊻ (cs % UInt64)) * 0x100000001b3
+        h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
+        h = (h ⊻ (p128.num_cells % UInt64)) * 0x100000001b3
+        code_u = ((p128.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        p128.code = reinterpret(Int, code_u)
+    end
+    if do_trace
+        step_idx += 1
+        @inbounds cur_trace[step_idx, depth] = code_u
+        @inbounds workspace.cur_trace_len[depth] = step_idx
+        if use_trace
+            if eq_first &&
+                (step_idx != first_len || @inbounds(first_trace[step_idx, depth]) != code_u)
+                eq_first = false
+            end
+            if iszero(vs_best)
+                bt = @inbounds best_trace[step_idx, depth]
+                if code_u != bt
+                    vs_best = code_u > bt ? -1 : 1
+                end
+            end
+            if !eq_first && vs_best > 0
+                workspace.trace_active = true
+                workspace.trace_aborted = true
+                p128.target = 0
+                workspace.refinement_rounds += 1
+                return nothing
+            end
+        end
+        workspace.trace_active = true
+        workspace.trace_aborted = false
+        workspace.trace_eq_first = eq_first
+        workspace.trace_vs_best = vs_best
+    end
+    if !iszero(ns)
         target = 0
         if compute_target
-            if depth <= 100 && !iszero(ns & (ns - UInt128(1)))
+            if depth <= 100 && !iszero(ns & (ns - UInt128(1))) && count_ones(ns) <= 32
                 target = _packed128_best_cell(p128)
             else
                 target_size = typemax(Int)
@@ -1118,15 +1221,7 @@ function _packed128_refine!(
                 end
             end
         end
-        # `cell_starts` uniquely encodes the exact ordered sequence of cell sizes.
-        cs = p128.cell_starts
-        h = (trace ⊻ (cs % UInt64)) * 0x100000001b3
-        h = (h ⊻ ((cs >> 64) % UInt64)) * 0x100000001b3
-        h = (h ⊻ (p128.num_cells % UInt64)) * 0x100000001b3
         p128.target = target
-        p128.code = reinterpret(
-            Int, ((p128.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
-        )
     end
     workspace.refinement_rounds += 1
     return nothing

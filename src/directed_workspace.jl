@@ -2,6 +2,8 @@
 
 const _DIRECTED_STORED_GENERATORS = 128
 const _DIRECTED_LEAF_POOL = 32
+const _TRACE_MAX_DEPTH = 8
+const _TRACE_MAX_STEPS = 32
 
 mutable struct DirectedSchreierSimsScratch
     stride::Int
@@ -141,6 +143,17 @@ mutable struct DirectedCanonicalizationWorkspace
     ss_active::Bool
     ss_unwinding::Bool
     ss_unwind_to::Int
+    # Step-by-step Traces-style refinement traces for shallow depths (`2.._TRACE_MAX_DEPTH`).
+    first_trace::Matrix{UInt64}
+    best_trace::Matrix{UInt64}
+    cur_trace::Matrix{UInt64}
+    first_trace_len::Vector{Int}
+    best_trace_len::Vector{Int}
+    cur_trace_len::Vector{Int}
+    trace_active::Bool
+    trace_aborted::Bool
+    trace_eq_first::Bool
+    trace_vs_best::Int
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -203,6 +216,16 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         0,
         DirectedSchreierSimsScratch[],
         zeros(Int, n + 1),
+        false,
+        false,
+        0,
+        zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
+        zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
+        zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
+        zeros(Int, _TRACE_MAX_DEPTH),
+        zeros(Int, _TRACE_MAX_DEPTH),
+        zeros(Int, _TRACE_MAX_DEPTH),
+        false,
         false,
         false,
         0,
@@ -791,6 +814,17 @@ function _record_directed_workspace_leaf!(
             workspace.equal_first[level] = true
             workspace.versus_best[level] = 0
         end
+        max_td = min(depth, _TRACE_MAX_DEPTH)
+        @inbounds for level in 2:max_td
+            tlen = workspace.cur_trace_len[level]
+            workspace.first_trace_len[level] = tlen
+            workspace.best_trace_len[level] = tlen
+            for s in 1:tlen
+                v = workspace.cur_trace[s, level]
+                workspace.first_trace[s, level] = v
+                workspace.best_trace[s, level] = v
+            end
+        end
         workspace.has_best = true
         L = depth - 1
         if _directed_supports_walks(refine!) && L >= 3
@@ -837,6 +871,14 @@ function _record_directed_workspace_leaf!(
         @inbounds for level in 1:depth
             workspace.best_codes[level] = workspace.current_codes[level]
             workspace.versus_best[level] = 0
+        end
+        max_td = min(depth, _TRACE_MAX_DEPTH)
+        @inbounds for level in 2:max_td
+            tlen = workspace.cur_trace_len[level]
+            workspace.best_trace_len[level] = tlen
+            for s in 1:tlen
+                workspace.best_trace[s, level] = workspace.cur_trace[s, level]
+            end
         end
     elseif iszero(comparison)
         resume = _directed_workspace_automorphism!(
@@ -1106,6 +1148,17 @@ end
 function _directed_node_invariant!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
 )::Bool where {R,G}
+    if workspace.trace_active
+        workspace.trace_aborted && return false
+        code = _directed_node_code(refine!, workspace, graph, depth)
+        @inbounds workspace.current_codes[depth] = code
+        workspace.has_best || return true
+        eq_first = workspace.trace_eq_first
+        versus = workspace.trace_vs_best
+        @inbounds workspace.equal_first[depth] = eq_first
+        @inbounds workspace.versus_best[depth] = versus
+        return eq_first || versus <= 0
+    end
     code = _directed_node_code(refine!, workspace, graph, depth)
     @inbounds workspace.current_codes[depth] = code
     workspace.has_best || return true
@@ -1173,6 +1226,8 @@ function _search_directed_partition_workspace!(
     singleton_color::Int,
 )::Int where {R,G}
     workspace.search_nodes += 1
+    workspace.trace_active = false
+    workspace.trace_aborted = false
     refine!(workspace, graph, depth, singleton_color)
     target_color = _directed_target(refine!, workspace, graph, depth)
     _directed_node_codes(refine!) &&
@@ -1335,6 +1390,13 @@ function _reset_directed_workspace_search!(
     workspace.ss_active = false
     workspace.ss_unwinding = false
     workspace.ss_unwind_to = 0
+    workspace.trace_active = false
+    workspace.trace_aborted = false
+    @inbounds for d in 1:_TRACE_MAX_DEPTH
+        workspace.first_trace_len[d] = 0
+        workspace.best_trace_len[d] = 0
+        workspace.cur_trace_len[d] = 0
+    end
     return nothing
 end
 

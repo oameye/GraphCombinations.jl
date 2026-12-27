@@ -503,3 +503,67 @@ end
         @test canonical_form(gp, cp) == cf
     end
 end
+
+@testset "Step-by-step trace abort on 1-WL-blind SRGs" begin
+    rng = Random.MersenneTwister(293)
+    # Broken Latin square L_12 (n=144, Packed256) and Bose STS-27 (n=117, Packed128).
+    k = 12
+    tbl = [mod(i + j, k) for i in 0:(k - 1), j in 0:(k - 1)]
+    h = div(k, 2) + 1
+    tbl[1, 1], tbl[1, h], tbl[h, 1], tbl[h, h] = tbl[1, h], tbl[1, 1], tbl[h, h], tbl[h, 1]
+    lat_edges = Pair{Int,Int}[]
+    for r1 in 1:k, c1 in 1:k
+        u = (r1 - 1) * k + c1
+        s1 = tbl[r1, c1]
+        for r2 in r1:k, c2 in 1:k
+            v = (r2 - 1) * k + c2
+            v <= u && continue
+            (r1 == r2 || c1 == c2 || s1 == tbl[r2, c2]) && push!(lat_edges, u => v)
+        end
+    end
+    latin12 = ColoredGraph(ones(Int, k * k), lat_edges)
+    m = 9
+    vid(x, i) = i * m + x + 1
+    qop(x, y) = mod((x + y) * 5, m)
+    blocks = NTuple{3,Int}[]
+    for x in 0:(m - 1)
+        push!(blocks, (vid(x, 0), vid(x, 1), vid(x, 2)))
+    end
+    for i in 0:2
+        ni = mod(i + 1, 3)
+        for x in 0:(m - 1), y in (x + 1):(m - 1)
+            push!(blocks, (vid(x, i), vid(y, i), vid(qop(x, y), ni)))
+        end
+    end
+    nb = length(blocks)
+    sts_edges = Pair{Int,Int}[]
+    for a in 1:nb, b in (a + 1):nb
+        ba, bb = blocks[a], blocks[b]
+        if ba[1] == bb[1] ||
+            ba[1] == bb[2] ||
+            ba[1] == bb[3] ||
+            ba[2] == bb[1] ||
+            ba[2] == bb[2] ||
+            ba[2] == bb[3] ||
+            ba[3] == bb[1] ||
+            ba[3] == bb[2] ||
+            ba[3] == bb[3]
+            push!(sts_edges, a => b)
+        end
+    end
+    sts27 = ColoredGraph(ones(Int, nb), sts_edges)
+    ws = CanonicalizationWorkspace()
+    for (g, expected_order) in ((latin12, big(96)), (sts27, big(486)))
+        c = copy(canonicalize!(ws, g))
+        allocated = @allocated canonicalize!(ws, g)
+        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test group_order(c) == expected_order
+        cf = canonical_form(g, c)
+        for _ in 1:3
+            gp = relabel(g, Random.randperm(rng, num_vertices(g)))
+            cp = copy(canonicalize!(ws, gp))
+            @test group_order(cp) == expected_order
+            @test canonical_form(gp, cp) == cf
+        end
+    end
+end
