@@ -1,0 +1,362 @@
+using Test
+using GraphCombinations
+import GraphCombinations as GC
+
+double_factorial_ccp(n) = n <= 0 ? big(1) : prod(big, n:-2:1)
+
+struct _TestNoLoopsRule end
+GC.keep(::_TestNoLoopsRule, _, edge) = edge.source != edge.target
+
+struct _TestCustomSumTransport <: GC.AbstractTransport{Int} end
+function GC.transport_weight(::_TestCustomSumTransport, parent::Int, mult::Int, _, _, _, _)
+    return parent * mult
+end
+
+@testset "McKay CCP vs legacy oracles (DegreeHistogram & DegreeSequence)" begin
+    # phi^4 vacuum (V=1..4) and 2-point self-energy (V=1..4)
+    for counts in (
+        [0, 0, 0, 1],
+        [0, 0, 0, 2],
+        [0, 0, 0, 3],
+        [0, 0, 0, 4],
+        [2, 0, 0, 1],
+        [2, 0, 0, 2],
+        [2, 0, 0, 3],
+        [2, 0, 0, 4],
+        [2, 1, 2],
+        [4, 0, 0, 1],
+        [0, 0, 2, 1],
+    )
+        p = DegreeHistogram(counts)
+        for conn in (Connected, AnyConnectivity)
+            res = generate_graphs(p, conn)
+            legacy = allgraphs(counts; connected=conn == Connected)
+            colors = vertex_colors(p)
+            cf = combinatoric_factor(p)
+            expected = sort([
+                (canonical_form(ColoredGraph(colors, edges)), cf ÷ S) for
+                (edges, S) in legacy
+            ])
+            @test [(r.graph, r.weight) for r in res] == expected
+            @test issorted(res; by=r -> r.graph)
+            if conn == AnyConnectivity
+                @test sum(r.weight for r in res) ==
+                    double_factorial_ccp(total_degree(p) - 1)
+            end
+        end
+    end
+
+    # DegreeSequence with non-trivial colors and admissibility matrices
+    for (degrees, colors, allowed) in (
+        ([3, 3, 2, 2, 2], [1, 1, 2, 2, 2], AllPairs()),
+        ([2, 2, 2, 2], [1, 1, 2, 2], Bool[0 1; 1 0]),
+        ([1, 1, 3, 3, 2], [1, 2, 3, 3, 4], AllPairs()),
+        ([3, 1, 2, 2], [1, 2, 3, 3], Bool[1 1 0; 1 0 1; 0 1 1]),
+        ([1, 1, 4, 4], [1, 2, 3, 3], Bool[0 0 1; 0 0 1; 1 1 1]),
+    )
+        p = DegreeSequence(degrees, colors, allowed)
+        for conn in (Connected, AnyConnectivity)
+            res = generate_graphs(p, conn)
+            # Compare against TypedMultigraphProblem legacy oracle
+            n = length(degrees)
+            ccounts = zeros(Int, maximum(colors))
+            foreach(c -> ccounts[c] += 1, colors)
+            order = sortperm(1:n; by=v -> ccounts[colors[v]] != 1)
+            ocols = colors[order]
+            nfixed = count(v -> ccounts[ocols[v]] == 1, 1:n)
+            mat = if allowed isa AllPairs
+                trues(n, n)
+            else
+                BitMatrix(allowed[ocols[u], ocols[v]] for u in 1:n, v in 1:n)
+            end
+            typed = TypedMultigraphProblem(
+                degrees[order], ocols; num_fixed=nfixed, allowed=mat
+            )
+            legacy = generate_multigraphs(typed; connected=conn == Connected)
+            cf = combinatoric_factor(p)
+            expected = sort([
+                (canonical_form(ColoredGraph(ocols, edges)), cf ÷ S) for
+                (edges, S) in legacy
+            ])
+            @test [(r.graph, r.weight) for r in res] == expected
+        end
+    end
+
+    # DegreeSequence at n = 9 and n = 10 (previously hit the n! brute-force cliff)
+    p9 = DegreeSequence(fill(2, 9))
+    res9_conn = generate_graphs(p9, Connected)
+    @test length(res9_conn) == 1 # single 9-cycle
+    @test only(res9_conn).weight == factorial(big(9)) * (big(2)^9) ÷ (big(18))
+    res9_any = generate_graphs(p9, AnyConnectivity)
+    @test sum(r.weight for r in res9_any) == double_factorial_ccp(17)
+
+    p9_mixed = DegreeSequence([3, 3, 2, 2, 2, 2, 2, 2, 2], [1, 1, 2, 2, 2, 2, 2, 2, 2])
+    res9_mixed_any = generate_graphs(p9_mixed, AnyConnectivity)
+    @test sum(r.weight for r in res9_mixed_any) == double_factorial_ccp(19)
+    res9_mixed_conn = generate_graphs(p9_mixed, Connected)
+    @test length(res9_mixed_conn) ==
+        count(r -> GC._weakly_connected(r.graph), res9_mixed_any)
+
+    p10 = DegreeSequence([1, 1, 3, 3, 2, 2, 2, 2, 2, 2], [1, 2, 3, 3, 4, 4, 4, 4, 4, 4])
+    res10_conn = generate_graphs(p10, Connected)
+    @test !isempty(res10_conn)
+    for r in res10_conn
+        @test symmetry_factor(p10, r) * r.weight == combinatoric_factor(p10)
+    end
+end
+
+@testset "McKay CCP PortMatching: Multiplicities, MatchingSigns, FermionLoopTransport" begin
+    # Exact sum(W) == E! for unrestricted PortMatching AnyConnectivity
+    for (s, t, cols) in (
+        (ones(Int, 4, 1), ones(Int, 4, 1), ones(Int, 4)),
+        ([1 1; 1 1; 1 1], [1 1; 1 1; 1 1], [1, 1, 2]),
+        ([2 0; 0 2; 1 1], [1 1; 1 1; 1 1], [1, 1, 2]),
+        ([1 0; 0 1; 1 1; 1 1], [0 1; 1 0; 1 1; 1 1], [1, 2, 3, 3]),
+    )
+        p = PortMatching(s, t, cols)
+        res = generate_graphs(p, AnyConnectivity)
+        E = sum(s)
+        @test sum(r.weight for r in res) == factorial(big(E))
+        cf = combinatoric_factor(p)
+        for r in res
+            @test symmetry_factor(p, r) * r.weight == cf
+            @test canonical_form(ColoredDiGraph(p, r.port_edges)) == r.graph
+        end
+    end
+
+    # MatchingSigns fast-cancel cases:
+    # 1. Multi-port on same vertex (> 1) cancels immediately
+    p_multi = PortMatching(reshape([2, 1], 2, 1), reshape([1, 2], 2, 1), [1, 2])
+    @test isempty(generate_graphs(p_multi, AnyConnectivity, GC.MatchingSigns(p_multi)))
+
+    # 2. Interchangeable vertex class of size >= 2 with odd total port count cancels immediately
+    p_odd_class = PortMatching([1 0; 1 0; 0 1; 0 1], [0 0; 0 0; 1 1; 1 1], [1, 1, 2, 2])
+    @test isempty(
+        generate_graphs(p_odd_class, AnyConnectivity, GC.MatchingSigns(p_odd_class))
+    )
+    # Sanity check against legacy frontier-DAG statistics
+    legacy_odd, _ = GC.generation_statistics(
+        p_odd_class, AnyConnectivity, GC.MatchingSigns(p_odd_class)
+    )
+    @test isempty(legacy_odd)
+
+    # 3. Non-trivial chi === +1 case (all classes of size >= 2 have even total port count)
+    p_even_class = PortMatching(
+        ones(Int, 4, 2), ones(Int, 4, 2), ones(Int, 4), Bool[1 0; 0 1]
+    )
+    res_ms = generate_graphs(p_even_class, Connected, GC.MatchingSigns(p_even_class))
+    legacy_ms, _ = GC.generation_statistics(
+        p_even_class, Connected, GC.MatchingSigns(p_even_class)
+    )
+    @test [(r.graph, r.weight) for r in res_ms] == [(r.graph, r.weight) for r in legacy_ms]
+
+    # 4. FermionLoopTransport exact match vs legacy frontier-DAG
+    p_fl = PortMatching(ones(Int, 4, 2), ones(Int, 4, 2), ones(Int, 4), Bool[1 0; 0 1])
+    for nf in (big(2), 1.5, big(3) // 2)
+        res_fl = generate_graphs(p_fl, Connected, FermionLoopTransport(nf))
+        legacy_fl, _ = GC.generation_statistics(p_fl, Connected, FermionLoopTransport(nf))
+        @test [(r.graph, r.weight) for r in res_fl] == [(r.graph, r.weight) for r in legacy_fl]
+    end
+    # Zero weight drop when nf == 0 and loops > 0
+    @test isempty(
+        generate_graphs(
+            PortMatching(ones(Int, 3, 1), ones(Int, 3, 1)),
+            Connected,
+            FermionLoopTransport(0),
+        ),
+    )
+end
+
+@testset "Exhaustive in-flight GraphConstraints vs post-filtering (L <= 4)" begin
+    scratch = PruningScratch()
+
+    # Undirected: phi^4 vacuum (V=1..4) and self-energy (V=1..4)
+    undirected_cases = [
+        (DegreeHistogram([0, 0, 0, 1]), Int[]),
+        (DegreeHistogram([0, 0, 0, 2]), Int[]),
+        (DegreeHistogram([0, 0, 0, 3]), Int[]),
+        (DegreeHistogram([0, 0, 0, 4]), Int[]),
+        (DegreeHistogram([2, 0, 0, 1]), [1, 2]),
+        (DegreeHistogram([2, 0, 0, 2]), [1, 2]),
+        (DegreeHistogram([2, 0, 0, 3]), [1, 2]),
+        (DegreeHistogram([2, 0, 0, 4]), [1, 2]),
+        (DegreeSequence([1, 1, 3, 3, 3, 3], [1, 2, 3, 3, 3, 3]), [1, 2]),
+    ]
+    constraint_suite = [
+        GraphConstraints(; connectivity=Connected, allow_loops=false),
+        GraphConstraints(; connectivity=Connected, max_multiplicity=2),
+        GraphConstraints(; connectivity=Connected, tadpole_free=true),
+        GraphConstraints(; connectivity=Connected, irreducibility=OnePI),
+        GraphConstraints(; connectivity=Connected, irreducibility=TwoPI),
+        GraphConstraints(; connectivity=Connected, tadpole_free=true, irreducibility=OnePI),
+        GraphConstraints(; connectivity=Connected, tadpole_free=true, irreducibility=TwoPI),
+        GraphConstraints(; connectivity=Connected, min_girth=3),
+        GraphConstraints(; connectivity=Connected, min_girth=4),
+        GraphConstraints(; connectivity=Connected, max_degree=3),
+    ]
+
+    for (p, ext) in undirected_cases
+        baseline = generate_graphs(p, Connected)
+        for c in constraint_suite
+            in_flight = generate_graphs(p, Connected; constraints=c)
+            expected = [
+                r for r in baseline if
+                satisfies_constraints(scratch, r.graph, c; external_vertices=ext)
+            ]
+            @test [(r.graph, r.weight) for r in in_flight] == [(r.graph, r.weight) for r in expected]
+        end
+    end
+
+    # Keyword shortcuts agree identically with GraphConstraints
+    p_se4 = DegreeHistogram([2, 0, 0, 4])
+    @test [
+        (r.graph, r.weight) for r in generate_graphs(p_se4, Connected; irreducibility=TwoPI)
+    ] == [
+        (r.graph, r.weight) for r in generate_graphs(
+            p_se4, Connected; constraints=GraphConstraints(; irreducibility=TwoPI)
+        )
+    ]
+    @test [
+        (r.graph, r.weight) for
+        r in generate_graphs(p_se4, Connected; tadpole_free=true, max_multiplicity=2)
+    ] == [
+        (r.graph, r.weight) for r in generate_graphs(
+            p_se4,
+            Connected;
+            constraints=GraphConstraints(; tadpole_free=true, max_multiplicity=2),
+        )
+    ]
+
+    # Directed PortMatching with constraints (QED-like + Hubbard-like)
+    sources_qed = [0 1; 0 0; 1 0; 1 1]
+    targets_qed = [0 0; 0 1; 1 1; 1 0]
+    p_qed = PortMatching(sources_qed, targets_qed, [1, 2, 3, 3], Bool[1 0; 0 1])
+    p_hub = PortMatching(ones(Int, 3, 2), ones(Int, 3, 2), ones(Int, 3), Bool[1 0; 0 1])
+    for (p, ext) in ((p_qed, [1, 2]), (p_hub, Int[]))
+        base = generate_graphs(p, Connected)
+        for c in (
+            GraphConstraints(; connectivity=Connected, tadpole_free=true),
+            GraphConstraints(; connectivity=Connected, irreducibility=OnePI),
+            GraphConstraints(; connectivity=Connected, irreducibility=TwoPI),
+            GraphConstraints(;
+                connectivity=Connected, allow_loops=false, max_multiplicity=1
+            ),
+            GraphConstraints(; connectivity=Connected, min_girth=3),
+        )
+            in_flight = generate_graphs(p, Connected; constraints=c)
+            expected = [
+                r for r in base if
+                satisfies_constraints(scratch, r.graph, c; external_vertices=ext)
+            ]
+            @test [(r.graph, r.weight) for r in in_flight] == [(r.graph, r.weight) for r in expected]
+        end
+    end
+
+    # 5- and 6-loop 2PI phi^4 vacuum and self-energy exact known counts
+    @test length(
+        generate_graphs(DegreeHistogram([0, 0, 0, 4]), Connected; irreducibility=TwoPI)
+    ) == 2
+    @test length(
+        generate_graphs(DegreeHistogram([0, 0, 0, 5]), Connected; irreducibility=TwoPI)
+    ) == 4
+    @test length(
+        generate_graphs(DegreeHistogram([2, 0, 0, 5]), Connected; irreducibility=TwoPI)
+    ) == 11
+    @test length(
+        generate_graphs(DegreeHistogram([2, 0, 0, 6]), Connected; irreducibility=TwoPI)
+    ) == 47
+end
+
+@testset "Streaming canonical_generate, threads=true, and deterministic sharding" begin
+    problems_undir = (
+        DegreeHistogram([2, 0, 0, 3]),
+        DegreeHistogram([0, 0, 0, 4]),
+        DegreeSequence([3, 3, 2, 2, 2], [1, 1, 2, 2, 2]),
+        DegreeSequence([0, 0]),
+    )
+    for p in problems_undir, conn in (Connected, AnyConnectivity)
+        serial = generate_graphs(p, conn; threads=false)
+        threaded = generate_graphs(p, conn; threads=true)
+        @test [(r.graph, r.weight) for r in threaded] == [(r.graph, r.weight) for r in serial]
+
+        # Streaming callback matches exactly
+        streamed = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+        canonical_generate(r -> push!(streamed, r), p, conn)
+        sort!(streamed; by=r -> r.graph)
+        @test [(r.graph, r.weight) for r in streamed] == [(r.graph, r.weight) for r in serial]
+
+        # Disjoint sharding union for M = 3 and M = 5
+        for M in (3, 5)
+            union_res = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+            for res_idx in 0:(M - 1)
+                part = generate_graphs(p, conn; shard=(res_idx, M))
+                append!(union_res, part)
+            end
+            @test length(union_res) == length(serial)
+            sort!(union_res; by=r -> r.graph)
+            @test [(r.graph, r.weight) for r in union_res] == [(r.graph, r.weight) for r in serial]
+        end
+    end
+
+    # Sharding + threading with constraints (2PI 5-loop self-energy)
+    p_2pi = DegreeHistogram([2, 0, 0, 5])
+    ref_2pi = generate_graphs(p_2pi, Connected; irreducibility=TwoPI, threads=false)
+    threaded_2pi = generate_graphs(p_2pi, Connected; irreducibility=TwoPI, threads=true)
+    @test [(r.graph, r.weight) for r in threaded_2pi] == [(r.graph, r.weight) for r in ref_2pi]
+    for M in (3, 5)
+        parts = vcat(
+            [
+                generate_graphs(p_2pi, Connected; irreducibility=TwoPI, shard=(r, M)) for
+                r in 0:(M - 1)
+            ]...,
+        )
+        @test length(parts) == length(ref_2pi)
+        sort!(parts; by=r -> r.graph)
+        @test [(r.graph, r.weight) for r in parts] == [(r.graph, r.weight) for r in ref_2pi]
+    end
+
+    # PortMatching threading, sharding, and streaming across transports
+    p_port = PortMatching(ones(Int, 3, 2), ones(Int, 3, 2), ones(Int, 3), Bool[1 0; 0 1])
+    for transport in (
+        GC.Multiplicities(),
+        GC.MatchingSigns(p_port),
+        FermionLoopTransport(big(2)),
+        GC.PrunedMultiplicities(_TestNoLoopsRule()),
+        _TestCustomSumTransport(),
+    )
+        serial = generate_graphs(p_port, Connected, transport; threads=false)
+        threaded = generate_graphs(p_port, Connected, transport; threads=true)
+        @test [(r.graph, r.weight) for r in threaded] == [(r.graph, r.weight) for r in serial]
+
+        streamed = empty(serial)
+        canonical_generate(r -> push!(streamed, r), p_port, Connected, transport)
+        sort!(streamed; by=r -> r.graph)
+        @test [(r.graph, r.weight) for r in streamed] == [(r.graph, r.weight) for r in serial]
+
+        for M in (3, 5)
+            parts = vcat(
+                [
+                    generate_graphs(p_port, Connected, transport; shard=(r, M)) for
+                    r in 0:(M - 1)
+                ]...,
+            )
+            @test length(parts) == length(serial)
+            sort!(parts; by=r -> r.graph)
+            @test [(r.graph, r.weight) for r in parts] == [(r.graph, r.weight) for r in serial]
+        end
+    end
+
+    # Argument validation
+    @test_throws ArgumentError generate_graphs(
+        DegreeHistogram([2, 0, 0, 2]), Connected; shard=(-1, 3)
+    )
+    @test_throws ArgumentError generate_graphs(
+        DegreeHistogram([2, 0, 0, 2]), Connected; shard=(3, 3)
+    )
+    @test_throws ArgumentError generate_graphs(
+        DegreeHistogram([2, 0, 0, 2]), Connected; shard=(0, 0)
+    )
+    @test_throws ArgumentError generate_graphs(
+        DegreeSequence([2, 2, 2], [1, 1, 1]), Connected; external_vertices=[1]
+    )
+end

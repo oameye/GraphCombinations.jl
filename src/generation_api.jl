@@ -472,46 +472,7 @@ function _undirected_results(p, colors::Vector{Int}, raw)
     return sort!(results; by=r -> r.graph)
 end
 
-"""
-    generate_graphs(problem, connectivity[, transport])
-
-Return one representative of every isomorphism class of graphs of `problem`, as a `Vector` of
-[`GeneratedGraph`](@ref)s sorted by `graph`.
-
-`problem` is a [`DegreeHistogram`](@ref), a [`DegreeSequence`](@ref) or a [`PortMatching`](@ref),
-and `connectivity` a [`Connectivity`](@ref). Isomorphisms preserve vertex colors. Representatives,
-their order and their weights are deterministic and exact. A `PortMatching` takes an
-[`AbstractTransport`](@ref) for custom weights and pruning, by default
-[`Multiplicities`](@ref)`()`.
-
-# Examples
-```jldoctest
-julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected))
-3
-```
-"""
-function generate_graphs(p::DegreeSequence, connectivity::Connectivity)
-    total_degree(p) == 0 && return _edgeless(p, connectivity)
-    isodd(total_degree(p)) && return GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
-    # Vertices of a color of their own are fixed: they go first, as the typed problem expects.
-    counts = zeros(Int, isempty(p.colors) ? 0 : maximum(p.colors))
-    foreach(c -> counts[c] += 1, p.colors)
-    order = sortperm(eachindex(p.colors); by=v -> counts[p.colors[v]] != 1)
-    colors = p.colors[order]
-    num_fixed = count(v -> counts[colors[v]] == 1, eachindex(colors))
-    n = length(colors)
-    allowed = BitMatrix(p.allowed[colors[u], colors[v]] for u in 1:n, v in 1:n)
-    typed = TypedMultigraphProblem(p.degrees[order], colors; num_fixed, allowed)
-    raw = generate_multigraphs(typed; connected=connectivity == Connected)
-    return _undirected_results(p, vertex_colors(typed), raw)
-end
-
-function generate_graphs(p::DegreeHistogram, connectivity::Connectivity)
-    sequence = _sequence(p)
-    total_degree(sequence) == 0 && return _edgeless(sequence, connectivity)
-    raw = allgraphs(p.counts; connected=connectivity == Connected)
-    return _undirected_results(sequence, sequence.colors, raw)
-end
+# `generate_graphs` methods are defined in `canonical_augmentation.jl`.
 
 # --- Transports ---
 
@@ -712,15 +673,6 @@ function _port_results(
         )
     end
     return sort!(results; by=r -> r.graph)
-end
-
-function generate_graphs(
-    p::PortMatching,
-    connectivity::Connectivity,
-    transport::AbstractTransport=Multiplicities(),
-)
-    raw, _ = _port_matchings(p, transport)
-    return _port_results(p, connectivity, raw)
 end
 
 """

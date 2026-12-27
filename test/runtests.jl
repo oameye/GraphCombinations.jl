@@ -194,6 +194,10 @@ else
         include("fermion_loops.jl")
     end
 
+    @testset "canonical augmentation" begin
+        include("canonical_augmentation.jl")
+    end
+
     @testset "diagram calculus" begin
         include("diagram_calculus.jl")
     end

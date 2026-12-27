@@ -51,6 +51,7 @@ include("permutation_bsgs.jl")
 include("double_coset.jl")
 include("physics_pruning.jl")
 include("fermion_loops.jl")
+include("canonical_augmentation.jl")
 include("diagram_calculus.jl")
 include("dynamic_canonical.jl")
 
@@ -103,6 +104,7 @@ export DegreeHistogram,
     Multigraphs,
     generate_graphs,
     foreach_graph,
+    canonical_generate,
     GeneratedGraph,
     Connectivity,
     Connected,

@@ -342,3 +342,27 @@ g_cd1 = ColoredDiGraph(3, [1 => 2, 2 => 3, 3 => 1])
 cache_d[g_cd1] = 7
 haskey(cache_d, relabel(g_cd1, [2, 3, 1]))
 cache_stats(cache_d)
+
+# --- Canonical edge-augmentation streaming, constraints, threading, and sharding ---
+
+ccp_hist = DegreeHistogram([2, 0, 0, 2])
+ccp_seq = DegreeSequence([3, 3, 2, 2, 2], [1, 1, 2, 2, 2])
+ccp_port = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+ccp_count = Ref(0)
+canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected)
+canonical_generate(r -> (ccp_count[] += 1), ccp_seq, Connected; irreducibility=OnePI)
+canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; constraints=constraints)
+canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; threads=true)
+canonical_generate(r -> (ccp_count[] += 1), ccp_hist, Connected; shard=(0, 3))
+canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected)
+canonical_generate(r -> (ccp_count[] += 1), ccp_port, Connected, GC.MatchingSigns(ccp_port))
+canonical_generate(
+    r -> (ccp_count[] += 1), ccp_port, Connected, FermionLoopTransport(big(2))
+)
+canonical_generate(
+    r -> (ccp_count[] += 1), ccp_port, Connected, GC.PrunedMultiplicities(TrimNoLoops())
+)
+generate_graphs(ccp_hist, Connected; irreducibility=TwoPI, threads=false)
+generate_graphs(ccp_hist, Connected; irreducibility=TwoPI, threads=true)
+generate_graphs(ccp_hist, Connected; tadpole_free=true, shard=(0, 2))
+generate_graphs(ccp_port, Connected; constraints=constraints, threads=true, shard=(0, 2))
