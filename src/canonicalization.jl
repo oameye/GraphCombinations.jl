@@ -70,11 +70,62 @@ function _cert_ht_insert_new!(
     return true
 end
 
+# Scratch for zero-allocation 128-bit canonical hashing and 5-stage isomorphism testing.
+mutable struct HashScratch
+    row_keys::Vector{UInt64}
+    row_offsets::Vector{Int}
+    row_cursor::Vector{Int}
+    row_targets::Vector{Int}
+    row_ecolors::Vector{Int}
+    row_mults::Vector{Int}
+    perm_g::Vector{Int}
+    rank_g::Vector{Int}
+    colors_a::Vector{Int}
+    colors_b::Vector{Int}
+    deg_a::Vector{UInt64}
+    deg_b::Vector{UInt64}
+    row_mark::Vector{Int}
+    row_val::Vector{Int}
+    mark_val::Int
+end
+
+function HashScratch()
+    return HashScratch(
+        UInt64[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        UInt64[],
+        UInt64[],
+        Int[],
+        Int[],
+        0,
+    )
+end
+
+# Reusable flat CSR buffers for zero-allocation simple adjacency-list views (e.g. Graphs.jl).
+struct SimpleAdjScratch
+    colors::Vector{Int}
+    offsets::Vector{Int}
+    targets::Vector{Int}
+    edge_colors::Vector{Int}
+    multiplicities::Vector{Int}
+end
+
+SimpleAdjScratch() = SimpleAdjScratch(Int[], Int[], Int[], Int[], Int[])
+
 """
     CanonicalizationWorkspace()
 
-Create reusable search storage for [`canonicalize!`](@ref), [`automorphism_group!`](@ref)
-and [`canonicalize_with_group!`](@ref).
+Create reusable search storage for [`canonicalize!`](@ref), [`automorphism_group!`](@ref),
+[`canonicalize_with_group!`](@ref), [`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref)
+and [`isomorphism!`](@ref).
 
 Creation is cheap: the kernels are built on first use and grow with the largest graph seen. One
 workspace serves directed and undirected graphs, with or without edge colors and multi-edges. A
@@ -97,6 +148,9 @@ mutable struct CanonicalizationWorkspace
     structural::StructuralScratch
     twins::TwinScratch
     aut::AutomorphismScratch
+    hash::HashScratch
+    adj_a::SimpleAdjScratch
+    adj_b::SimpleAdjScratch
 end
 
 function CanonicalizationWorkspace()
@@ -115,6 +169,9 @@ function CanonicalizationWorkspace()
         StructuralScratch(),
         TwinScratch(),
         AutomorphismScratch(),
+        HashScratch(),
+        SimpleAdjScratch(),
+        SimpleAdjScratch(),
     )
 end
 
@@ -1512,46 +1569,6 @@ function canonical_form(b::GraphBuilder{G}, c::Canonicalization) where {G}
 end
 canonical_form(b::GraphBuilder{G}) where {G} = canonical_form(G(b))
 
-"""
-    is_isomorphic(g, h)
-
-Return whether the graphs `g` and `h` are isomorphic, preserving vertex and edge colors.
-
-See also [`isomorphism`](@ref).
-"""
-function is_isomorphic(g::ColoredMultigraph{D}, h::ColoredMultigraph{D})::Bool where {D}
-    num_vertices(g) == num_vertices(h) && num_edges(g) == num_edges(h) || return false
-    sort(g.colors) == sort(h.colors) || return false
-    return canonical_form(g) == canonical_form(h)
-end
-
-"""
-    isomorphism(g, h)
-
-Return a permutation `p` with `relabel(g, p) == h`, or `nothing` if the graphs `g` and `h` are not
-isomorphic.
-
-Isomorphisms preserve vertex and edge colors.
-
-# Examples
-```jldoctest
-julia> g, h = ColoredGraph([1, 2], [1 => 2]), ColoredGraph([2, 1], [1 => 2]);
-
-julia> isomorphism(g, h)
-2-element Vector{Int64}:
- 2
- 1
-```
-
-See also [`is_isomorphic`](@ref), [`relabel`](@ref).
-"""
-function isomorphism(g::ColoredMultigraph{D}, h::ColoredMultigraph{D}) where {D}
-    num_vertices(g) == num_vertices(h) || return nothing
-    cg, ch = canonicalize(g), canonicalize(h)
-    canonical_form(g, cg) == canonical_form(h, ch) || return nothing
-    return canonical_permutation(cg)[invperm(canonical_permutation(ch))]
-end
-
 # --- Automorphism groups and single-pass canonicalize_with_group ---
 
 function _aut_from_structural!(ws::CanonicalizationWorkspace, n::Int, order::Int)
@@ -2338,4 +2355,240 @@ true
 function canonicalize_with_group(g::ColoredMultigraph)
     c, G = canonicalize_with_group!(CanonicalizationWorkspace(), g)
     return (copy(c), copy(G))
+end
+
+# --- Zero-allocation simple adjacency-list hooks (used by GraphsExt) ---
+
+function _load_simple_adjlist!(
+    sa::SimpleAdjScratch, fadjlist::F, n::Int, num_edges::Int, colors::C, ::Val{D}
+)::ColoredMultigraph{
+    D
+} where {
+    F<:AbstractVector{<:AbstractVector{<:Integer}},
+    C<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    scolors = sa.colors
+    if colors === nothing
+        length(scolors) != n && resize!(scolors, n)
+        fill!(scolors, 1)
+    else
+        length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
+        length(scolors) != n && resize!(scolors, n)
+        @inbounds for i in 1:n
+            scolors[i] = Int(colors[i])
+        end
+    end
+
+    offsets = sa.offsets
+    length(offsets) != n + 1 && resize!(offsets, n + 1)
+    targets = sa.targets
+    length(targets) < num_edges && resize!(targets, num_edges)
+
+    pos = 0
+    @inbounds for u in 1:n
+        row_start = pos + 1
+        offsets[u] = row_start
+        nbrs = fadjlist[u]
+        prev_v = 0
+        unsorted = false
+        for j in eachindex(nbrs)
+            v = Int(nbrs[j])
+            if D || v >= u
+                pos += 1
+                if pos > length(targets)
+                    resize!(targets, max(pos, 2 * length(targets)))
+                end
+                targets[pos] = v
+                if v < prev_v
+                    unsorted = true
+                end
+                prev_v = v
+            end
+        end
+        unsorted && _sort_slice_ints!(targets, row_start, pos)
+    end
+    @inbounds offsets[n + 1] = pos + 1
+    length(targets) != pos && resize!(targets, pos)
+
+    ec = sa.edge_colors
+    mults = sa.multiplicities
+    old_ec = length(ec)
+    if old_ec != pos
+        resize!(ec, pos)
+        resize!(mults, pos)
+        if pos > old_ec
+            @inbounds for i in (old_ec + 1):pos
+                ec[i] = 1
+                mults[i] = 1
+            end
+        end
+    end
+
+    return ColoredMultigraph{D}(scolors, offsets, targets, ec, mults, pos)
+end
+
+function _canonicalize_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadjlist::F,
+    n::Int,
+    num_edges::Int,
+    colors::C,
+    directed::Val{D},
+) where {
+    F<:AbstractVector{<:AbstractVector{<:Integer}},
+    C<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
+    return canonicalize!(ws, g_view)
+end
+
+function _automorphism_group_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadjlist::F,
+    n::Int,
+    num_edges::Int,
+    colors::C,
+    directed::Val{D},
+) where {
+    F<:AbstractVector{<:AbstractVector{<:Integer}},
+    C<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
+    return automorphism_group!(ws, g_view)
+end
+
+function _canonicalize_with_group_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadjlist::F,
+    n::Int,
+    num_edges::Int,
+    colors::C,
+    directed::Val{D},
+) where {
+    F<:AbstractVector{<:AbstractVector{<:Integer}},
+    C<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
+    return canonicalize_with_group!(ws, g_view)
+end
+
+function _canonical_hash128_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadjlist::F,
+    n::Int,
+    num_edges::Int,
+    colors::C,
+    directed::Val{D},
+)::UInt128 where {
+    F<:AbstractVector{<:AbstractVector{<:Integer}},
+    C<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
+    return canonical_hash128!(ws, g_view)
+end
+
+function _is_isomorphic_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadj1::F1,
+    n1::Int,
+    m1::Int,
+    c1::C1,
+    fadj2::F2,
+    n2::Int,
+    m2::Int,
+    c2::C2,
+    directed::Val{D},
+)::Bool where {
+    F1<:AbstractVector{<:AbstractVector{<:Integer}},
+    C1<:Union{Nothing,AbstractVector{<:Integer}},
+    F2<:AbstractVector{<:AbstractVector{<:Integer}},
+    C2<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    if c1 !== nothing && length(c1) != n1
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    if c2 !== nothing && length(c2) != n2
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    (n1 == n2 && m1 == m2) || return false
+    g_view = _load_simple_adjlist!(ws.adj_a, fadj1, n1, m1, c1, directed)
+    h_view = _load_simple_adjlist!(ws.adj_b, fadj2, n2, m2, c2, directed)
+    return is_isomorphic!(ws, g_view, h_view)
+end
+
+function _isomorphism_simple_adjlist!(
+    out::Vector{Int},
+    ws::CanonicalizationWorkspace,
+    fadj1::F1,
+    n1::Int,
+    m1::Int,
+    c1::C1,
+    fadj2::F2,
+    n2::Int,
+    m2::Int,
+    c2::C2,
+    directed::Val{D},
+)::Bool where {
+    F1<:AbstractVector{<:AbstractVector{<:Integer}},
+    C1<:Union{Nothing,AbstractVector{<:Integer}},
+    F2<:AbstractVector{<:AbstractVector{<:Integer}},
+    C2<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    if c1 !== nothing && length(c1) != n1
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    if c2 !== nothing && length(c2) != n2
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    (n1 == n2 && m1 == m2) || return false
+    g_view = _load_simple_adjlist!(ws.adj_a, fadj1, n1, m1, c1, directed)
+    h_view = _load_simple_adjlist!(ws.adj_b, fadj2, n2, m2, c2, directed)
+    return isomorphism!(out, ws, g_view, h_view)
+end
+
+function _verify_isomorphic_simple_adjlist!(
+    ws::CanonicalizationWorkspace,
+    fadj1::F1,
+    n1::Int,
+    m1::Int,
+    c1::C1,
+    fadj2::F2,
+    n2::Int,
+    m2::Int,
+    c2::C2,
+    directed::Val{D},
+    need_map::Bool,
+)::Bool where {
+    F1<:AbstractVector{<:AbstractVector{<:Integer}},
+    C1<:Union{Nothing,AbstractVector{<:Integer}},
+    F2<:AbstractVector{<:AbstractVector{<:Integer}},
+    C2<:Union{Nothing,AbstractVector{<:Integer}},
+    D,
+}
+    if c1 !== nothing && length(c1) != n1
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    if c2 !== nothing && length(c2) != n2
+        throw(ArgumentError("There must be one color per vertex."))
+    end
+    (n1 == n2 && m1 == m2) || return false
+    g_view = _load_simple_adjlist!(ws.adj_a, fadj1, n1, m1, c1, directed)
+    h_view = _load_simple_adjlist!(ws.adj_b, fadj2, n2, m2, c2, directed)
+    return _verify_isomorphic!(ws, g_view, h_view, need_map)
+end
+
+function _extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
+    out = Vector{Int}(undef, n)
+    phi = ws.hash.colors_a
+    @inbounds for u in 1:n
+        out[phi[u]] = u
+    end
+    return out
 end

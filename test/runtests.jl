@@ -216,10 +216,10 @@ if !STATIC_ANALYSIS
     using StrictMode: nfailures
     using StrictModeTest: test_compiled
     @testset "StrictMode type stability" begin
-        # `isomorphism` returns a permutation or `nothing`, as `findfirst` does.
-        # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
-        # constant; `indexed_iterate` on a runtime index cannot be.
-        exempt = (isomorphism, Base.indexed_iterate)
+        # `isomorphism` and `isomorphism!(ws, g, h)` return a permutation or `nothing`, as
+        # `findfirst` does. Destructuring a `GeneratedGraph` is stable at call sites, where
+        # the index is a constant; `indexed_iterate` on a runtime index cannot be.
+        exempt = (isomorphism, isomorphism!, Base.indexed_iterate)
         @test nfailures(
             test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)
         ) == 0
