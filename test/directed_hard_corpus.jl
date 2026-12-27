@@ -18,7 +18,7 @@ function _hard_is_symmetric(graph::DirectedGCGraph)::Bool
     n = graph.num_vertices
     for source in 1:n, target in (source + 1):n
         graph.multiplicities[(source - 1) * n + target] ==
-            graph.multiplicities[(target - 1) * n + source] || return false
+        graph.multiplicities[(target - 1) * n + source] || return false
     end
     return true
 end

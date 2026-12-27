@@ -156,7 +156,7 @@ function compare(name, graph, colors)
 end
 
 println(
-    "times in microseconds; GC selected includes witness, inverse, |Aut| and the canonical image"
+    "times in microseconds; GC selected includes witness, inverse, |Aut| and the canonical image",
 )
 isempty(NATIVE_NAUTY) && println(
     "set NAUTY_LIB (build_native_nauty.sh) to compare with native nauty, sparsenauty and Traces",

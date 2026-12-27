@@ -16,7 +16,10 @@ function kc_fixture_graphs()::Vector{Tuple{ColoredDiGraph,DirectedGCGraph,Vector
                 push!(edges, source => target)
             end
         end
-        push!(graphs, (ColoredDiGraph(colors, edges), DirectedGCGraph(n, multiplicities), colors))
+        push!(
+            graphs,
+            (ColoredDiGraph(colors, edges), DirectedGCGraph(n, multiplicities), colors),
+        )
     end
     return graphs
 end
@@ -29,7 +32,9 @@ end
     for (digraph, dense, colors) in graphs
         n = num_vertices(digraph)
         reference = DirectedCanonicalizationBuffer(n)
-        canonicalize_directed!(reference, DirectedCanonicalizationWorkspace(n), dense, colors)
+        canonicalize_directed!(
+            reference, DirectedCanonicalizationWorkspace(n), dense, colors
+        )
         expected_order = canonical_automorphism_order(reference)
 
         c = canonicalize(digraph)
