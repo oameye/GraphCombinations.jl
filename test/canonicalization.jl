@@ -445,3 +445,61 @@ end
         @test canonical_form(gp, cp) == cf
     end
 end
+
+@testset "Twin module quotienting (true/false twins, loops, directed)" begin
+    rng = Random.MersenneTwister(292)
+    # Wreath K_4 wr C_32 (n=128, 32 true-twin cliques of size 4).
+    wreath_edges = Pair{Int,Int}[]
+    for blk in 0:31
+        off = blk * 4
+        nxt = mod(blk + 1, 32) * 4
+        for i in 1:4
+            for j in (i + 1):4
+                push!(wreath_edges, (off + i) => (off + j))
+            end
+            for j in 1:4
+                push!(wreath_edges, (off + i) => (nxt + j))
+            end
+        end
+    end
+    wreath = ColoredGraph(ones(Int, 128), wreath_edges)
+    # Complete bipartite K_{35,45} (two false-twin classes).
+    bip = ColoredGraph(80, [i => (35 + j) for i in 1:35 for j in 1:45])
+    # Directed graph with mutual true twins (loops), one-way false twins, and twin-free cycle.
+    de = Pair{Int,Int}[]
+    dcols = [i <= 10 ? 1 : (i <= 20 ? 2 : 1) for i in 1:70]
+    for i in 1:10
+        push!(de, i => i)
+        for j in 1:10
+            i != j && push!(de, i => j)
+        end
+        for k in 11:20
+            push!(de, i => k)
+        end
+    end
+    for i in 11:20, k in 21:70
+        push!(de, i => k)
+    end
+    for i in 21:69
+        push!(de, i => (i + 1))
+    end
+    push!(de, 70 => 21)
+    dir_twin = ColoredDiGraph(dcols, de)
+    ws = CanonicalizationWorkspace()
+    for (g, expected_order) in (
+        (wreath, big(24)^32 * big(64)),
+        (bip, factorial(big(35)) * factorial(big(45))),
+        (dir_twin, factorial(big(10)) * factorial(big(10)) * big(50)),
+    )
+        c = copy(canonicalize!(ws, g))
+        allocated = @allocated canonicalize!(ws, g)
+        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test group_order(c) == expected_order
+        cf = canonical_form(g, c)
+        @test issorted(vertex_colors(cf))
+        gp = relabel(g, Random.randperm(rng, num_vertices(g)))
+        cp = copy(canonicalize!(ws, gp))
+        @test group_order(cp) == expected_order
+        @test canonical_form(gp, cp) == cf
+    end
+end
