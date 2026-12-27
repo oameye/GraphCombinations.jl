@@ -250,10 +250,17 @@ target_ports(p::PortMatching)::Matrix{Int} = copy(p.problem.target_ports)
 """
     combinatoric_factor(p)
 
-Return `|G| ∏ᵥ dᵥ!` for the undirected generation problem `p`, as a `BigInt`.
+Return the combinatoric prefactor of the generation problem `p`, as a `BigInt`.
 
-`G` is the group of relabelings that preserve colors and degrees, and `dᵥ` is the degree of vertex
-`v`. A generated graph of symmetry factor `S` has weight `combinatoric_factor(p) / S`.
+For an undirected problem ([`DegreeSequence`](@ref) or [`DegreeHistogram`](@ref)), this is
+`|G| ∏ᵥ dᵥ!`, where `G` is the group of relabelings preserving colors and degrees, and `dᵥ` is the
+degree of vertex `v`.
+
+For a [`PortMatching`](@ref), this is `|G| (∏_{v,a} s_{v,a}!) (∏_{v,b} t_{v,b}!)`, where `G`
+permutes vertices sharing the same `(color, source_ports[v, :], target_ports[v, :])`.
+
+In both cases, a generated graph of symmetry factor `S` has multiplicity weight
+`combinatoric_factor(p) / S`.
 
 See also [`symmetry_factor`](@ref).
 """
@@ -263,10 +270,42 @@ function combinatoric_factor(p::DegreeSequence)::BigInt
         key = (p.colors[v], p.degrees[v])
         classes[key] = get(classes, key, 0) + 1
     end
-    factor = prod((factorial(big(size)) for size in values(classes)); init=big(1))
-    return prod((factorial(big(d)) for d in p.degrees); init=factor)
+    factor = big(1)
+    for sz in values(classes)
+        sz > 1 && (factor *= factorial(big(sz)))
+    end
+    for d in p.degrees
+        d > 1 && (factor *= factorial(big(d)))
+    end
+    return factor
 end
 combinatoric_factor(p::DegreeHistogram)::BigInt = combinatoric_factor(_sequence(p))
+
+function combinatoric_factor(p::PortMatching)::BigInt
+    sources = p.problem.source_ports
+    targets = p.problem.target_ports
+    n = length(p.colors)
+    ns = size(sources, 2)
+    nt = size(targets, 2)
+    classes = Dict{Tuple{Int,Vector{Int},Vector{Int}},Int}()
+    for v in 1:n
+        srow = Int[sources[v, a] for a in 1:ns]
+        trow = Int[targets[v, b] for b in 1:nt]
+        key = (p.colors[v], srow, trow)
+        classes[key] = get(classes, key, 0) + 1
+    end
+    factor = big(1)
+    for sz in values(classes)
+        sz > 1 && (factor *= factorial(big(sz)))
+    end
+    for val in sources
+        val > 1 && (factor *= factorial(big(val)))
+    end
+    for val in targets
+        val > 1 && (factor *= factorial(big(val)))
+    end
+    return factor
+end
 
 # --- Graphs of a problem ---
 
@@ -345,10 +384,18 @@ end
 end
 
 """
+    symmetry_factor(g::ColoredMultigraph)
     symmetry_factor(p, r)
 
-Return the symmetry factor `combinatoric_factor(p) / r.weight` of the graph `r` generated from the
-undirected problem `p`.
+Return the exact Feynman symmetry factor as a `BigInt`.
+
+For an undirected [`ColoredGraph`](@ref) `g`, this is
+`|Aut(g)| ∏_e (m_e! * (u == v ? 2^m_e : 1))` over distinct edge entries. For a directed
+[`ColoredDiGraph`](@ref) `g`, this is `|Aut(g)| ∏_e m_e!` (no `2^m_e` factor on directed
+self-loops).
+
+For a generated result `r` of problem `p`, `symmetry_factor(p, r) * r.weight == combinatoric_factor(p)`
+under the default [`Multiplicities`](@ref) transport.
 
 # Examples
 ```jldoctest
@@ -358,10 +405,26 @@ julia> symmetry_factor(p, only(generate_graphs(p, Connected)))
 2
 ```
 """
+function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
+    factor = group_order(canonicalize(g))
+    for e in edge_entries(g)
+        m = e.multiplicity
+        m > 1 && (factor *= factorial(big(m)))
+        if !D && e.src == e.dst
+            factor <<= m
+        end
+    end
+    return factor
+end
+
 function symmetry_factor(
     p::Union{DegreeSequence,DegreeHistogram}, r::GeneratedGraph
 )::BigInt
     return div(combinatoric_factor(p), r.weight)
+end
+
+function symmetry_factor(::PortMatching, r::GeneratedGraph)::BigInt
+    return symmetry_factor(r.graph)
 end
 
 function _weakly_connected(g::ColoredMultigraph)::Bool

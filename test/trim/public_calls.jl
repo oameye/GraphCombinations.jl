@@ -84,7 +84,9 @@ matchings = (
 for p in matchings, connectivity in (Connected, AnyConnectivity)
     for r in generate_graphs(p, connectivity)
         ColoredDiGraph(p, r.port_edges)
+        symmetry_factor(p, r)
     end
+    combinatoric_factor(p)
     generate_graphs(p, connectivity, GC.Multiplicities())
     GC.generation_statistics(p, connectivity)
     GC.generation_statistics(p, connectivity, GC.Multiplicities())
@@ -196,3 +198,41 @@ double_coset_canonicalize(B_riem, D_sym, [1, 3, 2, 4])
 double_coset_canonicalize(B_riem, D_empty, [2, 1, 3, 4])
 double_coset_canonicalize(B_unk, D_asym, [1, 2, 3, 4])
 double_coset_canonicalize(B_unk, D_dir, [1, 3, 2, 4])
+# --- Physics pruning, fermion loops, and diagram calculus ---
+
+scratch = PruningScratch()
+constraints = GraphConstraints(;
+    connectivity=Connected,
+    max_multiplicity=4,
+    allow_loops=true,
+    tadpole_free=false,
+    irreducibility=TwoPI,
+    min_girth=0,
+    max_degree=8,
+)
+for graphs in (undirected, directed), g in graphs
+    symmetry_factor(g)
+    is_tadpole_free(g), is_tadpole_free(scratch, g)
+    is_1pi(g), is_1pi(scratch, g)
+    is_2pi(g), is_2pi(scratch, g)
+    satisfies_constraints(g, constraints), satisfies_constraints(scratch, g, constraints)
+    cut_edges(g)
+    nickel_index(g)
+end
+
+g_calc = ColoredGraph([1, 1], [1 => 2, 1 => 2, 1 => 2, 1 => 2])
+g_legs = attach_legs(g_calc, [(1, 2), (2, 3)])
+amputate(g_legs, [3, 4])
+functional_derivative(
+    [(g_calc, big(1) // symmetry_factor(g_calc))]; symmetry_convention=:real
+)
+functional_derivative(
+    [(g_calc, big(1) // symmetry_factor(g_calc))]; symmetry_convention=:complex
+)
+functional_derivative([(ColoredDiGraph([1, 1], [1 => 2, 2 => 1]), big(1) // 2)])
+
+p_fermion = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))
+generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(big(2)))
+generate_graphs(p_fermion, AnyConnectivity, FermionLoopTransport(2.0, trues(1, 1)))
+count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]))
+count_fermion_loops(ColoredDiGraph(2, [1 => 2, 2 => 1]); edge_colors=[1])

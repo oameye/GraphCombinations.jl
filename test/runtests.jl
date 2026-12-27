@@ -174,6 +174,16 @@ else
 
     @testset "double-coset canonicalization" begin
         include("double_coset.jl")
+    @testset "physics pruning" begin
+        include("physics_pruning.jl")
+    end
+
+    @testset "fermion loops" begin
+        include("fermion_loops.jl")
+    end
+
+    @testset "diagram calculus" begin
+        include("diagram_calculus.jl")
     end
 
     @testset "Doctests" begin
