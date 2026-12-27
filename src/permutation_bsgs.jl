@@ -2466,7 +2466,9 @@ function _project_vector_by_orbits(orb::Vector{Int}, x::AbstractVector)
     return out
 end
 
-function _project_matrix_by_gens(n::Int, gens::Vector{Vector{Int}}, M::AbstractMatrix)
+function _project_matrix_by_gens(
+    n::Int, gens::AbstractVector{<:AbstractVector{<:Integer}}, M::AbstractMatrix
+)
     (size(M, 1) == n && size(M, 2) == n) || throw(
         DimensionMismatch(
             "project_invariant: matrix size $(size(M)) does not match ($n, $n)"
