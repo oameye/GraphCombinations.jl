@@ -569,14 +569,14 @@ function _aut_from_general!(
     return order
 end
 
-# Lifts sparsely recorded component generators on `1:sz` via `verts[first_v + r - 1]` into
-# `aut`, optionally filtering out subdivided vertices `> max_orig`.
+# Lifts sparsely recorded component generators on `1:local_limit` via `verts[first_v + r - 1]`
+# into `aut`, ignoring auxiliary vertices `> local_limit` (such as bit-layer copies).
 function _aut_push_lifted_recorded!(
     aut::AutomorphismScratch,
     general::DirectedCanonicalizationWorkspace,
     verts::Vector{Int},
     first_v::Int,
-    max_orig::Int,
+    local_limit::Int,
 )::Nothing
     rec_off = general.recorded_offsets
     rec_dom = general.recorded_domain
@@ -584,6 +584,7 @@ function _aut_push_lifted_recorded!(
     ng = length(rec_off) - 1
     tmp_dom = aut.tmp_dom
     tmp_img = aut.tmp_img
+    limit = Int32(local_limit)
     @inbounds for k in 1:ng
         lo = rec_off[k]
         hi = rec_off[k + 1] - 1
@@ -594,8 +595,9 @@ function _aut_push_lifted_recorded!(
         end
         s = 0
         for j in lo:hi
-            u = verts[first_v + Int(rec_dom[j]) - 1]
-            if u <= max_orig
+            lu = rec_dom[j]
+            if lu <= limit
+                u = verts[first_v + Int(lu) - 1]
                 v = verts[first_v + Int(rec_img[j]) - 1]
                 s += 1
                 tmp_dom[s] = Int32(u)

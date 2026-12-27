@@ -3017,6 +3017,134 @@ function _pb_load_multigraph!(
     return 1
 end
 
+# Loads one simple single-edge-color weak component directly into `p` in O(sz + m_c).
+function _pb_load_component!(
+    p::PackedRefinementScratch{N,W,I},
+    g::ColoredMultigraph{D},
+    verts::Vector{Int},
+    first_v::Int,
+    sz::Int,
+    local_index::Vector{Int},
+)::Nothing where {N,W,I<:Unsigned,D}
+    out_rows = p.out_rows
+    in_rows = p.in_rows
+    z = _pb_zero(W)
+    @inbounds for i in 1:sz
+        out_rows[i] = z
+    end
+    if D
+        @inbounds for i in 1:sz
+            in_rows[i] = z
+        end
+    end
+    out_v = _pb_word_view(out_rows)
+    in_v = _pb_word_view(in_rows)
+    offsets = g.offsets
+    targets = g.targets
+    @inbounds for i in 1:sz
+        u = verts[first_v + i - 1]
+        i0 = i - 1
+        iw = i0 >> 6
+        it = i0 & 63
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            lv = local_index[targets[idx]]
+            lv0 = lv - 1
+            _pb_or_word_bit!(out_v, i, lv0 >> 6, lv0 & 63, Val(N))
+            if !D
+                lv != i && _pb_or_word_bit!(out_v, lv, iw, it, Val(N))
+            else
+                _pb_or_word_bit!(in_v, lv, iw, it, Val(N))
+            end
+        end
+    end
+    max_deg = 0
+    sym = true
+    @inbounds for i in 1:sz
+        d = _pb_popcnt(out_rows[i])
+        d > max_deg && (max_deg = d)
+        if D && sym && out_rows[i] != in_rows[i]
+            sym = false
+        end
+    end
+    p.symmetric = !D || sym
+    p.max_out_degree = max_deg
+    p.n = sz
+    return nothing
+end
+
+# Fast Path 1 for GraphBuilder (`2 <= n <= 128`, simple uniform edge color, no self-loops,
+# connected): direct O(m) scan into `Packed64`/`Packed128` + word-level BFS connectivity check.
+# Returns 1 if loaded and connected; 0 if non-uniform, multi-edge, self-loop, or disconnected.
+function _pb_load_builder!(
+    p::PackedRefinementScratch{N,W,I}, b::GraphBuilder{ColoredMultigraph{D}}, n::Int
+)::Int where {N,W,I<:Unsigned,D}
+    m = length(b.sources)
+    m >= n - 1 || return 0
+    out_rows = p.out_rows
+    in_rows = p.in_rows
+    z = _pb_zero(W)
+    @inbounds for v in 1:n
+        out_rows[v] = z
+    end
+    if D
+        @inbounds for v in 1:n
+            in_rows[v] = z
+        end
+    end
+    bsrc = b.sources
+    bdst = b.targets
+    bec = b.edge_colors
+    first_c = @inbounds bec[1]
+    @inbounds for k in 1:m
+        u = bsrc[k]
+        v = bdst[k]
+        (bec[k] != first_c || u == v) && return 0
+        vbit = _pb_bit(W, v)
+        row_u = out_rows[u]
+        !_pb_iszero(_pb_and(row_u, vbit)) && return 0
+        out_rows[u] = _pb_or(row_u, vbit)
+        ubit = _pb_bit(W, u)
+        if !D
+            out_rows[v] = _pb_or(out_rows[v], ubit)
+        else
+            in_rows[v] = _pb_or(in_rows[v], ubit)
+        end
+    end
+    all_mask = _pb_all_mask(W, n)
+    visited = _pb_bit0(W, 0)
+    frontier = visited
+    @inbounds while !_pb_iszero(frontier)
+        next = z
+        for wi in 0:(N - 1)
+            fw = _pb_word(frontier, wi)
+            vbase = wi * 64 + 1
+            while !iszero(fw)
+                v = trailing_zeros(fw) + vbase
+                fw &= fw - UInt64(1)
+                next = _pb_or(next, D ? _pb_or(out_rows[v], in_rows[v]) : out_rows[v])
+            end
+        end
+        frontier = _pb_andnot(next, visited)
+        visited = _pb_or(visited, frontier)
+        visited == all_mask && break
+    end
+    visited == all_mask || return 0
+
+    max_deg = 0
+    sym = true
+    @inbounds for v in 1:n
+        d = _pb_popcnt(out_rows[v])
+        d > max_deg && (max_deg = d)
+        if D && sym && out_rows[v] != in_rows[v]
+            sym = false
+        end
+    end
+    p.symmetric = !D || sym
+    p.max_out_degree = max_deg
+    p.n = n
+    return 1
+end
+
 function _write_directed_buffer_packed!(
     buffer::DirectedCanonicalizationBuffer,
     p::PackedRefinementScratch{N,W,I},

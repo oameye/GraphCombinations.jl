@@ -46,6 +46,10 @@ else
         include("canonicalization.jl")
     end
 
+    @testset "native edge colors and builder" begin
+        include("native_edge_colors.jl")
+    end
+
     @testset "native connectivity" begin
         include("native_connectivity.jl")
     end
