@@ -899,12 +899,18 @@ end
 
 # --- O(n) exact automorphism-group generator extraction for simple trees and cycles ---
 
-function _cycle_automorphism_generators(
-    ss::StructuralScratch, colors::AbstractVector{Int}, n::Int, undirected::Bool
-)::Tuple{Int,Vector{Int},Vector{Vector{Int}}}
+function _cycle_automorphism_generators!(
+    ss::StructuralScratch,
+    gens::Vector{Vector{Int}},
+    colors::AbstractVector{Int},
+    n::Int,
+    undirected::Bool,
+)::Int
     cyc = ss.cyc
     seq = ss.seq
     resize!(seq, n)
+    empty!(ss.factors)
+    empty!(gens)
     c1 = @inbounds colors[cyc[1]]
     uniform = true
     @inbounds for i in 1:n
@@ -912,7 +918,6 @@ function _cycle_automorphism_generators(
         seq[i] = ci
         uniform &= (ci == c1)
     end
-    gens = Vector{Vector{Int}}()
     if uniform
         g_rot = Vector{Int}(undef, n)
         @inbounds for i in 1:n
@@ -930,7 +935,8 @@ function _cycle_automorphism_generators(
         else
             order = n
         end
-        return (order, Int[order], gens)
+        push!(ss.factors, order)
+        return order
     end
 
     period = _kmp_period(seq, ss.fail, n)
@@ -945,7 +951,8 @@ function _cycle_automorphism_generators(
         push!(gens, g_rot)
     end
     if !undirected
-        return (rot_order, rot_order > 1 ? Int[rot_order] : Int[], gens)
+        rot_order > 1 && push!(ss.factors, rot_order)
+        return rot_order
     end
 
     r_fwd = _booth_min_rotation(seq, ss.seq2, ss.fail, n)
@@ -987,12 +994,13 @@ function _cycle_automorphism_generators(
         is_id || push!(gens, g_ref)
         order = 2 * rot_order
     end
-    return (order, order > 1 ? Int[order] : Int[], gens)
+    order > 1 && push!(ss.factors, order)
+    return order
 end
 
-function _tree_automorphism_generators(
-    ss::StructuralScratch, colors::AbstractVector{Int}, n::Int
-)::Union{Nothing,Tuple{Int,Vector{Int},Vector{Vector{Int}}}}
+function _tree_automorphism_generators!(
+    ss::StructuralScratch, gens::Vector{Vector{Int}}, colors::AbstractVector{Int}, n::Int
+)::Int
     deg = ss.deg
     adj_off = ss.adj_offsets
     adj_tgt = ss.adj_targets
@@ -1010,7 +1018,7 @@ function _tree_automorphism_generators(
     remaining = n
     @inbounds while remaining > 2
         layer_end = tail
-        head > layer_end && return nothing
+        head > layer_end && return -1
         remaining -= (layer_end - head + 1)
         while head <= layer_end
             u = queue[head]
@@ -1025,7 +1033,7 @@ function _tree_automorphism_generators(
             end
         end
     end
-    (remaining == 1 ? head <= tail : head + 1 <= tail) || return nothing
+    (remaining == 1 ? head <= tail : head + 1 <= tail) || return -1
     c1 = @inbounds queue[head]
     bicentered = (remaining == 2)
     c2 = bicentered ? (@inbounds queue[head + 1]) : 0
@@ -1084,7 +1092,7 @@ function _tree_automorphism_generators(
         end
         child_off[u + 1] = c_cnt
     end
-    qtail == n || return nothing
+    qtail == n || return -1
 
     @inbounds child_off[1] = 1
     @inbounds for v in 1:n
@@ -1216,7 +1224,7 @@ function _tree_automorphism_generators(
     end
 
     # Extract minimal wreath generating set (only recurse into one representative per run).
-    gens = Vector{Vector{Int}}()
+    empty!(gens)
     wtop = 0
     if bicentered && @inbounds node_id[c1] == node_id[c2]
         s = @inbounds sub_size[c1]
@@ -1297,17 +1305,17 @@ function _tree_automorphism_generators(
             break
         end
     end
-    return (order, collect(ss.factors), gens)
+    return order
 end
 
-function _try_automorphism_group_structural_raw(
-    ss::StructuralScratch, g::ColoredMultigraph{D}, n::Int
-)::Union{Nothing,Tuple{Int,Vector{Int},Vector{Vector{Int}}}} where {D}
+function _try_automorphism_group_structural!(
+    ss::StructuralScratch, gens::Vector{Vector{Int}}, g::ColoredMultigraph{D}, n::Int
+)::Int where {D}
     m = @inbounds g.offsets[n + 1] - 1
     if !D
-        (m == n - 1 || (n >= 3 && m == n)) || return nothing
+        (m == n - 1 || (n >= 3 && m == n)) || return -1
     else
-        m == n || return nothing
+        m == n || return -1
     end
     offsets = g.offsets
     targets = g.targets
@@ -1320,16 +1328,16 @@ function _try_automorphism_group_structural_raw(
     if !D
         @inbounds for u in 1:n
             for idx in offsets[u]:(offsets[u + 1] - 1)
-                mults[idx] == 1 || return nothing
+                mults[idx] == 1 || return -1
                 v = targets[idx]
-                u == v && return nothing
+                u == v && return -1
                 deg[u] += 1
                 deg[v] += 1
             end
         end
         if m == n
             @inbounds for v in 1:n
-                deg[v] == 2 || return nothing
+                deg[v] == 2 || return -1
             end
             adj_tgt = ss.adj_targets
             resize!(adj_tgt, 2 * n)
@@ -1352,7 +1360,7 @@ function _try_automorphism_group_structural_raw(
             prev = 0
             cur = 1
             @inbounds for i in 1:n
-                i > 1 && cur == 1 && return nothing
+                i > 1 && cur == 1 && return -1
                 cyc[i] = cur
                 a = adj_tgt[2 * (cur - 1) + 1]
                 b = adj_tgt[2 * (cur - 1) + 2]
@@ -1360,7 +1368,7 @@ function _try_automorphism_group_structural_raw(
                 prev = cur
                 cur = nxt
             end
-            return _cycle_automorphism_generators(ss, g.colors, n, true)
+            return _cycle_automorphism_generators!(ss, gens, g.colors, n, true)
         else
             adj_off = ss.adj_offsets
             adj_tgt = ss.adj_targets
@@ -1386,28 +1394,28 @@ function _try_automorphism_group_structural_raw(
                     cursor[v] = sv + 1
                 end
             end
-            return _tree_automorphism_generators(ss, g.colors, n)
+            return _tree_automorphism_generators!(ss, gens, g.colors, n)
         end
     else
         @inbounds for u in 1:n
-            offsets[u + 1] - offsets[u] == 1 || return nothing
+            offsets[u + 1] - offsets[u] == 1 || return -1
             idx = offsets[u]
-            mults[idx] == 1 || return nothing
+            mults[idx] == 1 || return -1
             v = targets[idx]
-            u == v && return nothing
+            u == v && return -1
             deg[v] += 1
         end
         @inbounds for v in 1:n
-            deg[v] == 1 || return nothing
+            deg[v] == 1 || return -1
         end
         cyc = ss.cyc
         resize!(cyc, n)
         cur = 1
         @inbounds for i in 1:n
-            i > 1 && cur == 1 && return nothing
+            i > 1 && cur == 1 && return -1
             cyc[i] = cur
             cur = targets[offsets[cur]]
         end
-        return _cycle_automorphism_generators(ss, g.colors, n, false)
+        return _cycle_automorphism_generators!(ss, gens, g.colors, n, false)
     end
 end

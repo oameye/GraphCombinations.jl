@@ -1704,11 +1704,11 @@ function _automorphism_group_components_uniform(
                             lidx[verts[first_v + r - 1]] = r
                         end
                         sub_g = _extract_component_graph(g, verts, first_v, sz, lidx)
-                        res = _try_automorphism_group_structural_raw(
-                            ws.structural, sub_g, sz
+                        sub_gens = Vector{Vector{Int}}()
+                        sub_order = _try_automorphism_group_structural!(
+                            ws.structural, sub_gens, sub_g, sz
                         )
-                        if res !== nothing
-                            _, _, sub_gens = res
+                        if sub_order >= 0
                             for p_sub in sub_gens
                                 p = collect(1:n)
                                 @inbounds for r in 1:sz
@@ -1924,10 +1924,15 @@ function _automorphism_group_uniform_no_twins(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
 )::AutomorphismGroup where {D}
     if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-        res = _try_automorphism_group_structural_raw(ws.structural, g, n)
-        if res !== nothing
-            order, factors, gens = res
-            return AutomorphismGroup(order, factors, _orbits_from_generators(n, gens), gens)
+        gens = Vector{Vector{Int}}()
+        order = _try_automorphism_group_structural!(ws.structural, gens, g, n)
+        if order >= 0
+            return AutomorphismGroup(
+                order,
+                collect(ws.structural.factors),
+                _orbits_from_generators(n, gens),
+                gens,
+            )
         end
     end
     if n <= 128 ||
@@ -2077,18 +2082,22 @@ function automorphism_group(g::ColoredMultigraph{D}) where {D}
     if _uniform_edge_colors(g)
         if _all_unit_multiplicities(g.multiplicities)
             if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-                res = _try_automorphism_group_structural_raw(ws.structural, g, n)
-                if res !== nothing
-                    order, factors, gens = res
+                gens = Vector{Vector{Int}}()
+                order = _try_automorphism_group_structural!(ws.structural, gens, g, n)
+                if order >= 0
                     return AutomorphismGroup(
-                        order, factors, _orbits_from_generators(n, gens), gens
+                        order,
+                        collect(ws.structural.factors),
+                        _orbits_from_generators(n, gens),
+                        gens,
                     )
                 end
             end
             if n >= 65
                 q = _detect_twins!(ws.twins, g, n)
-                q < n && return _automorphism_group_twin_quotient(ws, g, n, q)
-                return _automorphism_group_uniform_no_twins(ws, g, n; twin_free=true)
+                n - q >= max(16, n >> 4) &&
+                    return _automorphism_group_twin_quotient(ws, g, n, q)
+                return _automorphism_group_uniform_no_twins(ws, g, n; twin_free=(q == n))
             end
         end
         return _automorphism_group_uniform_no_twins(ws, g, n; twin_free=false)
