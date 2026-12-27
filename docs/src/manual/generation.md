@@ -8,8 +8,19 @@ A generation problem fixes the vertices and how many edge ends each one carries.
 
 ```@docs
 generate_graphs
+foreach_graph
 GeneratedGraph
 Connectivity
+```
+
+## Simple, bipartite, and multigraph generation
+
+When only vertex counts, degree or edge bounds, girth, or color admissibility are prescribed, [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref) enumerate isomorphism classes by vertex-augmentation canonical construction paths in `O(depth)` memory via [`foreach_graph`](@ref), with optional sharding and multithreading.
+
+```@docs
+SimpleGraphs
+BipartiteGraphs
+Multigraphs
 ```
 
 ## Degree histograms
