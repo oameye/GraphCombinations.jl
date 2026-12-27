@@ -752,25 +752,27 @@ end
     p512::Packed512RefinementScratch, start::Int, u_all::Bit512, cnt1::Bit512, cnt2::Bit512
 )::Int
     cell = @inbounds p512.start_masks[start]
-    m0 = _andnot512(cell, u_all)
     m1 = _and512(cell, cnt1)
-    m2 = _and512(cell, cnt2)
-    frags = 0
-    @inbounds begin
-        if !_iszero512(m0)
-            frags += 1
-            p512.frag_masks[frags] = m0
-        end
-        if !_iszero512(m1)
-            frags += 1
-            p512.frag_masks[frags] = m1
-        end
-        if !_iszero512(m2)
-            frags += 1
-            p512.frag_masks[frags] = m2
-        end
+    m1 == cell && return 0
+    m0 = _andnot512(cell, u_all)
+    if _iszero512(m0)
+        _iszero512(m1) && return 0
+        return _packed512_apply_2way!(p512, start, cell, m1, _andnot512(cell, m1))
     end
-    return frags > 1 ? _packed512_apply_fragments!(p512, start, cell, frags) : 0
+    m0 == cell && return 0
+    if _iszero512(m1)
+        return _packed512_apply_2way!(p512, start, cell, m0, _andnot512(cell, m0))
+    end
+    m2 = _and512(cell, cnt2)
+    if _iszero512(m2)
+        return _packed512_apply_2way!(p512, start, cell, m0, m1)
+    end
+    @inbounds begin
+        p512.frag_masks[1] = m0
+        p512.frag_masks[2] = m1
+        p512.frag_masks[3] = m2
+    end
+    return _packed512_apply_fragments!(p512, start, cell, 3)
 end
 
 @inline function _packed512_apply_4way_cell!(
@@ -783,9 +785,13 @@ end
 )::Int
     cell = @inbounds p512.start_masks[start]
     m0 = _andnot512(cell, u_all)
+    m0 == cell && return 0
     m1 = _and512(cell, cnt1)
+    m1 == cell && return 0
     m2 = _and512(cell, cnt2)
+    m2 == cell && return 0
     m3 = _and512(cell, cnt3)
+    m3 == cell && return 0
     frags = 0
     @inbounds begin
         if !_iszero512(m0)
@@ -805,7 +811,12 @@ end
             p512.frag_masks[frags] = m3
         end
     end
-    return frags > 1 ? _packed512_apply_fragments!(p512, start, cell, frags) : 0
+    if frags == 2
+        return @inbounds _packed512_apply_2way!(
+            p512, start, cell, p512.frag_masks[1], p512.frag_masks[2]
+        )
+    end
+    return _packed512_apply_fragments!(p512, start, cell, frags)
 end
 
 @inline function _packed512_apply_5way_cell!(
@@ -819,10 +830,15 @@ end
 )::Int
     cell = @inbounds p512.start_masks[start]
     m0 = _andnot512(cell, u_all)
+    m0 == cell && return 0
     m1 = _and512(cell, cnt1)
+    m1 == cell && return 0
     m2 = _and512(cell, cnt2)
+    m2 == cell && return 0
     m3 = _and512(cell, cnt3)
+    m3 == cell && return 0
     m4 = _and512(cell, cnt4)
+    m4 == cell && return 0
     frags = 0
     @inbounds begin
         if !_iszero512(m0)
@@ -846,7 +862,12 @@ end
             p512.frag_masks[frags] = m4
         end
     end
-    return frags > 1 ? _packed512_apply_fragments!(p512, start, cell, frags) : 0
+    if frags == 2
+        return @inbounds _packed512_apply_2way!(
+            p512, start, cell, p512.frag_masks[1], p512.frag_masks[2]
+        )
+    end
+    return _packed512_apply_fragments!(p512, start, cell, frags)
 end
 
 function _packed512_split_multi!(
@@ -1191,6 +1212,16 @@ function _packed512_refine!(
 
     symmetric = p512.symmetric
     trace = UInt64(0xcbf29ce484222325)
+    do_trace = compute_target && 2 <= depth <= _TRACE_MAX_DEPTH && !iszero(target_start)
+    use_trace = do_trace && workspace.has_best
+    eq_first = use_trace && @inbounds workspace.equal_first[depth - 1]
+    vs_best = use_trace ? (@inbounds workspace.versus_best[depth - 1]) : 0
+    first_len = use_trace ? (@inbounds workspace.first_trace_len[depth]) : 0
+    cur_trace = workspace.cur_trace
+    first_trace = workspace.first_trace
+    best_trace = workspace.best_trace
+    step_idx = 0
+    aborted = false
     while !_iszero512(p512.non_singletons)
         qs = p512.queued_singletons
         if !_iszero512(qs)
@@ -1211,6 +1242,31 @@ function _packed512_refine!(
                         trace ⊻ (start % UInt64) ⊻ (cs[1] ⊻ cs[2] ⊻ cs[3] ⊻ cs[4]) ⊻
                         (cs[5] ⊻ cs[6] ⊻ cs[7] ⊻ cs[8])
                     ) * 0x100000001b3
+                if do_trace && step_idx < _TRACE_MAX_STEPS - 1
+                    step_idx += 1
+                    step_sig =
+                        (UInt64(1) << 63) | ((p512.num_cells % UInt64) << 42) |
+                        (trace & ((UInt64(1) << 42) - UInt64(1)))
+                    @inbounds cur_trace[step_idx, depth] = step_sig
+                    if use_trace
+                        if eq_first && (
+                            step_idx > first_len ||
+                            @inbounds(first_trace[step_idx, depth]) != step_sig
+                        )
+                            eq_first = false
+                        end
+                        if iszero(vs_best)
+                            bt = @inbounds best_trace[step_idx, depth]
+                            if step_sig != bt
+                                vs_best = step_sig > bt ? -1 : 1
+                            end
+                        end
+                        if !eq_first && vs_best > 0
+                            aborted = true
+                            break
+                        end
+                    end
+                end
             end
         else
             q = p512.queued
@@ -1226,21 +1282,95 @@ function _packed512_refine!(
                         trace ⊻ (start % UInt64) ⊻ (cs[1] ⊻ cs[2] ⊻ cs[3] ⊻ cs[4]) ⊻
                         (cs[5] ⊻ cs[6] ⊻ cs[7] ⊻ cs[8])
                     ) * 0x100000001b3
+                if do_trace && step_idx < _TRACE_MAX_STEPS - 1
+                    step_idx += 1
+                    step_sig =
+                        (UInt64(1) << 63) | ((p512.num_cells % UInt64) << 42) |
+                        (trace & ((UInt64(1) << 42) - UInt64(1)))
+                    @inbounds cur_trace[step_idx, depth] = step_sig
+                    if use_trace
+                        if eq_first && (
+                            step_idx > first_len ||
+                            @inbounds(first_trace[step_idx, depth]) != step_sig
+                        )
+                            eq_first = false
+                        end
+                        if iszero(vs_best)
+                            bt = @inbounds best_trace[step_idx, depth]
+                            if step_sig != bt
+                                vs_best = step_sig > bt ? -1 : 1
+                            end
+                        end
+                        if !eq_first && vs_best > 0
+                            aborted = true
+                            break
+                        end
+                    end
+                end
             end
         end
+    end
+
+    if aborted
+        workspace.trace_active = true
+        workspace.trace_aborted = true
+        p512.target = 0
+        workspace.refinement_rounds += 1
+        return nothing
     end
 
     ns = p512.non_singletons
     if _iszero512(ns)
         p512.target = 0
         h = (trace ⊻ (n % UInt64)) * 0x100000001b3
-        p512.code = reinterpret(
-            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
-        )
+        code_u = ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        p512.code = reinterpret(Int, code_u)
     else
+        cs = p512.cell_starts
+        h = (trace ⊻ cs[1]) * 0x100000001b3
+        h = (h ⊻ cs[2]) * 0x100000001b3
+        h = (h ⊻ cs[3]) * 0x100000001b3
+        h = (h ⊻ cs[4]) * 0x100000001b3
+        h = (h ⊻ cs[5]) * 0x100000001b3
+        h = (h ⊻ cs[6]) * 0x100000001b3
+        h = (h ⊻ cs[7]) * 0x100000001b3
+        h = (h ⊻ cs[8]) * 0x100000001b3
+        h = (h ⊻ (p512.num_cells % UInt64)) * 0x100000001b3
+        code_u = ((p512.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        p512.code = reinterpret(Int, code_u)
+    end
+    if do_trace
+        step_idx += 1
+        @inbounds cur_trace[step_idx, depth] = code_u
+        @inbounds workspace.cur_trace_len[depth] = step_idx
+        if use_trace
+            if eq_first &&
+                (step_idx != first_len || @inbounds(first_trace[step_idx, depth]) != code_u)
+                eq_first = false
+            end
+            if iszero(vs_best)
+                bt = @inbounds best_trace[step_idx, depth]
+                if code_u != bt
+                    vs_best = code_u > bt ? -1 : 1
+                end
+            end
+            if !eq_first && vs_best > 0
+                workspace.trace_active = true
+                workspace.trace_aborted = true
+                p512.target = 0
+                workspace.refinement_rounds += 1
+                return nothing
+            end
+        end
+        workspace.trace_active = true
+        workspace.trace_aborted = false
+        workspace.trace_eq_first = eq_first
+        workspace.trace_vs_best = vs_best
+    end
+    if !_iszero512(ns)
         target = if !compute_target
             0
-        elseif depth <= 100 && !_issingle512(ns)
+        elseif depth <= 100 && !_issingle512(ns) && _popcnt512(ns) <= 32
             _packed512_best_cell(p512)
         else
             best = 0
@@ -1262,20 +1392,7 @@ function _packed512_refine!(
             end
             best
         end
-        cs = p512.cell_starts
-        h = (trace ⊻ cs[1]) * 0x100000001b3
-        h = (h ⊻ cs[2]) * 0x100000001b3
-        h = (h ⊻ cs[3]) * 0x100000001b3
-        h = (h ⊻ cs[4]) * 0x100000001b3
-        h = (h ⊻ cs[5]) * 0x100000001b3
-        h = (h ⊻ cs[6]) * 0x100000001b3
-        h = (h ⊻ cs[7]) * 0x100000001b3
-        h = (h ⊻ cs[8]) * 0x100000001b3
-        h = (h ⊻ (p512.num_cells % UInt64)) * 0x100000001b3
         p512.target = target
-        p512.code = reinterpret(
-            Int, ((p512.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
-        )
     end
     workspace.refinement_rounds += 1
     return nothing
