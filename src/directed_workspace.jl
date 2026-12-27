@@ -154,6 +154,8 @@ mutable struct DirectedCanonicalizationWorkspace
     trace_aborted::Bool
     trace_eq_first::Bool
     trace_vs_best::Int
+    find_canonical::Bool
+    known_twin_free::Bool
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -229,6 +231,8 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         false,
         false,
         0,
+        true,
+        false,
         0,
         false,
         0,
@@ -836,6 +840,38 @@ function _record_directed_workspace_leaf!(
         return depth - 1
     end
     codes = _directed_node_codes(refine!)
+    if !workspace.find_canonical
+        is_aut = if (!codes || workspace.equal_first[depth])
+            if _directed_supports_walks(refine!)
+                _directed_walk_is_automorphism(
+                    refine!, workspace, graph, n, workspace.first_inverse_mapping
+                )
+            else
+                iszero(
+                    _directed_leaf_compare(
+                        refine!,
+                        workspace,
+                        graph,
+                        depth,
+                        workspace.first_inverse_mapping,
+                    ),
+                )
+            end
+        else
+            false
+        end
+        if is_aut
+            resume = _directed_workspace_automorphism!(
+                workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
+            )
+            _directed_local_orbits_union!(
+                workspace, n, min(resume, depth - 1), workspace.first_inverse_mapping
+            )
+            return resume
+        end
+        resume = _directed_leaf_pool_match_or_store!(refine!, workspace, graph, n, depth)
+        return iszero(resume) ? depth - 1 : resume
+    end
     if (!codes || workspace.equal_first[depth]) && iszero(
         _directed_leaf_compare(
             refine!, workspace, graph, depth, workspace.first_inverse_mapping
@@ -1157,7 +1193,7 @@ function _directed_node_invariant!(
         versus = workspace.trace_vs_best
         @inbounds workspace.equal_first[depth] = eq_first
         @inbounds workspace.versus_best[depth] = versus
-        return eq_first || versus <= 0
+        return workspace.find_canonical ? (eq_first || versus <= 0) : eq_first
     end
     code = _directed_node_code(refine!, workspace, graph, depth)
     @inbounds workspace.current_codes[depth] = code
@@ -1165,12 +1201,15 @@ function _directed_node_invariant!(
     @inbounds begin
         parent_first = depth == 1 || workspace.equal_first[depth - 1]
         equal_first = parent_first && code == workspace.first_codes[depth]
+        workspace.equal_first[depth] = equal_first
+        if !workspace.find_canonical
+            return equal_first
+        end
         versus = depth == 1 ? 0 : workspace.versus_best[depth - 1]
         if iszero(versus)
             best = workspace.best_codes[depth]
             versus = code == best ? 0 : (code > best ? -1 : 1)
         end
-        workspace.equal_first[depth] = equal_first
         workspace.versus_best[depth] = versus
     end
     return equal_first || versus <= 0
@@ -1257,7 +1296,7 @@ function _search_directed_partition_workspace!(
     # Recording: the exact-twin transpositions of the first path's target cells, which the
     # search prunes without finding them as leaves. With the leaf automorphisms they generate
     # the group (McKay); twins are never split by refinement, so every twin pair meets here.
-    if on_first_path && workspace.recording
+    if on_first_path && workspace.recording && !workspace.known_twin_free
         @inbounds for member in 2:member_count, earlier in 1:(member - 1)
             a = workspace.target_members[members + earlier]
             b = workspace.target_members[members + member]
@@ -1289,17 +1328,19 @@ function _search_directed_partition_workspace!(
             _directed_orbit_root(workspace, chosen_vertex) != chosen_vertex &&
             continue
 
-        has_earlier_twin = false
-        for earlier in 1:(member - 1)
-            earlier_vertex = workspace.target_members[members + earlier]
-            if _directed_twins(refine!, graph, chosen_vertex, earlier_vertex)
-                has_earlier_twin = true
-                on_first_path &&
-                    _directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)
-                break
+        if !workspace.known_twin_free
+            has_earlier_twin = false
+            for earlier in 1:(member - 1)
+                earlier_vertex = workspace.target_members[members + earlier]
+                if _directed_twins(refine!, graph, chosen_vertex, earlier_vertex)
+                    has_earlier_twin = true
+                    on_first_path &&
+                        _directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)
+                    break
+                end
             end
+            has_earlier_twin && continue
         end
-        has_earlier_twin && continue
 
         if child_dirty
             _directed_restore_parent!(refine!, workspace, child_depth)
