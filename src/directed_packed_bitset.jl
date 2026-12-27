@@ -1496,6 +1496,8 @@ function _pb_refine!(
     depth::Int,
     target_start::Int,
     compute_target::Bool=true,
+    record_trace::Bool=compute_target,
+    probe_vs_best::Bool=false,
 )::Nothing where {N,W,I<:Unsigned}
     z = _pb_zero(W)
     if depth == 1 || iszero(target_start)
@@ -1607,12 +1609,19 @@ function _pb_refine!(
 
     symmetric = p.symmetric
     trace = UInt64(0xcbf29ce484222325)
-    do_trace = compute_target && 2 <= depth <= _TRACE_MAX_DEPTH && !iszero(target_start)
-    use_trace = do_trace && workspace.has_best
+    do_trace = record_trace && 2 <= depth <= _TRACE_MAX_DEPTH && !iszero(target_start)
+    use_trace = do_trace && (workspace.has_best || probe_vs_best)
     find_canon = workspace.find_canonical
-    eq_first = use_trace && @inbounds workspace.equal_first[depth - 1]
-    vs_best = use_trace && find_canon ? (@inbounds workspace.versus_best[depth - 1]) : 1
-    first_len = use_trace ? (@inbounds workspace.first_trace_len[depth]) : 0
+    eq_first = use_trace && !probe_vs_best && @inbounds workspace.equal_first[depth - 1]
+    vs_best = if probe_vs_best
+        0
+    elseif use_trace && find_canon
+        @inbounds workspace.versus_best[depth - 1]
+    else
+        1
+    end
+    first_len =
+        use_trace && !probe_vs_best ? (@inbounds workspace.first_trace_len[depth]) : 0
     cur_trace = workspace.cur_trace
     first_trace = workspace.first_trace
     best_trace = workspace.best_trace
@@ -2299,8 +2308,29 @@ _directed_node_codes(::_DirectedPackedRefine)::Bool = true
     target_start::Int,
 )::Tuple{Int,Bool} where {N,W,I<:Unsigned,G}
     p = refine.p
-    _pb_refine!(workspace, p, graph.num_vertices, child_depth, target_start, false)
+    _pb_refine!(workspace, p, graph.num_vertices, child_depth, target_start, false, false)
     return (p.code, _pb_iszero(p.non_singletons))
+end
+
+@inline function _directed_probe_trace!(
+    refine::_DirectedPackedRefine{N,W,I},
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    child_depth::Int,
+    target_start::Int,
+    abort_vs_best::Bool,
+)::Nothing where {N,W,I<:Unsigned,G}
+    _pb_refine!(
+        workspace,
+        refine.p,
+        graph.num_vertices,
+        child_depth,
+        target_start,
+        false,
+        true,
+        abort_vs_best,
+    )
+    return nothing
 end
 
 @inline function _directed_walk_cell_size(

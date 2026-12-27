@@ -4,6 +4,9 @@ const _DIRECTED_STORED_GENERATORS = 128
 const _DIRECTED_LEAF_POOL = 32
 const _TRACE_MAX_DEPTH = 8
 const _TRACE_MAX_STEPS = 32
+const _SS_LEAF_SLOTS = 256
+const _BFS_MAX_DEPTH = 3
+const _BFS_MAX_WIDTH = 64
 
 mutable struct DirectedSchreierSimsScratch
     stride::Int
@@ -26,6 +29,19 @@ mutable struct DirectedSchreierSimsScratch
     rev_buf::Vector{Int32}
     rng_state::UInt64
     unioned_above::Int
+    # Birthday-paradox open-addressed hash table of non-automorphic walk leaves.
+    walk_leaf_ready::Bool
+    walk_leaf_stride::Int
+    walk_leaf_hash::Vector{UInt64}
+    walk_leaf_d0::Vector{Int32}
+    walk_leaf_inv::Vector{Int32}
+    walk_leaf_ref::Vector{Int}
+    # First-path splitter blueprint for zero-queue replay during queue-kernel walks.
+    bp_len::Int
+    bp_level_off::Vector{Int}
+    bp_splitter::Vector{Int}
+    bp_cells_after::Vector{Int}
+    bp_active::Vector{Bool}
 end
 
 function DirectedSchreierSimsScratch()
@@ -50,6 +66,17 @@ function DirectedSchreierSimsScratch()
         Int32[],
         UInt64(0x9e3779b97f4a7c15),
         0,
+        false,
+        0,
+        UInt64[],
+        Int32[],
+        Int32[],
+        Int[],
+        0,
+        Int[],
+        Int[],
+        Int[],
+        Bool[],
     )
 end
 
@@ -157,6 +184,9 @@ mutable struct DirectedCanonicalizationWorkspace
     trace_aborted::Bool
     trace_eq_first::Bool
     trace_vs_best::Int
+    # Reusable scratch for shallow-BFS level expansion (`depth <= _BFS_MAX_DEPTH`).
+    bfs_codes::Vector{Int}
+    bfs_order::Vector{Int}
     find_canonical::Bool
     known_twin_free::Bool
     automorphism_order::Int
@@ -236,6 +266,8 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         false,
         false,
         0,
+        zeros(Int, _BFS_MAX_DEPTH * _BFS_MAX_WIDTH),
+        zeros(Int, _BFS_MAX_DEPTH * _BFS_MAX_WIDTH),
         true,
         false,
         0,
@@ -813,6 +845,21 @@ end
 # Default walk hooks: kernels that do not support zero-bestcell walks return `false`.
 @inline _directed_supports_walks(::Any)::Bool = false
 
+# Probes a child refinement to populate its step-by-step trace without computing `target`.
+# When `abort_vs_best` is true, aborts early if the trace falls strictly below
+# `workspace.best_trace[:, child_depth]`.
+@inline function _directed_probe_trace!(
+    refine!::R,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    child_depth::Int,
+    target_color::Int,
+    ::Bool,
+)::Nothing where {R,G}
+    refine!(workspace, graph, child_depth, target_color)
+    return nothing
+end
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
@@ -1323,8 +1370,100 @@ function _search_directed_partition_workspace!(
             end
         end
     end
+    # Canonical-sound shallow-BFS level expansion: when searching for the canonical form on
+    # a large graph before the first leaf, pre-score all `member_count` children in a zero-
+    # allocation probe-and-restore pass and retain only children achieving the lexicographic
+    # maximum refinement trace (preserving increasing vertex order so first-path orbit root
+    # pruning remains exact). Every strictly worse child is provably neither in the orbit of
+    # the first child nor capable of beating the best trace.
+    use_bfs =
+        workspace.find_canonical &&
+        depth <= _BFS_MAX_DEPTH &&
+        n >= 128 &&
+        4 <= member_count <= _BFS_MAX_WIDTH &&
+        !workspace.has_best &&
+        !iszero(singleton_color) &&
+        _directed_node_codes(refine!) &&
+        _directed_supports_walks(refine!)
+    bfs_off = (depth - 1) * _BFS_MAX_WIDTH
+    iter_count = member_count
+    if use_bfs
+        bfs_codes = workspace.bfs_codes
+        bfs_order = workspace.bfs_order
+        cur_trace = workspace.cur_trace
+        best_trace = workspace.best_trace
+        best_gen = 0
+        best_code = typemin(Int)
+        saw_diff = false
+        @inbounds for member in 1:member_count
+            chosen_vertex = workspace.target_members[members + member]
+            _directed_prepare_child!(
+                refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
+            )
+            workspace.current_path[depth] = chosen_vertex
+            workspace.trace_active = false
+            workspace.trace_aborted = false
+            abort_vs_best = !iszero(best_gen)
+            _directed_probe_trace!(
+                refine!, workspace, graph, child_depth, target_color, abort_vs_best
+            )
+            if workspace.trace_active
+                if workspace.trace_aborted
+                    saw_diff = true
+                    bfs_codes[bfs_off + member] = 0
+                else
+                    tlen = workspace.cur_trace_len[child_depth]
+                    if iszero(best_gen) || workspace.trace_vs_best < 0
+                        !iszero(best_gen) && (saw_diff = true)
+                        best_gen += 1
+                        workspace.best_trace_len[child_depth] = tlen
+                        for s in 1:tlen
+                            best_trace[s, child_depth] = cur_trace[s, child_depth]
+                        end
+                        bfs_codes[bfs_off + member] = best_gen
+                    elseif iszero(workspace.trace_vs_best)
+                        bfs_codes[bfs_off + member] = best_gen
+                    else
+                        saw_diff = true
+                        bfs_codes[bfs_off + member] = 0
+                    end
+                end
+            else
+                c = _directed_node_code(refine!, workspace, graph, child_depth)
+                if iszero(best_gen) || c > best_code
+                    !iszero(best_gen) && (saw_diff = true)
+                    best_gen += 1
+                    best_code = c
+                    bfs_codes[bfs_off + member] = best_gen
+                elseif c == best_code
+                    bfs_codes[bfs_off + member] = best_gen
+                else
+                    saw_diff = true
+                    bfs_codes[bfs_off + member] = 0
+                end
+            end
+            _directed_restore_parent!(refine!, workspace, child_depth)
+            if member == 4 && !saw_diff
+                use_bfs = false
+                break
+            end
+        end
+        workspace.trace_active = false
+        workspace.trace_aborted = false
+        if use_bfs
+            max_count = 0
+            @inbounds for member in 1:member_count
+                if bfs_codes[bfs_off + member] == best_gen
+                    max_count += 1
+                    bfs_order[bfs_off + max_count] = member
+                end
+            end
+            iter_count = max_count
+        end
+    end
     child_dirty = false
-    @inbounds for member in 1:member_count
+    @inbounds for iter in 1:iter_count
+        member = use_bfs ? workspace.bfs_order[bfs_off + iter] : iter
         chosen_vertex = workspace.target_members[members + member]
         # Off the first path, the automorphisms found below this node and the stored ones
         # that fix its path prune.
