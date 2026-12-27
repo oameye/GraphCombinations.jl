@@ -369,8 +369,8 @@ end
             counter = _TestCounter(0)
             for res in 0:(modulus - 1)
                 part = generate_graphs(p; shard=(res, modulus))
-                part_thr = generate_graphs(p; threads=true, shard=(res, modulus))
-                @test part_thr == part
+                part_threaded = generate_graphs(p; threads=true, shard=(res, modulus))
+                @test part_threaded == part
                 append!(combined, part)
                 foreach_graph(counter, p; shard=(res, modulus))
             end
