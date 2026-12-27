@@ -46,6 +46,9 @@ include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
 include("permutation_bsgs.jl")
 include("double_coset.jl")
+include("physics_pruning.jl")
+include("fermion_loops.jl")
+include("diagram_calculus.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -112,6 +115,18 @@ export PermutationBSGS,
     project_invariant,
     DummySymmetry,
     double_coset_canonicalize
+export ParticleIrreducibility,
+    AnyReducibility,
+    OnePI,
+    TwoPI,
+    GraphConstraints,
+    PruningScratch,
+    is_tadpole_free,
+    is_1pi,
+    is_2pi,
+    satisfies_constraints
+export FermionLoopTransport, count_fermion_loops
+export cut_edges, functional_derivative, amputate, attach_legs, nickel_index
 public Canonicalization, ColoredMultigraph
 public ColoredPortState,
     ColoredPortEdge,

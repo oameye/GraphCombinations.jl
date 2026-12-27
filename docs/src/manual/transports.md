@@ -67,6 +67,15 @@ Wick's theorem for anticommuting fields gives every pairing the sign of the perm
 MatchingSigns
 ```
 
+## Fermion loops
+
+When fermion lines have at most one incoming and one outgoing port per vertex and flavor, [`FermionLoopTransport`](@ref) tracks closed directed cycles incrementally during generation and weights each diagram by ``(-N_f)^L`` for any numeric or algebraic weight type.
+
+```@docs
+FermionLoopTransport
+count_fermion_loops
+```
+
 The 2-cycle on two vertices and the pair of loops each consist of one labeled matching, of opposite signs:
 
 ```@example weights

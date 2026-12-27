@@ -94,4 +94,28 @@ enumerate_clusters
 count_embeddings
 nlce_embedding_matrix
 nlce_subcluster_weights
+## Physics pruning and irreducibility
+
+Generated diagrams can be filtered by topological irreducibility (1PI and 2PI), tadpole absence, girth, multiplicity, and degree bounds in linear time using a reusable [`PruningScratch`](@ref).
+
+```@docs
+ParticleIrreducibility
+GraphConstraints
+PruningScratch
+is_tadpole_free
+is_1pi
+is_2pi
+satisfies_constraints
+```
+
+## Diagram calculus and Nickel indices
+
+Functional differentiation with respect to a propagator cuts one edge per automorphism orbit and attaches labeled external leg stubs, composing directly from vacuum functionals to self-energies and 2PI four-point kernels.
+
+```@docs
+cut_edges
+functional_derivative
+amputate
+attach_legs
+nickel_index
 ```
