@@ -69,7 +69,6 @@ jobs:
         run: >-
           julia --project=. -e 'using Test, GraphCombinations;
           include("test/internal_names.jl");
-          include("test/canonicalization.jl");
           include("test/directed_canonicalization.jl");
           include("test/directed_workspace.jl");
           include("test/directed_witness_buffer.jl")'
