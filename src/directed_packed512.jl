@@ -1214,8 +1214,9 @@ function _packed512_refine!(
     trace = UInt64(0xcbf29ce484222325)
     do_trace = compute_target && 2 <= depth <= _TRACE_MAX_DEPTH && !iszero(target_start)
     use_trace = do_trace && workspace.has_best
+    find_canon = workspace.find_canonical
     eq_first = use_trace && @inbounds workspace.equal_first[depth - 1]
-    vs_best = use_trace ? (@inbounds workspace.versus_best[depth - 1]) : 0
+    vs_best = use_trace && find_canon ? (@inbounds workspace.versus_best[depth - 1]) : 1
     first_len = use_trace ? (@inbounds workspace.first_trace_len[depth]) : 0
     cur_trace = workspace.cur_trace
     first_trace = workspace.first_trace

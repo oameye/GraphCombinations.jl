@@ -567,3 +567,55 @@ end
         end
     end
 end
+
+@testset "Fast automorphism_group (structural, twin quotient, components, SRG)" begin
+    # Complete binary tree of depth 6 (n = 127): O(n) minimal wreath generators.
+    bt_edges = Pair{Int,Int}[]
+    for u in 1:63
+        push!(bt_edges, u => 2 * u, u => 2 * u + 1)
+    end
+    bt = ColoredGraph(ones(Int, 127), bt_edges)
+    G_bt = automorphism_group(bt)
+    @test group_order(G_bt) == big(2)^63
+    @test length(generators(G_bt)) == 6
+    @test all(p -> relabel(bt, p) == bt, generators(G_bt))
+
+    # Wreath product K_4[C_32] (n = 128): twin quotienting + 1 representative S_4 per orbit.
+    wr_edges = Pair{Int,Int}[]
+    for blk in 0:31
+        base = 4 * blk
+        for i in 1:4, j in (i + 1):4
+            push!(wr_edges, (base + i) => (base + j))
+        end
+        nxt = 4 * mod(blk + 1, 32)
+        for i in 1:4, j in 1:4
+            push!(wr_edges, (base + i) => (nxt + j))
+        end
+    end
+    wr = ColoredGraph(ones(Int, 128), wr_edges)
+    G_wr = automorphism_group(wr)
+    @test group_order(G_wr) == big(64) * big(24)^32
+    @test length(generators(G_wr)) <= 6
+    @test all(p -> relabel(wr, p) == wr, generators(G_wr))
+    @test all(==(1), orbits(G_wr))
+
+    # Disconnected multi-component graph: 3 x C_10 + 2 x K_5 (n = 40).
+    dc_edges = Pair{Int,Int}[]
+    for c in 0:2
+        off = 10 * c
+        for i in 1:10
+            push!(dc_edges, (off + i) => (off + mod1(i + 1, 10)))
+        end
+    end
+    for c in 0:1
+        off = 30 + 5 * c
+        for i in 1:5, j in (i + 1):5
+            push!(dc_edges, (off + i) => (off + j))
+        end
+    end
+    dc = ColoredGraph(ones(Int, 40), dc_edges)
+    G_dc = automorphism_group(dc)
+    @test group_order(G_dc) == big(20)^3 * big(6) * big(120)^2 * big(2)
+    @test _schreier_sims_order(generators(G_dc), 40) == group_order(G_dc)
+    @test all(p -> relabel(dc, p) == dc, generators(G_dc))
+end

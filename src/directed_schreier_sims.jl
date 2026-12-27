@@ -460,16 +460,21 @@ function _ss_union_level_orbits!(
     return nothing
 end
 
-# Stores a verified automorphism `h` (images of `1:n`) into `workspace.generator_images`
+# Stores a newly added strong generator `p` from `ss.perms` into `workspace.generator_images`
 # (for off-first-path pruning) and `workspace.recorded` (when recording mode is enabled).
-function _ss_record_automorphism!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int, h::Vector{Int32}
+function _ss_record_perm_id!(
+    workspace::DirectedCanonicalizationWorkspace,
+    ss::DirectedSchreierSimsScratch,
+    n::Int,
+    p::Int,
 )::Nothing
+    perms = ss.perms
+    poff = (p - 1) * n
     if workspace.recording
         old_len = length(workspace.recorded)
         resize!(workspace.recorded, old_len + n)
         @inbounds for v in 1:n
-            workspace.recorded[old_len + v] = Int(h[v])
+            workspace.recorded[old_len + v] = Int(perms[poff + v])
         end
     end
     if workspace.generator_count < _DIRECTED_STORED_GENERATORS
@@ -485,7 +490,7 @@ function _ss_record_automorphism!(
         end
         offset = workspace.generator_count * stride
         @inbounds for v in 1:n
-            workspace.generator_images[offset + v] = Int(h[v])
+            workspace.generator_images[offset + v] = Int(perms[poff + v])
         end
         workspace.generator_count += 1
     end
@@ -578,21 +583,23 @@ function _directed_run_schreier_sims!(
     end
 
     h = ss.sift_perm
-    @inbounds for d in 1:L
-        b = workspace.first_path[d]
-        base = workspace.target_offsets[d]
-        ts = ss.target_sizes[d]
-        for idx in 2:ts
-            w = workspace.target_members[base + idx]
-            _directed_twins(refine!, graph, b, w) || continue
-            for x in 1:n
-                h[x] = Int32(x)
+    if !workspace.known_twin_free
+        @inbounds for d in 1:L
+            b = workspace.first_path[d]
+            base = workspace.target_offsets[d]
+            ts = ss.target_sizes[d]
+            for idx in 2:ts
+                w = workspace.target_members[base + idx]
+                _directed_twins(refine!, graph, b, w) || continue
+                for x in 1:n
+                    h[x] = Int32(x)
+                end
+                h[b] = Int32(w)
+                h[w] = Int32(b)
+                _ss_sift_perm_and_add!(
+                    ss, workspace.first_path, workspace.target_offsets, n, L, h, d
+                )
             end
-            h[b] = Int32(w)
-            h[w] = Int32(b)
-            _ss_sift_perm_and_add!(
-                ss, workspace.first_path, workspace.target_offsets, n, L, h, d
-            )
         end
     end
 
@@ -718,9 +725,9 @@ function _directed_run_schreier_sims!(
                 @inbounds for pos in 1:n
                     h[f_inv[pos]] = Int32(c_inv[pos])
                 end
-                _ss_record_automorphism!(workspace, n, h)
                 added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d0)
                 if added > 0
+                    _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
                     found_new = true
                     _ss_schreier_closure!(
                         ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
