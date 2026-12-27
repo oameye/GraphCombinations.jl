@@ -1,6 +1,6 @@
 # Comparison with nauty, Traces, bliss, and dejavu
 
-nauty and Traces [McKay2014](@cite), bliss, and dejavu are the reference C/C++ solvers for canonical labeling and automorphism groups. This page compares the canonicalization kernels of GraphCombinations.jl against all five native routines (`densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`) on the same colored graphs.
+nauty and Traces [McKay2014](@cite), bliss, and dejavu are the reference C/C++ solvers for canonical labeling and automorphism groups. This page compares both [`canonicalize!`](@ref) and [`automorphism_group`](@ref) in GraphCombinations.jl against all five native routines (`densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`) on the same colored graphs.
 
 ## Methodology
 
@@ -9,44 +9,70 @@ nauty and Traces [McKay2014](@cite), bliss, and dejavu are the reference C/C++ s
 
     * **Native builds.** nauty 2.8.9 (`densenauty`, `sparsenauty`, `Traces`), bliss, and dejavu 2.1 are compiled natively from source (`-O3` with AVX2/`popcnt` on the compute node).
     * **Every routine.** Each graph runs through `densenauty`, `sparsenauty`, `Traces` (undirected), `bliss`, and `dejavu` (undirected automorphism group) with preallocated buffers. The canonicalizer reference time (`best canon`) is the fastest of `densenauty`, `sparsenauty`, `Traces`, and `bliss`; `best all 5` also includes `dejavu`.
-    * **Same task.** Every solver receives the same colored graph, and the harness verifies exact `log10(|Aut|)` agreement across all six solvers (`0` mismatches) and `0 B` warmed allocations in GraphCombinations.jl.
-    * **Same machine.** Times are minimum times of repeated calls, measured back-to-back on a single Intel Xeon E5-2680 v3 node (`scc126`, Haswell, single-threaded).
+    * **Same task.** Every solver receives the same colored graph, and the harness verifies exact `log10(|Aut|)` agreement across all six solvers (`0` mismatches) and `0 B` warmed allocations in `canonicalize!`. On the automorphism-group task, `densenauty`, `sparsenauty`, and `Traces` run with `getcanon = 0`, while [`automorphism_group`](@ref) allocates a fresh workspace per call and materializes full `Vector{Int}` generators.
+    * **Same machine.** Times are minimum times of repeated calls, measured back-to-back on a single Intel Xeon E5-2680 v3 node (`scc123`, Haswell, single-threaded).
 
 Further caveats:
 
 * `dejavu` computes the automorphism group without producing a canonical labeling; it is included as a modern symmetry-solver reference alongside the four canonicalizers.
 * Ratios shift between CPU microarchitectures, so read them as indicators rather than universal constants.
 
-## Results
+## Core canonicalization suite (65 graphs, `n = 10..10000`)
 
-Across a 65-graph suite spanning small symmetric graphs (`<= 64` vertices), medium structured graphs (`65..128` vertices), large regular and algebraic graphs (`144..512` vertices), sparse cycles (`n = 31..10000`), binary trees (`n = 255..4095`), grids and tori (`15x15` to `50x50`), random sparse graphs (`n = 200..10000`), CFI graphs (up to `cfi-rigid-p20`), and Miyazaki graphs (up to `mz-30`):
+Across the 65-graph core suite spanning small symmetric graphs (`<= 64` vertices), medium structured graphs (`65..128` vertices), large regular and algebraic graphs (`144..512` vertices), sparse cycles (`n = 31..10000`), binary trees (`n = 255..4095`), grids and tori (`15x15` to `50x50`), random sparse graphs (`n = 200..10000`), CFI graphs (up to `cfi-rigid-p20`), and Miyazaki graphs (up to `mz-30`):
 
 | Reference solver | Geometric mean (`GC / ref`) | Graphs faster | Worst ratio |
 |---|---:|---:|---:|
-| `densenauty` (53 graphs, `n < 1000`) | **0.14x** (7.1x faster) | 53 / 53 | 0.68x |
-| `sparsenauty` (64 graphs) | **0.29x** (3.4x faster) | 64 / 64 | 0.99x |
-| `Traces` (60 undirected graphs) | **0.35x** (2.9x faster) | 60 / 60 | 0.94x |
-| `bliss` (65 graphs) | **0.12x** (8.3x faster) | 65 / 65 | 0.61x |
-| `dejavu` (60 undirected graphs, Aut only) | **0.27x** (3.7x faster) | 60 / 60 | 0.94x |
-| Fastest canonicalizer per graph (`best canon`) | **0.51x** (1.96x faster) | 65 / 65 | 0.99x |
-| Fastest of all five solvers (`best all 5`) | **0.52x** (1.92x faster) | 65 / 65 | 0.99x |
+| `densenauty` (53 graphs, `n < 1000`) | **0.15x** (6.7x faster) | 53 / 53 | 0.75x |
+| `sparsenauty` (64 graphs) | **0.30x** (3.3x faster) | 62 / 64 | 1.09x |
+| `Traces` (60 undirected graphs) | **0.37x** (2.7x faster) | 58 / 60 | 1.04x |
+| `bliss` (65 graphs) | **0.13x** (7.7x faster) | 65 / 65 | 0.73x |
+| `dejavu` (60 undirected graphs, Aut only) | **0.28x** (3.6x faster) | 59 / 60 | 1.04x |
+| Fastest canonicalizer per graph (`best canon`) | **0.53x** (1.89x faster) | 61 / 65 | 1.09x |
+| Fastest of all five solvers (`best all 5`) | **0.55x** (1.82x faster) | 61 / 65 | 1.09x |
 
-Representative family ratios (time of `canonicalize!` divided by the fastest native canonicalizer and by `dejavu`; below 1 means GraphCombinations is faster):
+## Extreme frontier suite (44 graphs, `n = 70..50000`)
 
-| Graph family | `GC / best canon` | `GC / dejavu` |
+To stress dense graphs above 256 vertices (`paley-313/509/733`, `hadamard-84/128`, `rook-20/25`, `johnson-13/14/15-3`, `triangular-25`), 1-WL-blind strongly regular graphs (broken Latin squares `latin-brk-12/16`, cyclic Latin squares `latin-cyc-12/20`, Steiner triple systems `sts-21/27/33/39`, symplectic polar graphs `sp4-5/7`), large geometries (`pg2-13/17`, `ag2-11/13`, `hypercube-10`), twin-rich wreath products (`wreath-K8-C32`, `wreath-K4-C128`, `wreath-K16-C16`), high-symmetry SAT/CFI/Miyazaki families (`php-10/12/15`, `cfi-tor-*`, `cfi-rigid-p50`, `mz-50`, `mz-true-50`), and large sparse graphs (`bintree-16383`, `grid-100x100`, `torus-100x100`, `random-di-5000`, `random-sp-25000/50000`):
+
+### Canonical labeling (`canonicalize!`, `0 B` warmed allocations)
+
+| Reference solver | Geometric mean (`GC / ref`) | Graphs faster | Worst ratio |
+|---|---:|---:|---:|
+| `densenauty` (37 graphs, `n <= 1024`) | **0.06x** (16.7x faster) | 37 / 37 | 0.74x |
+| `sparsenauty` (41 graphs, `n <= 20000`) | **0.16x** (6.3x faster) | 40 / 41 | 1.06x |
+| `Traces` (43 undirected graphs) | **0.25x** (4.0x faster) | 42 / 43 | 1.30x |
+| `bliss` (44 graphs) | **0.09x** (11.1x faster) | 44 / 44 | 0.77x |
+| `dejavu` (43 undirected graphs, Aut only) | **0.43x** (2.3x faster) | 35 / 43 | 1.68x |
+| Fastest canonicalizer per graph (`best canon`) | **0.41x** (2.44x faster) | 42 / 44 | 1.30x |
+| Fastest of all five solvers (`best all 5`) | **0.55x** (1.82x faster) | 35 / 44 | 1.68x |
+
+### Automorphism group (`automorphism_group`, one-shot with full generators)
+
+| Reference solver | Geometric mean (`GC / ref`) | Graphs faster |
 |---|---:|---:|
-| Small symmetric (`petersen`, `paley-13`, `rook-4`, `shrikhande`, `Q_5`, `hadamard-16`) | 0.49x to 0.65x | 0.09x to 0.44x |
-| KeldyshContraction.jl diagrams (median) | 0.03x | - |
-| Simple cycles (`cycle-31` to `cycle-10000`) and disjoint directed cycles (`C12x2+C6x9`) | 0.05x to 0.23x | 0.02x to 0.03x |
-| Binary trees (`bintree-255`, `bintree-1023`, `bintree-4095`) | 0.29x to 0.31x | 0.17x to 0.21x |
-| Medium structured (`hadamard-20`, `rook-9`, `pg2-7`, `johnson-10-3`, `Q_7`, `hadamard-32`) | 0.28x to 0.50x | 0.24x to 0.34x |
-| Projective planes (`pg2-5`, `pg2-7`, `pg2-11`) | 0.30x to 0.62x | 0.28x to 0.59x |
-| Grids and tori (`15x15`, `16x16`, `20x20`, `50x50`) | 0.64x to 0.78x | 0.28x to 0.48x |
-| Sparse random (`random-di-200`, `random-di-1000`, `random-sp-1000` to `random-sp-10000`) | 0.60x to 0.97x | 0.77x to 0.94x |
-| CFI (`cfi-k4` to `cfi-rigid-p20`) and Miyazaki (`mz-4` to `mz-30`) | 0.35x to 0.93x | 0.12x to 0.61x |
-| Large regular and algebraic (`rook-12`, `rook-16`, `johnson-11-3`, `johnson-13-3`, `paley-197`, `paley-313`, `Q_8`, `Q_9`, `hadamard-64`) | 0.39x to 0.99x | 0.35x to 0.94x |
+| `densenauty` (`getcanon = 0`, 37 graphs) | **0.12x** (8.3x faster) | 34 / 37 |
+| `sparsenauty` (`getcanon = 0`, 41 graphs) | **0.27x** (3.7x faster) | 37 / 41 |
+| `Traces` (`getcanon = 0`, 43 undirected graphs) | **0.39x** (2.6x faster) | 36 / 43 |
+| `bliss` (44 graphs) | **0.12x** (8.3x faster) | 42 / 44 |
+| `dejavu` (43 undirected graphs) | **0.60x** (1.67x faster) | 30 / 43 |
+| Fastest canonicalizer (`best canon`, `getcanon = 0`) | **0.66x** (1.52x faster) | 32 / 44 |
+| Fastest of all five solvers (`best all 5`) | **0.86x** (1.16x faster) | 24 / 44 |
 
-Across all 65 graphs in the suite, GraphCombinations is faster than every individual native C/C++ solver (65 / 65 wins against the virtual best of all five solvers, `0.51x` geometric mean against the fastest canonicalizer, `0.52x` against all five). Dedicated `UInt64`, `UInt128`, and 4-word (`256`-bit) bitset kernels with direct CSR loading handle simple graphs up to 256 vertices; a compact 2-queue sparse refinement kernel with `O(n)` structural tree/cycle canonicalization, monotone partition tie-breaking, and incremental Schreier-Sims targeted walks with lazy sifting handles larger and high-symmetry graphs with `0 B` warmed allocations and compact `O(n + m)` cold workspaces (`1.4 MB` at `n = 2000`, `6.5 MB` at `n = 10000`).
+Representative frontier ratios (below 1 means GraphCombinations is faster):
+
+| Graph family | `canonicalize! / best canon` | `canonicalize! / dejavu` | `automorphism_group / dejavu` |
+|---|---:|---:|---:|
+| Dense Paley and Hadamard (`paley-509/733`, `hadamard-84/128`) | 0.39x to 0.88x | 0.39x to 0.93x | 0.32x to 1.58x |
+| Johnson, triangular, rook (`johnson-13..15-3`, `triangular-25`, `rook-20/25`) | 0.40x to 0.81x | 0.56x to 1.48x | 0.71x to 1.67x |
+| 1-WL-blind Latin squares (`latin-cyc-12/20`, `latin-brk-12/16`) | 0.32x to 0.96x | 0.32x to 0.96x | 0.18x to 0.30x |
+| Steiner triple systems (`sts-21/27/33/39`) | 0.16x to 0.45x | 0.16x to 0.45x | 0.09x to 0.25x |
+| Projective and affine planes (`pg2-13/17`, `ag2-11/13`) and `Q_10` | 0.41x to 0.84x | 0.41x to 0.84x | 0.34x to 1.07x |
+| Wreath products (`wreath-K8-C32`, `wreath-K4-C128`, `wreath-K16-C16`) | 0.01x | 0.06x to 0.08x | 0.11x to 0.18x |
+| Pigeonhole, CFI, Miyazaki (`php-10..15`, `cfi-rigid-p50`, `mz-50`, `mz-true-50`) | 0.18x to 0.58x | 0.65x to 1.68x | 0.49x to 2.18x |
+| Large sparse (`bintree-16383`, `grid-100x100`, `torus-100x100`, `random-sp-25k/50k`) | 0.28x to 0.97x | 0.23x to 1.08x | 0.39x to 2.52x |
+
+Dedicated `UInt64`, `UInt128`, 4-word (`256`-bit), and 8-word (`512`-bit) bitset kernels with direct CSR loading and Traces-style step-by-step early trace aborts handle simple dense graphs up to 512 vertices; exact `O(n + m)` true/false twin module quotienting collapses wreath products and twin blowups before search; and a compact 2-queue sparse refinement kernel with 4-way unrolled bitset accumulation, `O(n)` structural tree/cycle canonicalization and minimal wreath generator extraction, unbounded incremental Schreier-Sims targeted walks, and automorphism-only search handles larger and high-symmetry graphs with `0 B` warmed allocations in `canonicalize!`.
 
 ## Reproducing
 

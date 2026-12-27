@@ -4,6 +4,35 @@
 
 ### Changed
 
+- **Fast `automorphism_group` with automorphism-only search and structural/twin fast paths (#294):**
+  added automorphism-only search (`find_canonical = false`) that aborts immediately when a branch
+  diverges from the first-leaf refinement trace, `O(n)` minimal wreath generator extraction for
+  simple trees and cycles (`bintree-16383` in `1.7 ms` with 13 generators), iterated twin module
+  quotienting, single-pass component decomposition, direct `Packed64`/`128`/`256`/`512`/`Queue`
+  dispatch, `known_twin_free` pruning of quadratic target-cell twin scans, and non-redundant
+  Schreier-Sims generator recording. Across a 44-graph frontier suite (`n = 70..50000`) on a
+  single Xeon E5-2680 v3 node, one-shot `automorphism_group` achieves `0.66x` geometric mean vs
+  the fastest canonicalizer (`getcanon = 0`) and `0.60x` vs native `dejavu` (30 / 43 wins).
+- **Traces-style step-by-step mid-refinement early trace abort (#293):** added shallow step-by-step
+  refinement trace recording and mid-refinement early exit to `Packed128`, `Packed256`, and
+  `Packed512`, together with register-only unsplit fast exits and direct 2-way dispatch in the
+  3/4/5-way splitters. This yields 4x to 20x speedups on 1-WL-blind strongly regular graphs
+  (broken Latin squares `latin-brk-12/16` at `0.32x..0.38x`, Steiner triple systems
+  `sts-21/27/33/39` at `0.16x..0.45x` vs the fastest native solver).
+- **Exact `O(n + m)` twin module quotienting and unbounded Schreier-Sims (#292):** added zero-alloc
+  exact true/false twin module quotienting guarded by an isomorphism-invariant degree-diversity
+  filter (delivering 100x speedups over native canonicalizers and 12x to 16x over `dejavu` on
+  wreath products), replaced the fixed 512-permutation Schreier-Sims cap with dynamic
+  `max(4096, 8n)` scaling and a `1024`-step word materialization threshold, and replaced worst-case
+  `O(n^2)` component permutation `QuickSort` with in-place heapsort.
+- **8-word `Packed512` kernel and unrolled dense bitset accumulation (#291):** added an 8-word
+  (`512`-bit) bitset refinement kernel with `UInt16` vertex/undo indices and direct CSR loading for
+  dense `257..512`-vertex simple graphs (`paley-509`, `hadamard-84/128`, `johnson-13/14/15-3`,
+  `rook-20`, `latin-cyc-20`), plus 4-way unrolled bitset accumulation for dense graphs above 512
+  vertices (`paley-733` at `0.88x` vs fastest canonicalizer, `0.93x` vs all five solvers). Across
+  the 44-graph frontier suite (`n = 70..50000`), `canonicalize!` achieves `0.41x` geometric mean
+  (42 / 44 wins) vs the fastest native canonicalizer and `0.55x` (35 / 44 wins) vs all five solvers
+  with `0 B` warmed allocations.
 - **Dedicated `Packed64` kernel and direct CSR bitset loading (#285):** added a single-word
   `UInt64` bitset refinement kernel for simple graphs up to 64 vertices and fused CSR loading with
   word-level BFS connectivity directly into the 64-bit and 128-bit kernels, bypassing intermediate
