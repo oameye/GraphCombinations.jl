@@ -243,13 +243,9 @@ function _kernel!(
             canonicalize_directed_simple!(buffer, kernel, graph, colors)
         catch error
             error isa OverflowError || rethrow()
-            general = kernel.general
-            _canonicalize_directed_queue!(
-                buffer, general, _ensure_queue!(kernel), graph, colors
-            )
+            _canonicalize_directed_queue!(buffer, kernel, graph, colors)
         end
     else
-        general = kernel.general
         queue = _ensure_queue!(kernel)
         _directed_rows_from_edgelist!(
             queue.rows,
@@ -262,7 +258,7 @@ function _kernel!(
             total,
         )
         graph = DirectedSparseGCGraph(total, queue.rows)
-        _canonicalize_directed_queue!(buffer, general, queue, queue.rows, graph, colors)
+        _canonicalize_directed_queue!(buffer, kernel, queue.rows, graph, colors)
     end
     return nothing
 end
@@ -674,13 +670,7 @@ function _canonicalize_components_uniform!(
                     )
                     sparse = DirectedSparseGCGraph(sz, queue.rows)
                     _canonicalize_directed_queue!(
-                        buffer,
-                        general,
-                        queue,
-                        queue.rows,
-                        sparse,
-                        cs.colors;
-                        compute_inverse=false,
+                        buffer, kernel, queue.rows, sparse, cs.colors; compute_inverse=false
                     )
                 end
             end
@@ -877,9 +867,7 @@ function _canonicalize_connected_uniform!(
         sparse = DirectedSparseGCGraph(n, queue.rows)
         general.known_twin_free = twin_free
         try
-            _canonicalize_directed_queue!(
-                buffer, general, queue, queue.rows, sparse, g.colors
-            )
+            _canonicalize_directed_queue!(buffer, kernel, queue.rows, sparse, g.colors)
         finally
             general.known_twin_free = false
         end
@@ -892,6 +880,42 @@ function _canonicalize_connected_uniform!(
     end
 end
 
+function _run_packed_canonical!(
+    ws::CanonicalizationWorkspace,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    buffer::DirectedCanonicalizationBuffer,
+    p::PackedRefinementScratch{N,W,I},
+    g::ColoredMultigraph{D},
+    n::Int,
+    twin_free::Bool,
+) where {N,W,I<:Unsigned,D}
+    if !D && (g.num_edges == n - 1 || g.num_edges == n)
+        ss = ws.structural
+        struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+        if struct_order >= 0
+            return Canonicalization(
+                view(ss.ord, 1:n),
+                view(ss.rank, 1:n),
+                struct_order,
+                view(ss.factors, 1:length(ss.factors)),
+            )
+        end
+    end
+    general = kernel.general
+    general.known_twin_free = twin_free
+    try
+        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
+    finally
+        general.known_twin_free = false
+    end
+    return Canonicalization(
+        view(buffer.canonical_to_old, 1:n),
+        view(buffer.old_to_canonical, 1:n),
+        buffer.automorphism_order,
+        view(general.order_factors, 1:(n + 1)),
+    )
+end
+
 function _canonicalize_uniform_no_twins!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
 ) where {D}
@@ -902,120 +926,36 @@ function _canonicalize_uniform_no_twins!(
         kernel, buffer = ws.kernels[1], ws.buffers[1]
         if n <= 64
             p64 = _ensure_packed64!(kernel)
-            status = _packed64_load_multigraph!(p64, g, n)
+            status = _pb_load_multigraph!(p64, g, n)
             if status == 1
-                if !D && (g.num_edges == n - 1 || g.num_edges == n)
-                    ss = ws.structural
-                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
-                    if struct_order >= 0
-                        return Canonicalization(
-                            view(ss.ord, 1:n),
-                            view(ss.rank, 1:n),
-                            struct_order,
-                            view(ss.factors, 1:length(ss.factors)),
-                        )
-                    end
-                end
-                general = kernel.general
-                general.known_twin_free = twin_free
-                try
-                    _canonicalize_directed_packed64!(buffer, general, p64, n, g.colors)
-                finally
-                    general.known_twin_free = false
-                end
-                return Canonicalization(
-                    view(buffer.canonical_to_old, 1:n),
-                    view(buffer.old_to_canonical, 1:n),
-                    buffer.automorphism_order,
-                    view(general.order_factors, 1:(n + 1)),
-                )
+                return _run_packed_canonical!(ws, kernel, buffer, p64, g, n, twin_free)
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
             end
         elseif n <= 128
             p128 = _ensure_packed128!(kernel)
-            status = _packed128_load_multigraph!(p128, g, n)
+            status = _pb_load_multigraph!(p128, g, n)
             if status == 1
-                if !D && (g.num_edges == n - 1 || g.num_edges == n)
-                    ss = ws.structural
-                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
-                    if struct_order >= 0
-                        return Canonicalization(
-                            view(ss.ord, 1:n),
-                            view(ss.rank, 1:n),
-                            struct_order,
-                            view(ss.factors, 1:length(ss.factors)),
-                        )
-                    end
-                end
-                general = kernel.general
-                general.known_twin_free = twin_free
-                try
-                    _canonicalize_directed_packed128!(buffer, general, p128, n, g.colors)
-                finally
-                    general.known_twin_free = false
-                end
-                return Canonicalization(
-                    view(buffer.canonical_to_old, 1:n),
-                    view(buffer.old_to_canonical, 1:n),
-                    buffer.automorphism_order,
-                    view(general.order_factors, 1:(n + 1)),
-                )
+                return _run_packed_canonical!(ws, kernel, buffer, p128, g, n, twin_free)
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
             end
         elseif n <= 256
             p256 = _ensure_packed256!(kernel)
-            status = _packed256_load_multigraph!(p256, g, n)
+            status = _pb_load_multigraph!(p256, g, n)
             if status == 1
-                if !D && (g.num_edges == n - 1 || g.num_edges == n)
-                    ss = ws.structural
-                    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
-                    if struct_order >= 0
-                        return Canonicalization(
-                            view(ss.ord, 1:n),
-                            view(ss.rank, 1:n),
-                            struct_order,
-                            view(ss.factors, 1:length(ss.factors)),
-                        )
-                    end
-                end
-                general = kernel.general
-                general.known_twin_free = twin_free
-                try
-                    _canonicalize_directed_packed256!(buffer, general, p256, n, g.colors)
-                finally
-                    general.known_twin_free = false
-                end
-                return Canonicalization(
-                    view(buffer.canonical_to_old, 1:n),
-                    view(buffer.old_to_canonical, 1:n),
-                    buffer.automorphism_order,
-                    view(general.order_factors, 1:(n + 1)),
-                )
+                return _run_packed_canonical!(ws, kernel, buffer, p256, g, n, twin_free)
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
             end
         else
             p512 = _ensure_packed512!(kernel)
-            status = _packed512_load_multigraph!(p512, g, n)
+            status = _pb_load_multigraph!(p512, g, n)
             if status == 1
-                general = kernel.general
-                general.known_twin_free = twin_free
-                try
-                    _canonicalize_directed_packed512!(buffer, general, p512, n, g.colors)
-                finally
-                    general.known_twin_free = false
-                end
-                return Canonicalization(
-                    view(buffer.canonical_to_old, 1:n),
-                    view(buffer.old_to_canonical, 1:n),
-                    buffer.automorphism_order,
-                    view(general.order_factors, 1:(n + 1)),
-                )
+                return _run_packed_canonical!(ws, kernel, buffer, p512, g, n, twin_free)
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _canonicalize_components_uniform!(ws, g, n, count)
@@ -1586,9 +1526,7 @@ function _automorphism_group_components_uniform(
                             )] += 1
                         end
                         graph = DirectedGCGraph(sz, dense)
-                        _canonicalize_directed_queue!(
-                            buffer, general, _ensure_queue!(kernel), graph, cs.colors
-                        )
+                        _canonicalize_directed_queue!(buffer, kernel, graph, cs.colors)
                     else
                         queue = _ensure_queue!(kernel)
                         _directed_rows_from_component!(
@@ -1597,8 +1535,7 @@ function _automorphism_group_components_uniform(
                         sparse = DirectedSparseGCGraph(sz, queue.rows)
                         _canonicalize_directed_queue!(
                             buffer,
-                            general,
-                            queue,
+                            kernel,
                             queue.rows,
                             sparse,
                             cs.colors;
@@ -1920,6 +1857,28 @@ function _automorphism_group_from_general(
     return AutomorphismGroup(_directed_reported_order(general), factors, orbits, gens)
 end
 
+function _run_packed_automorphism_group(
+    general::DirectedCanonicalizationWorkspace,
+    buffer::DirectedCanonicalizationBuffer,
+    p::PackedRefinementScratch{N,W,I},
+    g::ColoredMultigraph{D},
+    n::Int,
+    twin_free::Bool,
+)::AutomorphismGroup where {N,W,I<:Unsigned,D}
+    general.recording = true
+    general.find_canonical = false
+    general.known_twin_free = twin_free
+    empty!(general.recorded)
+    try
+        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
+    finally
+        general.recording = false
+        general.find_canonical = true
+        general.known_twin_free = false
+    end
+    return _automorphism_group_from_general(general, n, n)
+end
+
 function _automorphism_group_uniform_no_twins(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, n::Int; twin_free::Bool=false
 )::AutomorphismGroup where {D}
@@ -1943,20 +1902,9 @@ function _automorphism_group_uniform_no_twins(
         general = kernel.general
         if n <= 64
             p64 = _ensure_packed64!(kernel)
-            status = _packed64_load_multigraph!(p64, g, n)
+            status = _pb_load_multigraph!(p64, g, n)
             if status == 1
-                general.recording = true
-                general.find_canonical = false
-                general.known_twin_free = twin_free
-                empty!(general.recorded)
-                try
-                    _canonicalize_directed_packed64!(buffer, general, p64, n, g.colors)
-                finally
-                    general.recording = false
-                    general.find_canonical = true
-                    general.known_twin_free = false
-                end
-                return _automorphism_group_from_general(general, n, n)
+                return _run_packed_automorphism_group(general, buffer, p64, g, n, twin_free)
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _automorphism_group_components_uniform(
@@ -1965,20 +1913,11 @@ function _automorphism_group_uniform_no_twins(
             end
         elseif n <= 128
             p128 = _ensure_packed128!(kernel)
-            status = _packed128_load_multigraph!(p128, g, n)
+            status = _pb_load_multigraph!(p128, g, n)
             if status == 1
-                general.recording = true
-                general.find_canonical = false
-                general.known_twin_free = twin_free
-                empty!(general.recorded)
-                try
-                    _canonicalize_directed_packed128!(buffer, general, p128, n, g.colors)
-                finally
-                    general.recording = false
-                    general.find_canonical = true
-                    general.known_twin_free = false
-                end
-                return _automorphism_group_from_general(general, n, n)
+                return _run_packed_automorphism_group(
+                    general, buffer, p128, g, n, twin_free
+                )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _automorphism_group_components_uniform(
@@ -1987,20 +1926,11 @@ function _automorphism_group_uniform_no_twins(
             end
         elseif n <= 256
             p256 = _ensure_packed256!(kernel)
-            status = _packed256_load_multigraph!(p256, g, n)
+            status = _pb_load_multigraph!(p256, g, n)
             if status == 1
-                general.recording = true
-                general.find_canonical = false
-                general.known_twin_free = twin_free
-                empty!(general.recorded)
-                try
-                    _canonicalize_directed_packed256!(buffer, general, p256, n, g.colors)
-                finally
-                    general.recording = false
-                    general.find_canonical = true
-                    general.known_twin_free = false
-                end
-                return _automorphism_group_from_general(general, n, n)
+                return _run_packed_automorphism_group(
+                    general, buffer, p256, g, n, twin_free
+                )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _automorphism_group_components_uniform(
@@ -2009,20 +1939,11 @@ function _automorphism_group_uniform_no_twins(
             end
         else
             p512 = _ensure_packed512!(kernel)
-            status = _packed512_load_multigraph!(p512, g, n)
+            status = _pb_load_multigraph!(p512, g, n)
             if status == 1
-                general.recording = true
-                general.find_canonical = false
-                general.known_twin_free = twin_free
-                empty!(general.recorded)
-                try
-                    _canonicalize_directed_packed512!(buffer, general, p512, n, g.colors)
-                finally
-                    general.recording = false
-                    general.find_canonical = true
-                    general.known_twin_free = false
-                end
-                return _automorphism_group_from_general(general, n, n)
+                return _run_packed_automorphism_group(
+                    general, buffer, p512, g, n, twin_free
+                )
             elseif status == 0
                 count = _weak_components_multigraph!(ws.components, g)
                 return _automorphism_group_components_uniform(
@@ -2048,7 +1969,7 @@ function _automorphism_group_uniform_no_twins(
     empty!(general.recorded)
     try
         _canonicalize_directed_queue!(
-            buffer, general, queue, queue.rows, sparse, g.colors; compute_inverse=false
+            buffer, kernel, queue.rows, sparse, g.colors; compute_inverse=false
         )
     finally
         general.recording = false
@@ -2119,9 +2040,7 @@ function automorphism_group(g::ColoredMultigraph{D}) where {D}
                 dense[_directed_slot(ws.sources[index], ws.targets[index], total)] += 1
             end
             graph = DirectedGCGraph(total, dense)
-            _canonicalize_directed_queue!(
-                buffer, general, _ensure_queue!(kernel), graph, ws.colors
-            )
+            _canonicalize_directed_queue!(buffer, kernel, graph, ws.colors)
         else
             queue = _ensure_queue!(kernel)
             _directed_rows_from_edgelist!(
@@ -2136,7 +2055,7 @@ function automorphism_group(g::ColoredMultigraph{D}) where {D}
             )
             sparse = DirectedSparseGCGraph(total, queue.rows)
             _canonicalize_directed_queue!(
-                buffer, general, queue, queue.rows, sparse, ws.colors; compute_inverse=false
+                buffer, kernel, queue.rows, sparse, ws.colors; compute_inverse=false
             )
         end
     finally
