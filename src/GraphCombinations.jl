@@ -45,6 +45,8 @@ include("canonical_twins.jl")
 include("canonicalization.jl")
 include("generation_api.jl")
 include("matching_signs.jl")
+include("lattice_clusters.jl")
+include("subgraph_embeddings.jl")
 
 export ColoredGraph,
     ColoredDiGraph,
@@ -90,6 +92,18 @@ export DegreeHistogram,
     allowed_loops,
     source_ports,
     target_ports
+export PeriodicLattice,
+    LatticeCluster,
+    square_lattice,
+    triangular_lattice,
+    honeycomb_lattice,
+    kagome_lattice,
+    cubic_lattice,
+    build_lattice_ball,
+    enumerate_clusters,
+    count_embeddings,
+    nlce_embedding_matrix,
+    nlce_subcluster_weights
 public Canonicalization, ColoredMultigraph
 public ColoredPortState,
     ColoredPortEdge,
