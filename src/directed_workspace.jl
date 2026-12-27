@@ -552,27 +552,25 @@ end
 # `current_path`.
 @inline function _directed_orbit_root(workspace::W, vertex::Int)::Int where {W}
     parent = workspace.orbit_parent
-    root = vertex
-    @inbounds while parent[root] != root
-        root = parent[root]
+    @inbounds while parent[vertex] != vertex
+        p = parent[vertex]
+        parent[vertex] = parent[p]
+        vertex = p
     end
-    @inbounds while parent[vertex] != root
-        next = parent[vertex]
-        parent[vertex] = root
-        vertex = next
-    end
-    return root
+    return vertex
 end
 
 @inline function _directed_orbit_union!(
     workspace::W, left::Int, right::Int
 )::Nothing where {W}
+    parent = workspace.orbit_parent
+    @inbounds parent[left] == parent[right] && return nothing
     left_root = _directed_orbit_root(workspace, left)
     right_root = _directed_orbit_root(workspace, right)
     @inbounds if left_root < right_root
-        workspace.orbit_parent[right_root] = left_root
+        parent[right_root] = left_root
     elseif right_root < left_root
-        workspace.orbit_parent[left_root] = right_root
+        parent[left_root] = right_root
     end
     return nothing
 end
@@ -797,7 +795,7 @@ function _record_directed_workspace_leaf!(
         L = depth - 1
         if _directed_supports_walks(refine!) && L >= 3
             total_targets = @inbounds workspace.target_offsets[depth]
-            if total_targets - L >= 12
+            if total_targets - L >= 7
                 return _directed_run_schreier_sims!(refine!, workspace, graph, depth)
             end
         end
@@ -1184,6 +1182,14 @@ function _search_directed_partition_workspace!(
         return _record_directed_workspace_leaf!(refine!, workspace, graph, depth)
 
     n = graph.num_vertices
+    if depth == 1 && !workspace.recording
+        @inbounds for level in 1:(n + 1)
+            workspace.order_factors[level] = 1
+        end
+        @inbounds for vertex in 1:n
+            workspace.orbit_parent[vertex] = vertex
+        end
+    end
     child_depth = depth + 1
     first_child = 0
     words = cld(n, 64)
@@ -1206,6 +1212,7 @@ function _search_directed_partition_workspace!(
             end
         end
     end
+    child_dirty = false
     @inbounds for member in 1:member_count
         chosen_vertex = workspace.target_members[members + member]
         # Off the first path, the automorphisms found below this node and the stored ones
@@ -1239,6 +1246,10 @@ function _search_directed_partition_workspace!(
         end
         has_earlier_twin && continue
 
+        if child_dirty
+            _directed_restore_parent!(refine!, workspace, child_depth)
+            child_dirty = false
+        end
         _directed_prepare_child!(
             refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
         )
@@ -1256,8 +1267,9 @@ function _search_directed_partition_workspace!(
             if depth == workspace.ss_unwind_to
                 workspace.ss_unwinding = false
             end
+            child_dirty = false
         else
-            _directed_restore_parent!(refine!, workspace, child_depth)
+            child_dirty = true
         end
         resume < depth && return resume
         if on_first_path && workspace.ss_active
@@ -1297,11 +1309,13 @@ function _start_directed_workspace_search!(
     _reset_directed_workspace_search!(workspace)
     workspace.automorphism_order = 1
     workspace.order_overflowed = false
-    @inbounds for level in 1:(n + 1)
-        workspace.order_factors[level] = 1
-    end
-    @inbounds for vertex in 1:n
-        workspace.orbit_parent[vertex] = vertex
+    if workspace.recording
+        @inbounds for level in 1:(n + 1)
+            workspace.order_factors[level] = 1
+        end
+        @inbounds for vertex in 1:n
+            workspace.orbit_parent[vertex] = vertex
+        end
     end
     return nothing
 end

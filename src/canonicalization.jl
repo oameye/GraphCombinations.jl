@@ -325,23 +325,24 @@ end
 function _group_by_component!(offsets, flat, items, key::F, count::Int) where {F}
     resize!(offsets, count + 1)
     fill!(offsets, 0)
-    for item in items
+    @inbounds for item in items
         offsets[key(item) + 1] += 1
     end
-    offsets[1] = 1
-    for c in 1:count
+    @inbounds offsets[1] = 1
+    @inbounds for c in 1:count
         offsets[c + 1] += offsets[c]
     end
     resize!(flat, length(items))
-    for item in items
+    @inbounds for item in items
         c = key(item)
-        flat[offsets[c]] = item
-        offsets[c] += 1
+        p = offsets[c]
+        flat[p] = item
+        offsets[c] = p + 1
     end
-    for c in count:-1:1
+    @inbounds for c in count:-1:1
         offsets[c + 1] = offsets[c]
     end
-    offsets[1] = 1
+    @inbounds offsets[1] = 1
     return nothing
 end
 
@@ -481,12 +482,14 @@ end
 
 @inline function _uniform_edge_colors(g::ColoredMultigraph)::Bool
     ec = g.edge_colors
-    isempty(ec) && return true
+    m = length(ec)
+    m <= 1 && return true
     first_c = @inbounds ec[1]
-    @inbounds for i in 2:length(ec)
-        ec[i] == first_c || return false
+    acc = 0
+    @inbounds @simd for i in 2:m
+        acc |= ec[i] ⊻ first_c
     end
-    return true
+    return iszero(acc)
 end
 
 function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph)::Int
@@ -506,8 +509,14 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
         lo > hi && continue
         a = _find_root(parent, u)
         for idx in lo:hi
-            pv = parent[targets[idx]]
+            v = targets[idx]
+            pv = parent[v]
             pv == a && continue
+            if pv == v && a < v
+                parent[v] = a
+                (unions += 1) == n - 1 && return 1
+                continue
+            end
             b = _find_root(parent, pv)
             a == b && continue
             if a < b
@@ -522,9 +531,11 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
     count = 0
     component = cs.component
     resize!(component, n)
+    # Every union sets `parent[larger] = smaller`, so `parent[v] <= v` holds for all `v`.
+    # Scanning `1:n` in order therefore labels every component in one lookup with no traversal.
     @inbounds for v in 1:n
-        root = _find_root(parent, v)
-        component[v] = root == v ? (count += 1) : component[root]
+        p = parent[v]
+        component[v] = p == v ? (count += 1) : component[p]
     end
     return count
 end
@@ -610,7 +621,13 @@ function _canonicalize_components_uniform!(
                     )
                     sparse = DirectedSparseGCGraph(sz, queue.rows)
                     _canonicalize_directed_queue!(
-                        buffer, general, queue, queue.rows, sparse, cs.colors
+                        buffer,
+                        general,
+                        queue,
+                        queue.rows,
+                        sparse,
+                        cs.colors;
+                        compute_inverse=false,
                     )
                 end
             end
@@ -627,32 +644,52 @@ function _canonicalize_components_uniform!(
         cs.certificate_offsets[c] = length(certificates) + 1
         push!(certificates, sz)
         if @inbounds size_counts[sz] > 1
-            @inbounds for i in 1:sz
-                push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-            end
-            @inbounds for i in 1:sz
-                cs.local_index[cs.canonical[first_v + i - 1]] = i
-            end
-            count_slot = length(certificates) + 1
-            push!(certificates, 0)
-            first_edge = length(certificates) + 1
-            @inbounds for i in 1:sz
-                u = cs.vertices[first_v + i - 1]
-                cu = cs.local_index[u]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    v = targets[idx]
-                    cv = cs.local_index[v]
-                    m = mults[idx]
-                    code1 = (cu - 1) * sz + cv
-                    code2 = (cv - 1) * sz + cu
-                    for _ in 1:m
-                        push!(certificates, code1)
-                        (!D && u != v) && push!(certificates, code2)
+            if sz == 1
+                u = @inbounds cs.canonical[first_v]
+                push!(certificates, @inbounds gcolors[u])
+                # Self-loops on a 1-vertex component (if any).
+                lo = @inbounds offsets[u]
+                hi = @inbounds offsets[u + 1] - 1
+                if lo > hi
+                    push!(certificates, 0)
+                else
+                    cnt = 0
+                    @inbounds for idx in lo:hi
+                        cnt += mults[idx]
+                    end
+                    push!(certificates, cnt)
+                    for _ in 1:cnt
+                        push!(certificates, 1)
                     end
                 end
+            else
+                @inbounds for i in 1:sz
+                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+                end
+                @inbounds for i in 1:sz
+                    cs.local_index[cs.canonical[first_v + i - 1]] = i
+                end
+                count_slot = length(certificates) + 1
+                push!(certificates, 0)
+                first_edge = length(certificates) + 1
+                @inbounds for i in 1:sz
+                    u = cs.vertices[first_v + i - 1]
+                    cu = cs.local_index[u]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        v = targets[idx]
+                        cv = cs.local_index[v]
+                        m = mults[idx]
+                        code1 = (cu - 1) * sz + cv
+                        code2 = (cv - 1) * sz + cu
+                        for _ in 1:m
+                            push!(certificates, code1)
+                            (!D && u != v) && push!(certificates, code2)
+                        end
+                    end
+                end
+                @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
+                sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
             end
-            @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
-            sort!(view(certificates, first_edge:length(certificates)); alg=QuickSort)
         end
     end
     cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
@@ -830,7 +867,7 @@ function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) w
             view(ss.ord, 1:1), view(ss.rank, 1:1), 1, view(ss.factors, 1:0)
         )
     end
-    if n <= 256
+    if n <= 128 || (n <= 256 && (D || 2 * g.num_edges > 4 * n))
         _reserve!(ws, n)
         kernel, buffer = ws.kernels[1], ws.buffers[1]
         if n <= 64

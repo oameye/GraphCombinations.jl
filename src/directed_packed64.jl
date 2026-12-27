@@ -361,7 +361,6 @@ end
 
     in_rows = p64.in_rows
     keys = p64.keys
-    scale = n + 1
     k1 = iszero(untouched) ? -1 : 0
     k2 = -1
     more_than_two = false
@@ -370,7 +369,7 @@ end
     @inbounds while !iszero(m)
         u = trailing_zeros(m) + 1
         m &= m - UInt64(1)
-        k = count_ones(out_rows[u] & splitter) * scale + count_ones(in_rows[u] & splitter)
+        k = (count_ones(out_rows[u] & splitter) << 7) | count_ones(in_rows[u] & splitter)
         keys[u] = k
         min_k = min(min_k, k)
         if k != k1 && k != k2
@@ -413,7 +412,7 @@ end
     @inbounds while !iszero(m2)
         tz = trailing_zeros(m2)
         m2 &= m2 - UInt64(1)
-        ok = keys[tz + 1] ÷ scale
+        ok = keys[tz + 1] >> 7
         min_out = min(min_out, ok)
         max_out = max(max_out, ok)
         buckets[ok + 1] |= UInt64(1) << tz
@@ -833,7 +832,10 @@ function _packed64_refine!(
     ns = p64.non_singletons
     if iszero(ns)
         p64.target = 0
-        p64.code = reinterpret(Int, (trace ⊻ (n % UInt64)) * 0x100000001b3)
+        h = (trace ⊻ (n % UInt64)) * 0x100000001b3
+        p64.code = reinterpret(
+            Int, ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     else
         target = if depth <= 100 && !iszero(ns & (ns - UInt64(1)))
             _packed64_best_cell(p64)
@@ -854,8 +856,11 @@ function _packed64_refine!(
             best
         end
         h = (trace ⊻ p64.cell_starts) * 0x100000001b3
+        h = (h ⊻ (p64.num_cells % UInt64)) * 0x100000001b3
         p64.target = target
-        p64.code = reinterpret(Int, (h ⊻ (p64.num_cells % UInt64)) * 0x100000001b3)
+        p64.code = reinterpret(
+            Int, ((p64.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        )
     end
     workspace.refinement_rounds += 1
     return nothing
@@ -1239,16 +1244,23 @@ function _packed64_load_multigraph!(
         end
         frontier = next & ~visited
         visited |= frontier
+        visited == all_mask && break
     end
     visited == all_mask || return 0
     max_deg = 0
     sym = true
-    @inbounds for v in 1:n
-        r = out_rows[v]
-        d = count_ones(r)
-        d > max_deg && (max_deg = d)
-        if D && r != in_rows[v]
-            sym = false
+    if D
+        @inbounds for v in 1:n
+            d = offsets[v + 1] - offsets[v]
+            d > max_deg && (max_deg = d)
+            if sym && out_rows[v] != in_rows[v]
+                sym = false
+            end
+        end
+    else
+        @inbounds for v in 1:n
+            d = count_ones(out_rows[v])
+            d > max_deg && (max_deg = d)
         end
     end
     p64.symmetric = !D || sym

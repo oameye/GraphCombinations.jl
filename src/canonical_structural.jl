@@ -761,6 +761,7 @@ function _try_canonicalize_structural_component!(
     @inbounds for i in 1:sz
         u = comp_vertices[first_v + i - 1]
         m += offsets[u + 1] - offsets[u]
+        m > sz && return -1
     end
     if !D
         (m == sz - 1 || (sz >= 3 && m == sz)) || return -1
