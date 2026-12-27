@@ -1,0 +1,13 @@
+name = "GraphCombinationsCABI"
+uuid = "503ff2f5-763c-43a1-9eda-63fb63d79d09"
+authors = ["Orjan Ameye <orjan.ameye@hotmail.com>"]
+version = "0.1.0"
+
+[deps]
+GraphCombinations = "d653b97f-30d3-4d96-b482-58626fc91258"
+
+[sources]
+GraphCombinations = {path = ".."}
+
+[compat]
+julia = "1.12"
