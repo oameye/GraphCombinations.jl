@@ -1,27 +1,38 @@
-# # $ϕ^4$ Feynman Diagram Topologies
+# # $\phi^4$ Feynman Diagram Topologies
 #
-# This example demonstrates how to compute the unique, connected Feynman diagram topologies
-# for a scalar phi-four theory using the `GraphCombinations.jl` package.
+# This example computes the unique connected Feynman diagram topologies for scalar $\phi^4$
+# theory using `GraphCombinations.jl`, verifies their exact Wick weights and symmetry factors
+# from first through fourth order, and draws the resulting diagrams with `GraphMakie`.
 
-# In field theory one often want to compute the correlation function of some interaction lagrangian $\mathcal{L}_\mathrm{int}$. To do this one computes the average to k-th order in $\mathcal{L}_\mathrm{int}$: $\langle \phi(1) \bar{\phi}(2) \mathcal{L}_\mathrm{int}^k \rangle_0$, where the zero underscipt indicates that the correlator is dressed by the linear part of the system. $\bar{\phi}(2)$ indicates that a excitation in the field $\phi$ is created at position 2 and $\bar{\phi}(1)$ a excitation being destroyed at position 1. The internal interaction processes are determined by $\mathcal{L}_\mathrm{int}$.
+# In perturbative quantum field theory, the two-point correlation function at $k$-th order in an
+# interaction Lagrangian $\mathcal{L}_\mathrm{int}$ is given by the free-theory expectation value
+# $\langle \phi(1)\,\bar{\phi}(2)\,\mathcal{L}_\mathrm{int}^k \rangle_0$, where the subscript
+# $0$ denotes averaging with respect to the quadratic (non-interacting) action. Here
+# $\bar{\phi}(2)$ creates an excitation at position $2$ and $\phi(1)$ annihilates an excitation
+# at position $1$, while the internal interaction vertices are determined by
+# $\mathcal{L}_\mathrm{int}$.
 
-# Wick theorem allows us to represent in terms of the Feynman diagrams, by rewriting the average at k-th order in terms of two-point correlators. The Feynman diagrams are represented by a graph where the external legs correspond to the incoming and outgoing particle and the internal edges correspond to the interaction vertices.
+# Wick's theorem rewrites the $k$-th order correlator as a sum of products of two-point
+# propagators, represented by Feynman diagrams whose external legs correspond to the incoming and
+# outgoing particles and whose internal vertices represent interactions.
 
-# In this example we will compute the topologies for the $\phi^4$ theory, i.e., $\mathcal{L}_\mathrm{int} = \frac{\lambda}{4!} \bar{\phi}^2 \phi^2$. Hence, the graphs/diagram ar made of 2 vertices of degree 1 (external legs) and k vertices of degree 4 (interaction vertices).
+# For scalar $\phi^4$ theory, $\mathcal{L}_\mathrm{int} = \frac{\lambda}{4!}\phi^4$, each
+# $k$-th order propagator diagram consists of $2$ vertices of degree $1$ (the fixed external
+# legs) and $k$ vertices of degree $4$ (the interchangeable interaction vertices). We enumerate
+# all non-isomorphic topologies for the lowest orders of perturbation theory.
 
-# We will compute al possible feynman diagram topologies for the first orders of the theory.
-
-using GraphCombinations, GraphMakie, CairoMakie
+using GraphCombinations, Graphs, GraphMakie, CairoMakie
 import GraphMakie.NetworkLayout as NL
-import GraphMakie.Graphs
 
-# `generate_graphs` returns each topology as a `ColoredGraph`, a multigraph. GraphMakie draws any
-# Graphs.jl graph, so we wrap the edge list, each edge repeated by its multiplicity, and bend
-# parallel edges apart.
+# `generate_graphs` returns each topology as a `ColoredGraph`, which may contain parallel edges
+# and self-loops. `GraphMakie` draws any `Graphs.AbstractGraph`, so we wrap the expanded edge
+# multiset and curve parallel edges apart for readability.
+
 struct Drawable <: Graphs.AbstractGraph{Int}
     n::Int
     edges::Vector{Graphs.SimpleEdge{Int}}
 end
+
 function Drawable(graph)
     edges = [
         Graphs.SimpleEdge(e.src, e.dst) for e in edge_entries(graph) for
@@ -29,6 +40,7 @@ function Drawable(graph)
     ]
     return Drawable(num_vertices(graph), edges)
 end
+
 Graphs.nv(g::Drawable) = g.n
 Graphs.ne(g::Drawable) = length(g.edges)
 Graphs.vertices(g::Drawable) = Base.OneTo(g.n)
@@ -36,15 +48,19 @@ Graphs.edges(g::Drawable) = g.edges
 Graphs.edgetype(::Drawable) = Graphs.SimpleEdge{Int}
 Graphs.is_directed(::Type{Drawable}) = false
 Graphs.has_vertex(g::Drawable, v::Integer) = 1 <= v <= g.n
+
 function Graphs.has_edge(g::Drawable, u::Integer, v::Integer)
     return any(e -> (e.src, e.dst) in ((u, v), (v, u)), g.edges)
 end
+
 function Graphs.outneighbors(g::Drawable, v::Integer)
     return unique!([e.src == v ? e.dst : e.src for e in g.edges if v in (e.src, e.dst)])
 end
+
 Graphs.inneighbors(g::Drawable, v::Integer) = Graphs.outneighbors(g, v)
 
-# Parallel edges get curvatures spread evenly around zero.
+# Parallel edges receive curvatures spaced symmetrically around zero.
+
 function curve_distances(graph; inc=0.25)
     distances = Float64[]
     for e in edge_entries(graph)
@@ -72,17 +88,18 @@ function draw!(ax, graph)
 end
 
 # ## First Order
-# As discussed above the diagrams to first order will have 2 external legs (degree 1) and 1 interaction vertex with degree 4.
+#
+# At first order, each diagram has $2$ external legs (degree $1$) and $1$ interaction vertex
+# (degree $4$).
 
 p1 = DegreeHistogram([2, 0, 0, 1])
 topologies_order1 = generate_graphs(p1, Connected)
 
-# Only one topology is possible for the first order.
+# Only a single connected topology exists at first order (the tadpole). Each result holds the
+# canonical graph and its exact Wick weight `r.weight`, from which the symmetry factor
+# $S = \mathrm{combinatoric\_factor}(p) / w$ follows directly.
 
-# Each result holds the canonical graph and its weight, the number of Wick contractions that
-# give this topology. The symmetry factor follows from the weight.
-
-r = first(topologies_order1)
+r = only(topologies_order1)
 symmetry_factor(p1, r)
 #-
 f = Figure(; size=(300, 300))
@@ -90,12 +107,15 @@ draw!(Axis(f[1, 1]), r.graph)
 f
 
 # ## Second Order
+#
+# At second order, the diagrams have $2$ external legs (degree $1$) and $2$ interaction vertices
+# of degree $4$.
 
-# In second order the graphs will have to 2 external legs (degree 1) and 2 interaction vertices of degree 4.
 p2 = DegreeHistogram([2, 0, 0, 2])
 topologies_order2 = generate_graphs(p2, Connected)
 
-# Hence, if we need to draw all diagrams to second order, we need to consider all three topologies.
+# There are three connected topologies at second order (the double tadpole, the cactus, and the
+# sunset diagram).
 
 f = Figure(; size=(500, 500))
 axs = map(i -> Axis(f[i, 1]), 1:3)
@@ -109,7 +129,8 @@ f
 p3 = DegreeHistogram([2, 0, 0, 3])
 topologies_order3 = generate_graphs(p3, Connected)
 
-# For third order, we find 10 diagrams and that is why you will not easy find third order calculation in field theory :p .
+# At third order, there are $10$ connected topologies, which explains why hand calculations in
+# $\phi^4$ perturbation theory rarely go past two loops.
 
 f = Figure(; size=(500, 500))
 axs_idx = [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3), (4, 1)]
@@ -118,3 +139,37 @@ for (i, ax) in pairs(axs)
     draw!(ax, topologies_order3[i].graph)
 end
 f
+
+# ## First Through Fourth Order Verification
+#
+# By Wick's theorem, summing `r.weight` over all (`AnyConnectivity`) diagrams of order $k$ must
+# equal the exact number of pairings of $4k + 2$ half-edges, $(4k + 1)!!$, and for every subset
+# of topologies the sum of reciprocal symmetry factors $\sum_r 1/S_r$ must match
+# $\left(\sum_r w_r\right) / \mathrm{combinatoric\_factor}(p)$ exactly in rational arithmetic.
+
+double_factorial(n::Int) = prod(big(1):2:big(n))
+
+summary_rows = NamedTuple[]
+for order in 1:4
+    p = DegreeHistogram([2, 0, 0, order])
+    conn = generate_graphs(p, Connected)
+    all_topos = generate_graphs(p, AnyConnectivity)
+    cf = combinatoric_factor(p)
+    wick_total = double_factorial(4 * order + 1)
+    weight_sum_ok = sum(r.weight for r in all_topos) == wick_total
+    inv_sym_sum = sum(1 // symmetry_factor(p, r) for r in conn)
+    inv_sym_ok = inv_sym_sum == sum(r.weight for r in conn) // cf
+    @assert weight_sum_ok && inv_sym_ok
+    push!(
+        summary_rows,
+        (;
+            order,
+            connected=length(conn),
+            all_topologies=length(all_topos),
+            combinatoric_factor=cf,
+            weight_sum_ok,
+            inv_sym_ok,
+        ),
+    )
+end
+summary_rows
