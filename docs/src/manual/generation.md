@@ -94,6 +94,8 @@ enumerate_clusters
 count_embeddings
 nlce_embedding_matrix
 nlce_subcluster_weights
+```
+
 ## Physics pruning and irreducibility
 
 Generated diagrams can be filtered by topological irreducibility (1PI and 2PI), tadpole absence, girth, multiplicity, and degree bounds in linear time using a reusable [`PruningScratch`](@ref).
