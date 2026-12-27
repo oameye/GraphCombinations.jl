@@ -422,3 +422,26 @@ end
         @test canonical_form(gp, cp) == cf
     end
 end
+
+@testset "Packed512 dense canonicalization (257..512)" begin
+    rng = Random.MersenneTwister(291)
+    p = 313
+    qr = Set(mod(x^2, p) for x in 1:(p - 1))
+    paley = ColoredGraph(
+        ones(Int, p), [i => j for i in 1:p for j in (i + 1):p if mod(j - i, p) in qr]
+    )
+    dir_edges = [i => j for i in 1:300 for j in 1:300 if i != j && rand(rng) < 0.06]
+    dir_graph = ColoredDiGraph([mod1(i, 3) for i in 1:300], dir_edges)
+    ws = CanonicalizationWorkspace()
+    for (g, expected_order) in ((paley, big(48828)), (dir_graph, big(1)))
+        c = copy(canonicalize!(ws, g))
+        allocated = @allocated canonicalize!(ws, g)
+        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test group_order(c) == expected_order
+        cf = canonical_form(g, c)
+        gp = relabel(g, Random.randperm(rng, num_vertices(g)))
+        cp = copy(canonicalize!(ws, gp))
+        @test group_order(cp) == expected_order
+        @test canonical_form(gp, cp) == cf
+    end
+end

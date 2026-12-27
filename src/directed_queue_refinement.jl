@@ -145,9 +145,10 @@ struct DirectedQueueRefinementScratch
     code::Base.RefValue{Int}
     # Commutative split accumulator for the current splitter round.
     round_hash::Base.RefValue{UInt64}
-    # Packed multi-word refinement scratch (lazily allocated for simple graphs <= 256).
+    # Packed multi-word refinement scratch (lazily allocated for simple graphs <= 512).
     packed128::Vector{Packed128RefinementScratch}
     packed256::Vector{Packed256RefinementScratch}
+    packed512::Vector{Packed512RefinementScratch}
 end
 
 function DirectedQueueRefinementScratch(capacity::Integer)
@@ -192,6 +193,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         Ref(UInt64(0)),
         Packed128RefinementScratch[],
         Packed256RefinementScratch[],
+        Packed512RefinementScratch[],
     )
 end
 
@@ -1033,7 +1035,7 @@ end
         return touched_count
     end
     words = rows.words
-    bit_thresh = words <= 8 ? 8 : 4
+    bit_thresh = words <= 8 ? 8 : 6
     if rows.bits && bit_thresh * splitter_size * rows.edges_per_vertex > n * words
         _ensure_row_bits!(rows)
         # A large splitter: each vertex outside the singleton cells counts its neighbors in
@@ -1126,9 +1128,22 @@ end
                 @inbounds for vertex in 1:n
                     iszero(vstart[vertex]) && continue
                     offset = (vertex - 1) * words
-                    out_key = 0
-                    for word in 1:words
-                        out_key += count_ones(out_bits[offset + word] & splitter_bits[word])
+                    k1 = 0
+                    k2 = 0
+                    k3 = 0
+                    k4 = 0
+                    w = 1
+                    while w + 3 <= words
+                        k1 += count_ones(out_bits[offset + w] & splitter_bits[w])
+                        k2 += count_ones(out_bits[offset + w + 1] & splitter_bits[w + 1])
+                        k3 += count_ones(out_bits[offset + w + 2] & splitter_bits[w + 2])
+                        k4 += count_ones(out_bits[offset + w + 3] & splitter_bits[w + 3])
+                        w += 4
+                    end
+                    out_key = (k1 + k2) + (k3 + k4)
+                    while w <= words
+                        out_key += count_ones(out_bits[offset + w] & splitter_bits[w])
+                        w += 1
                     end
                     iszero(out_key) && continue
                     touched_count += 1
@@ -1141,12 +1156,26 @@ end
             @inbounds for vertex in 1:n
                 iszero(vstart[vertex]) && continue
                 offset = (vertex - 1) * words
-                out_key = 0
-                in_key = 0
-                for word in 1:words
-                    sb = splitter_bits[word]
-                    out_key += count_ones(out_bits[offset + word] & sb)
-                    in_key += count_ones(in_bits[offset + word] & sb)
+                ok1 = 0
+                ok2 = 0
+                ik1 = 0
+                ik2 = 0
+                w = 1
+                while w + 1 <= words
+                    sb1 = splitter_bits[w]
+                    sb2 = splitter_bits[w + 1]
+                    ok1 += count_ones(out_bits[offset + w] & sb1)
+                    ok2 += count_ones(out_bits[offset + w + 1] & sb2)
+                    ik1 += count_ones(in_bits[offset + w] & sb1)
+                    ik2 += count_ones(in_bits[offset + w + 1] & sb2)
+                    w += 2
+                end
+                out_key = ok1 + ok2
+                in_key = ik1 + ik2
+                if w <= words
+                    sb = splitter_bits[w]
+                    out_key += count_ones(out_bits[offset + w] & sb)
+                    in_key += count_ones(in_bits[offset + w] & sb)
                 end
                 iszero(out_key) && iszero(in_key) && continue
                 touched_count += 1
@@ -3381,6 +3410,70 @@ function _packed256_prepare!(
     return nothing
 end
 
+function _packed512_prepare!(
+    p512::Packed512RefinementScratch, rows::DirectedSparseRows, n::Int
+)::Nothing
+    p512.symmetric = rows.symmetric
+    p512.max_out_degree = rows.max_out_degree
+    p512.n = n
+    out_rows = p512.out_rows
+    in_rows = p512.in_rows
+    if rows.bits_ready && rows.words == 8
+        ob = rows.out_bits
+        @inbounds for v in 1:n
+            off = (v - 1) * 8
+            out_rows[v] = (
+                ob[off + 1],
+                ob[off + 2],
+                ob[off + 3],
+                ob[off + 4],
+                ob[off + 5],
+                ob[off + 6],
+                ob[off + 7],
+                ob[off + 8],
+            )
+        end
+        if !rows.symmetric
+            ib = rows.in_bits
+            @inbounds for v in 1:n
+                off = (v - 1) * 8
+                in_rows[v] = (
+                    ib[off + 1],
+                    ib[off + 2],
+                    ib[off + 3],
+                    ib[off + 4],
+                    ib[off + 5],
+                    ib[off + 6],
+                    ib[off + 7],
+                    ib[off + 8],
+                )
+            end
+        end
+    else
+        out_u64 = reinterpret(UInt64, out_rows)
+        fill!(view(out_u64, 1:(8 * n)), UInt64(0))
+        @inbounds for v in 1:n
+            base = (v - 1) * 8
+            for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
+                t0 = rows.out_targets[edge] - 1
+                out_u64[base + (t0 >> 6) + 1] |= UInt64(1) << (t0 & 63)
+            end
+        end
+        if !rows.symmetric
+            in_u64 = reinterpret(UInt64, in_rows)
+            fill!(view(in_u64, 1:(8 * n)), UInt64(0))
+            @inbounds for v in 1:n
+                base = (v - 1) * 8
+                for edge in rows.in_offsets[v]:(rows.in_offsets[v + 1] - 1)
+                    s0 = rows.in_sources[edge] - 1
+                    in_u64[base + (s0 >> 6) + 1] |= UInt64(1) << (s0 & 63)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
 """
 Exact canonicalization of any directed multigraph with the general search, refined by a
 splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
@@ -3424,6 +3517,17 @@ function _canonicalize_directed_queue!(
         _packed256_prepare!(p256, rows, n)
         _search_directed_partition_workspace!(
             _DirectedPacked256Refine(p256), workspace, graph, 1, true, 0
+        )
+    elseif 257 <= n <= 512 &&
+        rows.simple &&
+        (!rows.symmetric ? rows.edges_per_vertex > 8 : rows.edges_per_vertex > 12)
+        if isempty(scratch.packed512)
+            push!(scratch.packed512, Packed512RefinementScratch(length(scratch.lab)))
+        end
+        p512 = @inbounds scratch.packed512[1]
+        _packed512_prepare!(p512, rows, n)
+        _search_directed_partition_workspace!(
+            _DirectedPacked512Refine(p512), workspace, graph, 1, true, 0
         )
     else
         _search_directed_partition_workspace!(
