@@ -2175,7 +2175,7 @@ function _replay_and_expand!(
     return nothing
 end
 
-function _choose_split_depth(total_edges::Int)::Int
+function _ccp_edge_choose_split_depth(total_edges::Int)::Int
     total_edges <= 2 && return total_edges
     return min(max(2, div(total_edges, 3)), min(total_edges - 1, 4))
 end
@@ -2186,7 +2186,7 @@ function _collect_frontier(
     ws = _AugmentationWorkspace(spec)
     frontier = _FrontierNode[]
     path = NTuple{3,Int}[]
-    split_depth = _choose_split_depth(spec.total_edges)
+    split_depth = _ccp_edge_choose_split_depth(spec.total_edges)
     y_active = _build_active_graph!(ws, spec)
     G_root = automorphism_group!(ws.canon_ws, y_active)
     _collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_root)
