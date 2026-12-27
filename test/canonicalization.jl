@@ -903,3 +903,156 @@ end
     G_big2 = automorphism_group(k22_22)
     @test group_order(restrict_to(G_big2, 1:22)) == factorial(big(22))
 end
+@testset "Frontier kernels: queue trace abort, walk leaf hashing, blueprint replay, shallow BFS" begin
+    rng = Random.MersenneTwister(305)
+
+    function make_sp4(q::Int)
+        pts = NTuple{4,Int}[]
+        for a in 0:(q - 1), b in 0:(q - 1), c in 0:(q - 1), d in 0:(q - 1)
+            (a == 0 && b == 0 && c == 0 && d == 0) && continue
+            nz = a != 0 ? a : (b != 0 ? b : (c != 0 ? c : d))
+            nz == 1 && push!(pts, (a, b, c, d))
+        end
+        n = length(pts)
+        edges = Pair{Int,Int}[]
+        for i in 1:n, j in (i + 1):n
+            x, y = pts[i], pts[j]
+            mod(x[1] * y[2] - x[2] * y[1] + x[3] * y[4] - x[4] * y[3], q) == 0 &&
+                push!(edges, i => j)
+        end
+        return ColoredGraph(ones(Int, n), edges)
+    end
+
+    function make_rook(s::Int)
+        idx(r, c) = (r - 1) * s + c
+        edges = Pair{Int,Int}[]
+        for r in 1:s, c in 1:s
+            for c2 in (c + 1):s
+                push!(edges, idx(r, c) => idx(r, c2))
+            end
+            for r2 in (r + 1):s
+                push!(edges, idx(r, c) => idx(r2, c))
+            end
+        end
+        return ColoredGraph(ones(Int, s * s), edges)
+    end
+
+    function make_php(m::Int)
+        holes = m - 1
+        nvars = m * holes
+        n_pigeon_cl = m
+        n_hole_cl = holes * (m * (m - 1) ÷ 2)
+        n = 2 * nvars + n_pigeon_cl + n_hole_cl
+        colors = Vector{Int}(undef, n)
+        fill!(view(colors, 1:(2 * nvars)), 1)
+        fill!(view(colors, (2 * nvars + 1):(2 * nvars + n_pigeon_cl)), 2)
+        fill!(view(colors, (2 * nvars + n_pigeon_cl + 1):n), 3)
+        edges = Pair{Int,Int}[]
+        pos_v(i, j) = (i - 1) * holes + j
+        neg_v(i, j) = nvars + (i - 1) * holes + j
+        for i in 1:m, j in 1:holes
+            push!(edges, pos_v(i, j) => neg_v(i, j))
+        end
+        for i in 1:m
+            cl = 2 * nvars + i
+            for j in 1:holes
+                push!(edges, pos_v(i, j) => cl)
+            end
+        end
+        cl = 2 * nvars + n_pigeon_cl
+        for j in 1:holes, i1 in 1:m, i2 in (i1 + 1):m
+            cl += 1
+            push!(edges, neg_v(i1, j) => cl)
+            push!(edges, neg_v(i2, j) => cl)
+        end
+        return ColoredGraph(colors, edges)
+    end
+
+    function make_latin_brk12()
+        k = 12
+        h = 6
+        tbl = [mod(r + c, k) for r in 0:(k - 1), c in 0:(k - 1)]
+        tbl[1, 1], tbl[1, h + 1] = tbl[1, h + 1], tbl[1, 1]
+        tbl[h + 1, 1], tbl[h + 1, h + 1] = tbl[h + 1, h + 1], tbl[h + 1, 1]
+        tbl[2, 2], tbl[2, h + 2] = tbl[2, h + 2], tbl[2, 2]
+        tbl[h + 2, 2], tbl[h + 2, h + 2] = tbl[h + 2, h + 2], tbl[h + 2, 2]
+        edges = Pair{Int,Int}[]
+        for r1 in 0:(k - 1), c1 in 0:(k - 1)
+            u = r1 * k + c1 + 1
+            s1 = tbl[r1 + 1, c1 + 1]
+            for r2 in 0:(k - 1), c2 in 0:(k - 1)
+                v = r2 * k + c2 + 1
+                v <= u && continue
+                (r1 == r2 || c1 == c2 || s1 == tbl[r2 + 1, c2 + 1]) && push!(edges, u => v)
+            end
+        end
+        return ColoredGraph(ones(Int, k * k), edges)
+    end
+
+    function make_sts_bose(t::Int)
+        m = 2t + 1
+        inv2 = t + 1
+        qop(x, y) = mod((x + y) * inv2, m)
+        vid(x, i) = i * m + x + 1
+        blocks = NTuple{3,Int}[]
+        for x in 0:(m - 1)
+            push!(blocks, (vid(x, 0), vid(x, 1), vid(x, 2)))
+        end
+        for i in 0:2
+            ni = mod(i + 1, 3)
+            for x in 0:(m - 1), y in (x + 1):(m - 1)
+                push!(blocks, (vid(x, i), vid(y, i), vid(qop(x, y), ni)))
+            end
+        end
+        nb = length(blocks)
+        edges = Pair{Int,Int}[]
+        for a in 1:nb, b in (a + 1):nb
+            blk_a, blk_b = blocks[a], blocks[b]
+            if blk_a[1] == blk_b[1] ||
+                blk_a[1] == blk_b[2] ||
+                blk_a[1] == blk_b[3] ||
+                blk_a[2] == blk_b[1] ||
+                blk_a[2] == blk_b[2] ||
+                blk_a[2] == blk_b[3] ||
+                blk_a[3] == blk_b[1] ||
+                blk_a[3] == blk_b[2] ||
+                blk_a[3] == blk_b[3]
+                push!(edges, a => b)
+            end
+        end
+        return ColoredGraph(ones(Int, nb), edges)
+    end
+
+    function make_paley(p::Int)
+        qr = Set(mod(x * x, p) for x in 1:(p - 1))
+        edges = [u => v for u in 1:p for v in (u + 1):p if mod(v - u, p) in qr]
+        return ColoredGraph(ones(Int, p), edges)
+    end
+
+    cases = (
+        ("sp4-5", make_sp4(5), big(9360000), 3),
+        ("sp4-7", make_sp4(7), big(276595200), 2),
+        ("rook-20", make_rook(20), big(2) * factorial(big(20))^2, 3),
+        ("rook-25", make_rook(25), big(2) * factorial(big(25))^2, 3),
+        ("php-12", make_php(12), factorial(big(12)) * factorial(big(11)), 3),
+        ("php-15", make_php(15), factorial(big(15)) * factorial(big(14)), 2),
+        ("latin-brk-12", make_latin_brk12(), big(32), 3),
+        ("sts-15", make_sts_bose(2), big(60), 3),
+        ("paley-733", make_paley(733), big(733) * big(366), 2),
+    )
+
+    for (label, g, expected_order, trials) in cases
+        ws = CanonicalizationWorkspace()
+        c = copy(canonicalize!(ws, g))
+        allocated = @allocated canonicalize!(ws, g)
+        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test group_order(c) == expected_order
+        cf = canonical_form(g, c)
+        for _ in 1:trials
+            gp = relabel(g, Random.randperm(rng, num_vertices(g)))
+            cp = copy(canonicalize!(ws, gp))
+            @test group_order(cp) == expected_order
+            @test canonical_form(gp, cp) == cf
+        end
+    end
+end

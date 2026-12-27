@@ -64,6 +64,7 @@ function _ss_prepare!(
     ss.num_perms = 0
     ss.level_depth = L
     ss.unioned_above = L + 1
+    ss.walk_leaf_ready = false
     if ss.perm_cap < 32 || length(ss.perms) < 32 * n
         ss.perm_cap = max(ss.perm_cap, 32)
         resize!(ss.perms, ss.perm_cap * n)
@@ -562,6 +563,89 @@ function _ss_mark_dead_orbit!(
     return nothing
 end
 
+# Birthday-paradox open-addressed hash table of non-automorphic walk leaves: when two walks
+# land on isomorphic leaves with the same hash, their map `h[stored_inv[pos]] = cur_inv[pos]`
+# is a verified automorphism fixing `first_path[1:(min(d0, stored_d0) - 1)]`.
+function _ss_walk_leaf_match_or_store!(
+    ss::DirectedSchreierSimsScratch,
+    refine!::R,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    n::Int,
+    L::Int,
+    d0::Int,
+    first_path::Vector{Int},
+    t_offsets::Vector{Int},
+    h::Vector{Int32},
+)::Bool where {R,G}
+    lh = _directed_leaf_hash(refine!, workspace, graph)
+    iszero(lh) && return false
+    if !ss.walk_leaf_ready
+        length(ss.walk_leaf_hash) < _SS_LEAF_SLOTS &&
+            resize!(ss.walk_leaf_hash, _SS_LEAF_SLOTS)
+        length(ss.walk_leaf_d0) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_d0, _SS_LEAF_SLOTS)
+        length(ss.walk_leaf_ref) < n && resize!(ss.walk_leaf_ref, n)
+        needed = _SS_LEAF_SLOTS * n
+        length(ss.walk_leaf_inv) < needed && resize!(ss.walk_leaf_inv, needed)
+        hashes = ss.walk_leaf_hash
+        @inbounds for i in 1:_SS_LEAF_SLOTS
+            hashes[i] = UInt64(0)
+        end
+        ss.walk_leaf_stride = n
+        ss.walk_leaf_ready = true
+    end
+    stride = ss.walk_leaf_stride
+    hashes = ss.walk_leaf_hash
+    d0s = ss.walk_leaf_d0
+    invs = ss.walk_leaf_inv
+    ref = ss.walk_leaf_ref
+    c_inv = workspace.inverse_mapping
+    slot0 = Int(lh & UInt64(_SS_LEAF_SLOTS - 1))
+    @inbounds for probe in 0:3
+        slot = ((slot0 + probe) & (_SS_LEAF_SLOTS - 1)) + 1
+        sh = hashes[slot]
+        if iszero(sh)
+            hashes[slot] = lh
+            d0s[slot] = Int32(d0)
+            off = (slot - 1) * stride
+            for pos in 1:n
+                invs[off + pos] = Int32(c_inv[pos])
+            end
+            return false
+        elseif sh == lh
+            off = (slot - 1) * stride
+            for pos in 1:n
+                ref[pos] = Int(invs[off + pos])
+            end
+            if _directed_walk_is_automorphism(refine!, workspace, graph, n, ref)
+                for pos in 1:n
+                    h[ref[pos]] = Int32(c_inv[pos])
+                end
+                d_start = min(d0, Int(d0s[slot]))
+                added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d_start)
+                if added > 0
+                    _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
+                    _ss_schreier_closure!(
+                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
+                    )
+                    return true
+                end
+                return false
+            end
+        end
+    end
+    slot = slot0 + 1
+    off = (slot - 1) * stride
+    @inbounds begin
+        hashes[slot] = lh
+        d0s[slot] = Int32(d0)
+        for pos in 1:n
+            invs[off + pos] = Int32(c_inv[pos])
+        end
+    end
+    return false
+end
+
 # Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
 # keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
 function _directed_run_schreier_sims!(
@@ -596,8 +680,9 @@ function _directed_run_schreier_sims!(
             b = workspace.first_path[d]
             base = workspace.target_offsets[d]
             ts = ss.target_sizes[d]
-            for idx in 2:ts
+            for idx in 1:ts
                 w = workspace.target_members[base + idx]
+                w == b && continue
                 _directed_twins(refine!, graph, b, w) || continue
                 for x in 1:n
                     h[x] = Int32(x)
@@ -613,8 +698,8 @@ function _directed_run_schreier_sims!(
 
     bottom_up = @inbounds (ss.target_sizes[1] <= 4 || (L >= 4 && ss.target_sizes[2] <= 4))
     cur_prefix = depth
-    max_walks = min(max(3 * L, 24), 96)
-    max_fails = 5
+    max_walks = min(max(6 * L, 48), 512)
+    max_fails = L >= 16 ? 12 : 6
     total_walks = 0
     consecutive_fails = 0
     d0 = bottom_up ? L : 1
@@ -632,7 +717,7 @@ function _directed_run_schreier_sims!(
             base = t_offsets[cand_d]
             ts = ss.target_sizes[cand_d]
             has_live = false
-            for idx in 2:ts
+            for idx in 1:ts
                 iszero(ss.dead[base + idx]) || continue
                 if iszero(ss.schreier_gen[off + t_members[base + idx]])
                     has_live = true
@@ -651,7 +736,7 @@ function _directed_run_schreier_sims!(
         base0 = t_offsets[d0]
         ts0 = ss.target_sizes[d0]
         live_count = 0
-        @inbounds for idx in 2:ts0
+        @inbounds for idx in 1:ts0
             if iszero(ss.dead[base0 + idx]) &&
                 iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
                 live_count += 1
@@ -662,7 +747,7 @@ function _directed_run_schreier_sims!(
         w0 = 0
         w0_idx = 0
         seen_live = 0
-        @inbounds for idx in 2:ts0
+        @inbounds for idx in 1:ts0
             if iszero(ss.dead[base0 + idx]) &&
                 iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
                 seen_live += 1
@@ -689,13 +774,21 @@ function _directed_run_schreier_sims!(
 
         reached = d0
         ok = true
+        same_code_leaf = true
         @inbounds begin
             workspace.current_path[d0] = w0
             code, is_disc = _directed_walk_step!(
                 refine!, workspace, graph, d0 + 1, ss.target_starts[d0]
             )
             reached = d0 + 1
-            if code != first_codes[d0 + 1] || (is_disc != (d0 == L))
+            if code != first_codes[d0 + 1]
+                ss.dead[base0 + w0_idx] = UInt8(1)
+                if d0 == L && is_disc
+                    same_code_leaf = false
+                else
+                    ok = false
+                end
+            elseif is_disc != (d0 == L)
                 ss.dead[base0 + w0_idx] = UInt8(1)
                 ok = false
             end
@@ -715,7 +808,14 @@ function _directed_run_schreier_sims!(
                     refine!, workspace, graph, d + 1, tstart
                 )
                 reached = d + 1
-                if code != first_codes[d + 1] || (is_disc != (d == L))
+                if code != first_codes[d + 1]
+                    if d == L && is_disc
+                        same_code_leaf = false
+                    else
+                        ok = false
+                        break
+                    end
+                elseif is_disc != (d == L)
                     ok = false
                     break
                 end
@@ -725,7 +825,7 @@ function _directed_run_schreier_sims!(
         found_new = false
         if ok
             _directed_leaf_inverse!(refine!, workspace, n, depth)
-            if _directed_walk_is_automorphism(
+            if same_code_leaf && _directed_walk_is_automorphism(
                 refine!, workspace, graph, n, workspace.first_inverse_mapping
             )
                 f_inv = workspace.first_inverse_mapping
@@ -741,6 +841,10 @@ function _directed_run_schreier_sims!(
                         ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
                     )
                 end
+            else
+                found_new = _ss_walk_leaf_match_or_store!(
+                    ss, refine!, workspace, graph, n, L, d0, first_path, t_offsets, h
+                )
             end
         end
 
@@ -748,6 +852,14 @@ function _directed_run_schreier_sims!(
 
         if found_new
             consecutive_fails = 0
+            all_sat = true
+            @inbounds for d in L:-1:1
+                if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+                    all_sat = false
+                    break
+                end
+            end
+            all_sat && break
         else
             all_below_sat = true
             @inbounds for d in (d0 + 1):L
