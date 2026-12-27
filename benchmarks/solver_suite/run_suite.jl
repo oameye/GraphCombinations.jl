@@ -58,7 +58,8 @@ function parse_cli_args(args::Vector{String})
             directed = true
         elseif startswith(arg, "--suite=")
             suite = Symbol(split(arg, "="; limit=2)[2])
-            suite in (:core, :frontier, :dimacs) || error("Invalid --suite=$suite (expected core, frontier, or dimacs)")
+            suite in (:core, :frontier, :dimacs) ||
+                error("Invalid --suite=$suite (expected core, frontier, or dimacs)")
         elseif startswith(arg, "--dimacs-dir=")
             dimacs_dir = split(arg, "="; limit=2)[2]
         elseif startswith(arg, "--task=")
@@ -124,7 +125,8 @@ function parse_cli_args(args::Vector{String})
     else
         syms = [Symbol(strip(s)) for s in split(solvers_str, ",") if !isempty(strip(s))]
         for s in syms
-            s in ALL_SOLVERS || error("Unknown solver '$s'. Valid: $(join(ALL_SOLVERS, ", "))")
+            s in ALL_SOLVERS ||
+                error("Unknown solver '$s'. Valid: $(join(ALL_SOLVERS, ", "))")
         end
         syms
     end
@@ -227,7 +229,9 @@ function run_benchmark_suite(cfg::SuiteConfig)
 
     try
         for task in cfg.tasks
-            println("=== Suite: $(cfg.suite) | Task: $(task) | Graphs: $(length(graphs)) | Relabelings: $(cfg.relabelings) ===")
+            println(
+                "=== Suite: $(cfg.suite) | Task: $(task) | Graphs: $(length(graphs)) | Relabelings: $(cfg.relabelings) ===",
+            )
             println("Active solvers: ", join(active_solvers, ", "))
 
             # Print header
@@ -239,10 +243,18 @@ function run_benchmark_suite(cfg::SuiteConfig)
                 @printf(" | %5s", "wB")
             end
             println()
-            println("-"^(48 + 12 * length(active_solvers) + (:gc in active_solvers && task === :canon ? 8 : 0)))
+            println(
+                "-"^(
+                    48 +
+                    12 * length(active_solvers) +
+                    (:gc in active_solvers && task === :canon ? 8 : 0)
+                ),
+            )
             flush(stdout)
 
-            ratios_by_solver = Dict{Symbol,Vector{Float64}}(s => Float64[] for s in active_solvers if s !== :gc)
+            ratios_by_solver = Dict{Symbol,Vector{Float64}}(
+                s => Float64[] for s in active_solvers if s !== :gc
+            )
             rng = MersenneTwister(cfg.seed)
 
             for g0 in graphs
@@ -256,7 +268,12 @@ function run_benchmark_suite(cfg::SuiteConfig)
                     ref_solver = :none
 
                     for s in active_solvers
-                        want_form = (s === :gc && task === :canon && cfg.verify && cfg.relabelings > 1)
+                        want_form = (
+                            s === :gc &&
+                            task === :canon &&
+                            cfg.verify &&
+                            cfg.relabelings > 1
+                        )
                         res, cform = run_solver(
                             s,
                             lib,
@@ -272,14 +289,16 @@ function run_benchmark_suite(cfg::SuiteConfig)
                         if s === :gc && task === :canon && res.status === :ok
                             if res.warm_bytes != 0
                                 nonzero_warm_allocs += 1
-                                @warn "Non-zero warmed canonicalize! allocation" graph = g.name warm_bytes = res.warm_bytes
+                                @warn "Non-zero warmed canonicalize! allocation" graph =
+                                    g.name warm_bytes = res.warm_bytes
                             end
                             if want_form && cform !== nothing
                                 if r_idx == 1
                                     ref_canon_form = cform
                                 elseif cform != ref_canon_form
                                     canon_inv_failures += 1
-                                    @warn "Canonical form invariance failure across relabeling" graph = g.name relabeling = r_idx
+                                    @warn "Canonical form invariance failure across relabeling" graph =
+                                        g.name relabeling = r_idx
                                 end
                             end
                         end
@@ -290,7 +309,9 @@ function run_benchmark_suite(cfg::SuiteConfig)
                                 ref_solver = s
                             elseif abs(res.log10_aut - ref_log10) > 1e-3
                                 mismatches += 1
-                                @warn "log10(|Aut|) mismatch" graph = g.name relabeling = r_idx ref_solver ref_log10 solver = s got_log10 = res.log10_aut
+                                @warn "log10(|Aut|) mismatch" graph = g.name relabeling =
+                                    r_idx ref_solver ref_log10 solver = s got_log10 =
+                                    res.log10_aut
                             end
                         end
                     end
@@ -312,7 +333,11 @@ function run_benchmark_suite(cfg::SuiteConfig)
                     lg_str = isnan(ref_log10) ? "       -" : @sprintf("%8.3f", ref_log10)
                     @printf(
                         "%-18s %5d %6d %3s %s",
-                        label, g.n, length(g.edges), g.directed ? "dir" : "und", lg_str,
+                        label,
+                        g.n,
+                        length(g.edges),
+                        g.directed ? "dir" : "und",
+                        lg_str,
                     )
                     for s in active_solvers
                         r = solver_results[s]
@@ -338,7 +363,8 @@ function run_benchmark_suite(cfg::SuiteConfig)
                             "task" => String(task),
                             "log10_aut" => isfinite(ref_log10) ? ref_log10 : nothing,
                             "solvers" => Dict{String,Any}(
-                                string(s) => _result_to_dict(solver_results[s]) for s in active_solvers
+                                string(s) => _result_to_dict(solver_results[s]) for
+                                s in active_solvers
                             ),
                         ),
                     )
@@ -355,7 +381,11 @@ function run_benchmark_suite(cfg::SuiteConfig)
                 wins = count(<(1.0), rs)
                 @printf(
                     "GC vs %-12s: geomean %5.2fx | wins %3d/%3d | max %6.2fx\n",
-                    string(s), gm, wins, length(rs), maximum(rs),
+                    string(s),
+                    gm,
+                    wins,
+                    length(rs),
+                    maximum(rs),
                 )
             end
             println()
@@ -404,7 +434,7 @@ function run_benchmark_suite(cfg::SuiteConfig)
 
     if !isempty(cfg.output_path)
         open(cfg.output_path, "w") do io
-            write(io, json(payload, 2))
+            return write(io, json(payload, 2))
         end
         println("Wrote JSON results to: ", cfg.output_path)
     end

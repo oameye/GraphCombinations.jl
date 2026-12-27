@@ -73,8 +73,13 @@ function open_native_solvers(
     need_dejavu = :dejavu in requested
     need_sassy = any(s -> s in (:sassy_traces, :sassy_nauty, :sassy_bliss), requested)
 
-    nauty_h = (need_nauty || need_sassy) ? _try_dlopen(joinpath(dir, "libnauty_shared.so")) : C_NULL
-    bliss_h = (need_bliss || need_sassy) ? _try_dlopen(joinpath(dir, "libbliss_wrap.so")) : C_NULL
+    nauty_h = if (need_nauty || need_sassy)
+        _try_dlopen(joinpath(dir, "libnauty_shared.so"))
+    else
+        C_NULL
+    end
+    bliss_h =
+        (need_bliss || need_sassy) ? _try_dlopen(joinpath(dir, "libbliss_wrap.so")) : C_NULL
     dejavu_h = need_dejavu ? _try_dlopen(joinpath(dir, "libdejavu_wrap.so")) : C_NULL
     sassy_h = need_sassy ? _try_dlopen(joinpath(dir, "libsassy_wrap.so")) : C_NULL
 
@@ -82,22 +87,26 @@ function open_native_solvers(
     if nauty_h != C_NULL
         push!(avail, :densenauty, :sparsenauty, :traces)
     elseif need_nauty
-        @warn "libnauty_shared.so not found; skipping densenauty, sparsenauty, traces (run build_solvers.sh)" lib_dir = dir
+        @warn "libnauty_shared.so not found; skipping densenauty, sparsenauty, traces (run build_solvers.sh)" lib_dir =
+            dir
     end
     if bliss_h != C_NULL
         push!(avail, :bliss)
     elseif need_bliss
-        @warn "libbliss_wrap.so not found; skipping bliss (run build_solvers.sh)" lib_dir = dir
+        @warn "libbliss_wrap.so not found; skipping bliss (run build_solvers.sh)" lib_dir =
+            dir
     end
     if dejavu_h != C_NULL
         push!(avail, :dejavu)
     elseif need_dejavu
-        @warn "libdejavu_wrap.so not found; skipping dejavu (run build_solvers.sh)" lib_dir = dir
+        @warn "libdejavu_wrap.so not found; skipping dejavu (run build_solvers.sh)" lib_dir =
+            dir
     end
     if sassy_h != C_NULL
         push!(avail, :sassy_traces, :sassy_nauty, :sassy_bliss)
     elseif need_sassy
-        @warn "libsassy_wrap.so not found; skipping sassy_traces, sassy_nauty, sassy_bliss (run build_solvers.sh)" lib_dir = dir
+        @warn "libsassy_wrap.so not found; skipping sassy_traces, sassy_nauty, sassy_bliss (run build_solvers.sh)" lib_dir =
+            dir
     end
 
     return NativeLibHandles(dir, nauty_h, bliss_h, dejavu_h, sassy_h, avail)
@@ -263,7 +272,8 @@ function _run_densenauty(
     timing_secs::Float64,
     timeout_secs::Float64,
 )
-    :densenauty in lib.available || return skipped_result(:densenauty, task, "library not built")
+    :densenauty in lib.available ||
+        return skipped_result(:densenauty, task, "library not built")
     g.n > 1024 && return skipped_result(:densenauty, task, "n > 1024")
 
     f_create = dlsym(lib.nauty_handle, :nauty_dense_create)
@@ -278,7 +288,8 @@ function _run_densenauty(
         c_arr::Ptr{Cint},
         Cint(g.directed ? 1 : 0)::Cint,
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(:densenauty, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL &&
+        return SolverResult(:densenauty, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
 
     getcanon = Cint(task === :canon ? 1 : 0)
     schreier = Cint(1)
@@ -288,23 +299,29 @@ function _run_densenauty(
     elapsed_ns = Ref{Cdouble}(0.0)
 
     try
-        call_once = () -> @ccall $f_run(
-            ptr::Ptr{Cvoid},
-            getcanon::Cint,
-            schreier::Cint,
-            gs1::Ref{Cdouble},
-            gs2::Ref{Cint},
-            C_NULL::Ptr{Cint},
-            nodes::Ref{Culong},
-            elapsed_ns::Ref{Cdouble},
-        )::Cint
+        call_once =
+            () -> @ccall $f_run(
+                ptr::Ptr{Cvoid},
+                getcanon::Cint,
+                schreier::Cint,
+                gs1::Ref{Cdouble},
+                gs2::Ref{Cint},
+                C_NULL::Ptr{Cint},
+                nodes::Ref{Culong},
+                elapsed_ns::Ref{Cdouble},
+            )::Cint
 
         err = call_once()
-        err != 0 && return SolverResult(:densenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err")
+        err != 0 && return SolverResult(
+            :densenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err"
+        )
         lg = log10(gs1[]) + Float64(gs2[])
         dt0 = elapsed_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
         return SolverResult(:densenauty, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -321,8 +338,10 @@ function _run_sparsenauty(
     timing_secs::Float64,
     timeout_secs::Float64,
 )
-    :sparsenauty in lib.available || return skipped_result(:sparsenauty, task, "library not built")
-    (g.directed && g.n >= 1000) && return skipped_result(:sparsenauty, task, "directed n >= 1000")
+    :sparsenauty in lib.available ||
+        return skipped_result(:sparsenauty, task, "library not built")
+    (g.directed && g.n >= 1000) &&
+        return skipped_result(:sparsenauty, task, "directed n >= 1000")
     g.n > 20000 && return skipped_result(:sparsenauty, task, "n > 20000")
 
     f_create = dlsym(lib.nauty_handle, :nauty_sparse_create)
@@ -337,7 +356,9 @@ function _run_sparsenauty(
         c_arr::Ptr{Cint},
         Cint(g.directed ? 1 : 0)::Cint,
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(:sparsenauty, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL && return SolverResult(
+        :sparsenauty, task, :error, NaN, NaN, -1, -1, -1, "alloc failed"
+    )
 
     getcanon = Cint(task === :canon ? 1 : 0)
     schreier = Cint(1)
@@ -347,23 +368,29 @@ function _run_sparsenauty(
     elapsed_ns = Ref{Cdouble}(0.0)
 
     try
-        call_once = () -> @ccall $f_run(
-            ptr::Ptr{Cvoid},
-            getcanon::Cint,
-            schreier::Cint,
-            gs1::Ref{Cdouble},
-            gs2::Ref{Cint},
-            C_NULL::Ptr{Cint},
-            nodes::Ref{Culong},
-            elapsed_ns::Ref{Cdouble},
-        )::Cint
+        call_once =
+            () -> @ccall $f_run(
+                ptr::Ptr{Cvoid},
+                getcanon::Cint,
+                schreier::Cint,
+                gs1::Ref{Cdouble},
+                gs2::Ref{Cint},
+                C_NULL::Ptr{Cint},
+                nodes::Ref{Culong},
+                elapsed_ns::Ref{Cdouble},
+            )::Cint
 
         err = call_once()
-        err != 0 && return SolverResult(:sparsenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err")
+        err != 0 && return SolverResult(
+            :sparsenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err"
+        )
         lg = log10(gs1[]) + Float64(gs2[])
         dt0 = elapsed_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
         return SolverResult(:sparsenauty, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -395,7 +422,8 @@ function _run_traces(
         c_arr::Ptr{Cint},
         Cint(0)::Cint,
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(:traces, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL &&
+        return SolverResult(:traces, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
 
     getcanon = Cint(task === :canon ? 1 : 0)
     gs1 = Ref{Cdouble}(0.0)
@@ -404,22 +432,28 @@ function _run_traces(
     elapsed_ns = Ref{Cdouble}(0.0)
 
     try
-        call_once = () -> @ccall $f_run(
-            ptr::Ptr{Cvoid},
-            getcanon::Cint,
-            gs1::Ref{Cdouble},
-            gs2::Ref{Cint},
-            C_NULL::Ptr{Cint},
-            nodes::Ref{Culong},
-            elapsed_ns::Ref{Cdouble},
-        )::Cint
+        call_once =
+            () -> @ccall $f_run(
+                ptr::Ptr{Cvoid},
+                getcanon::Cint,
+                gs1::Ref{Cdouble},
+                gs2::Ref{Cint},
+                C_NULL::Ptr{Cint},
+                nodes::Ref{Culong},
+                elapsed_ns::Ref{Cdouble},
+            )::Cint
 
         err = call_once()
-        err != 0 && return SolverResult(:traces, task, :error, NaN, NaN, -1, -1, -1, "traces err=$err")
+        err != 0 && return SolverResult(
+            :traces, task, :error, NaN, NaN, -1, -1, -1, "traces err=$err"
+        )
         lg = log10(gs1[]) + Float64(gs2[])
         dt0 = elapsed_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
         return SolverResult(:traces, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -456,7 +490,8 @@ function _run_bliss(
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(:bliss, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL &&
+        return SolverResult(:bliss, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
 
     out_lg = Ref{Cdouble}(0.0)
     out_nodes = Ref{UInt64}(0)
@@ -482,9 +517,14 @@ function _run_bliss(
 
         call_once()
         dt0 = out_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        return SolverResult(:bliss, task, :ok, t_us, Float64(out_lg[]), -1, -1, Int(out_nodes[]), "")
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
+        return SolverResult(
+            :bliss, task, :ok, t_us, Float64(out_lg[]), -1, -1, Int(out_nodes[]), ""
+        )
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
     end
@@ -514,22 +554,25 @@ function _run_dejavu(
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(:dejavu, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL &&
+        return SolverResult(:dejavu, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
 
     out_lg = Ref{Cdouble}(0.0)
     out_ns = Ref{Cdouble}(0.0)
 
     try
-        call_once = () -> @ccall $f_run(
-            ptr::Ptr{Cvoid},
-            out_lg::Ref{Cdouble},
-            out_ns::Ref{Cdouble},
-        )::Cvoid
+        call_once =
+            () -> @ccall $f_run(
+                ptr::Ptr{Cvoid}, out_lg::Ref{Cdouble}, out_ns::Ref{Cdouble}
+            )::Cvoid
 
         call_once()
         dt0 = out_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
         return SolverResult(:dejavu, task, :ok, t_us, Float64(out_lg[]), -1, -1, -1, "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -571,24 +614,29 @@ function _run_sassy(
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
     )::Ptr{Cvoid}
-    ptr == C_NULL && return SolverResult(solver, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
+    ptr == C_NULL &&
+        return SolverResult(solver, task, :error, NaN, NaN, -1, -1, -1, "alloc failed")
 
     out_lg = Ref{Cdouble}(0.0)
     out_red_n = Ref{Cint}(0)
     out_ns = Ref{Cdouble}(0.0)
 
     try
-        call_once = () -> @ccall $f_run(
-            ptr::Ptr{Cvoid},
-            out_lg::Ref{Cdouble},
-            out_red_n::Ref{Cint},
-            out_ns::Ref{Cdouble},
-        )::Cvoid
+        call_once =
+            () -> @ccall $f_run(
+                ptr::Ptr{Cvoid},
+                out_lg::Ref{Cdouble},
+                out_red_n::Ref{Cint},
+                out_ns::Ref{Cdouble},
+            )::Cvoid
 
         call_once()
         dt0 = out_ns[] * 1e-9
-        t_us = dt0 > timeout_secs ? dt0 * 1e6 :
-               measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        t_us = if dt0 > timeout_secs
+            dt0 * 1e6
+        else
+            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
+        end
         return SolverResult(
             solver, task, :ok, t_us, Float64(out_lg[]), -1, -1, Int(out_red_n[]), ""
         )
@@ -613,21 +661,78 @@ function run_solver(
     c_arrays::Union{Nothing,Tuple{Vector{Cint},Vector{Cint},Vector{Cint}}}=nothing,
 )
     if solver === :gc
-        return run_gc(g, task; timing_secs=timing_secs, timeout_secs=timeout_secs, want_form=want_form)
+        return run_gc(
+            g, task; timing_secs=timing_secs, timeout_secs=timeout_secs, want_form=want_form
+        )
     end
     u_arr, v_arr, c_arr = c_arrays === nothing ? _prepare_c_arrays(g) : c_arrays
     res = if solver === :densenauty
-        _run_densenauty(lib, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_densenauty(
+            lib,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     elseif solver === :sparsenauty
-        _run_sparsenauty(lib, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_sparsenauty(
+            lib,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     elseif solver === :traces
-        _run_traces(lib, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_traces(
+            lib,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     elseif solver === :bliss
-        _run_bliss(lib, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_bliss(
+            lib,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     elseif solver === :dejavu
-        _run_dejavu(lib, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_dejavu(
+            lib,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     elseif solver in (:sassy_traces, :sassy_nauty, :sassy_bliss)
-        _run_sassy(lib, solver, g, task, u_arr, v_arr, c_arr; timing_secs=timing_secs, timeout_secs=timeout_secs)
+        _run_sassy(
+            lib,
+            solver,
+            g,
+            task,
+            u_arr,
+            v_arr,
+            c_arr;
+            timing_secs=timing_secs,
+            timeout_secs=timeout_secs,
+        )
     else
         error("Unknown solver: $solver")
     end

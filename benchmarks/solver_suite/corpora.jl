@@ -372,10 +372,16 @@ function _g_sts_bose(t::Int)
     nb = length(blocks)
     e = Pair{Int,Int}[]
     for a in 1:nb, b in (a + 1):nb
-        ba, bb = blocks[a], blocks[b]
-        if ba[1] == bb[1] || ba[1] == bb[2] || ba[1] == bb[3] ||
-           ba[2] == bb[1] || ba[2] == bb[2] || ba[2] == bb[3] ||
-           ba[3] == bb[1] || ba[3] == bb[2] || ba[3] == bb[3]
+        blk_a, blk_b = blocks[a], blocks[b]
+        if blk_a[1] == blk_b[1] ||
+            blk_a[1] == blk_b[2] ||
+            blk_a[1] == blk_b[3] ||
+            blk_a[2] == blk_b[1] ||
+            blk_a[2] == blk_b[2] ||
+            blk_a[2] == blk_b[3] ||
+            blk_a[3] == blk_b[1] ||
+            blk_a[3] == blk_b[2] ||
+            blk_a[3] == blk_b[3]
             push!(e, a => b)
         end
     end
@@ -586,14 +592,22 @@ function _g_miyazaki_true(k::Int; name::String="mz-$k")
     col = 0
     for i in 1:k
         u, v = 2i - 1, 2i
-        col += 1; colors[port(u, 1, 0)] = col; colors[port(u, 1, 1)] = col
-        col += 1; colors[port(v, 1, 0)] = col; colors[port(v, 1, 1)] = col
+        col += 1
+        colors[port(u, 1, 0)] = col
+        colors[port(u, 1, 1)] = col
+        col += 1
+        colors[port(v, 1, 0)] = col
+        colors[port(v, 1, 1)] = col
     end
     for i in 1:k
         u, v = 2i - 1, 2i
         for p in 2:3
-            col += 1; colors[port(u, p, 0)] = col; colors[port(u, p, 1)] = col
-            col += 1; colors[port(v, p, 0)] = col; colors[port(v, p, 1)] = col
+            col += 1
+            colors[port(u, p, 0)] = col
+            colors[port(u, p, 1)] = col
+            col += 1
+            colors[port(v, p, 0)] = col
+            colors[port(v, p, 1)] = col
         end
     end
     for w in 1:base_n
@@ -611,9 +625,15 @@ function _g_miyazaki_3col(k::Int)
     colors = Vector{Int}(undef, n)
     for b in 0:(k - 1)
         off = 20 * b
-        for i in 1:4; colors[off + i] = 1; end
-        for i in 5:12; colors[off + i] = 2; end
-        for i in 13:20; colors[off + i] = 3; end
+        for i in 1:4
+            colors[off + i] = 1
+        end
+        for i in 5:12
+            colors[off + i] = 2
+        end
+        for i in 13:20
+            colors[off + i] = 3
+        end
         for p in 0:3
             v = off + p + 1
             for q in 0:3
@@ -804,9 +824,7 @@ end
 # DIMACS / bliss-format graph reader
 # ---------------------------------------------------------------------------
 
-function _parse_dimacs_stream(
-    io::IO, name::String, directed::Bool, family::Symbol
-)
+function _parse_dimacs_stream(io::IO, name::String, directed::Bool, family::Symbol)
     n = -1
     colors = Int[]
     edges = Pair{Int,Int}[]
@@ -837,7 +855,8 @@ function _parse_dimacs_stream(
             length(parts) >= 3 || error("Malformed 'e' line in $name: $line")
             u = parse(Int, parts[2])
             v = parse(Int, parts[3])
-            (1 <= u <= n && 1 <= v <= n) || error("Edge ($u, $v) out of range 1:$n in $name")
+            (1 <= u <= n && 1 <= v <= n) ||
+                error("Edge ($u, $v) out of range 1:$n in $name")
             if directed
                 push!(edges, u => v)
             elseif u != v
@@ -873,11 +892,11 @@ function read_dimacs_graph(
     end
     if endswith(path, ".gz")
         return open(`gzip -dc $path`, "r") do io
-            _parse_dimacs_stream(io, graph_name, directed, family)
+            return _parse_dimacs_stream(io, graph_name, directed, family)
         end
     else
         return open(path, "r") do io
-            _parse_dimacs_stream(io, graph_name, directed, family)
+            return _parse_dimacs_stream(io, graph_name, directed, family)
         end
     end
 end
@@ -894,7 +913,8 @@ function dimacs_corpus(dir::AbstractString; directed::Bool=false)
     root_abs = abspath(dir)
     paths = String[]
     for (cur_dir, _, files) in walkdir(root_abs)
-        any(part -> startswith(part, "."), splitpath(relpath(cur_dir, root_abs))) && continue
+        any(part -> startswith(part, "."), splitpath(relpath(cur_dir, root_abs))) &&
+            continue
         for f in files
             startswith(f, ".") && continue
             endswith(f, ".md") && continue

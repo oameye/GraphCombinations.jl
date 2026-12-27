@@ -11,8 +11,14 @@ using Statistics: mean
 
 const CANON_REFS = ("densenauty", "sparsenauty", "traces", "bliss")
 const ALL_REFS = (
-    "densenauty", "sparsenauty", "traces", "bliss",
-    "dejavu", "sassy_traces", "sassy_nauty", "sassy_bliss",
+    "densenauty",
+    "sparsenauty",
+    "traces",
+    "bliss",
+    "dejavu",
+    "sassy_traces",
+    "sassy_nauty",
+    "sassy_bliss",
 )
 
 function gmean(xs::AbstractVector{Float64})
@@ -97,11 +103,7 @@ function compute_par2(entries::Vector, solver::String, timeout_us::Float64)
 end
 
 function build_task_section(
-    io::IO,
-    entries::Vector,
-    task::String,
-    par2_timeout_us::Float64;
-    profile_csv::String="",
+    io::IO, entries::Vector, task::String, par2_timeout_us::Float64; profile_csv::String=""
 )
     println(io, "## Task: `", task, "` (", length(entries), " graph runs)")
     println(io)
@@ -143,16 +145,21 @@ function build_task_section(
                 io,
                 @sprintf(
                     "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | %s |",
-                    ref, length(ratios), gm, 1.0 / gm, wins, length(ratios), worst, fmt_us(par2),
+                    ref,
+                    length(ratios),
+                    gm,
+                    1.0 / gm,
+                    wins,
+                    length(ratios),
+                    worst,
+                    fmt_us(par2),
                 ),
             )
         end
 
         # Best canonicalizer and best overall reference rows
-        for (label, pool) in (
-            ("best_canon", collect(CANON_REFS)),
-            ("best_all", collect(ALL_REFS)),
-        )
+        for (label, pool) in
+            (("best_canon", collect(CANON_REFS)), ("best_all", collect(ALL_REFS)))
             ratios = Float64[]
             for e in entries
                 t_gc, s_gc = extract_solver_time(e, "gc")
@@ -174,7 +181,13 @@ function build_task_section(
                 io,
                 @sprintf(
                     "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | - |",
-                    label, length(ratios), gm, 1.0 / gm, wins, length(ratios), worst,
+                    label,
+                    length(ratios),
+                    gm,
+                    1.0 / gm,
+                    wins,
+                    length(ratios),
+                    worst,
                 ),
             )
         end
@@ -182,7 +195,12 @@ function build_task_section(
     end
 
     # Standalone solver timing + PAR-2 summary (useful even when only gc ran)
-    println(io, "### Per-solver runtime and PAR-2 summary (timeout = ", fmt_us(par2_timeout_us), ")")
+    println(
+        io,
+        "### Per-solver runtime and PAR-2 summary (timeout = ",
+        fmt_us(par2_timeout_us),
+        ")",
+    )
     println(io)
     println(io, "| Solver | Solved | Geomean time | Median time | PAR-2 |")
     println(io, "|---|---:|---:|---:|---:|")
@@ -199,7 +217,12 @@ function build_task_section(
             io,
             @sprintf(
                 "| `%s` | %d / %d | %s | %s | %s |",
-                s, length(times), length(entries), fmt_us(gmean(times)), fmt_us(med), fmt_us(par2),
+                s,
+                length(times),
+                length(entries),
+                fmt_us(gmean(times)),
+                fmt_us(med),
+                fmt_us(par2),
             ),
         )
     end
@@ -287,7 +310,9 @@ function build_task_section(
         end
 
         taus_table = [1.0, 1.25, 1.5, 2.0, 4.0, 10.0, 50.0]
-        println(io, "### Dolan-More performance profile (fraction solved within `tau * best`)")
+        println(
+            io, "### Dolan-More performance profile (fraction solved within `tau * best`)"
+        )
         println(io)
         header = ["Solver"; [@sprintf("`tau=%.2g`", t) for t in taus_table]]
         println(io, "| ", join(header, " | "), " |")
@@ -305,7 +330,10 @@ function build_task_section(
                     push!(ratios, Inf)
                 end
             end
-            vals = [@sprintf("%.3f", count(r -> r <= tau, ratios) / n_total) for tau in taus_table]
+            vals = [
+                @sprintf("%.3f", count(r -> r <= tau, ratios) / n_total) for
+                tau in taus_table
+            ]
             println(io, "| `", s, "` | ", join(vals, " | "), " |")
         end
         println(io)
@@ -361,15 +389,32 @@ function generate_report(
     println(buf, "- **Suite**: `", get(meta, "suite", "unknown"), "`")
     println(buf, "- **Timestamp (UTC)**: `", get(meta, "timestamp_utc", "unknown"), "`")
     println(buf, "- **Julia**: `", get(meta, "julia_version", "unknown"), "`")
-    println(buf, "- **CPU**: ", get(meta, "cpu_model", "unknown"), " (", get(meta, "arch", "unknown"), ")")
-    println(buf, "- **Git commit**: `", get(meta, "git_commit", "unknown"), "` (`", get(meta, "git_branch", "unknown"), "`)")
+    println(
+        buf,
+        "- **CPU**: ",
+        get(meta, "cpu_model", "unknown"),
+        " (",
+        get(meta, "arch", "unknown"),
+        ")",
+    )
+    println(
+        buf,
+        "- **Git commit**: `",
+        get(meta, "git_commit", "unknown"),
+        "` (`",
+        get(meta, "git_branch", "unknown"),
+        "`)",
+    )
     println(buf, "- **Relabelings per graph**: ", get(meta, "relabelings", 1))
     println(
         buf,
         "- **Verification**: ",
-        get(verif, "mismatches", 0), " `log10(|Aut|)` mismatches, ",
-        get(verif, "canonical_invariance_failures", 0), " canonical invariance failures, ",
-        get(verif, "nonzero_warm_allocs", 0), " non-zero warmed `canonicalize!` allocations",
+        get(verif, "mismatches", 0),
+        " `log10(|Aut|)` mismatches, ",
+        get(verif, "canonical_invariance_failures", 0),
+        " canonical invariance failures, ",
+        get(verif, "nonzero_warm_allocs", 0),
+        " non-zero warmed `canonicalize!` allocations",
     )
     println(buf)
 
