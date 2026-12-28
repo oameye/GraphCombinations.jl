@@ -368,6 +368,20 @@ end
     @test rand!(MersenneTwister(99), out1, B_d4) == rand!(MersenneTwister(99), out2, B_d4)
     @test rand!(buf, B_d4) in B_d4
     @test_throws DimensionMismatch rand!(MersenneTwister(1), Vector{Int}(undef, 3), B_d4)
+
+    # Vector sampling via Random.SamplerTrivial and 0 B warmed rand! allocations.
+    batch1 = rand(MersenneTwister(7), B_d4, 4)
+    @test batch1 isa Vector{Vector{Int}}
+    @test length(batch1) == 4
+    @test all(p -> p in B_d4, batch1)
+    @test batch1 == rand(MersenneTwister(7), B_d4, 4)
+    batch2 = rand(B_d4, 3)
+    @test length(batch2) == 3 && all(p -> p in B_d4, batch2)
+
+    rand!(rng, buf, B_d4)
+    if iszero(Base.JLOptions().code_coverage)
+        @test (@allocated rand!(rng, buf, B_d4)) == 0
+    end
 end
 
 @testset "project_invariant (vectors, matrices, generic types)" begin

@@ -6,9 +6,12 @@ using GraphCombinations:
     CanonicalizationWorkspace,
     ColoredMultigraph,
     automorphism_group!,
+    canonical_hash128!,
     canonical_permutation,
     canonical_rank,
     canonicalize!,
+    is_isomorphic!,
+    isomorphism!,
     num_generators
 
 const GC_OK = Int32(0)
@@ -40,33 +43,11 @@ function CSRStaging(cap::Int)
     return st
 end
 
-mutable struct CanonEdgeTable
-    vcolors::Vector{Int}
-    src::Vector{Int}
-    dst::Vector{Int}
-    ec::Vector{Int}
-    mult::Vector{Int}
-    ord::Vector{Int}
-end
-
-function CanonEdgeTable(cap::Int)
-    tbl = CanonEdgeTable(Int[], Int[], Int[], Int[], Int[], Int[])
-    if cap > 0
-        sizehint!(tbl.vcolors, cap)
-    end
-    return tbl
-end
-
 mutable struct CWorkspaceHandle
     ws::CanonicalizationWorkspace
     stage1::CSRStaging
     stage2::CSRStaging
-    canon1::CanonEdgeTable
-    canon2::CanonEdgeTable
-    iso_perm1::Vector{Int}
-    iso_rank1::Vector{Int}
-    color_tmp1::Vector{Int}
-    color_tmp2::Vector{Int}
+    iso_witness::Vector{Int}
     cached_gen_offsets::Vector{Int32}
     cached_gen_domain::Vector{Int32}
     cached_gen_images::Vector{Int32}
@@ -81,11 +62,6 @@ function CWorkspaceHandle(initial_capacity::Int)
         CanonicalizationWorkspace(),
         CSRStaging(cap),
         CSRStaging(cap),
-        CanonEdgeTable(cap),
-        CanonEdgeTable(cap),
-        Int[],
-        Int[],
-        Int[],
         Int[],
         Int32[],
         Int32[],
@@ -95,8 +71,7 @@ function CWorkspaceHandle(initial_capacity::Int)
         false,
     )
     if cap > 0
-        sizehint!(h.iso_perm1, cap)
-        sizehint!(h.iso_rank1, cap)
+        sizehint!(h.iso_witness, cap)
     end
     return h
 end
@@ -168,49 +143,6 @@ function _heapsort_edge_indices!(
             end
         end
         ord[root] = val
-    end
-    return nothing
-end
-
-function _heapsort_ints!(arr::Vector{Int}, count::Int)::Nothing
-    count <= 1 && return nothing
-    @inbounds for start in (count >> 1):-1:1
-        root = start
-        val = arr[root]
-        while true
-            child = root << 1
-            child > count && break
-            if child < count && arr[child] < arr[child + 1]
-                child += 1
-            end
-            if val < arr[child]
-                arr[root] = arr[child]
-                root = child
-            else
-                break
-            end
-        end
-        arr[root] = val
-    end
-    @inbounds for last in count:-1:2
-        val = arr[last]
-        arr[last] = arr[1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && arr[child] < arr[child + 1]
-                child += 1
-            end
-            if val < arr[child]
-                arr[root] = arr[child]
-                root = child
-            else
-                break
-            end
-        end
-        arr[root] = val
     end
     return nothing
 end
@@ -445,102 +377,6 @@ function _write_factors!(
     return nothing
 end
 
-# --- Canonical edge table builder (no ColoredGraph allocation) ---
-
-function _build_canon_table!(
-    tbl::CanonEdgeTable,
-    g::ColoredMultigraph{D},
-    perm::AbstractVector{Int},
-    rank::AbstractVector{Int},
-)::Int where {D}
-    n = length(g.colors)
-    vcolors = tbl.vcolors
-    resize!(vcolors, n)
-    @inbounds for i in 1:n
-        vcolors[i] = g.colors[perm[i]]
-    end
-
-    k_edges = length(g.targets)
-    src = tbl.src
-    dst = tbl.dst
-    ec = tbl.ec
-    mult = tbl.mult
-    ord = tbl.ord
-    resize!(src, k_edges)
-    resize!(dst, k_edges)
-    resize!(ec, k_edges)
-    resize!(mult, k_edges)
-    resize!(ord, k_edges)
-
-    pos = 0
-    @inbounds for u in 1:n
-        cu = rank[u]
-        for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
-            cv = rank[g.targets[idx]]
-            s_v, d_v = (!D && cu > cv) ? (cv, cu) : (cu, cv)
-            pos += 1
-            src[pos] = s_v
-            dst[pos] = d_v
-            ec[pos] = g.edge_colors[idx]
-            mult[pos] = g.multiplicities[idx]
-            ord[pos] = pos
-        end
-    end
-    _heapsort_edge_indices!(ord, src, dst, ec, pos)
-    return pos
-end
-
-# --- Deterministic 128-bit canonical hash ---
-
-@inline function _mix64(x::UInt64)::UInt64
-    x = (x ⊻ (x >> 30)) * 0xbf58476d1ce4e5b9
-    x = (x ⊻ (x >> 27)) * 0x94d049bb133111eb
-    return x ⊻ (x >> 31)
-end
-
-@inline function _absorb128(lo::UInt64, hi::UInt64, val::UInt64)::Tuple{UInt64,UInt64}
-    m = _mix64(val)
-    lo = _mix64(lo ⊻ m) + hi
-    hi = _mix64(hi ⊻ (m * 0x9e3779b97f4a7c15)) + lo
-    return (lo, hi)
-end
-
-function _hash_canon_table(
-    tbl::CanonEdgeTable, directed::Bool, n::Int, total_edges::Int, k_edges::Int
-)::Tuple{UInt64,UInt64}
-    lo = 0x243f6a8885a308d3
-    hi = 0x13198a2e03707344
-
-    lo, hi = _absorb128(lo, hi, directed ? UInt64(1) : UInt64(0))
-    lo, hi = _absorb128(lo, hi, UInt64(n))
-    lo, hi = _absorb128(lo, hi, UInt64(total_edges))
-    lo, hi = _absorb128(lo, hi, UInt64(k_edges))
-
-    vcolors = tbl.vcolors
-    @inbounds for i in 1:n
-        lo, hi = _absorb128(lo, hi, reinterpret(UInt64, Int64(vcolors[i])))
-    end
-
-    lo, hi = _absorb128(lo, hi, 0xa0761d6478bd642f)
-
-    src = tbl.src
-    dst = tbl.dst
-    ec = tbl.ec
-    mult = tbl.mult
-    ord = tbl.ord
-    @inbounds for i in 1:k_edges
-        idx = ord[i]
-        lo, hi = _absorb128(lo, hi, UInt64(src[idx]))
-        lo, hi = _absorb128(lo, hi, UInt64(dst[idx]))
-        lo, hi = _absorb128(lo, hi, reinterpret(UInt64, Int64(ec[idx])))
-        lo, hi = _absorb128(lo, hi, UInt64(mult[idx]))
-    end
-
-    lo, hi = _absorb128(lo, hi, 0xe7037ed1a0b428db)
-    lo, hi = _absorb128(lo, hi, 0x8ebc6af09c88c6e3)
-    return (lo, hi)
-end
-
 # --- Monomorphic typed implementations ---
 
 function _canonicalize_typed!(
@@ -618,9 +454,9 @@ function _canonical_hash128_typed!(
     status == GC_OK || return status
 
     g = _staged_graph(h.stage1, Val(D), total_edges)
-    c = canonicalize!(h.ws, g)
-    k_edges = _build_canon_table!(h.canon1, g, canonical_permutation(c), c.rank)
-    lo, hi = _hash_canon_table(h.canon1, D, Int(n), total_edges, k_edges)
+    h128 = canonical_hash128!(h.ws, g)
+    lo = UInt64(h128 & UInt128(typemax(UInt64)))
+    hi = UInt64(h128 >> 64)
     unsafe_store!(hash_lo_out, lo, 1)
     unsafe_store!(hash_hi_out, hi, 1)
     return GC_OK
@@ -767,86 +603,20 @@ function _is_isomorphic_typed!(
     g1 = _staged_graph(h.stage1, Val(D), total1)
     g2 = _staged_graph(h.stage2, Val(D), total2)
 
-    if total1 != total2 || length(g1.targets) != length(g2.targets)
-        unsafe_store!(isomorphic_out, UInt8(0), 1)
+    if iso_out == C_NULL
+        iso = is_isomorphic!(h.ws, g1, g2)
+        unsafe_store!(isomorphic_out, iso ? UInt8(1) : UInt8(0), 1)
         return GC_OK
     end
 
     n_int = Int(n)
-    if n_int == 0
-        unsafe_store!(isomorphic_out, UInt8(1), 1)
-        return GC_OK
-    end
-
-    # Quick vertex color multiset check.
-    ct1 = h.color_tmp1
-    ct2 = h.color_tmp2
-    resize!(ct1, n_int)
-    resize!(ct2, n_int)
-    @inbounds for i in 1:n_int
-        ct1[i] = g1.colors[i]
-        ct2[i] = g2.colors[i]
-    end
-    _heapsort_ints!(ct1, n_int)
-    _heapsort_ints!(ct2, n_int)
-    @inbounds for i in 1:n_int
-        if ct1[i] != ct2[i]
-            unsafe_store!(isomorphic_out, UInt8(0), 1)
-            return GC_OK
-        end
-    end
-
-    # Canonicalize g1 and snapshot perm1 + canonical table 1.
-    c1 = canonicalize!(h.ws, g1)
-    perm1 = canonical_permutation(c1)
-    ip1 = h.iso_perm1
-    ir1 = h.iso_rank1
-    resize!(ip1, n_int)
-    resize!(ir1, n_int)
-    @inbounds for i in 1:n_int
-        ip1[i] = perm1[i]
-        ir1[i] = canonical_rank(c1, i)
-    end
-    k1 = _build_canon_table!(h.canon1, g1, ip1, ir1)
-
-    # Canonicalize g2 and compare canonical vertex colors + sorted canonical edges.
-    c2 = canonicalize!(h.ws, g2)
-    perm2 = canonical_permutation(c2)
-    k2 = _build_canon_table!(h.canon2, g2, perm2, c2.rank)
-
-    if k1 != k2
-        unsafe_store!(isomorphic_out, UInt8(0), 1)
-        return GC_OK
-    end
-
-    vc1 = h.canon1.vcolors
-    vc2 = h.canon2.vcolors
-    @inbounds for i in 1:n_int
-        if vc1[i] != vc2[i]
-            unsafe_store!(isomorphic_out, UInt8(0), 1)
-            return GC_OK
-        end
-    end
-
-    t1 = h.canon1
-    t2 = h.canon2
-    @inbounds for i in 1:k1
-        i1 = t1.ord[i]
-        i2 = t2.ord[i]
-        if t1.src[i1] != t2.src[i2] ||
-            t1.dst[i1] != t2.dst[i2] ||
-            t1.ec[i1] != t2.ec[i2] ||
-            t1.mult[i1] != t2.mult[i2]
-            unsafe_store!(isomorphic_out, UInt8(0), 1)
-            return GC_OK
-        end
-    end
-
-    unsafe_store!(isomorphic_out, UInt8(1), 1)
-    if iso_out != C_NULL
+    witness = h.iso_witness
+    length(witness) != n_int && resize!(witness, n_int)
+    iso = isomorphism!(witness, h.ws, g1, g2)
+    unsafe_store!(isomorphic_out, iso ? UInt8(1) : UInt8(0), 1)
+    if iso
         @inbounds for v2 in 1:n_int
-            v1 = ip1[canonical_rank(c2, v2)]
-            unsafe_store!(iso_out, Int32(v1 - 1), v2)
+            unsafe_store!(iso_out, Int32(witness[v2] - 1), v2)
         end
     end
     return GC_OK

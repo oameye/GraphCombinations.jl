@@ -1233,3 +1233,136 @@ end
         @test alloc_srg_map == 0
     end
 end
+
+@testset "Audit regressions: weighted best-cell, directed twins with mutual neighbors, high-mult disconnected" begin
+    rng = Random.Xoshiro(202612)
+    ws = CanonicalizationWorkspace()
+
+    # [P0.1] 8-vertex weighted multigraph where unweighted out-neighbor counts differ across
+    # members of an equitable cell in the weighted queue kernel.
+    w_colors = [1, 1, 1, 1, 2, 2, 3, 3]
+    w_edges = Pair{Int,Int}[
+        1 => 5,
+        1 => 5,
+        1 => 7,
+        1 => 7,
+        3 => 6,
+        3 => 6,
+        3 => 8,
+        3 => 8,
+        2 => 5,
+        2 => 6,
+        2 => 7,
+        2 => 8,
+        4 => 5,
+        4 => 6,
+        4 => 7,
+        4 => 8,
+    ]
+    g_w = ColoredGraph(w_colors, w_edges)
+    ref_w = canonical_form(g_w)
+    ref_ord_w = group_order(canonicalize(g_w))
+    @test ref_ord_w == 4
+    for _ in 1:20
+        p = Random.randperm(rng, 8)
+        gp = relabel(g_w, p)
+        c = canonicalize!(ws, gp)
+        @test canonical_form(gp, c) == ref_w
+        @test group_order(c) == ref_ord_w
+    end
+
+    # [P1.1] Directed true twins and directed false twins sharing mutual neighbors.
+    # 20 vertices in 4 blocks of 5 (n - q = 16 triggers twin quotienting).
+    true_twin_edges = Pair{Int,Int}[]
+    for blk in 0:3
+        off = 5 * blk
+        # Mutual clique within each block (true twins).
+        for i in 1:5, j in 1:5
+            i != j && push!(true_twin_edges, (off + i) => (off + j))
+        end
+    end
+    # Mutual edges between blocks (1 <-> 2, 3 <-> 4) and directed edges (2 -> 3, 4 -> 1).
+    for i in 1:5, j in 1:5
+        push!(true_twin_edges, i => (5 + j), (5 + j) => i)
+        push!(true_twin_edges, (10 + i) => (15 + j), (15 + j) => (10 + i))
+        push!(true_twin_edges, (5 + i) => (10 + j))
+        push!(true_twin_edges, (15 + i) => j)
+    end
+    g_dt = ColoredDiGraph(ones(Int, 20), true_twin_edges)
+    @test GC._detect_twins!(ws.twins, g_dt, 20) == 4
+    ref_dt = canonical_form(g_dt)
+    ref_dt_ord = group_order(canonicalize(g_dt))
+    @test ref_dt_ord == BigInt(120)^4 * 2
+    for _ in 1:10
+        p = Random.randperm(rng, 20)
+        gp = relabel(g_dt, p)
+        c, G = canonicalize_with_group!(ws, gp)
+        @test canonical_form(gp, c) == ref_dt
+        @test group_order(c) == ref_dt_ord
+        @test group_order(G) == ref_dt_ord
+        @test all(gen -> relabel(gp, gen) == gp, generators(G))
+    end
+    canonicalize!(ws, g_dt)
+    automorphism_group!(ws, g_dt)
+    canonicalize_with_group!(ws, g_dt)
+    if iszero(Base.JLOptions().code_coverage)
+        @test (@allocated canonicalize!(ws, g_dt)) == 0
+        @test (@allocated automorphism_group!(ws, g_dt)) == 0
+        @test (@allocated canonicalize_with_group!(ws, g_dt)) == 0
+    end
+
+    # Directed false twins sharing mutual neighbors (4 independent sets of 5).
+    false_twin_edges = Pair{Int,Int}[]
+    for i in 1:5, j in 1:5
+        push!(false_twin_edges, i => (5 + j), (5 + j) => i)
+        push!(false_twin_edges, (5 + i) => (10 + j), (10 + j) => (5 + i))
+        push!(false_twin_edges, (10 + i) => (15 + j))
+        push!(false_twin_edges, (15 + i) => j)
+    end
+    g_df = ColoredDiGraph(ones(Int, 20), false_twin_edges)
+    @test GC._detect_twins!(ws.twins, g_df, 20) == 4
+    ref_df = canonical_form(g_df)
+    ref_df_ord = group_order(canonicalize(g_df))
+    @test ref_df_ord == BigInt(120)^4
+    for _ in 1:10
+        p = Random.randperm(rng, 20)
+        gp = relabel(g_df, p)
+        c, G = canonicalize_with_group!(ws, gp)
+        @test canonical_form(gp, c) == ref_df
+        @test group_order(c) == ref_df_ord
+        @test group_order(G) == ref_df_ord
+        @test all(gen -> relabel(gp, gen) == gp, generators(G))
+    end
+    canonicalize!(ws, g_df)
+    automorphism_group!(ws, g_df)
+    canonicalize_with_group!(ws, g_df)
+    if iszero(Base.JLOptions().code_coverage)
+        @test (@allocated canonicalize!(ws, g_df)) == 0
+        @test (@allocated automorphism_group!(ws, g_df)) == 0
+        @test (@allocated canonicalize_with_group!(ws, g_df)) == 0
+    end
+
+    # [P1.3] Disconnected uniform-color multigraph with multiplicity 10^7 (O(distinct_edges) memory).
+    M = 10_000_000
+    A_hi = zeros(Int, 6, 6)
+    A_hi[1, 2] = A_hi[2, 1] = M
+    A_hi[3, 4] = A_hi[4, 3] = M
+    A_hi[5, 5] = M
+    A_hi[6, 6] = M
+    g_hi = ColoredGraph(A_hi)
+    ref_hi = canonical_form(g_hi)
+    ref_hi_ord = group_order(canonicalize(g_hi))
+    # Two identical K_2(M) components (2^2 * 2! = 8) and two identical loops (2! = 2) -> 16.
+    @test ref_hi_ord == 16
+    for _ in 1:5
+        p = Random.randperm(rng, 6)
+        gp = relabel(g_hi, p)
+        c = canonicalize!(ws, gp)
+        @test canonical_form(gp, c) == ref_hi
+        @test group_order(c) == ref_hi_ord
+    end
+    canonicalize!(ws, g_hi)
+    if iszero(Base.JLOptions().code_coverage)
+        @test (@allocated canonicalize!(ws, g_hi)) == 0
+    end
+end

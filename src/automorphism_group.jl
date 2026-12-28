@@ -237,8 +237,6 @@ mutable struct AutomorphismScratch
     # Reusable temporary buffers for assembling and sorting one sparse generator.
     tmp_dom::Vector{Int32}
     tmp_img::Vector{Int32}
-    mark::Vector{Int}
-    mark_val::Int
 end
 
 function AutomorphismScratch()
@@ -255,8 +253,6 @@ function AutomorphismScratch()
         0,
         Int32[],
         Int32[],
-        Int[],
-        0,
     )
 end
 

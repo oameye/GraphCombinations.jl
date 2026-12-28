@@ -326,10 +326,27 @@ function canonical_hash128!(
     return canonical_hash128!(ws, g, c)
 end
 
+function canonical_hash128!(
+    ws::CanonicalizationWorkspace,
+    b::GraphBuilder{ColoredMultigraph{D}},
+    c::Canonicalization,
+)::UInt128 where {D}
+    g_view = _materialize_builder_csr!(ws.builder, b)
+    return canonical_hash128!(ws, g_view, c)
+end
+
+function canonical_hash128!(
+    ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
+)::UInt128 where {D}
+    g_view = _materialize_builder_csr!(ws.builder, b)
+    return canonical_hash128!(ws, g_view)
+end
+
 """
     canonical_hash128(g) -> UInt128
 
-Return a 128-bit isomorphism-invariant hash of `g`.
+Return a 128-bit isomorphism-invariant hash of `g`, where `g` is a [`ColoredMultigraph`](@ref)
+or a [`GraphBuilder`](@ref).
 
 Two isomorphic graphs always receive the same `UInt128` digest without materializing
 [`canonical_form`](@ref). Loops use [`canonical_hash128!`](@ref) with a reusable
@@ -345,7 +362,7 @@ true
 
 See also [`canonical_hash128!`](@ref), [`canonical_form`](@ref).
 """
-function canonical_hash128(g::ColoredMultigraph)::UInt128
+function canonical_hash128(g::Union{ColoredMultigraph,GraphBuilder})::UInt128
     return canonical_hash128!(CanonicalizationWorkspace(), g)
 end
 
@@ -574,14 +591,10 @@ function _verify_isomorphic!(
     # Stage 3: Single-workspace canonicalization and group-order match.
     cg = canonicalize!(ws, g)
     order_g = cg.order
-    perm_g = hs.perm_g
     rank_g = hs.rank_g
-    length(perm_g) < n && resize!(perm_g, n)
     length(rank_g) < n && resize!(rank_g, n)
-    cperm_g = cg.permutation
     crank_g = cg.rank
     @inbounds for u in 1:n
-        perm_g[u] = cperm_g[u]
         rank_g[u] = crank_g[u]
     end
 

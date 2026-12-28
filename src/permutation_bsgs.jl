@@ -2385,6 +2385,32 @@ end
 
 # --- Exact uniform random sampling along the stabilizer chain ---
 
+@inline function _csr_apply_right_int!(
+    out::Vector{Int},
+    offsets::Vector{Int},
+    domain::Vector{Int32},
+    images::Vector{Int32},
+    n::Int,
+    gen_id::Int,
+)::Nothing
+    @inbounds lo = offsets[gen_id]
+    @inbounds hi = offsets[gen_id + 1] - 1
+    lo > hi && return nothing
+    if hi - lo + 1 == n
+        @inbounds for v in 1:n
+            out[v] = Int(images[lo + out[v] - 1])
+        end
+        return nothing
+    end
+    @inbounds for v in 1:n
+        out[v] = _csr_eval(offsets, domain, images, n, gen_id, out[v])
+    end
+    return nothing
+end
+
+# Replaces `out` with `u_1^{-1} * ... * u_L^{-1} = (u_L * ... * u_1)^{-1}`, where each
+# coset representative `u_lvl` is sampled uniformly and independently along the stabilizer chain.
+# Since inversion is a bijection on `G`, `out` is uniformly distributed on `G` with 0 B allocations.
 function _bsgs_rand_perm!(
     out::Vector{Int}, G::PermutationBSGS, pick_fn::F
 )::Vector{Int} where {F}
@@ -2408,7 +2434,6 @@ function _bsgs_rand_perm!(
     iimg = G.inv_images
     sgen = G.schreier_gen
     sprev = G.schreier_prev
-    tmp = Vector{Int}(undef, n)
 
     @inbounds for lvl in 1:L
         lo = G.orbit_offsets[lvl]
@@ -2423,9 +2448,9 @@ function _bsgs_rand_perm!(
         while cur != base_pt
             step = Int(sgen[off + cur])
             if step > 0
-                _csr_apply_left!(out, tmp, goff, gdom, gimg, step)
+                _csr_apply_right_int!(out, ioff, idom, iimg, n, step)
             else
-                _csr_apply_left!(out, tmp, ioff, idom, iimg, -step)
+                _csr_apply_right_int!(out, goff, gdom, gimg, n, -step)
             end
             cur = Int(sprev[off + cur])
         end

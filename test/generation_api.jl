@@ -172,3 +172,49 @@ end
     checked = generate_graphs(p, AnyConnectivity, CheckedWitness())
     @test [(r.graph, r.weight) for r in checked] == [(r.graph, Int(r.weight)) for r in plain]
 end
+
+@testset "GeneratedGraph equality/hash, GraphConstraints default, and boundary_vertices validation" begin
+    # GeneratedGraph ==, isequal, hash
+    p_u = DegreeHistogram([2, 0, 0, 2])
+    res_u1 = generate_graphs(p_u, Connected)
+    res_u2 = generate_graphs(p_u, Connected)
+    @test res_u1 == res_u2
+    for (r1, r2) in zip(res_u1, res_u2)
+        @test r1 == r2
+        @test isequal(r1, r2)
+        @test hash(r1) == hash(r2)
+    end
+    @test length(unique(res_u1)) == length(res_u1)
+    @test Set(res_u1) == Set(res_u2)
+
+    p_d = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
+    res_d1 = generate_graphs(p_d, AnyConnectivity)
+    res_d2 = generate_graphs(p_d, AnyConnectivity)
+    @test res_d1 == res_d2
+    for (r1, r2) in zip(res_d1, res_d2)
+        @test r1 == r2
+        @test isequal(r1, r2)
+        @test hash(r1) == hash(r2)
+    end
+
+    # GraphConstraints(; allow_loops=false) defaults connectivity to AnyConnectivity,
+    # so it does not silently override positional AnyConnectivity.
+    ds_disc = DegreeSequence([2, 2, 2, 2])
+    c_noloop = GraphConstraints(; allow_loops=false)
+    @test c_noloop.connectivity == AnyConnectivity
+    any_noloop = generate_graphs(ds_disc, AnyConnectivity; constraints=c_noloop)
+    conn_noloop = generate_graphs(ds_disc, Connected; constraints=c_noloop)
+    @test length(any_noloop) > length(conn_noloop)
+    disc_g = ColoredGraph(4, [1 => 2, 1 => 2, 3 => 4, 3 => 4])
+    @test satisfies_constraints(disc_g, c_noloop)
+    @test !satisfies_constraints(disc_g, GraphConstraints(; connectivity=Connected))
+
+    # Custom AbstractTransport validates boundary_vertices even without extra constraints.
+    p_sym = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))
+    @test_throws ArgumentError generate_graphs(
+        p_sym, AnyConnectivity, CheckedWitness(); boundary_vertices=[99]
+    )
+    @test_throws ArgumentError generate_graphs(
+        p_sym, AnyConnectivity, CheckedWitness(); boundary_vertices=[1]
+    )
+end

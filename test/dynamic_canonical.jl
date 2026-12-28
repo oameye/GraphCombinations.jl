@@ -524,3 +524,35 @@ end
     @test length(dcache) == length(dref)
     @test cache_stats(dcache).wl1_shortcuts > 90
 end
+
+@testset "DynamicEdit 64-bit Int vertex and edge colors" begin
+    c_max = typemax(Int)
+    c_min = typemin(Int)
+    g0 = ColoredGraph([c_max, c_min, 0], [(1, 2, c_max)])
+    st = DynamicCanonicalState(g0)
+    canonicalize!(st)
+    mk1 = checkpoint!(st)
+
+    insert_edge!(st, 2, 3, c_min)
+    insert_edge!(st, 1, 3, c_max)
+    set_vertex_color!(st, 1, c_min)
+    set_vertex_color!(st, 2, c_max)
+    @test vertex_colors(current_graph(st)) == [c_min, c_max, 0]
+    @test multiplicity(current_graph(st), 2, 3, c_min) == 1
+    @test multiplicity(current_graph(st), 1, 3, c_max) == 1
+    @test canonical_form(st) == canonical_form(current_graph(st))
+
+    mk2 = checkpoint!(st)
+    remove_edge!(st, 1, 2, c_max)
+    set_vertex_color!(st, 3, c_max)
+    @test multiplicity(current_graph(st), 1, 2, c_max) == 0
+    @test vertex_color(current_graph(st), 3) == c_max
+
+    rollback!(st, mk2)
+    @test multiplicity(current_graph(st), 1, 2, c_max) == 1
+    @test vertex_colors(current_graph(st)) == [c_min, c_max, 0]
+
+    rollback!(st, mk1)
+    @test current_graph(st) == g0
+    @test canonical_form(st) == canonical_form(g0)
+end

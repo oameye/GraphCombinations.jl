@@ -2494,10 +2494,10 @@ function foreach_graph(
         min_girth,
         max_degree,
     )
+    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     raw, _ = _port_matchings(p, transport)
     results = _port_results(p, resolved_c.connectivity, raw)
     if has_c
-        spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
         scratch = PruningScratch()
         filtered = similar(results, 0)
         for r in results

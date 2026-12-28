@@ -322,14 +322,18 @@ function _twin_build_full_adj!(
     return nothing
 end
 
-@inline function _twin_next_stamp!(tw::TwinScratch, n::Int)::Int
+@inline function _twin_next_stamp_block!(tw::TwinScratch, n::Int, count::Int)::Int
     s = tw.stamp_val + 1
-    if s <= 0 || s > typemax(Int) - 8
-        fill!(view(tw.stamp, 1:n), 0)
+    if s <= 0 || s > typemax(Int) - count - 8
+        fill!(tw.stamp, 0)
         s = 1
     end
-    tw.stamp_val = s
+    tw.stamp_val = s + count - 1
     return s
+end
+
+@inline function _twin_next_stamp!(tw::TwinScratch, n::Int)::Int
+    return _twin_next_stamp_block!(tw, n, 1)
 end
 
 @inline function _verify_false_twin(
@@ -340,6 +344,7 @@ end
     deg_u_in::Int,
     s_out::Int,
     s_in::Int,
+    s_both::Int,
     ::Val{D},
 )::Bool where {D}
     out_off = tw.adj_out_offsets
@@ -349,19 +354,27 @@ end
         lo = out_off[v]
         hi = out_off[v + 1] - 1
         (hi - lo + 1) == deg_u_out || return false
-        stamp[v] == s_out && return false
-        for idx in lo:hi
-            stamp[out_t[idx]] == s_out || return false
-        end
+        sv = stamp[v]
         if D
+            (sv == s_out || sv == s_both) && return false
+            for idx in lo:hi
+                sx = stamp[out_t[idx]]
+                (sx == s_out || sx == s_both) || return false
+            end
             in_off = tw.adj_in_offsets
             in_t = tw.adj_in_targets
             ilo = in_off[v]
             ihi = in_off[v + 1] - 1
             (ihi - ilo + 1) == deg_u_in || return false
-            stamp[v] == s_in && return false
+            (sv == s_in || sv == s_both) && return false
             for idx in ilo:ihi
-                stamp[in_t[idx]] == s_in || return false
+                sx = stamp[in_t[idx]]
+                (sx == s_in || sx == s_both) || return false
+            end
+        else
+            sv == s_out && return false
+            for idx in lo:hi
+                stamp[out_t[idx]] == s_out || return false
             end
         end
     end
@@ -376,6 +389,7 @@ end
     deg_u_in::Int,
     s_out::Int,
     s_in::Int,
+    s_both::Int,
     ::Val{D},
 )::Bool where {D}
     out_off = tw.adj_out_offsets
@@ -385,34 +399,47 @@ end
         lo = out_off[v]
         hi = out_off[v + 1] - 1
         (hi - lo + 1) == deg_u_out || return false
-        stamp[v] == s_out || return false
-        saw_u = false
-        for idx in lo:hi
-            x = out_t[idx]
-            if x == u
-                saw_u = true
-            elseif stamp[x] != s_out
-                return false
-            end
-        end
-        saw_u || return false
         if D
+            stamp[v] == s_both || return false
+            saw_u = false
+            for idx in lo:hi
+                x = out_t[idx]
+                if x == u
+                    saw_u = true
+                else
+                    sx = stamp[x]
+                    (sx == s_out || sx == s_both) || return false
+                end
+            end
+            saw_u || return false
             in_off = tw.adj_in_offsets
             in_t = tw.adj_in_targets
             ilo = in_off[v]
             ihi = in_off[v + 1] - 1
             (ihi - ilo + 1) == deg_u_in || return false
-            stamp[v] == s_in || return false
             saw_u_in = false
             for idx in ilo:ihi
                 x = in_t[idx]
                 if x == u
                     saw_u_in = true
-                elseif stamp[x] != s_in
-                    return false
+                else
+                    sx = stamp[x]
+                    (sx == s_in || sx == s_both) || return false
                 end
             end
             saw_u_in || return false
+        else
+            stamp[v] == s_out || return false
+            saw_u = false
+            for idx in lo:hi
+                x = out_t[idx]
+                if x == u
+                    saw_u = true
+                elseif stamp[x] != s_out
+                    return false
+                end
+            end
+            saw_u || return false
         end
     end
     return true
@@ -558,7 +585,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                         w = ht_next[w]
                     end
                     if any_match
-                        s_out = _twin_next_stamp!(tw, n)
+                        s_out = _twin_next_stamp_block!(tw, n, D ? 3 : 1)
                         lo = out_off[u]
                         hi = out_off[u + 1] - 1
                         deg_u_out = hi - lo + 1
@@ -566,14 +593,17 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                             stamp[out_t[idx]] = s_out
                         end
                         s_in = 0
+                        s_both = 0
                         deg_u_in = 0
                         if D
-                            s_in = _twin_next_stamp!(tw, n)
+                            s_in = s_out + 1
+                            s_both = s_out + 2
                             ilo = in_off[u]
                             ihi = in_off[u + 1] - 1
                             deg_u_in = ihi - ilo + 1
                             for idx in ilo:ihi
-                                stamp[in_t[idx]] = s_in
+                                x = in_t[idx]
+                                stamp[x] = stamp[x] == s_out ? s_both : s_in
                             end
                         end
                         cid = 0
@@ -584,7 +614,15 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                 out_xor[w] == oxu &&
                                 (!D || in_xor[w] == ixu) &&
                                 _verify_false_twin(
-                                    tw, u, w, deg_u_out, deg_u_in, s_out, s_in, Val(D)
+                                    tw,
+                                    u,
+                                    w,
+                                    deg_u_out,
+                                    deg_u_in,
+                                    s_out,
+                                    s_in,
+                                    s_both,
+                                    Val(D),
                                 )
                                 if iszero(cid)
                                     q += 1
@@ -677,7 +715,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                         w = ht_next[w]
                     end
                     if any_match
-                        s_out = _twin_next_stamp!(tw, n)
+                        s_out = _twin_next_stamp_block!(tw, n, D ? 3 : 1)
                         lo = out_off[u]
                         hi = out_off[u + 1] - 1
                         deg_u_out = hi - lo + 1
@@ -685,14 +723,17 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                             stamp[out_t[idx]] = s_out
                         end
                         s_in = 0
+                        s_both = 0
                         deg_u_in = 0
                         if D
-                            s_in = _twin_next_stamp!(tw, n)
+                            s_in = s_out + 1
+                            s_both = s_out + 2
                             ilo = in_off[u]
                             ihi = in_off[u + 1] - 1
                             deg_u_in = ihi - ilo + 1
                             for idx in ilo:ihi
-                                stamp[in_t[idx]] = s_in
+                                x = in_t[idx]
+                                stamp[x] = stamp[x] == s_out ? s_both : s_in
                             end
                         end
                         cid = 0
@@ -703,7 +744,15 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                 (out_xor[w] ⊻ vhash[w]) == cxu &&
                                 (!D || (in_xor[w] ⊻ vhash[w]) == cixu) &&
                                 _verify_true_twin(
-                                    tw, u, w, deg_u_out, deg_u_in, s_out, s_in, Val(D)
+                                    tw,
+                                    u,
+                                    w,
+                                    deg_u_out,
+                                    deg_u_in,
+                                    s_out,
+                                    s_in,
+                                    s_both,
+                                    Val(D),
                                 )
                                 if iszero(cid)
                                     q += 1

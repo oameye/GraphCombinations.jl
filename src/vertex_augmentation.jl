@@ -909,7 +909,8 @@ end
     ::Int,
     ::Vector{Vector{Int}},
 )::Nothing
-    cb.f(_colored_graph_from_adj64(ws.adj, plan.colors, plan.n, num_edges))
+    g = _colored_graph_from_adj64(ws.adj, plan.colors, plan.n, num_edges)
+    cb.f(canonical_form(g, canonicalize!(ws.canon_ws, g)))
     return nothing
 end
 
@@ -1701,6 +1702,14 @@ function _expand_gen!(
     d_hi = min(plan.max_degree, plan.max_edges - cur_edges, length(avail))
     d_lo > d_hi && return nothing
     length(mandatory) > d_hi && return nothing
+    if plan.min_girth >= 4 && length(mandatory) >= 2
+        prefix = Int[mandatory[1]]
+        for idx in 2:length(mandatory)
+            u = mandatory[idx]
+            _girth_ok_gen(st.adj, m, prefix, u, plan.min_girth) || return nothing
+            push!(prefix, u)
+        end
+    end
     mand_set = Set{Int}(mandatory)
     opt = Int[u for u in avail if !(u in mand_set)]
 
@@ -1953,9 +1962,9 @@ struct _GenEmitCallback{F}
     f::F
 end
 @inline function (cb::_GenEmitCallback)(
-    ::CanonicalizationWorkspace, g::ColoredGraph
+    ws::CanonicalizationWorkspace, g::ColoredGraph
 )::Nothing
-    cb.f(g)
+    cb.f(canonical_form(g, canonicalize!(ws, g)))
     return nothing
 end
 
@@ -2727,7 +2736,7 @@ function _foreach_multigraph_serial(
     mfeasible, mplan = _build_multigraph_plan(p)
     mfeasible || return nothing
     if mplan.n <= 1
-        _decorate_small_multigraph!(mplan, has_shard, shard_res, f, false)
+        _decorate_small_multigraph!(mplan, has_shard, shard_res, f, true)
         return nothing
     end
     sfeasible, splan = _build_simple_plan(mplan.simple_problem)
@@ -2737,8 +2746,8 @@ function _foreach_multigraph_serial(
         has_shard,
         shard_res,
         shard_mod,
-        _MultigraphLeafCallback64(mplan, f, false),
-        _MultigraphLeafCallbackGen(mplan, f, false),
+        _MultigraphLeafCallback64(mplan, f, true),
+        _MultigraphLeafCallbackGen(mplan, f, true),
         _NoopSmallEmit(),
         true,
     )
@@ -2793,7 +2802,7 @@ function _foreach_multigraph_threaded(
     total = length(nodes)
     total == 0 && return nothing
     nt = min(Base.Threads.nthreads(), total)
-    cb = _MultigraphLeafCallback64(mplan, f, false)
+    cb = _MultigraphLeafCallback64(mplan, f, true)
     if nt <= 1
         _run_frontier_slice64!(splan, nodes, 1, total, cb, true)
         return nothing
@@ -2907,7 +2916,7 @@ generated graphs.
   pruned in-flight during search. When `boundary_vertices` is `nothing`, degree-1 vertices with
   a unique vertex color are treated as boundary leaves. Setting `threads = true` distributes
   deterministic frontier subtrees across worker threads with task-local workspaces and invokes
-  `f` on the main thread in canonical `graph` order.
+  `f` on the main thread in a deterministic order across runs.
 
 In all modes, setting `shard = (res, mod)` with `0 <= res < mod` restricts traversal to a
 deterministic disjoint partition of the search tree whose union over `res = 0:(mod - 1)` covers
@@ -2919,7 +2928,7 @@ Base.@constprop :aggressive function foreach_graph(
     f,
     problem::SimpleGraphs;
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Int,Int}}=nothing,
+    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2934,7 +2943,7 @@ Base.@constprop :aggressive function foreach_graph(
     f,
     problem::Multigraphs;
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Int,Int}}=nothing,
+    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Nothing
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2946,7 +2955,9 @@ Base.@constprop :aggressive function foreach_graph(
 end
 
 Base.@constprop :aggressive function generate_graphs(
-    problem::SimpleGraphs; threads::Bool=false, shard::Union{Nothing,Tuple{Int,Int}}=nothing
+    problem::SimpleGraphs;
+    threads::Bool=false,
+    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{ColoredGraph}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2957,7 +2968,9 @@ Base.@constprop :aggressive function generate_graphs(
 end
 
 Base.@constprop :aggressive function generate_graphs(
-    problem::Multigraphs; threads::Bool=false, shard::Union{Nothing,Tuple{Int,Int}}=nothing
+    problem::Multigraphs;
+    threads::Bool=false,
+    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
 )::Vector{ColoredGraph}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads

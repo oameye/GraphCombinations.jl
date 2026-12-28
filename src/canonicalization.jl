@@ -85,7 +85,6 @@ mutable struct HashScratch
     deg_b::Vector{UInt64}
     row_mark::Vector{Int}
     row_val::Vector{Int}
-    mark_val::Int
 end
 
 function HashScratch()
@@ -104,7 +103,6 @@ function HashScratch()
         UInt64[],
         Int[],
         Int[],
-        0,
     )
 end
 
@@ -728,7 +726,7 @@ function _components_core!(
         @inbounds cs.certificate_offsets[c] = cert_start
         push!(certificates, sz)
         if !is_unique_size
-            if is_uniform_g
+            if is_uniform_g && is_simple_g
                 if sz == 1
                     u = @inbounds cs.canonical[first_v]
                     push!(certificates, @inbounds gcolors[u])

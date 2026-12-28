@@ -49,29 +49,76 @@ end
     h = relabel(g, [2, 3, 4, 1])
     c = canonicalize(g)
     G = automorphism_group(g)
+    B = bsgs(G)
     ws = CanonicalizationWorkspace()
 
     _check_nondiff(canonicalize, g; eq=_eq_canon)
     _check_nondiff(canonicalize!, ws, g; eq=_eq_canon)
+    _check_nondiff(
+        canonicalize_with_group,
+        g;
+        eq=(a, b) -> _eq_canon(a[1], b[1]) && _eq_aut(a[2], b[2]),
+    )
+    _check_nondiff(
+        canonicalize_with_group!,
+        ws,
+        g;
+        eq=(a, b) -> _eq_canon(a[1], b[1]) && _eq_aut(a[2], b[2]),
+    )
     _check_nondiff(canonical_form, g)
+    _check_nondiff(canonical_hash128, g)
+    _check_nondiff(canonical_hash128!, ws, g)
     _check_nondiff(canonical_permutation, c)
     _check_nondiff(canonical_rank, c, 1)
+    _check_nondiff(has_trivial_automorphisms, c)
     _check_nondiff(automorphism_group, g; eq=_eq_aut)
+    _check_nondiff(automorphism_group!, ws, g; eq=_eq_aut)
     _check_nondiff(group_order, c)
     _check_nondiff(is_isomorphic, g, h)
+    _check_nondiff(is_isomorphic!, ws, g, h)
     _check_nondiff(isomorphism, g, h)
+    _check_nondiff(isomorphism!, ws, g, h)
+    _check_nondiff(orbits, G)
+    _check_nondiff(vertex_orbits, G)
+    _check_nondiff(edge_orbits, g, G)
+    _check_nondiff(generators, G)
+    _check_nondiff(sparse_generators, G)
+    _check_nondiff(num_generators, G)
+    _check_nondiff(generator, G, 1)
+    _check_nondiff(restrict_to, G, first(vertex_orbits(G)); eq=_eq_aut)
     _check_nondiff(generate_graphs, DegreeSequence([2, 2, 2]), Connected; eq=_eq_gen)
+    _check_nondiff(foreach_graph, _ -> nothing, DegreeSequence([2, 2, 2]), Connected)
+    _check_nondiff(combinatoric_factor, DegreeSequence([2, 2, 2]))
+    _check_nondiff(symmetry_factor, g)
     _check_nondiff(bsgs, G; eq=_eq_bsgs)
+    _check_nondiff(orbit, B, 1)
+    _check_nondiff(stabilizer, B, 1; eq=_eq_bsgs)
+    _check_nondiff(setwise_pair_stabilizer, B, 1, 2; eq=_eq_bsgs)
+    _check_nondiff(double_coset_canonicalize, B, PairSymmetry([(1, 2)]), [1, 2, 3, 4])
     _check_nondiff(count_embeddings, ColoredGraph(2, [1 => 2]), g)
     _check_nondiff(is_2edge_connected, g)
     _check_nondiff(is_3edge_connected, g)
     _check_nondiff(is_bridge_free, g)
+    _check_nondiff(satisfies_constraints, g, GraphConstraints(; min_edge_connectivity=2))
 
-    # Also verify DynamicCanonicalState canonicalize! / canonical_form / automorphism_group.
+    # DynamicCanonicalState operations.
     st = DynamicCanonicalState(g)
     _check_nondiff(canonicalize!, st; eq=_eq_canon)
     _check_nondiff(canonical_form, st)
     _check_nondiff(automorphism_group, st; eq=_eq_aut)
+    _check_nondiff(edge_stabilizer, B, 1, 2; eq=_eq_bsgs)
+    _check_nondiff(equivalent_edge_orbit, st, 1, 2)
+    _check_nondiff(symmetry_factor_ratio, st, 1, 3)
+    mk = checkpoint!(st)
+    _check_nondiff(insert_edge!, st, 1, 3; eq=(a, b) -> true)
+    _check_nondiff(surviving_automorphisms, st)
+    _check_nondiff(remove_edge!, st, 1, 3; eq=(a, b) -> true)
+    rollback!(st, mk)
+    _check_nondiff(checkpoint!, st; eq=(a, b) -> true)
+    _check_nondiff(rollback!, st, mk; eq=(a, b) -> true)
+
+    # project_invariant must remain differentiable (no @non_differentiable rrule).
+    @test isnothing(ChainRulesCore.rrule(project_invariant, B, Float64[1, 2, 3, 4]))
 
     # Zero method ambiguities with ChainRulesCore extension loaded.
     Aqua.test_ambiguities([GraphCombinations]; broken=false)

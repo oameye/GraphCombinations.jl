@@ -383,6 +383,23 @@ end
     return (i == 1 ? r.graph : r.weight, i + 1)
 end
 
+function Base.:(==)(a::GeneratedGraph, b::GeneratedGraph)
+    return a.graph == b.graph && a.weight == b.weight && a.port_edges == b.port_edges
+end
+
+function Base.isequal(a::GeneratedGraph, b::GeneratedGraph)
+    return isequal(a.graph, b.graph) &&
+           isequal(a.weight, b.weight) &&
+           isequal(a.port_edges, b.port_edges)
+end
+
+function Base.hash(r::GeneratedGraph, h::UInt)
+    h = hash(GeneratedGraph, h)
+    h = hash(r.graph, h)
+    h = hash(r.weight, h)
+    return hash(r.port_edges, h)
+end
+
 """
     symmetry_factor(g::ColoredMultigraph)
     symmetry_factor(p, r)
@@ -442,34 +459,6 @@ function _weakly_connected(g::ColoredMultigraph)::Bool
         parent[root(e.src)] = root(e.dst)
     end
     return all(v -> root(v) == root(1), 1:n)
-end
-
-# A problem without half-edges has one graph, all vertices isolated.
-function _edgeless(p::DegreeSequence, connectivity::Connectivity)
-    g = ColoredGraph(p.colors, Tuple{Int,Int}[])
-    keep = connectivity == AnyConnectivity || _weakly_connected(g)
-    return if keep
-        [GeneratedGraph(canonical_form(g), big(1), nothing)]
-    else
-        GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
-    end
-end
-
-function _undirected_results(p, colors::Vector{Int}, raw)
-    factor = combinatoric_factor(p)
-    results = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
-    ws = CanonicalizationWorkspace()
-    for (edges, S) in raw
-        weight, remainder = divrem(factor, S)
-        iszero(remainder) ||
-            error("Internal error: S does not divide the combinatoric factor.")
-        g = ColoredGraph(colors, edges)
-        push!(
-            results,
-            GeneratedGraph(canonical_form(g, canonicalize!(ws, g)), weight, nothing),
-        )
-    end
-    return sort!(results; by=r -> r.graph)
 end
 
 # `generate_graphs` methods are defined in `canonical_augmentation.jl`.

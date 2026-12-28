@@ -407,6 +407,55 @@ end
     @test length(g70) == 4
     @test allunique(g70)
     @test all(g -> g == canonical_form(g), g70)
+
+    # [P0.2] n > 64 fallback enforces min_girth >= 4 pairwise among mandatory vertices.
+    colors65 = vcat([fill(c, 3) for c in 1:20]..., fill(21, 5))
+    allowed65 = [i == j for i in 1:21, j in 1:21]
+    p65_girth = SimpleGraphs(
+        65;
+        colors=colors65,
+        allowed=allowed65,
+        min_degree=2,
+        max_degree=2,
+        min_girth=4,
+        connectivity=AnyConnectivity,
+    )
+    @test isempty(generate_graphs(p65_girth))
+    cnt65 = _TestCounter(0)
+    foreach_graph(cnt65, p65_girth)
+    @test cnt65.n == 0
+
+    # [P1.2] foreach_graph emits canonical representatives for SimpleGraphs, BipartiteGraphs, Multigraphs.
+    for p_can in (
+        SimpleGraphs(5; connectivity=Connected),
+        BipartiteGraphs(2, 3; connectivity=Connected),
+        Multigraphs(
+            3; edges=1:3, max_multiplicity=2, allow_loops=true, connectivity=Connected
+        ),
+        SimpleGraphs(70; edges=0:2, connectivity=AnyConnectivity),
+    )
+        emitted = ColoredGraph[]
+        foreach_graph(g -> push!(emitted, g), p_can)
+        @test all(g -> g == canonical_form(g), emitted)
+        @test sort!(emitted) == generate_graphs(p_can)
+    end
+
+    # [P1.5] Non-Int Integer shard tuples (e.g. Int32) are accepted.
+    @test generate_graphs(SimpleGraphs(4); shard=(Int32(0), Int32(2))) ==
+        generate_graphs(SimpleGraphs(4); shard=(0, 2))
+    @test generate_graphs(
+        Multigraphs(3; edges=2:3, max_multiplicity=2); shard=(Int32(0), Int32(2))
+    ) == generate_graphs(Multigraphs(3; edges=2:3, max_multiplicity=2); shard=(0, 2))
+    cnt_s = _TestCounter(0)
+    foreach_graph(cnt_s, SimpleGraphs(4); shard=(Int32(0), Int32(2)))
+    @test cnt_s.n == length(generate_graphs(SimpleGraphs(4); shard=(0, 2)))
+    cnt_m = _TestCounter(0)
+    foreach_graph(
+        cnt_m, Multigraphs(3; edges=2:3, max_multiplicity=2); shard=(Int32(0), Int32(2))
+    )
+    @test cnt_m.n == length(
+        generate_graphs(Multigraphs(3; edges=2:3, max_multiplicity=2); shard=(0, 2))
+    )
 end
 
 @testset "Argument validation" begin
