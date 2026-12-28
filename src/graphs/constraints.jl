@@ -1,6 +1,16 @@
 # --- Graph structural constraints, edge-connectivity predicates, and partial-state bounds ---
 
 """
+    Connectivity
+
+Which graphs [`generate_graphs`](@ref) keeps: `Connected` or `AnyConnectivity`.
+
+`Connected` keeps the weakly connected graphs and `AnyConnectivity` every graph. The graph without
+vertices counts as connected.
+"""
+@enum Connectivity Connected AnyConnectivity
+
+"""
     GraphConstraints(;
         connectivity=AnyConnectivity,
         max_multiplicity=typemax(Int),

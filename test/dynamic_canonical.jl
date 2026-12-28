@@ -92,22 +92,28 @@ end
     g = ColoredGraph([1, 1, 2, 2], [1 => 2, 2 => 3, (3, 4, 2)])
     st = DynamicCanonicalState(g)
     @test current_graph(st) == g
-    @test !st.canon_valid
+    @test num_vertices(st) == 4
+    @test num_edges(st) == 3
+    @test vertex_colors(st) == [1, 1, 2, 2]
+    @test vertex_color(st, 1) == 1 && vertex_color(st, 3) == 2
+    @test !st.cache.canon_valid
     @test occursin("DynamicCanonicalState{false}", sprint(show, st))
 
     c = canonicalize!(st)
-    @test st.canon_valid
+    @test st.cache.canon_valid
     @test canonical_form(st) == canonical_form(g)
     @test group_order(c) == group_order(canonicalize(g))
     @test canonicalize!(st) == c
 
     # Undirected normalization: adding (3, 2) increments (2, 3).
     insert_edge!(st, 3, 2, 1)
-    @test !st.canon_valid
+    @test !st.cache.canon_valid
+    @test num_edges(st) == 4
     @test multiplicity(current_graph(st), 2, 3, 1) == 2
 
     # Removing decrements back to 1.
     remove_edge!(st, 2, 3, 1)
+    @test num_edges(st) == 3
     @test multiplicity(current_graph(st), 2, 3, 1) == 1
     @test current_graph(st) == g
 
@@ -122,65 +128,67 @@ end
 
     # No-op vertex color set preserves canon_valid.
     canonicalize!(st)
-    @test st.canon_valid
+    @test st.cache.canon_valid
     set_vertex_color!(st, 1, 1)
-    @test st.canon_valid
+    @test st.cache.canon_valid
+    set_vertex_color!(st, 2, 9)
+    @test vertex_color(st, 2) == 9 && vertex_colors(st) == [1, 9, 2, 2]
 end
 
 @testset "Checkpoint and O(1) rollback canonical restoration" begin
     g = _dyn_petersen()
     st = DynamicCanonicalState(g)
     c0 = canonicalize!(st)
-    @test st.canon_valid
-    h0 = st.cached_hash
+    @test st.cache.canon_valid
+    h0 = st.cache.canon_hash
 
     m0 = checkpoint!(st)
     insert_edge!(st, 1, 3)
-    @test !st.canon_valid
+    @test !st.cache.canon_valid
     c1 = canonicalize!(st)
-    @test st.canon_valid
+    @test st.cache.canon_valid
     m1 = checkpoint!(st)
 
     insert_edge!(st, 2, 4, 2)
     set_vertex_color!(st, 5, 3)
-    @test !st.canon_valid
+    @test !st.cache.canon_valid
     c2 = canonicalize!(st)
     @test group_order(c2) == group_order(canonicalize(current_graph(st)))
 
     # Rollback to m1 restores c1 with canon_valid == true immediately.
     rollback!(st, m1)
-    @test st.canon_valid
-    @test st.aut_valid
+    @test st.cache.canon_valid
+    @test st.cache.aut_valid
     @test group_order(canonicalize!(st)) == group_order(c1)
     @test canonical_form(st) == canonical_form(current_graph(st))
 
     # Rollback to m0 restores c0 with canon_valid == true immediately.
     rollback!(st, m0)
-    @test st.canon_valid
-    @test st.aut_valid
-    @test st.cached_hash == h0
+    @test st.cache.canon_valid
+    @test st.cache.aut_valid
+    @test st.cache.canon_hash == h0
     @test current_graph(st) == g
     @test group_order(canonicalize!(st)) == 120
 
     # Repeated rollbacks to the same checkpoint mark (MCMC/branch-and-bound loop).
     for (u, v) in ((1, 3), (1, 4), (2, 5))
         insert_edge!(st, u, v)
-        @test !st.canon_valid
+        @test !st.cache.canon_valid
         rollback!(st, m0)
-        @test st.canon_valid
+        @test st.cache.canon_valid
         @test current_graph(st) == g
     end
 
     # Checkpoint taken before canonicalize! gets upgraded when canonicalize! runs at same position.
     st2 = DynamicCanonicalState(g)
     m_pre = checkpoint!(st2)
-    @test !st2.canon_valid
+    @test !st2.cache.canon_valid
     canonicalize!(st2)
-    @test st2.canon_valid
+    @test st2.cache.canon_valid
     insert_edge!(st2, 1, 3)
-    @test !st2.canon_valid
+    @test !st2.cache.canon_valid
     rollback!(st2, m_pre)
-    @test st2.canon_valid
+    @test st2.cache.canon_valid
     @test current_graph(st2) == g
 end
 
@@ -319,7 +327,7 @@ end
         # Test additions (including loops, multi-edge increments, new edge colors).
         for u in 1:min(n, 4), v in u:min(n, 4), ec in 1:2
             ratio = symmetry_factor_ratio(st, u, v, ec; add=true)
-            @test st.canon_valid
+            @test st.cache.canon_valid
             @test current_graph(st) == g
 
             mk = checkpoint!(st)
@@ -332,7 +340,7 @@ end
         # Test removals of all existing distinct edges.
         for e in edge_entries(g)
             ratio = symmetry_factor_ratio(st, e.src, e.dst, e.color; add=false)
-            @test st.canon_valid
+            @test st.cache.canon_valid
             @test current_graph(st) == g
 
             mk = checkpoint!(st)
@@ -356,7 +364,7 @@ end
         n = num_vertices(g)
         for u in 1:min(n, 4), v in 1:min(n, 4), ec in 1:2
             ratio = symmetry_factor_ratio(st, u, v, ec; add=true)
-            @test st.canon_valid
+            @test st.cache.canon_valid
             @test current_graph(st) == g
             mk = checkpoint!(st)
             insert_edge!(st, u, v, ec)
@@ -366,7 +374,7 @@ end
         end
         for e in edge_entries(g)
             ratio = symmetry_factor_ratio(st, e.src, e.dst, e.color; add=false)
-            @test st.canon_valid
+            @test st.cache.canon_valid
             @test current_graph(st) == g
             mk = checkpoint!(st)
             remove_edge!(st, e.src, e.dst, e.color)

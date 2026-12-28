@@ -62,15 +62,22 @@ end
 
 @testset "builder" begin
     b = GraphBuilder{ColoredDiGraph}()
+    @test num_vertices(b) == 0 && num_edges(b) == 0 && isempty(vertex_colors(b))
     @test push_vertex!(b) == 1
     @test push_vertex!(b, 2) == 2
     push!(b, 1 => 2)
     push!(b, (2, 1, 3))
+    @test num_vertices(b) == 2
+    @test num_edges(b) == 2
+    @test vertex_colors(b) == [1, 2]
+    @test vertex_color(b, 1) == 1 && vertex_color(b, 2) == 2
     @test_throws ArgumentError push!(b, 1 => 3)
     set_vertex_color!(b, 1, 5)
+    @test vertex_color(b, 1) == 5 && vertex_colors(b) == [5, 2]
     g = ColoredDiGraph(b)
     @test g == ColoredDiGraph([5, 2], [1 => 2, (2, 1, 3)])
     empty!(b)
+    @test num_vertices(b) == 0 && num_edges(b) == 0
     push_vertex!(b)
     @test ColoredDiGraph(b) == ColoredDiGraph(1, [])
     @test g == ColoredDiGraph([5, 2], [1 => 2, (2, 1, 3)])  # the snapshot is independent

@@ -408,6 +408,11 @@ end
 
 GraphBuilder{G}() where {G<:ColoredMultigraph} = GraphBuilder{G}(Int[], Int[], Int[], Int[])
 
+num_vertices(b::GraphBuilder)::Int = length(b.colors)
+num_edges(b::GraphBuilder)::Int = length(b.sources)
+vertex_colors(b::GraphBuilder)::Vector{Int} = b.colors
+vertex_color(b::GraphBuilder, v::Integer)::Int = b.colors[v]
+
 function Base.empty!(b::GraphBuilder)
     empty!(b.colors)
     empty!(b.sources)

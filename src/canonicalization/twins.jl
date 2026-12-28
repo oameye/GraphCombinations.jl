@@ -750,3 +750,288 @@ function build_twin_quotient!(
         q_colors, q_offsets, q_targets, tw.q_edge_colors, tw.q_mults, q_m
     )
 end
+
+# --- Packed-row twin detection and twin-quotient automorphism lifting ---
+
+@inline packed_row_hash(x::UInt64)::UInt64 = splitmix64(x)
+@inline packed_row_hash(x::UInt128)::UInt64 =
+    splitmix64((x % UInt64) ⊻ splitmix64((x >> 64) % UInt64))
+@inline packed_row_hash_recursive(w::UInt64)::UInt64 = splitmix64(w)
+@inline function packed_row_hash_recursive(
+    w::UInt64, rest::Vararg{UInt64,M}
+)::UInt64 where {M}
+    return splitmix64(w ⊻ packed_row_hash_recursive(rest...))
+end
+@inline packed_row_hash(x::NTuple{N,UInt64}) where {N} = packed_row_hash_recursive(x...)
+
+@inline function packed_has_twins_pass!(
+    tw::TwinScratch,
+    p::PackedRefinementScratch{N,W,I},
+    colors::Vector{Int},
+    n::Int,
+    ht_size::Int,
+    ht_mask::UInt64,
+    ::Val{DIR},
+    ::Val{IS_TRUE},
+)::Bool where {N,W,I<:Unsigned,DIR,IS_TRUE}
+    out_rows = p.out_rows
+    in_rows = p.in_rows
+    ht_head = tw.ht_head
+    ht_next = tw.ht_next
+    @inbounds for s in 1:ht_size
+        ht_head[s] = 0
+    end
+    @inbounds for u in 1:n
+        bit_u = packed_bit0(W, u - 1)
+        ru = out_rows[u]
+        lu = !packed_is_zero(packed_and(ru, bit_u))
+        ou = IS_TRUE ? packed_or(ru, bit_u) : packed_andnot(ru, bit_u)
+        iu = if DIR
+            (IS_TRUE ? packed_or(in_rows[u], bit_u) : packed_andnot(in_rows[u], bit_u))
+        else
+            packed_zero(W)
+        end
+        cu = colors[u]
+        h = splitmix64(
+            packed_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+            (lu ? (UInt64(1) << 63) : UInt64(0)),
+        )
+        DIR && (h ⊻= splitmix64(packed_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
+        slot = Int(h & ht_mask) + 1
+        w = ht_head[slot]
+        while !iszero(w)
+            if colors[w] == cu
+                bit_w = packed_bit0(W, w - 1)
+                rw = out_rows[w]
+                if (!packed_is_zero(packed_and(rw, bit_w))) == lu &&
+                    (IS_TRUE ? packed_or(rw, bit_w) : packed_andnot(rw, bit_w)) == ou &&
+                    (!DIR || (
+                        if IS_TRUE
+                            packed_or(in_rows[w], bit_w)
+                        else
+                            packed_andnot(in_rows[w], bit_w)
+                        end
+                    ) == iu)
+                    return true
+                end
+            end
+            w = ht_next[w]
+        end
+        ht_next[u] = ht_head[slot]
+        ht_head[slot] = u
+    end
+    return false
+end
+
+# Exact O(n * W) twin existence check directly on loaded packed rows (zero warmed allocations).
+# Returns `true` iff `p` has at least one pair of true or false twins matching vertex colors
+# and self-loop bits; returns `false` iff the graph is strictly twin-free.
+function packed_has_twins!(
+    tw::TwinScratch,
+    p::PackedRefinementScratch{N,W,I},
+    colors::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Bool where {N,W,I<:Unsigned}
+    ht_size = 1 << (64 - leading_zeros(max(2 * n - 1, 1)))
+    ht_mask = UInt64(ht_size - 1)
+    length(tw.ht_head) < ht_size && resize!(tw.ht_head, ht_size)
+    length(tw.ht_next) < n && resize!(tw.ht_next, n)
+    if directed
+        return packed_has_twins_pass!(
+            tw, p, colors, n, ht_size, ht_mask, Val(true), Val(false)
+        ) || packed_has_twins_pass!(
+            tw, p, colors, n, ht_size, ht_mask, Val(true), Val(true)
+        )
+    end
+    return packed_has_twins_pass!(
+        tw, p, colors, n, ht_size, ht_mask, Val(false), Val(false)
+    ) || packed_has_twins_pass!(tw, p, colors, n, ht_size, ht_mask, Val(false), Val(true))
+end
+
+function twin_save_partition!(level::TwinLevel, tw::TwinScratch, n::Int, q::Int)::Nothing
+    resize!(level.class_offsets, q + 1)
+    copyto!(level.class_offsets, 1, tw.class_offsets, 1, q + 1)
+    resize!(level.class_members, n)
+    copyto!(level.class_members, 1, tw.class_members, 1, n)
+    resize!(level.class_size, q)
+    copyto!(level.class_size, 1, tw.class_size, 1, q)
+    return nothing
+end
+
+# Lifts the quotient AutomorphismGroup currently in `aut` (on `1:q`) back to `1:n` using
+# the saved partition in `level`, writing the lifted CSR generators, orbits, and factors
+# directly into `aut` without allocating on warmed calls.
+function twin_lift_automorphisms!(
+    aut::AutomorphismScratch,
+    tw::TwinScratch,
+    n::Int,
+    q::Int,
+    level::TwinLevel,
+    Gq_order::Int,
+)::Int
+    # Snapshot quotient CSR buffers into `level`.
+    ngo = length(aut.gen_offsets)
+    ngd = length(aut.gen_domain)
+    resize!(level.q_gen_offsets, ngo)
+    copyto!(level.q_gen_offsets, 1, aut.gen_offsets, 1, ngo)
+    resize!(level.q_gen_domain, ngd)
+    ngd > 0 && copyto!(level.q_gen_domain, 1, aut.gen_domain, 1, ngd)
+    resize!(level.q_gen_images, ngd)
+    ngd > 0 && copyto!(level.q_gen_images, 1, aut.gen_images, 1, ngd)
+    resize!(level.q_orbits, q)
+    copyto!(level.q_orbits, 1, aut.orbits, 1, q)
+    nqf = length(aut.factors)
+    resize!(level.q_factors, nqf)
+    nqf > 0 && copyto!(level.q_factors, 1, aut.factors, 1, nqf)
+
+    automorphism_reset!(aut, n)
+    coff = level.class_offsets
+    cmem = level.class_members
+    csize = level.class_size
+    q_off = level.q_gen_offsets
+    q_dom = level.q_gen_domain
+    q_img = level.q_gen_images
+    q_orbits = level.q_orbits
+    ng = ngo - 1
+
+    # Lift quotient generators block-wise over moved classes only.
+    @inbounds for k in 1:ng
+        lo = q_off[k]
+        hi = q_off[k + 1] - 1
+        total_s = 0
+        for j in lo:hi
+            total_s += csize[Int(q_dom[j])]
+        end
+        if length(aut.tmp_dom) < total_s
+            resize!(aut.tmp_dom, total_s)
+            resize!(aut.tmp_img, total_s)
+        end
+        pos = 0
+        for j in lo:hi
+            c = Int(q_dom[j])
+            c2 = Int(q_img[j])
+            o1 = coff[c]
+            o2 = coff[c2]
+            sz = csize[c]
+            for r in 0:(sz - 1)
+                pos += 1
+                aut.tmp_dom[pos] = Int32(cmem[o1 + r])
+                aut.tmp_img[pos] = Int32(cmem[o2 + r])
+            end
+        end
+        automorphism_push_unsorted_generator!(aut, total_s)
+    end
+
+    # Emit internal S_k generators (support 2 and sz) for one representative class per orbit.
+    @inbounds for c in 1:q
+        q_orbits[c] == c || continue
+        sz = csize[c]
+        sz >= 2 || continue
+        o = coff[c]
+        automorphism_push_transposition!(aut, cmem[o], cmem[o + 1])
+        if sz >= 3
+            if length(aut.tmp_dom) < sz
+                resize!(aut.tmp_dom, sz)
+                resize!(aut.tmp_img, sz)
+            end
+            for r in 0:(sz - 2)
+                aut.tmp_dom[r + 1] = Int32(cmem[o + r])
+                aut.tmp_img[r + 1] = Int32(cmem[o + r + 1])
+            end
+            aut.tmp_dom[sz] = Int32(cmem[o + sz - 1])
+            aut.tmp_img[sz] = Int32(cmem[o])
+            automorphism_push_unsorted_generator!(aut, sz)
+        end
+    end
+
+    # Compute exact orbits directly from Gq-orbits and class memberships in O(n).
+    orbit_min = tw.orbit_min
+    resize!(orbit_min, q)
+    @inbounds for c in 1:q
+        orbit_min[c] = typemax(Int)
+    end
+    @inbounds for c in 1:q
+        rc = q_orbits[c]
+        mv = orbit_min[rc]
+        for idx in coff[c]:(coff[c + 1] - 1)
+            v = cmem[idx]
+            v < mv && (mv = v)
+        end
+        orbit_min[rc] = mv
+    end
+    orbs = aut.orbits
+    @inbounds for c in 1:q
+        mv = orbit_min[q_orbits[c]]
+        for idx in coff[c]:(coff[c + 1] - 1)
+            orbs[cmem[idx]] = mv
+        end
+    end
+
+    order = Gq_order
+    if iszero(order)
+        @inbounds for f in level.q_factors
+            f > 1 && push!(aut.factors, f)
+        end
+    elseif order > 1
+        push!(aut.factors, order)
+    end
+    @inbounds for c in 1:q
+        sz = csize[c]
+        sz >= 2 || continue
+        for k in 2:sz
+            push!(aut.factors, k)
+            if !iszero(order)
+                order, overflowed = Base.mul_with_overflow(order, k)
+                overflowed && (order = 0)
+            end
+        end
+    end
+    iszero(order) || empty!(aut.factors)
+    return order
+end
+
+function twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
+    automorphism_reset!(aut, n)
+    automorphism_push_transposition!(aut, 1, 2)
+    if n >= 3
+        if length(aut.tmp_dom) < n
+            resize!(aut.tmp_dom, n)
+            resize!(aut.tmp_img, n)
+        end
+        @inbounds for v in 1:(n - 1)
+            aut.tmp_dom[v] = Int32(v)
+            aut.tmp_img[v] = Int32(v + 1)
+        end
+        @inbounds aut.tmp_dom[n] = Int32(n)
+        @inbounds aut.tmp_img[n] = Int32(1)
+        automorphism_push_sorted_generator!(aut, n)
+    end
+    @inbounds for v in 1:n
+        aut.orbits[v] = 1
+    end
+    order = 1
+    for k in 2:n
+        push!(aut.factors, k)
+        if !iszero(order)
+            order, overflowed = Base.mul_with_overflow(order, k)
+            overflowed && (order = 0)
+        end
+    end
+    iszero(order) || empty!(aut.factors)
+    return order
+end
+
+"""
+    automorphism_group!(ws, g)
+
+Compute the automorphism group of `g` using the reusable workspace `ws` and return an
+[`AutomorphismGroup`](@ref) viewing `ws`.
+
+The result equals that of [`automorphism_group`](@ref) and is valid until the next call on
+`ws`; `copy` detaches it. After warmup, repeated calls allocate zero bytes across connected,
+structural, twin-rich, disconnected, directed, multi-edge-color and large graphs.
+
+See also [`CanonicalizationWorkspace`](@ref), [`automorphism_group`](@ref),
+[`canonicalize_with_group!`](@ref).
+"""

@@ -176,15 +176,16 @@ orbits(G::AutomorphismGroup) = G.orbits
 """
     num_generators(G)
 
-Return the number of generators stored in the [`AutomorphismGroup`](@ref) `G`.
+Return the number of generators stored in the [`AutomorphismGroup`](@ref) or
+[`PermutationBSGS`](@ref) `G`.
 """
 @inline num_generators(G::AutomorphismGroup)::Int = max(length(G.gen_offsets) - 1, 0)
 
 """
     generator(G, k)
 
-Return the `k`-th generator of the [`AutomorphismGroup`](@ref) `G` as a
-[`SparsePermutation`](@ref) viewing `G`'s storage.
+Return the `k`-th generator of the [`AutomorphismGroup`](@ref) or [`PermutationBSGS`](@ref)
+`G` as a [`SparsePermutation`](@ref) viewing `G`'s storage.
 """
 @inline function generator(G::AutomorphismGroup, k::Integer)
     idx = Int(k)
@@ -202,7 +203,7 @@ end
     sparse_generators(G)
 
 Return a zero-allocation [`SparseGeneratorList`](@ref) viewing the sparse-support generators
-of the [`AutomorphismGroup`](@ref) `G`.
+of the [`AutomorphismGroup`](@ref) or [`PermutationBSGS`](@ref) `G`.
 
 See also [`generators`](@ref), [`generator`](@ref), [`num_generators`](@ref).
 """
@@ -213,7 +214,8 @@ end
 """
     generators(G)
 
-Return permutations that generate the automorphism group `G`.
+Return permutations that generate the [`AutomorphismGroup`](@ref) or
+[`PermutationBSGS`](@ref) `G`.
 
 Each permutation is a [`SparsePermutation`](@ref) viewing `G`'s flat generator storage: `p[v]`
 is the image of vertex `v`. The identity group has no generators.
@@ -567,10 +569,8 @@ julia> vertex_orbits(G)
  [2]
 ```
 """
-function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
-    n = G.num_vertices
+function partition_vertex_orbits(n::Int, orbs::AbstractVector{Int})::Vector{Vector{Int}}
     n == 0 && return Vector{Int}[]
-    orbs = G.orbits
     rep_to_idx = zeros(Int, n)
     counts = Int[]
     @inbounds for v in 1:n
@@ -596,6 +596,10 @@ function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
         cursor[idx] = pos + 1
     end
     return result
+end
+
+function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
+    return partition_vertex_orbits(G.num_vertices, G.orbits)
 end
 
 @inline function find_edge_entry_index(

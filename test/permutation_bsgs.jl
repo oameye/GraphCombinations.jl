@@ -102,9 +102,31 @@ end
     @test !([2, 1, 3, 4] in B1)
     @test orbit(B1, 3) == [3]
     @test orbits(B1) == [1, 2, 3, 4]
+    @test vertex_orbits(B1) == [[1], [2], [3], [4]]
+    @test num_generators(B1) == 0
+    @test isempty(generators(B1))
+    @test isempty(sparse_generators(B1))
+    @test_throws BoundsError generator(B1, 1)
     @test group_order(stabilizer(B1, 2)) == 1
     @test group_order(setwise_pair_stabilizer(B1, 1, 4)) == 1
     @test rand(B1) == [1, 2, 3, 4]
+
+    # Generator and orbit accessors match AutomorphismGroup interface.
+    g_path = ColoredGraph([1, 2, 1, 3], [1 => 2, 2 => 3, 2 => 4])
+    G_path = automorphism_group(g_path)
+    B_path = bsgs(G_path)
+    @test vertex_orbits(B_path) == vertex_orbits(G_path) == [[1, 3], [2], [4]]
+    @test num_generators(B_path) ==
+        length(generators(B_path)) ==
+        length(sparse_generators(B_path))
+    @test num_generators(B_path) >= 1
+    p1 = generator(B_path, 1)
+    @test p1 isa SparsePermutation
+    @test p1 == generators(B_path)[1]
+    @test p1 in B_path
+    @test _brute_force_group(4, [collect(p) for p in generators(B_path)]) == _brute_force_group(4, [collect(p) for p in generators(G_path)])
+    @test_throws BoundsError generator(B_path, 0)
+    @test_throws BoundsError generator(B_path, num_generators(B_path) + 1)
 
     # Invalid inputs rejected.
     @test_throws ArgumentError bsgs(-1, Vector{Int}[])
