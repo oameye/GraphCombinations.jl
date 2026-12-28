@@ -13,7 +13,7 @@ pages = [
         "Quantum physics and statistical mechanics" => [
             "Feynman diagrams" => "examples/phi_four_topologies.md",
             "2PI vacuum and Keldysh fermions" => "examples/keldysh_fermionic_diagrams.md",
-            "NLCE on frustrated lattices" => "examples/nlce_frustrated_lattice.md",
+            "NLCE on 2D and Kitaev lattices" => "examples/nlce_frustrated_lattice.md",
         ],
         "Quantum information, optimization, and chemistry" => [
             "Quantum LDPC code automorphisms" => "examples/qldpc_code_automorphisms.md",

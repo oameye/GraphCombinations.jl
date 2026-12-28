@@ -79,14 +79,14 @@ Nine executable worked examples demonstrate `GraphCombinations.jl` across quantu
 ### Quantum physics and statistical mechanics
 
 - [Feynman diagrams](examples/phi_four_topologies.md): scalar ``\phi^4`` propagator topologies, exact Wick weights, and symmetry factors from first through fourth order.
-- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 3-edge-connected (2PI) Luttinger-Ward vacuum topologies through 7 loops (`L = 2..7`) via `min_edge_connectivity=3`, orbit-cutting functional derivatives (``\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]``) using [`edge_orbits`](@ref), custom ``(-N_f)^L`` [`AbstractTransport`](@ref) weighting, Grassmann [`MatchingSigns`](@ref), and online causal pruning.
-- [NLCE on frustrated lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168) and isotropic vs. 3-color Kitaev honeycomb cluster splitting built with [`canonicalize!`](@ref), Grochow-Kellis [`count_embeddings`](@ref), poset Mobius inversion, and exact 2D Ising NLCE convergence onto Onsager's solution.
+- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 3-edge-connected (2PI) Luttinger-Ward vacuum topologies through 7 loops (`L = 2..7`) via `min_edge_connectivity=3`, orbit-cutting functional derivatives (``\Phi[G] \to \Sigma[G]``) using [`edge_orbits`](@ref), Grassmann [`MatchingSigns`](@ref), and online causal pruning.
+- [NLCE on 2D and Kitaev lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168) and isotropic vs. 3-color Kitaev honeycomb cluster splitting built with [`canonicalize!`](@ref), Grochow-Kellis [`count_embeddings`](@ref), poset Mobius inversion, and exact 2D Ising NLCE convergence onto Onsager's solution.
 
 ### Quantum information, optimization, and chemistry
 
-- [Quantum LDPC code automorphisms](examples/qldpc_code_automorphisms.md): CSS and ZX-duality symmetries of Steane, Reed-Muller, Bring's, IBM Bivariate Bicycle, and Gross codes, with ``\mathbb{F}_2`` logical Clifford extraction.
-- [Symmetry reduction in optimization](examples/symmetry_reduction_optimization.md): 2-orbit SDP reduction for Lovász ``\vartheta``, spurious-symmetry-free SAT CNF graphs with `BreakID`-style lex-leader clauses, and reflection-symmetry MIP detection.
-- [Molecular isomers and symmetry](examples/molecular_isomers_symmetry.md): alkane, alcohol/ether, and unsaturated hydrocarbon enumeration, symmetry numbers, and reaction-network deduplication.
+- [Quantum LDPC code automorphisms](examples/qldpc_code_automorphisms.md): CSS and ZX-duality symmetries of Steane, Reed-Muller, IBM Bivariate Bicycle, and Gross codes, with ``\mathbb{F}_2`` logical Clifford extraction.
+- [Symmetry reduction in optimization](examples/symmetry_reduction_optimization.md): 2-orbit SDP reduction for Lovász ``\vartheta`` via [`project_invariant`](@ref) and [`edge_orbits`](@ref), plus unified literal-incidence symmetry detection for SAT and MIP.
+- [Molecular isomers and symmetry](examples/molecular_isomers_symmetry.md): alkane and unsaturated hydrocarbon enumeration via [`SimpleGraphs`](@ref) and [`Multigraphs`](@ref), graph automorphism orders vs. 3D symmetry numbers, and reaction-network deduplication.
 
 ### Combinatorics, tensors, and graph computing
 
