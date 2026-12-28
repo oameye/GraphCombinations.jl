@@ -1,6 +1,6 @@
 module GraphsExt
 
-using Graphs
+using Graphs: Graphs
 import GraphCombinations as GC
 import GraphCombinations: build_graph, gen_distances
 

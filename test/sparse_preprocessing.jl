@@ -57,7 +57,7 @@ function _sp_verify_graph(
         @test canonical_hash128!(ws, gr) == h0
     end
 
-    if check_alloc
+    if check_alloc && iszero(Base.JLOptions().code_coverage)
         canonicalize!(ws, g)
         @test (@allocated canonicalize!(ws, g)) == 0
         automorphism_group!(ws, g)
@@ -958,5 +958,262 @@ end
         _sp_verify_graph(
             ColoredGraph(ec_colors, ec_edges); seeds=10, expected_order=BigInt(1)
         )
+    end
+end
+
+@testset "Part 4: P0 regressions and sparse/packed/structural coverage paths" begin
+    # P0-C1: n = 15 twin-transposition graphs (multiple twin pairs & twin triples in one target cell).
+    @testset "P0-C1 twin transposition recording" begin
+        # C_5 blown up with 3 false twins per vertex (n = 15, single target cell, 5 twin triples).
+        e_blow = Pair{Int,Int}[]
+        for blk in 0:4
+            nxt = mod(blk + 1, 5)
+            for i in 1:3, j in 1:3
+                push!(e_blow, (3 * blk + i) => (3 * nxt + j))
+            end
+        end
+        g_blow = ColoredGraph(15, e_blow)
+        exp_blow = BigInt(10) * BigInt(6)^5
+        _sp_verify_graph(g_blow; seeds=10, expected_order=exp_blow)
+        G_blow = automorphism_group(g_blow)
+        @test vertex_orbits(G_blow) == [collect(1:15)]
+        @test group_order(bsgs(G_blow)) == exp_blow
+        st_blow = DynamicCanonicalState(g_blow)
+        r_blow = symmetry_factor_ratio(st_blow, 1, 2; add=true)
+        g_blow_plus = ColoredGraph(15, vcat(e_blow, [1 => 2]))
+        @test r_blow == symmetry_factor(g_blow_plus) // symmetry_factor(g_blow)
+
+        # Rigid Frucht (1..12) + twin triple (13, 14, 15) attached to vertices 1, 2, 3 (n = 15).
+        # With the compound-loop break bug, (13, 14) broke out before recording (13, 15).
+        e_ft = copy(_SP_FRUCHT_EDGES)
+        for t in 13:15, u in 1:3
+            push!(e_ft, u => t)
+        end
+        c_ft = vcat(ones(Int, 12), [2, 2, 2])
+        g_ft = ColoredGraph(c_ft, e_ft)
+        _sp_verify_graph(g_ft; seeds=10, expected_order=BigInt(6))
+        G_ft = automorphism_group(g_ft)
+        @test [13, 14, 15] in vertex_orbits(G_ft)
+        @test group_order(bsgs(G_ft)) == BigInt(6)
+        cw_ft, Gw_ft = canonicalize_with_group(g_ft)
+        @test group_order(cw_ft) == 6 && group_order(Gw_ft) == 6
+        @test group_order(bsgs(Gw_ft)) == 6
+        st_ft = DynamicCanonicalState(g_ft)
+        r_ft = symmetry_factor_ratio(st_ft, 13, 14; add=true)
+        g_ft_plus = ColoredGraph(c_ft, vcat(e_ft, [13 => 14]))
+        @test r_ft == symmetry_factor(g_ft_plus) // symmetry_factor(g_ft)
+    end
+
+    # P0-C2: _comp_dfs! orbit/twin pruning order mismatch on decoupled components with twins.
+    @testset "P0-C2 decoupled component orbit/twin ordering" begin
+        # n = 133: two distinct-colored C_4 components (each with false twins) coupled uniformly
+        # to a rigid 125-vertex cycle backbone -> sparse queue, 2 decoupled components, |Aut| = 64.
+        e_133 = Pair{Int,Int}[
+            1 => 2, 2 => 3, 3 => 4, 4 => 1, 5 => 6, 6 => 7, 7 => 8, 8 => 5
+        ]
+        for i in 0:124
+            push!(e_133, (9 + i) => (9 + mod(i + 1, 125)))
+        end
+        for v in 1:8
+            push!(e_133, 9 => v)
+        end
+        c_133 = vcat(fill(1, 4), fill(2, 4), [3, 4], fill(5, 123))
+        g_133 = ColoredGraph(c_133, e_133)
+        ws = CanonicalizationWorkspace()
+        cf_133 = canonical_form(g_133)
+        h_133 = canonical_hash128(g_133)
+        G_133 = automorphism_group(g_133)
+        @test group_order(G_133) == 64
+        @test group_order(bsgs(G_133)) == 64
+        for s in 1:30
+            perm = randperm(MersenneTwister(9100 + s), 133)
+            gr = relabel(g_133, perm)
+            cr = copy(canonicalize!(ws, gr))
+            @test canonical_form(gr, cr) == cf_133
+            @test group_order(cr) == 64
+            @test canonical_hash128!(ws, gr) == h_133
+            @test is_isomorphic!(ws, g_133, gr)
+            Gr = copy(automorphism_group!(ws, gr))
+            @test group_order(Gr) == 64
+            @test group_order(bsgs(Gr)) == 64
+        end
+
+        # n = 139: 12-vertex gadget (with twins + multiple orbits in one 1-WL cell) + K_2
+        # decoupled via a rigid 125-vertex cycle backbone (12 + 2 + 125 = 139).
+        # Gadget12: vertices 1..4 form C_4, 5..8 form C_4, 9..12 form K_{2,2} joined by
+        # matching to 1..4 and 5..8, with 1..4 & 5..8 sharing color 1 and 9..12 color 2.
+        e_139 = Pair{Int,Int}[
+            1 => 2,
+            2 => 3,
+            3 => 4,
+            4 => 1,
+            5 => 6,
+            6 => 7,
+            7 => 8,
+            8 => 5,
+            9 => 10,
+            10 => 11,
+            11 => 12,
+            12 => 9,
+            1 => 9,
+            2 => 10,
+            3 => 11,
+            4 => 12,
+            5 => 9,
+            6 => 10,
+            7 => 11,
+            8 => 12,
+            13 => 14,
+        ]
+        for i in 0:124
+            push!(e_139, (15 + i) => (15 + mod(i + 1, 125)))
+        end
+        for v in 1:14
+            push!(e_139, 15 => v)
+        end
+        c_139 = vcat(fill(1, 8), fill(2, 4), fill(3, 2), [4, 5], fill(6, 123))
+        g_139 = ColoredGraph(c_139, e_139)
+        cf_139 = canonical_form(g_139)
+        h_139 = canonical_hash128(g_139)
+        G_139 = automorphism_group(g_139)
+        ord_139 = group_order(G_139)
+        @test ord_139 == group_order(bsgs(G_139))
+        for s in 1:30
+            perm = randperm(MersenneTwister(9200 + s), 139)
+            gr = relabel(g_139, perm)
+            cr = copy(canonicalize!(ws, gr))
+            @test canonical_form(gr, cr) == cf_139
+            @test group_order(cr) == ord_139
+            @test canonical_hash128!(ws, gr) == h_139
+            @test is_isomorphic!(ws, g_139, gr)
+            Gr = copy(automorphism_group!(ws, gr))
+            @test group_order(Gr) == ord_139
+            @test group_order(bsgs(Gr)) == ord_139
+        end
+    end
+
+    # Critical coverage path 1: _sort_children_by_id! median-of-3 quicksort (hi - lo > 16).
+    @testset "structural _sort_children_by_id! quicksort (>16 children)" begin
+        # Hub tree with 26 distinct colored children (n = 27).
+        n_hub = 27
+        e_hub = [1 => v for v in 2:n_hub]
+        c_hub = vcat([1], collect(2:n_hub))
+        _sp_verify_graph(ColoredGraph(c_hub, e_hub); seeds=10, expected_order=BigInt(1))
+
+        # Hub tree with 26 children of mixed duplicate/distinct colors (4 pairs + 18 distinct).
+        c_hub_mix = vcat([1], [2, 2, 3, 3, 4, 4, 5, 5], collect(6:23))
+        _sp_verify_graph(
+            ColoredGraph(c_hub_mix, e_hub); seeds=10, expected_order=BigInt(16)
+        )
+
+        # 2-core appendage (K_4 core + 24 distinct colored children on vertex 1, n = 28 >= 19).
+        e_k4_ch = Pair{Int,Int}[i => j for i in 1:4 for j in (i + 1):4]
+        for v in 5:28
+            push!(e_k4_ch, 1 => v)
+        end
+        c_k4_ch = vcat(ones(Int, 4), collect(2:25))
+        _sp_verify_graph(ColoredGraph(c_k4_ch, e_k4_ch); seeds=10, expected_order=BigInt(6))
+    end
+
+    # Critical coverage path 3: sparse-queue _directed_leaf_compare/_directed_leaf_hash,
+    # Bit512 _pb_leaf_compare, directed Bit256/Bit512 _pb_is_automorphism_words,
+    # and fused degree counting-sort root refinement (n = 530 uncolored simple non-regular).
+    @testset "sparse leaf compare/hash, Bit256/Bit512 packed, and n=530 degree counting sort" begin
+        # Sparse-queue _directed_leaf_compare & _directed_leaf_hash:
+        # Rook(4) (16v, 48e) and Shrikhande (16v, 48e) share 1-WL signatures; attach all vertices
+        # of Rook(4) to bridge vertex 1 and all of Shrikhande to bridge vertex 2, plus a rigid
+        # 104-vertex cycle so n = 138, 2m <= 4n -> sparse queue directly!
+        e_rs = Pair{Int,Int}[1 => 2]
+        # Rook(4) on 3..18
+        r_idx(r, c) = 2 + 4 * (r - 1) + c
+        for r1 in 1:4, c1 in 1:4, r2 in 1:4, c2 in 1:4
+            ((r1 == r2 && c1 < c2) || (c1 == c2 && r1 < r2)) &&
+                push!(e_rs, r_idx(r1, c1) => r_idx(r2, c2))
+        end
+        for v in 3:18
+            push!(e_rs, 1 => v)
+        end
+        # Shrikhande on 19..34
+        sh_edges = Set{Tuple{Int,Int}}()
+        for r in 0:3, c in 0:3
+            u = 18 + 4 * r + c + 1
+            for (dr, dc) in ((1, 0), (0, 1), (1, 1))
+                v = 18 + 4 * mod(r + dr, 4) + mod(c + dc, 4) + 1
+                push!(sh_edges, u < v ? (u, v) : (v, u))
+            end
+        end
+        for (u, v) in sh_edges
+            push!(e_rs, u => v)
+        end
+        for v in 19:34
+            push!(e_rs, 2 => v)
+        end
+        # 104-vertex cycle on 35..138 attached uniformly to {1, 2} via vertex 35
+        for i in 0:103
+            push!(e_rs, (35 + i) => (35 + mod(i + 1, 104)))
+        end
+        push!(e_rs, 35 => 1, 35 => 2)
+        c_rs = vcat([1, 1], fill(2, 32), [3, 4], fill(5, 102))
+        # |Aut| = |Aut(Rook(4))| * |Aut(Shrikhande)| = 1152 * 192 = 221184.
+        _sp_verify_graph(
+            ColoredGraph(c_rs, e_rs);
+            seeds=5,
+            check_bsgs=false,
+            expected_order=BigInt(1152) * BigInt(192),
+        )
+
+        # Bit512 _pb_leaf_compare: n = 270 dense undirected (2m > 12n) with Rook(4) + Shrikhande
+        # embedded into a dense uniform core so two non-isomorphic leaves tie on node codes.
+        # Build K_{238} (vertices 33..270, color 3) joined uniformly to 1..32, with Rook(4) on
+        # 1..16 (color 1) and Shrikhande on 17..32 (color 1), n = 270, twin-free? Wait: K_{238}
+        # triggers twin quotient! Instead make 33..270 a rigid 20-regular circulant + asymmetry!
+        # Even simpler: 33..270 = circulant with shifts 1..9 (18-regular) + 1 vertex color 3 ->
+        # twin-free, 2m > 12n -> enters Packed512 directly!
+        e_b512 = Pair{Int,Int}[]
+        for r1 in 1:4, c1 in 1:4, r2 in 1:4, c2 in 1:4
+            ((r1 == r2 && c1 < c2) || (c1 == c2 && r1 < r2)) &&
+                push!(e_b512, (4 * (r1 - 1) + c1) => (4 * (r2 - 1) + c2))
+        end
+        for (u, v) in sh_edges
+            push!(e_b512, (u - 2) => (v - 2))
+        end
+        n_ring = 238
+        for i in 0:(n_ring - 1), s in 1:9
+            push!(e_b512, (33 + i) => (33 + mod(i + s, n_ring)))
+        end
+        for v in 1:32
+            push!(e_b512, 33 => v)
+        end
+        c_b512 = vcat(fill(1, 32), [2, 3], fill(4, n_ring - 2))
+        _sp_verify_graph(
+            ColoredGraph(c_b512, e_b512);
+            seeds=5,
+            check_bsgs=false,
+            expected_order=BigInt(1152) * BigInt(192),
+        )
+
+        # Directed Bit256 _pb_is_automorphism_words: n = 140 directed circulant (shifts 1, 3).
+        e_d256 = Pair{Int,Int}[]
+        for i in 1:140
+            push!(e_d256, i => mod1(i + 1, 140), i => mod1(i + 3, 140))
+        end
+        _sp_verify_graph(ColoredDiGraph(140, e_d256); seeds=5, expected_order=BigInt(140))
+
+        # Directed Bit512 _pb_is_automorphism_words: n = 270 directed circulant (shifts 1..9, m = 2430 > 8*270).
+        e_d512 = Pair{Int,Int}[]
+        for i in 1:270, s in 1:9
+            push!(e_d512, i => mod1(i + s, 270))
+        end
+        _sp_verify_graph(ColoredDiGraph(270, e_d512); seeds=5, expected_order=BigInt(270))
+
+        # Fused degree counting-sort root refinement: n = 530 uncolored undirected simple non-regular.
+        e_530 = Pair{Int,Int}[i => mod1(i + 1, 530) for i in 1:530]
+        for i in 1:5:525
+            push!(e_530, i => (i + 3))
+        end
+        for i in 2:11:515
+            push!(e_530, i => (i + 7))
+        end
+        _sp_verify_graph(ColoredGraph(530, e_530); seeds=5, check_bsgs=false)
     end
 end

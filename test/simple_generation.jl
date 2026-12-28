@@ -408,6 +408,45 @@ end
     @test allunique(g70)
     @test all(g -> g == canonical_form(g), g70)
 
+    # n > 64 Connected SimpleGraphs (max_degree=2 -> P_66 and C_66) and Multigraphs(66; edges=0:2).
+    p66_conn = SimpleGraphs(66; edges=65:66, max_degree=2, connectivity=Connected)
+    g66_conn = generate_graphs(p66_conn)
+    @test length(g66_conn) == 2
+    @test allunique(g66_conn)
+    @test all(g -> g == canonical_form(g), g66_conn)
+    @test sort!(map(num_edges, g66_conn)) == [65, 66]
+    cnt66_c = _TestCounter(0)
+    foreach_graph(cnt66_c, p66_conn)
+    @test cnt66_c.n == 2
+
+    p66_mg = Multigraphs(66; edges=0:2, max_multiplicity=2, connectivity=AnyConnectivity)
+    g66_mg = generate_graphs(p66_mg)
+    # 0 edges: 1; 1 edge: 1; 2 edges: 3 (double edge, two disjoint edges, P_3) -> total 5.
+    @test length(g66_mg) == 5
+    @test allunique(g66_mg)
+    @test all(g -> g == canonical_form(g), g66_mg)
+    cnt66_mg = _TestCounter(0)
+    foreach_graph(cnt66_mg, p66_mg)
+    @test cnt66_mg.n == 5
+
+    # foreach_graph(..., threads=true) for SimpleGraphs and Multigraphs.
+    for p_par in (
+        SimpleGraphs(5; connectivity=Connected),
+        Multigraphs(
+            3; edges=1:3, max_multiplicity=2, allow_loops=true, connectivity=Connected
+        ),
+    )
+        expected_par = generate_graphs(p_par)
+        lk_par = ReentrantLock()
+        got_par = ColoredGraph[]
+        foreach_graph(p_par; threads=true) do g
+            lock(lk_par) do
+                push!(got_par, g)
+            end
+        end
+        @test sort!(got_par) == expected_par
+    end
+
     # [P0.2] n > 64 fallback enforces min_girth >= 4 pairwise among mandatory vertices.
     colors65 = vcat([fill(c, 3) for c in 1:20]..., fill(21, 5))
     allowed65 = [i == j for i in 1:21, j in 1:21]

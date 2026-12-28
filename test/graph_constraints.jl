@@ -332,10 +332,27 @@ end
     is_2edge_connected(scratch, k4)
     is_3edge_connected(scratch, k4)
     satisfies_constraints(scratch, k4, constraints)
-    @test (@allocated is_bridge_free(scratch, k4)) == 0
-    @test (@allocated is_2edge_connected(scratch, k4)) == 0
-    @test (@allocated is_3edge_connected(scratch, k4)) == 0
-    @test (@allocated satisfies_constraints(scratch, k4, constraints)) == 0
+    if iszero(Base.JLOptions().code_coverage)
+        @test (@allocated is_bridge_free(scratch, k4)) == 0
+        @test (@allocated is_2edge_connected(scratch, k4)) == 0
+        @test (@allocated is_3edge_connected(scratch, k4)) == 0
+        @test (@allocated satisfies_constraints(scratch, k4, constraints)) == 0
+    end
+
+    # Upfront boundary_vertices validation even on n = 0, n = 1, self-loops, and disconnected graphs.
+    g0 = ColoredGraph(0, Pair{Int,Int}[])
+    g1 = ColoredGraph(1, Pair{Int,Int}[])
+    g_loop = ColoredGraph(2, [1 => 1, 1 => 2])
+    for fn in (is_bridge_free, is_2edge_connected, is_3edge_connected)
+        @test_throws ArgumentError fn(g0; boundary_vertices=[1])
+        @test_throws ArgumentError fn(g1; boundary_vertices=[0])
+        @test_throws ArgumentError fn(g1; boundary_vertices=[2])
+        @test_throws ArgumentError fn(g_loop; boundary_vertices=[3])
+        @test_throws ArgumentError fn(disc; boundary_vertices=[5])
+        @test_throws ArgumentError fn(scratch, g0; boundary_vertices=[1])
+        @test_throws ArgumentError fn(scratch, g_loop; boundary_vertices=[0])
+        @test_throws ArgumentError fn(scratch, disc; boundary_vertices=[5])
+    end
 end
 
 @testset "monotone partial-state pruning helpers" begin

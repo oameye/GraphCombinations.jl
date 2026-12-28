@@ -195,7 +195,7 @@ end
 )::UInt64 where {D}
     @inbounds begin
         h = _splitmix64(
-            out_xor[u] ⊻ (UInt64(colors[u]) * 0x9e3779b97f4a7c15) ⊻
+            out_xor[u] ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
         )
         if D
@@ -217,7 +217,7 @@ end
     @inbounds begin
         ku = vhash[u]
         h = _splitmix64(
-            (out_xor[u] ⊻ ku) ⊻ (UInt64(colors[u]) * 0x9e3779b97f4a7c15) ⊻
+            (out_xor[u] ⊻ ku) ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
         )
         if D

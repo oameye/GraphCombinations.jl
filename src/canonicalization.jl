@@ -1697,9 +1697,10 @@ function canonicalize!(
         kernel = ws.kernels[1]
         buffer = ws.buffers[1]
         general = kernel.general
+        can_peel = !D && n >= 19 && m >= n
         if n <= 64
             p64 = _ensure_packed64!(kernel)
-            if _pb_load_builder!(p64, b, n) == 1
+            if _pb_load_builder!(p64, b, n) == 1 && !(can_peel && _pb_has_deg1(p64, n))
                 _canonicalize_directed_packed!(buffer, general, p64, n, b.colors)
                 return Canonicalization(
                     view(buffer.canonical_to_old, 1:n),
@@ -1710,7 +1711,7 @@ function canonicalize!(
             end
         else
             p128 = _ensure_packed128!(kernel)
-            if _pb_load_builder!(p128, b, n) == 1
+            if _pb_load_builder!(p128, b, n) == 1 && !(can_peel && _pb_has_deg1(p128, n))
                 _canonicalize_directed_packed!(buffer, general, p128, n, b.colors)
                 return Canonicalization(
                     view(buffer.canonical_to_old, 1:n),

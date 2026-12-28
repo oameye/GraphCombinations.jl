@@ -1365,4 +1365,130 @@ end
     if iszero(Base.JLOptions().code_coverage)
         @test (@allocated canonicalize!(ws, g_hi)) == 0
     end
+
+    # P0-C3: GraphBuilder vs ColoredGraph parity when 2-core peeling applies (n = 20..128).
+    @testset "P0-C3 GraphBuilder 2-core peeling parity" begin
+        for num_leaves in (16, 20, 30, 64, 124)
+            n_b = 4 + num_leaves
+            b = GraphBuilder{ColoredGraph}()
+            for i in 1:n_b
+                push_vertex!(b, i <= 4 ? 1 : 2)
+            end
+            for i in 1:4, j in (i + 1):4
+                push!(b, i => j)
+            end
+            for k in 1:num_leaves
+                push!(b, mod1(k, 4) => (4 + k))
+            end
+            g_b = ColoredGraph(b)
+            cb = copy(canonicalize!(ws, b))
+            cg = copy(canonicalize!(ws, g_b))
+            @test canonical_form(b, cb) == canonical_form(g_b, cg)
+            @test group_order(cb) == group_order(cg)
+            @test canonical_hash128!(ws, b, cb) == canonical_hash128!(ws, b)
+            @test canonical_hash128!(ws, b) == canonical_hash128!(ws, g_b)
+
+            # Zero warmed allocations on canonicalize!(ws, b).
+            canonicalize!(ws, b)
+            if iszero(Base.JLOptions().code_coverage)
+                @test (@allocated canonicalize!(ws, b)) == 0
+            end
+        end
+    end
+
+    # P0-C4: Negative vertex colors (-1, typemin(Int)) in twin hashing & canonicalization.
+    @testset "P0-C4 negative vertex colors on n=65 and n=129" begin
+        # n = 65: twin-rich star/bipartite with negative colors.
+        c65 = [isodd(i) ? -1 : typemin(Int) for i in 1:65]
+        e65 = [i => mod1(i + 1, 65) for i in 1:65]
+        g65 = ColoredGraph(c65, e65)
+        G65 = automorphism_group(g65)
+        @test group_order(G65) == group_order(canonicalize(g65))
+        p65 = Random.randperm(rng, 65)
+        g65_p = relabel(g65, p65)
+        @test canonical_form(g65_p) == canonical_form(g65)
+        @test canonical_hash128(g65_p) == canonical_hash128(g65)
+        @test is_isomorphic(g65, g65_p)
+
+        # n = 129: hits twin quotienting (129 <= n <= 8192, low degree diversity) with both
+        # false twins (independent sets) and true twins (cliques) and negative colors!
+        c129 = vcat(fill(-1, 64), fill(typemin(Int), 64), [0])
+        e129 = Pair{Int,Int}[]
+        # 16 cliques of 4 (true twins, color -1) and 16 independent sets of 4 (false twins, color typemin(Int))
+        for blk in 0:15
+            a_off = 4 * blk
+            b_off = 64 + 4 * blk
+            for i in 1:4, j in (i + 1):4
+                push!(e129, (a_off + i) => (a_off + j))
+            end
+            for i in 1:4, j in 1:4
+                push!(e129, (a_off + i) => (b_off + j))
+            end
+            for i in 1:4
+                push!(e129, (b_off + i) => 129)
+            end
+        end
+        g129 = ColoredGraph(c129, e129)
+        c_129 = canonicalize(g129)
+        h_129 = canonical_hash128(g129)
+        G_129 = automorphism_group(g129)
+        exp_129 = factorial(big(16)) * (big(24)^32)
+        @test group_order(c_129) == exp_129
+        @test group_order(G_129) == exp_129
+        p129 = Random.randperm(rng, 129)
+        g129_p = relabel(g129, p129)
+        @test canonical_form(g129_p) == canonical_form(g129, c_129)
+        @test canonical_hash128(g129_p) == h_129
+        @test is_isomorphic(g129, g129_p)
+    end
+
+    # Critical coverage path 2: _cyclic_sparse_order! non-overflow & Int64-overflow prime-power LCM.
+    @testset "_cyclic_sparse_order! and Int64-overflow prime-power LCM" begin
+        # Non-overflow: directed C_6 disjoint union directed C_5 -> restrict_to(G, 1:6) has
+        # non-trivial kernel (C_5) and 1 projected cyclic generator (C_6).
+        e_c6c5 = vcat(
+            [i => mod1(i + 1, 6) for i in 1:6], [6 + i => 6 + mod1(i + 1, 5) for i in 1:5]
+        )
+        g_c6c5 = ColoredDiGraph(vcat(fill(1, 6), fill(2, 5)), e_c6c5)
+        G_c6c5 = automorphism_group(g_c6c5)
+        @test group_order(G_c6c5) == 30
+        G_res6 = restrict_to(G_c6c5, 1:6)
+        @test group_order(G_res6) == 6
+        @test vertex_orbits(G_res6) == [collect(1:6)]
+        G_res6_nr = restrict_to(G_c6c5, 1:6; reindex=false)
+        @test group_order(G_res6_nr) == 6
+
+        # Int64-overflow prime-power LCM: single cyclic generator on 1:388 with disjoint cycles
+        # of lengths [4, 9, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53] plus an outside
+        # transposition (389, 390) so restrict_to(G, 1:388) hits the Int64 overflow path.
+        cyc_lens = [4, 9, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]
+        n_in = sum(cyc_lens)
+        n_tot = n_in + 2
+        dom = Int32[]
+        img = Int32[]
+        orbs = Vector{Int}(undef, n_tot)
+        cur = 0
+        for L in cyc_lens
+            for k in 1:L
+                u = cur + k
+                v = cur + mod1(k + 1, L)
+                push!(dom, Int32(u))
+                push!(img, Int32(v))
+                orbs[u] = cur + 1
+            end
+            cur += L
+        end
+        g1_end = length(dom) + 1
+        push!(dom, Int32(n_in + 1), Int32(n_in + 2))
+        push!(img, Int32(n_in + 2), Int32(n_in + 1))
+        orbs[n_in + 1] = n_in + 1
+        orbs[n_in + 2] = n_in + 1
+        gen_offs = [1, g1_end, length(dom) + 1]
+        expected_lcm = reduce(lcm, big.(cyc_lens))
+        @test expected_lcm > big(typemax(Int64))
+        G_ovf_cyc = GC.AutomorphismGroup(n_tot, 0, Int[], orbs, gen_offs, dom, img)
+        G_ovf_res = restrict_to(G_ovf_cyc, 1:n_in)
+        @test G_ovf_res.order == 0
+        @test group_order(G_ovf_res) == expected_lcm
+    end
 end

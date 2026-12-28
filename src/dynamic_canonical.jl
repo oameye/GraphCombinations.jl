@@ -957,7 +957,8 @@ exact canonicalization to resolve isomorphism or 1-WL collisions (such as `Rook(
 `Shrikhande`).
 
 Supports `haskey`, `getindex`, `setindex!`, `get`, `get!`, `length`, `empty!`, and
-[`cache_stats`](@ref).
+[`cache_stats`](@ref). A `CanonicalCache` owns a mutable [`CanonicalizationWorkspace`](@ref)
+and scratch buffers, so it is not thread-safe and must be used from a single task at a time.
 """
 mutable struct CanonicalCache{D,V}
     buckets::Dict{UInt64,_CacheBucket{D,V}}
@@ -1234,10 +1235,29 @@ function Base.get!(
         cache.misses += 1
         cache.wl1_shortcuts += 1
         v_conv = convert(V, f())
-        cache.buckets[sig] = _CacheBucket{D,V}(
-            false, Tuple{ColoredMultigraph{D},V}[(g, v_conv)]
-        )
-        cache.count += 1
+        bucket = get(cache.buckets, sig, nothing)
+        if bucket === nothing
+            cache.buckets[sig] = _CacheBucket{D,V}(
+                false, Tuple{ColoredMultigraph{D},V}[(g, v_conv)]
+            )
+            cache.count += 1
+            return v_conv
+        end
+        if !bucket.promoted
+            if (@inbounds bucket.entries[1][1]) == g
+                @inbounds bucket.entries[1] = (g, v_conv)
+                return v_conv
+            end
+            _promote_bucket!(cache, bucket)
+        end
+        canon_g = _cache_canonical_form!(cache, g)
+        idx = _find_in_entries(bucket.entries, canon_g)
+        if idx > 0
+            @inbounds bucket.entries[idx] = (canon_g, v_conv)
+        else
+            push!(bucket.entries, (canon_g, v_conv))
+            cache.count += 1
+        end
         return v_conv
     end
     bucket = cache.buckets[sig]
@@ -1257,8 +1277,24 @@ function Base.get!(
     else
         cache.misses += 1
         v_conv = convert(V, f())
-        push!(bucket.entries, (canon_g, v_conv))
-        cache.count += 1
+        bucket_after = get(cache.buckets, sig, nothing)
+        if bucket_after === nothing
+            cache.buckets[sig] = _CacheBucket{D,V}(
+                true, Tuple{ColoredMultigraph{D},V}[(canon_g, v_conv)]
+            )
+            cache.count += 1
+            return v_conv
+        end
+        if !bucket_after.promoted
+            _promote_bucket!(cache, bucket_after)
+        end
+        idx_after = _find_in_entries(bucket_after.entries, canon_g)
+        if idx_after > 0
+            @inbounds bucket_after.entries[idx_after] = (canon_g, v_conv)
+        else
+            push!(bucket_after.entries, (canon_g, v_conv))
+            cache.count += 1
+        end
         return v_conv
     end
 end

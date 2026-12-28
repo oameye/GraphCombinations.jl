@@ -2925,11 +2925,11 @@ every class once.
 See also [`generate_graphs`](@ref), [`GraphConstraints`](@ref).
 """
 Base.@constprop :aggressive function foreach_graph(
-    f,
+    f::F,
     problem::SimpleGraphs;
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Nothing
+)::Nothing where {F}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
         _foreach_simple_threaded(f, problem, has_shard, shard_res, shard_mod)
@@ -2940,11 +2940,11 @@ Base.@constprop :aggressive function foreach_graph(
 end
 
 Base.@constprop :aggressive function foreach_graph(
-    f,
+    f::F,
     problem::Multigraphs;
     threads::Bool=false,
     shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Nothing
+)::Nothing where {F}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
         _foreach_multigraph_threaded(f, problem, has_shard, shard_res, shard_mod)

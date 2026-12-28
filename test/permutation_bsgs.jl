@@ -446,3 +446,58 @@ end
     @test_throws DimensionMismatch project_invariant(B, ones(3))
     @test_throws DimensionMismatch project_invariant(B, ones(4, 5))
 end
+
+@testset "Las Vegas BSGS rebase sampler and signed setwise_pair_stabilizer" begin
+    # S_12 has base length 11 (> 8); stabilizing 5 points (> 4) hits _bsgs_rebase_las_vegas
+    # and _bsgs_sample_i32! for both unsigned and signed groups.
+    k12 = ColoredGraph(12, [i => j for i in 1:12 for j in (i + 1):12])
+    B12 = bsgs(automorphism_group(k12))
+    @test length(base_points(B12)) >= 9
+    @test group_order(B12) == factorial(big(12))
+
+    S12_stab = stabilizer(B12, [7, 8, 9, 10, 11])
+    @test group_order(S12_stab) == factorial(big(7))
+    for p in
+        ([2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [12, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1])
+        @test p in S12_stab
+    end
+    @test !([1, 2, 3, 4, 5, 6, 8, 7, 9, 10, 11, 12] in S12_stab)
+
+    # Signed S_10 (adjacent transpositions with sign -1 -> alternating sign character).
+    gens10 = Vector{Vector{Int}}()
+    signs10 = Int[]
+    for i in 1:9
+        p = collect(1:10)
+        p[i], p[i + 1] = p[i + 1], p[i]
+        push!(gens10, p)
+        push!(signs10, -1)
+    end
+    B10_sgn = bsgs(10, gens10; known_order=factorial(big(10)), signs=signs10)
+    @test length(base_points(B10_sgn)) == 9
+    @test B10_sgn.has_character
+
+    S10_stab = stabilizer(B10_sgn, [6, 7, 8, 9, 10])
+    @test group_order(S10_stab) == factorial(big(5))
+    @test S10_stab.has_character
+    @test [2, 1, 3, 4, 5, 6, 7, 8, 9, 10] in S10_stab
+    @test !([1, 2, 3, 4, 5, 7, 6, 8, 9, 10] in S10_stab)
+
+    # Signed setwise_pair_stabilizer on Riemann-like signed group and signed S_10.
+    B_riem_s = bsgs(
+        4, [[2, 1, 3, 4], [1, 2, 4, 3], [3, 4, 1, 2]]; known_order=8, signs=[-1, -1, 1]
+    )
+    pair_riem = setwise_pair_stabilizer(B_riem_s, 1, 2)
+    @test group_order(pair_riem) == 4
+    @test pair_riem.has_character
+    @test [2, 1, 3, 4] in pair_riem
+    @test [1, 2, 4, 3] in pair_riem
+    @test !([3, 4, 1, 2] in pair_riem)
+
+    pair_s10 = setwise_pair_stabilizer(B10_sgn, 2, 5)
+    @test group_order(pair_s10) == 2 * factorial(big(8))
+    @test pair_s10.has_character
+    swap25 = collect(1:10)
+    swap25[2], swap25[5] = swap25[5], swap25[2]
+    @test swap25 in pair_s10
+    @test !([2, 1, 3, 4, 5, 6, 7, 8, 9, 10] in pair_s10)
+end

@@ -708,6 +708,226 @@ static void test_errors_and_reuse(void) {
     gc_workspace_destroy(ws);
 }
 
+static void test_directed_normalization_negative_and_prevalidation(void) {
+    gc_workspace_t* ws = gc_workspace_create(32);
+    CHECK(ws != NULL, "create workspace for extended C-ABI checks");
+
+    /* 1. Directed hash128, automorphism_group, and is_isomorphic with witness */
+    edge_item_t dc5_edges[5] = {
+        {0, 1, 1, 1}, {1, 2, 1, 1}, {2, 3, 1, 1}, {3, 4, 1, 1}, {4, 0, 1, 1}
+    };
+    csr_graph_t dc5 = csr_from_edges(5, 1, dc5_edges, 5, NULL);
+    const int32_t perm5[5] = {2, 4, 1, 3, 0};
+    csr_graph_t dc5_r = relabel_csr(&dc5, perm5, 0);
+
+    uint64_t dhlo1 = 0, dhhi1 = 0, dhlo2 = 0, dhhi2 = 0;
+    CHECK(
+        gc_canonical_hash128_csr(ws, dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL, &dhlo1, &dhhi1) == GC_OK,
+        "directed C5 hash128 status"
+    );
+    CHECK(
+        gc_canonical_hash128_csr(ws, dc5_r.n, 1, dc5_r.offsets, dc5_r.targets, NULL, NULL, NULL, &dhlo2, &dhhi2) == GC_OK,
+        "relabeled directed C5 hash128 status"
+    );
+    CHECK(dhlo1 == dhlo2 && dhhi1 == dhhi2, "directed C5 hash128 relabeling invariance");
+
+    int32_t d_orbs[5] = {-1, -1, -1, -1, -1};
+    uint64_t d_ord = 0;
+    int32_t d_ng = -1, d_ts = -1;
+    CHECK(
+        gc_automorphism_group_csr(
+            ws, dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            d_orbs, &d_ord, NULL, &d_ng, &d_ts, NULL, 0, NULL, NULL, 0
+        ) == GC_OK,
+        "directed C5 aut group status"
+    );
+    CHECK(d_ord == 5 && d_ng > 0 && d_ts > 0, "directed C5 |Aut| == 5");
+    for (int32_t v = 0; v < 5; v++) {
+        CHECK(d_orbs[v] == 0, "directed C5 orbits all 0");
+    }
+    int32_t* d_goff = (int32_t*)malloc((size_t)(d_ng + 1) * sizeof(int32_t));
+    int32_t* d_gdom = (int32_t*)malloc((size_t)d_ts * sizeof(int32_t));
+    int32_t* d_gimg = (int32_t*)malloc((size_t)d_ts * sizeof(int32_t));
+    CHECK(
+        gc_workspace_copy_last_generators(ws, d_goff, d_ng + 1, d_gdom, d_gimg, d_ts, NULL, NULL) == GC_OK,
+        "directed C5 copy_last_generators status"
+    );
+    verify_sparse_generators_preserve_edges(&dc5, d_ng, d_goff, d_gdom, d_gimg);
+    free(d_goff);
+    free(d_gdom);
+    free(d_gimg);
+
+    uint8_t d_iso = 0;
+    int32_t d_wit[5] = {-1, -1, -1, -1, -1};
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            dc5_r.n, 1, dc5_r.offsets, dc5_r.targets, NULL, NULL, NULL,
+            &d_iso, d_wit
+        ) == GC_OK,
+        "directed C5 is_isomorphic status"
+    );
+    CHECK(d_iso == 1, "directed C5 isomorphic to relabeling");
+    for (int32_t v = 0; v < 5; v++) {
+        CHECK(d_wit[v] >= 0 && d_wit[v] < 5, "directed C5 witness in range");
+    }
+
+    /* 2. Pre-validation non-mutation on negative caps / NULL */
+    int32_t sent_orbs[5] = {77, 77, 77, 77, 77};
+    uint64_t sent_ord = 9999;
+    int32_t sent_ng = 88, sent_ts = 99;
+    int32_t dummy_goff[8];
+    CHECK(
+        gc_automorphism_group_csr(
+            ws, dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            sent_orbs, &sent_ord, NULL, &sent_ng, &sent_ts,
+            dummy_goff, -1, NULL, NULL, 0
+        ) == GC_ERR_INVALID_ARG,
+        "negative gen_offsets_cap returns GC_ERR_INVALID_ARG"
+    );
+    CHECK(
+        sent_orbs[0] == 77 && sent_ord == 9999 && sent_ng == 88 && sent_ts == 99,
+        "negative gen_offsets_cap does not mutate outputs"
+    );
+    CHECK(
+        gc_automorphism_group_csr(
+            ws, dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            sent_orbs, &sent_ord, NULL, &sent_ng, &sent_ts,
+            dummy_goff, 8, NULL, NULL, -1
+        ) == GC_ERR_INVALID_ARG,
+        "negative gen_support_cap returns GC_ERR_INVALID_ARG"
+    );
+    CHECK(
+        sent_orbs[0] == 77 && sent_ord == 9999 && sent_ng == 88 && sent_ts == 99,
+        "negative gen_support_cap does not mutate outputs"
+    );
+
+    /* gc_workspace_copy_last_generators error paths: NULL & negative caps must not mutate counts */
+    int32_t c_ng = 55, c_ts = 66;
+    CHECK(
+        gc_workspace_copy_last_generators(ws, NULL, 8, NULL, NULL, 8, &c_ng, &c_ts) == GC_ERR_NULL,
+        "copy_last_generators NULL gen_offsets_out returns GC_ERR_NULL"
+    );
+    CHECK(c_ng == 55 && c_ts == 66, "copy_last_generators NULL does not mutate counts");
+    CHECK(
+        gc_workspace_copy_last_generators(ws, dummy_goff, -1, NULL, NULL, 8, &c_ng, &c_ts) == GC_ERR_INVALID_ARG,
+        "copy_last_generators negative gen_offsets_cap returns GC_ERR_INVALID_ARG"
+    );
+    CHECK(c_ng == 55 && c_ts == 66, "copy_last_generators negative cap does not mutate counts");
+    CHECK(
+        gc_workspace_copy_last_generators(ws, dummy_goff, 8, NULL, NULL, -2, &c_ng, &c_ts) == GC_ERR_INVALID_ARG,
+        "copy_last_generators negative gen_support_cap returns GC_ERR_INVALID_ARG"
+    );
+    CHECK(c_ng == 55 && c_ts == 66, "copy_last_generators negative support cap does not mutate counts");
+    CHECK(
+        gc_workspace_copy_last_generators(ws, dummy_goff, 8, NULL, NULL, 8, &c_ng, &c_ts) == GC_ERR_NULL,
+        "copy_last_generators NULL domain/images with non-empty support returns GC_ERR_NULL"
+    );
+    CHECK(c_ng == d_ng && c_ts == d_ts, "cached generators preserved after rejected aut call");
+
+    /* 3. n1 != n2 and directed1 != directed2 */
+    csr_graph_t pet = build_petersen();
+    uint8_t mismatch_iso = 1;
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            pet.n, 0, pet.offsets, pet.targets, NULL, NULL, NULL,
+            &mismatch_iso, NULL
+        ) == GC_OK && mismatch_iso == 0,
+        "n1 != n2 and directed1 != directed2 returns GC_OK with iso == 0"
+    );
+    mismatch_iso = 1;
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            dc5.n, 0, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            &mismatch_iso, NULL
+        ) == GC_OK && mismatch_iso == 0,
+        "directed1 != directed2 (same n) returns GC_OK with iso == 0"
+    );
+    int32_t bad_tgt_m[1] = {99};
+    int32_t bad_off_m[3] = {0, 1, 1};
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            dc5.n, 1, dc5.offsets, dc5.targets, NULL, NULL, NULL,
+            2, 0, bad_off_m, bad_tgt_m, NULL, NULL, NULL,
+            &mismatch_iso, NULL
+        ) == GC_ERR_INVALID_ARG,
+        "n1 != n2 still validates malformed second graph"
+    );
+
+    /* 4. mult == 0 skipping and duplicate-edge multiplicity merging */
+    edge_item_t dup_edges[5] = {
+        {1, 0, 1, 1}, {0, 1, 1, 2}, {0, 2, 1, 0}, {1, 2, 1, 1}, {2, 0, 1, 1}
+    };
+    csr_graph_t g_dup = csr_from_edges(3, 0, dup_edges, 5, NULL);
+    edge_item_t clean_edges[3] = {
+        {0, 1, 1, 3}, {1, 2, 1, 1}, {0, 2, 1, 1}
+    };
+    csr_graph_t g_clean = csr_from_edges(3, 0, clean_edges, 3, NULL);
+    uint8_t dup_iso = 0;
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            g_dup.n, 0, g_dup.offsets, g_dup.targets, NULL, g_dup.ecolors, g_dup.mults,
+            g_clean.n, 0, g_clean.offsets, g_clean.targets, NULL, g_clean.ecolors, g_clean.mults,
+            &dup_iso, NULL
+        ) == GC_OK && dup_iso == 1,
+        "mult == 0 skipped and duplicate edges merged cleanly"
+    );
+    uint64_t dup_lo = 0, dup_hi = 0, cln_lo = 0, cln_hi = 0;
+    CHECK(
+        gc_canonical_hash128_csr(ws, g_dup.n, 0, g_dup.offsets, g_dup.targets, NULL, g_dup.ecolors, g_dup.mults, &dup_lo, &dup_hi) == GC_OK &&
+        gc_canonical_hash128_csr(ws, g_clean.n, 0, g_clean.offsets, g_clean.targets, NULL, g_clean.ecolors, g_clean.mults, &cln_lo, &cln_hi) == GC_OK &&
+        dup_lo == cln_lo && dup_hi == cln_hi,
+        "merged duplicate graph has identical 128-bit hash"
+    );
+    csr_free(&g_dup);
+    csr_free(&g_clean);
+
+    /* 5. Negative INT32_MIN vertex colors */
+    int32_t neg_vc[4] = {INT32_MIN, -1, INT32_MIN, -1};
+    edge_item_t c4_e[4] = {{0, 1, 1, 1}, {1, 2, 1, 1}, {2, 3, 1, 1}, {0, 3, 1, 1}};
+    csr_graph_t g_neg = csr_from_edges(4, 0, c4_e, 4, neg_vc);
+    const int32_t perm4[4] = {1, 2, 3, 0};
+    csr_graph_t g_neg_r = relabel_csr(&g_neg, perm4, 1);
+    int32_t p_neg[4], r_neg[4];
+    uint64_t ord_neg = 0;
+    CHECK(
+        gc_canonicalize_csr(
+            ws, g_neg.n, 0, g_neg.offsets, g_neg.targets, g_neg.vcolors, NULL, NULL,
+            p_neg, r_neg, &ord_neg, NULL, NULL, 0, NULL
+        ) == GC_OK && ord_neg == 4,
+        "INT32_MIN vertex colors canonicalize cleanly"
+    );
+    check_perm_and_rank(4, p_neg, r_neg);
+    CHECK(
+        neg_vc[p_neg[0]] == INT32_MIN && neg_vc[p_neg[1]] == INT32_MIN &&
+        neg_vc[p_neg[2]] == -1 && neg_vc[p_neg[3]] == -1,
+        "INT32_MIN vertex colors ordered before -1"
+    );
+    uint8_t neg_iso = 0;
+    CHECK(
+        gc_is_isomorphic_csr(
+            ws,
+            g_neg.n, 0, g_neg.offsets, g_neg.targets, g_neg.vcolors, NULL, NULL,
+            g_neg_r.n, 0, g_neg_r.offsets, g_neg_r.targets, g_neg_r.vcolors, NULL, NULL,
+            &neg_iso, NULL
+        ) == GC_OK && neg_iso == 1,
+        "INT32_MIN vertex colors isomorphism"
+    );
+    csr_free(&g_neg);
+    csr_free(&g_neg_r);
+    csr_free(&pet);
+    csr_free(&dc5);
+    csr_free(&dc5_r);
+    gc_workspace_destroy(ws);
+}
+
 int main(void) {
     gc_workspace_t* ws = gc_workspace_create(64);
     CHECK(ws != NULL, "create main workspace");
@@ -720,6 +940,7 @@ int main(void) {
     gc_workspace_destroy(ws);
 
     test_errors_and_reuse();
+    test_directed_normalization_negative_and_prevalidation();
 
     printf("All %d C-ABI smoke checks passed!\n", g_checks);
     return 0;

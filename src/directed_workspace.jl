@@ -1451,12 +1451,14 @@ function _search_directed_partition_workspace!(
     # search prunes without finding them as leaves. With the leaf automorphisms they generate
     # the group (McKay); twins are never split by refinement, so every twin pair meets here.
     if on_first_path && workspace.recording && !workspace.known_twin_free
-        @inbounds for member in 2:member_count, earlier in 1:(member - 1)
-            a = workspace.target_members[members + earlier]
+        @inbounds for member in 2:member_count
             b = workspace.target_members[members + member]
-            if _directed_twins(refine!, graph, a, b)
-                _directed_record_transposition!(workspace, n, a, b)
-                break
+            for earlier in 1:(member - 1)
+                a = workspace.target_members[members + earlier]
+                if _directed_twins(refine!, graph, a, b)
+                    _directed_record_transposition!(workspace, n, a, b)
+                    break
+                end
             end
         end
     end
