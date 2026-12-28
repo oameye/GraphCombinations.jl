@@ -4,7 +4,8 @@ using Random: AbstractRNG, MersenneTwister, randperm
     BenchmarkGraph
 
 Simple colored graph specification used by the multi-solver benchmark suite.
-Vertices are 1-based (`1:n`) and `colors` has length `n`.
+Vertices are 1-based (`1:n`), `colors` has length `n`, and optional `edge_colors`
+(empty for uniform edge color 1) has length `length(edges)`.
 """
 struct BenchmarkGraph
     name::String
@@ -13,6 +14,18 @@ struct BenchmarkGraph
     edges::Vector{Pair{Int,Int}}
     colors::Vector{Int}
     family::Symbol
+    edge_colors::Vector{Int}
+end
+
+function BenchmarkGraph(
+    name::String,
+    n::Int,
+    directed::Bool,
+    edges::Vector{Pair{Int,Int}},
+    colors::Vector{Int},
+    family::Symbol,
+)
+    return BenchmarkGraph(name, n, directed, edges, colors, family, Int[])
 end
 
 """
@@ -37,8 +50,14 @@ function relabel_random(g::BenchmarkGraph, rng::AbstractRNG)
             new_edges[i] = a => b
         end
     end
-    sort!(new_edges)
-    return BenchmarkGraph(g.name, n, g.directed, new_edges, new_colors, g.family)
+    if isempty(g.edge_colors)
+        sort!(new_edges)
+        return BenchmarkGraph(g.name, n, g.directed, new_edges, new_colors, g.family)
+    end
+    order = sortperm(new_edges)
+    return BenchmarkGraph(
+        g.name, n, g.directed, new_edges[order], new_colors, g.family, g.edge_colors[order]
+    )
 end
 
 # ---------------------------------------------------------------------------
@@ -817,6 +836,114 @@ function frontier_corpus()
         _g_random_sparse(5000, 4, true, 101),
         _g_random_sparse(25000, 6, false, 202),
         _g_random_sparse(50000, 6, false, 303),
+    ]
+end
+
+function _g_miyazaki_aug(k::Int; name::String="mz-aug-$k")
+    base = _g_miyazaki_true(k; name=name)
+    e = copy(base.edges)
+    base_n = 2k
+    center(w, pi) = 10 * (w - 1) + pi
+    port(w, p, b) = 10 * (w - 1) + 4 + 2 * (p - 1) + b + 1
+    for w in 1:base_n
+        for a in 1:4, b in (a + 1):4
+            push!(e, center(w, a) => center(w, b))
+        end
+        for p in 2:3
+            push!(e, port(w, p, 0) => port(w, p, 1))
+        end
+    end
+    return BenchmarkGraph(name, base.n, false, e, base.colors, :mz_aug)
+end
+
+function _g_edge_colored_dense(
+    name::String, n::Int, p::Float64, n_ecols::Int, directed::Bool, seed::Int
+)
+    rng = MersenneTwister(seed)
+    edges = Pair{Int,Int}[]
+    ecols = Int[]
+    if directed
+        for u in 1:n, v in 1:n
+            u == v && continue
+            if rand(rng) < p
+                push!(edges, u => v)
+                push!(ecols, rand(rng, 1:n_ecols))
+            end
+        end
+    else
+        for u in 1:n, v in (u + 1):n
+            if rand(rng) < p
+                push!(edges, u => v)
+                push!(ecols, rand(rng, 1:n_ecols))
+            end
+        end
+    end
+    return BenchmarkGraph(name, n, directed, edges, ones(Int, n), :edge_colored, ecols)
+end
+
+function _g_edge_colored_sparse(name::String, n::Int, avg_deg::Int, n_ecols::Int, seed::Int)
+    rng = MersenneTwister(seed)
+    m_target = (n * avg_deg) ÷ 2
+    seen = Set{Tuple{Int,Int}}()
+    sizehint!(seen, m_target)
+    edges = Pair{Int,Int}[]
+    ecols = Int[]
+    sizehint!(edges, m_target)
+    sizehint!(ecols, m_target)
+    while length(edges) < m_target
+        u = rand(rng, 1:n)
+        v = rand(rng, 1:n)
+        u == v && continue
+        key = (min(u, v), max(u, v))
+        if !(key in seen)
+            push!(seen, key)
+            push!(edges, key[1] => key[2])
+            push!(ecols, rand(rng, 1:n_ecols))
+        end
+    end
+    return BenchmarkGraph(name, n, false, edges, ones(Int, n), :edge_colored, ecols)
+end
+
+function _g_edge_colored_cayley(name::String, n::Int)
+    seen = Set{Tuple{Int,Int}}()
+    edges = Pair{Int,Int}[]
+    ecols = Int[]
+    steps = ((1, 1), (3, 2), (7, 3))
+    for u in 0:(n - 1), (step, col) in steps
+        v = mod(u + step, n)
+        a, b = minmax(u + 1, v + 1)
+        if !((a, b) in seen)
+            push!(seen, (a, b))
+            push!(edges, a => b)
+            push!(ecols, col)
+        end
+    end
+    return BenchmarkGraph(name, n, false, edges, ones(Int, n), :edge_colored, ecols)
+end
+
+"""
+    mz_aug_corpus() -> Vector{BenchmarkGraph}
+
+Return the Miyazaki augmented benchmark family (`mz-aug-20`, `mz-aug-30`, `mz-aug-50`).
+"""
+function mz_aug_corpus()
+    return BenchmarkGraph[_g_miyazaki_aug(20), _g_miyazaki_aug(30), _g_miyazaki_aug(50)]
+end
+
+"""
+    edge_colored_corpus() -> Vector{BenchmarkGraph}
+
+Return the dedicated multi-edge-color micro-suite covering dense 32v/64v, symmetric
+circulant 32v, sparse 128v/260v, and directed 32v 3-edge-colored graphs.
+"""
+function edge_colored_corpus()
+    return BenchmarkGraph[
+        _g_edge_colored_dense("ec-dense-32-3col", 32, 0.50, 3, false, 3201),
+        _g_edge_colored_dense("ec-dense-64-3col", 64, 0.35, 3, false, 6401),
+        _g_edge_colored_cayley("ec-sym-32-3col", 32),
+        _g_edge_colored_sparse("ec-sparse-128-3col", 128, 6, 3, 12801),
+        _g_edge_colored_sparse("ec-sparse-260-3col", 260, 6, 3, 26001),
+        _g_edge_colored_dense("ec-dir-32-3col", 32, 0.25, 3, true, 3202),
     ]
 end
 

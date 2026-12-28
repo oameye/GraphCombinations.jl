@@ -19,7 +19,10 @@ WRAP_DIR="$SCRIPT_DIR/c_wrappers"
 
 CC="${CC:-gcc}"
 CXX="${CXX:-g++}"
-COMMON_FLAGS=(-O3 -march=native -fPIC -shared)
+ARCH_FLAGS="${ARCH_FLAGS:--march=native}"
+ARCH_FLAGS_ARR=()
+read -r -a ARCH_FLAGS_ARR <<< "$ARCH_FLAGS"
+COMMON_FLAGS=(-O3 -fPIC -shared "${ARCH_FLAGS_ARR[@]+"${ARCH_FLAGS_ARR[@]}"}")
 
 NAUTY_VERSION="2_8_9"
 NAUTY_URL="https://users.cecs.anu.edu.au/~bdm/nauty/nauty${NAUTY_VERSION}.tar.gz"
@@ -48,8 +51,9 @@ NAUTY_DIR="$SRC_DIR/nauty${NAUTY_VERSION}"
 if [[ ! -d "$NAUTY_DIR" ]]; then
     curl -sSfL "$NAUTY_URL" | tar -xz -C "$SRC_DIR"
 fi
-if [[ ! -f "$NAUTY_DIR/nauty.h" ]]; then
+if [[ ! -f "$NAUTY_DIR/.configured" ]]; then
     (cd "$NAUTY_DIR" && ./configure > /dev/null 2>&1)
+    touch "$NAUTY_DIR/.configured"
 fi
 "$CC" -w "${COMMON_FLAGS[@]}" -DWORDSIZE=64 -DMAXN=0 -mpopcnt \
     -I"$NAUTY_DIR" \

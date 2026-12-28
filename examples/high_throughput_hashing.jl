@@ -13,7 +13,7 @@
 # workflow:
 #
 # 1. Extracting $20{,}000$ bounded 2-hop ego-nets $E_v$ ($|V(E_v)| \le 14$) from a
-#    deterministic small-world host graph $G$ [Barabasi1999](@cite).
+#    deterministic small-world host graph $G$ [WattsStrogatz1998](@cite).
 # 2. Verifying `0 B` warmed allocations for both [`canonical_hash128!`](@ref) and
 #    [`canonicalize!`](@ref) directly on `Graphs.SimpleGraph`.
 # 3. Scaling deduplication across `Threads.nthreads()` task-local
