@@ -14,10 +14,9 @@ ChainRulesCore.@non_differentiable GC.is_isomorphic(::Any...)
 ChainRulesCore.@non_differentiable GC.isomorphism(::Any...)
 ChainRulesCore.@non_differentiable GC.generate_graphs(::Any...)
 ChainRulesCore.@non_differentiable GC.bsgs(::Any...)
-ChainRulesCore.@non_differentiable GC.enumerate_clusters(::Any...)
 ChainRulesCore.@non_differentiable GC.count_embeddings(::Any...)
-ChainRulesCore.@non_differentiable GC.is_1pi(::Any...)
-ChainRulesCore.@non_differentiable GC.is_2pi(::Any...)
-ChainRulesCore.@non_differentiable GC.is_tadpole_free(::Any...)
+ChainRulesCore.@non_differentiable GC.is_2edge_connected(::Any...)
+ChainRulesCore.@non_differentiable GC.is_3edge_connected(::Any...)
+ChainRulesCore.@non_differentiable GC.is_bridge_free(::Any...)
 
 end

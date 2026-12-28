@@ -1,34 +1,37 @@
 # # High-Throughput Ego-Net Hashing on Large Graphs
 #
-# Graph mining, network motif discovery [Grochow2007](@cite), and graph neural network
-# diagnostics often extract tens of thousands of local induced neighborhoods (ego-nets) from
-# a large sparse graph and deduplicate them up to graph isomorphism. Converting each subgraph
-# into a fresh intermediate type or allocating a canonicalized copy per call turns memory
-# allocation into the primary bottleneck.
+# Network motif discovery [Grochow2007](@cite) and graph neural network diagnostics routinely
+# extract tens of thousands of local induced neighborhoods (ego-nets) from a large sparse
+# host graph $G$ and deduplicate them up to graph isomorphism. Converting each subgraph into
+# a fresh intermediate type or allocating a canonical copy per call quickly turns memory
+# traffic into the dominant bottleneck.
 #
 # `GraphCombinations.jl` accepts `Graphs.SimpleGraph` and `Graphs.SimpleDiGraph` directly in
 # its workspace-reusing verbs ([`canonical_hash128!`](@ref), [`canonicalize!`](@ref),
 # [`is_isomorphic!`](@ref), [`isomorphism!`](@ref)) with `0 B` warmed allocations and zero
-# `ColoredGraph` conversion. This example:
+# intermediate graph conversion. This example builds a complete, allocation-free motif mining
+# workflow:
 #
-# 1. Builds a deterministic 20,000-vertex sparse network [Barabasi1999](@cite) and extracts
-#    20,000 bounded induced 2-hop ego-nets as `Graphs.SimpleGraph{Int}` values.
-# 2. Verifies `0 B` warmed allocations for both [`canonical_hash128!`](@ref) and
+# 1. Extracting $20{,}000$ bounded 2-hop ego-nets $E_v$ ($|V(E_v)| \le 14$) from a
+#    deterministic small-world host graph $G$ [Barabasi1999](@cite).
+# 2. Verifying `0 B` warmed allocations for both [`canonical_hash128!`](@ref) and
 #    [`canonicalize!`](@ref) directly on `Graphs.SimpleGraph`.
-# 3. Deduplicates all 20,000 ego-nets serially and across `Threads.nthreads()` task-local
+# 3. Scaling deduplication across `Threads.nthreads()` task-local
 #    [`CanonicalizationWorkspace`](@ref)s with deterministic merging.
-# 4. Certifies zero hash collisions and zero false splits across all 20,000 subgraphs using
-#    exact [`is_isomorphic!`](@ref), and reports the top-5 local motifs with their
-#    automorphism orders and compact [`nickel_index`](@ref) strings [Batkovich2014](@cite).
+# 4. Certifying zero hash collisions and zero false splits across all $20{,}000$ ego-nets
+#    via exact [`is_isomorphic!`](@ref).
+# 5. Visualizing the top-6 most frequent local motifs alongside the full log-log
+#    rank-frequency distribution.
 
-using GraphCombinations, Graphs
+using GraphCombinations, Graphs, GraphMakie, CairoMakie
+import GraphMakie.NetworkLayout as NL
 
-# ## 1. Extracting 20,000 Induced Ego-Nets
+# ## 1. Extracting 20,000 Induced 2-Hop Ego-Nets
 #
-# We generate a deterministic 20,000-vertex sparse small-world network (average degree 4,
-# rewiring probability 0.25) and extract each vertex's induced 2-hop ego-net, capped at
-# `max_ego = 14` vertices in deterministic BFS order so every subgraph runs on the
-# single-word 64-bit packed refinement kernel [McKay2014](@cite).
+# We construct a deterministic 20,000-vertex sparse Watts-Strogatz network $G$ (average
+# degree 4, rewiring probability 0.25) and extract each vertex's induced 2-hop ego-net $E_v$,
+# capped at `max_ego = 14` vertices in deterministic BFS order so every subgraph executes on
+# the single-word 64-bit packed refinement kernel [McKay2014](@cite).
 
 function extract_ego_nets(host::Graphs.SimpleGraph{Int}; max_ego::Int=14)
     n = Graphs.nv(host)
@@ -91,9 +94,9 @@ ego_nets = extract_ego_nets(host; max_ego=14)
 
 # ## 2. Zero-Allocation Direct `Graphs.SimpleGraph` Verification
 #
-# After warming up a [`CanonicalizationWorkspace`](@ref) once on a representative graph,
-# both [`canonical_hash128!`](@ref) and [`canonicalize!`](@ref) load `g.fadjlist` directly
-# into the workspace's CSR buffers and execute with `0 B` heap allocations.
+# After warming a single [`CanonicalizationWorkspace`](@ref) once on a representative ego-net,
+# both [`canonical_hash128!`](@ref) and [`canonicalize!`](@ref) read `g.fadjlist` directly
+# into the workspace's internal CSR buffers with `0 B` heap allocations.
 
 function measure_hash_alloc(ws::CanonicalizationWorkspace, g::Graphs.SimpleGraph{Int})
     canonical_hash128!(ws, g)
@@ -116,10 +119,10 @@ canon_alloc_bytes = measure_canon_alloc(ws_check, sample_sg)
 
 # ## 3. Single-Threaded and Task-Local Multi-Threaded Deduplication
 #
-# A [`CanonicalizationWorkspace`](@ref) is single-threaded and cheap to instantiate, so
-# parallel deduplication allocates one workspace and one local `Dict{UInt128, Tuple{Int,Int}}`
-# per chunk, then merges counts and keeps the smallest representative index for full
-# determinism regardless of `Threads.nthreads()`.
+# Because a [`CanonicalizationWorkspace`](@ref) is single-threaded and inexpensive to
+# instantiate, parallel deduplication assigns one workspace and one local
+# `Dict{UInt128, Tuple{Int,Int}}` per chunk, then deterministically merges frequencies and
+# keeps the smallest representative vertex index.
 
 function deduplicate_serial(graphs::Vector{Graphs.SimpleGraph{Int}})
     ws = CanonicalizationWorkspace()
@@ -173,7 +176,6 @@ function deduplicate_parallel(graphs::Vector{Graphs.SimpleGraph{Int}})
     return merged
 end
 
-## Warm up both functions, then time a full 20,000-graph pass:
 classes_serial = deduplicate_serial(ego_nets)
 t0 = time_ns()
 classes_parallel = deduplicate_parallel(ego_nets)
@@ -193,20 +195,19 @@ elapsed_s = (time_ns() - t0) / 1e9
 # ## 4. Exact Zero-Collision Certification via `is_isomorphic!`
 #
 # Even though 128-bit canonical hashing has negligible collision probability, we certify
-# exactness explicitly on all 20,000 ego-nets using [`is_isomorphic!`](@ref) with one reused
+# exactness across all 20,000 ego-nets using [`is_isomorphic!`](@ref) with one reused
 # workspace:
 #
-# 1. Every ego-net is proven isomorphic to its hash bucket's representative (zero hash
+# 1. Every ego-net $E_v$ is proven isomorphic to its hash bucket representative (zero hash
 #    collisions).
-# 2. Distinct hash representatives sharing the same `(nv, ne, sorted_degrees)` invariant are
-#    tested pairwise and proven non-isomorphic (zero false splits).
+# 2. Distinct hash representatives sharing the same `(nv, ne, sorted_degrees)` signature are
+#    checked pairwise and proven non-isomorphic (zero false splits).
 
 function certify_deduplication(
     graphs::Vector{Graphs.SimpleGraph{Int}}, classes::Dict{UInt128,Tuple{Int,Int}}
 )
     ws = CanonicalizationWorkspace()
 
-    ## Pass 1: every input graph is isomorphic to its bucket representative.
     for i in eachindex(graphs)
         h = canonical_hash128!(ws, graphs[i])
         rep = classes[h][2]
@@ -215,7 +216,6 @@ function certify_deduplication(
         end
     end
 
-    ## Pass 2: no two distinct class representatives are isomorphic.
     sig_buckets = Dict{Tuple{Int,Int,Vector{Int}},Vector{Int}}()
     for (_, rep) in values(classes)
         g = graphs[rep]
@@ -236,20 +236,22 @@ zero_collisions, zero_false_splits = certify_deduplication(ego_nets, classes_par
 @assert zero_collisions && zero_false_splits
 (; zero_collisions, zero_false_splits)
 
-# ## 5. Top-5 Most Frequent Local Motifs
+# ## 5. Discovered Local Motifs and Rank-Frequency Spectrum
 #
-# Finally, we rank the isomorphism classes by frequency and inspect the five most common
-# local ego-net motifs, including their exact automorphism group orders and canonical
-# [`nickel_index`](@ref) strings [Batkovich2014](@cite).
+# Ranking all isomorphism classes by frequency $f_r$ reveals a heavy-tailed motif spectrum:
+# a small handful of symmetric local lattice-like neighborhoods recur hundreds of times,
+# while long-range small-world shortcuts generate thousands of rare singleton topologies.
+# We extract the top-6 motifs with their exact automorphism orders $|\mathrm{Aut}|$ and plot
+# them alongside the full log-log rank-frequency distribution.
 
 ranked = sort!(collect(values(classes_parallel)); by=x -> (-x[1], x[2]))
 ws_top = CanonicalizationWorkspace()
-top5 = NamedTuple[]
-for (rank_idx, (cnt, rep_idx)) in enumerate(ranked[1:5])
+top6 = NamedTuple[]
+for (rank_idx, (cnt, rep_idx)) in enumerate(ranked[1:6])
     g = ego_nets[rep_idx]
     c = canonicalize!(ws_top, g)
     push!(
-        top5,
+        top6,
         (;
             rank=rank_idx,
             count=cnt,
@@ -257,9 +259,88 @@ for (rank_idx, (cnt, rep_idx)) in enumerate(ranked[1:5])
             vertices=Graphs.nv(g),
             edges=Graphs.ne(g),
             aut_order=group_order(c),
-            nickel=nickel_index(ColoredGraph(g)),
+            degrees=sort!(Graphs.degree(g); rev=true),
         ),
     )
 end
-@assert sum(row.count for row in top5) > 0
-top5
+@assert sum(row.count for row in top6) > 0
+
+freqs = [first(entry) for entry in ranked]
+ranks = collect(1:length(freqs))
+singleton_count = count(==(1), freqs)
+
+fig_motifs = Figure(; size=(1020, 520))
+Label(
+    fig_motifs[0, 1:5],
+    "Top-6 Local 2-Hop Ego-Net Motifs and Rank-Frequency Spectrum (20,000 Vertices)";
+    fontsize=14,
+    font=:bold,
+)
+
+for (idx, row) in enumerate(top6)
+    r_grid = div(idx - 1, 3) + 1
+    c_grid = mod1(idx, 3)
+    sg = ego_nets[ranked[idx][2]]
+    ax_m = Axis(
+        fig_motifs[r_grid, c_grid];
+        title="#$(row.rank): $(row.count) ($(row.percent)%), |Aut|=$(row.aut_order)",
+        titlesize=10.5,
+    )
+    graphplot!(
+        ax_m,
+        sg;
+        layout=NL.Align(NL.Spring(; seed=7 + idx)),
+        node_size=10,
+        node_color=RGBf(0.0, 0.45, 0.70),
+        edge_color=RGBf(0.32, 0.36, 0.42),
+        edge_width=1.6,
+    )
+    hidedecorations!(ax_m)
+    hidespines!(ax_m)
+    ax_m.aspect = DataAspect()
+end
+
+ax_rf = Axis(
+    fig_motifs[1:2, 4:5];
+    xlabel="Isomorphism class rank r (log scale)",
+    ylabel="Frequency f_r (log scale)",
+    title="Rank-Frequency Distribution ($(length(freqs)) classes)",
+    titlesize=11.5,
+    xscale=log10,
+    yscale=log10,
+)
+scatterlines!(
+    ax_rf,
+    ranks,
+    freqs;
+    color=RGBf(0.0, 0.45, 0.70),
+    linewidth=2.0,
+    markersize=4,
+    label="All classes ($(length(freqs)))",
+)
+scatter!(
+    ax_rf,
+    ranks[1:6],
+    freqs[1:6];
+    color=RGBf(0.84, 0.37, 0.0),
+    markersize=10,
+    marker=:star5,
+    label="Top-6 motifs shown",
+)
+text!(
+    ax_rf,
+    1.8,
+    2.2;
+    text="Singletons (f = 1): $(singleton_count)\n($(round(100 * singleton_count / length(freqs); digits=1))% of classes)",
+    fontsize=9.5,
+    color=RGBf(0.25, 0.25, 0.28),
+)
+axislegend(ax_rf; position=:rt, framevisible=true, labelsize=10)
+
+colgap!(fig_motifs.layout, 10)
+rowgap!(fig_motifs.layout, 10)
+fig_motifs
+
+# Summary table for the top-6 local motifs:
+
+top6

@@ -1,36 +1,41 @@
 # # Automorphisms and Logical Clifford Gates of Quantum LDPC Codes
 #
-# Permutation symmetries of a CSS quantum error-correcting code induce fault-tolerant
-# transversal logical Clifford gates with zero extra depth [Breuckmann2024](@cite). This
-# example uses [`automorphism_group`](@ref) to compute exact CSS and ZX-duality symmetry
-# groups for five benchmark codes:
+# Fault-tolerant quantum computation benefits enormously from logical gates that act by
+# simply permuting physical qubits (possibly followed by transversal Hadamards): such
+# symmetry-induced logical Clifford gates require zero extra circuit depth
+# [Breuckmann2024](@cite). For any Calderbank-Shor-Steane (CSS) quantum error-correcting code
+# `[[n, k, d]]`, those qubit permutations are precisely the automorphisms of its colored
+# Tanner graph.
 #
-# - the Steane `[[7, 1, 3]]` color code,
-# - the punctured Reed-Muller `[[15, 1, 3]]` code (comparing a check basis against the full
-#   minimum-weight plaquette set),
-# - Bring's `[[30, 8, 3]]` hyperbolic surface code with the 2-vertex ZX-duality gadget
-#   [Breuckmann2024](@cite),
-# - the IBM Bivariate Bicycle `[[72, 12, 6]]` and Gross `[[144, 12, 12]]` codes
-#   [Bravyi2024](@cite).
+# This example follows a single thread from small textbook codes to state-of-the-art
+# quantum LDPC codes using [`automorphism_group`](@ref):
 #
-# Finally, we use $\mathbb{F}_2$ Gaussian elimination to extract the exact logical Clifford
-# action of every physical symmetry generator on the encoded $k$-qubit subspace.
+# 1. Encoding CSS codes and their fold-transversal ZX-dualities as colored Tanner graphs.
+# 2. Visualizing the Steane `[[7, 1, 3]]` ZX-duality Tanner graph and exposing a subtle
+#    pitfall on Steane and Reed-Muller `[[15, 1, 3]]`: a minimal check basis hides symmetries
+#    that only appear when all minimum-weight stabilizers are included.
+# 3. Scaling the same construction to Bring's `[[30, 8, 3]]` hyperbolic surface code
+#    [Breuckmann2024](@cite), IBM's Bivariate Bicycle `[[72, 12, 6]]` code, and the Gross
+#    `[[144, 12, 12]]` code [Bravyi2024](@cite), comparing their automorphism group orders.
+# 4. Extracting the exact logical Clifford matrices $(M_X, M_Z)$ and Hadamard duality maps
+#    $(M_{XZ}, M_{ZX})$ on the $k$-qubit encoded subspace via $\mathbb{F}_2$ linear algebra.
 
-using GraphCombinations
+using GraphCombinations, Graphs, GraphMakie, CairoMakie
 
-# ## CSS Tanner Graphs and the 2-Vertex ZX-Duality Gadget
+# ## 1. Colored CSS Tanner Graphs and the 2-Vertex ZX-Duality Gadget
 #
-# A CSS code is specified by binary parity-check matrices $H_X \in \mathbb{F}_2^{m_X \times n}$
-# and $H_Z \in \mathbb{F}_2^{m_Z \times n}$ satisfying $H_X H_Z^T = 0 \pmod 2$. Its colored
-# Tanner graph places $n$ qubits in color 1, $m_X$ $X$-checks in color 2, and $m_Z$ $Z$-checks
-# in color 3. Automorphisms of this graph are physical qubit permutations preserving $H_X$
-# and $H_Z$ separately.
+# A CSS code on $n$ physical data qubits is defined by binary parity-check matrices
+# $H_X \in \mathbb{F}_2^{m_X \times n}$ and $H_Z \in \mathbb{F}_2^{m_Z \times n}$ obeying the
+# commutativity condition $H_X H_Z^T = 0 \pmod 2$. Its colored Tanner graph assigns color 1
+# to the $n$ data qubits, color 2 to the $m_X$ $X$-checks, and color 3 to the $m_Z$
+# $Z$-checks. Automorphisms of this graph are qubit permutations that preserve $H_X$ and
+# $H_Z$ separately.
 #
-# To detect fold-transversal ZX-dualities (qubit permutations that swap $H_X \leftrightarrow H_Z$
-# and therefore implement logical Hadamard-type gates [Breuckmann2024](@cite)), we place all
-# check vertices in color 2 and attach two auxiliary color-3 hub vertices $h_X$ and $h_Z$
-# joined to all $X$-checks and all $Z$-checks, respectively. Every automorphism of the
-# resulting gadget graph either fixes $(h_X, h_Z)$ (a pure CSS automorphism) or swaps
+# To capture fold-transversal ZX-dualities (qubit permutations that exchange
+# $H_X \leftrightarrow H_Z$, implementing logical Hadamard-type gates [Breuckmann2024](@cite)),
+# we place all check vertices into color 2 and connect two auxiliary color-3 hub vertices
+# $h_X$ and $h_Z$ to all $X$-checks and all $Z$-checks, respectively. Every automorphism of
+# this augmented gadget either fixes $(h_X, h_Z)$ (a pure CSS symmetry) or swaps
 # $h_X \leftrightarrow h_Z$ (a ZX-duality).
 
 function css_tanner_graph(
@@ -70,10 +75,8 @@ function css_tanner_graph(
     end
 end
 
-# ## $\mathbb{F}_2$ Linear Algebra Helpers
-#
-# We write compact $\mathbb{F}_2$ row reduction, nullspace, and logical-operator extraction
-# routines so the example has zero external algebra dependencies.
+# We also define a compact $\mathbb{F}_2$ reduced row echelon routine that we will reuse both
+# to construct minimal check bases and to extract logical Clifford operators later.
 
 function f2_rref(M::AbstractMatrix{Int})
     A = mod.(Matrix{Int}(M), 2)
@@ -99,74 +102,17 @@ function f2_rref(M::AbstractMatrix{Int})
     return A[1:length(pivots), :], pivots
 end
 
-function f2_nullspace(M::AbstractMatrix{Int})
-    R, pivots = f2_rref(M)
-    n = size(M, 2)
-    piv_set = Set(pivots)
-    free_cols = [c for c in 1:n if !(c in piv_set)]
-    basis = zeros(Int, length(free_cols), n)
-    for (row, fc) in enumerate(free_cols)
-        basis[row, fc] = 1
-        for (i, pc) in enumerate(pivots)
-            basis[row, pc] = R[i, fc]
-        end
-    end
-    return basis
-end
-
-# Given $H_X$ and $H_Z$, compute canonical symplectic pairs $(L_X, L_Z)$ satisfying
-# $H_Z L_X^T = 0$, $H_X L_Z^T = 0$, and $L_X L_Z^T = I_k \pmod 2$.
-
-function f2_complement_basis(
-    subspace_rref::Matrix{Int}, sub_pivots::Vector{Int}, ambient::Matrix{Int}
-)
-    n = size(ambient, 2)
-    piv_rows = Dict(c => copy(subspace_rref[i, :]) for (i, c) in enumerate(sub_pivots))
-    extra = Vector{Int}[]
-    for i in axes(ambient, 1)
-        v = copy(ambient[i, :])
-        for c in 1:n
-            v[c] == 1 || continue
-            if haskey(piv_rows, c)
-                v .⊻= piv_rows[c]
-            else
-                piv_rows[c] = v
-                push!(extra, copy(ambient[i, :]))
-                break
-            end
-        end
-    end
-    return reduce(vcat, (r' for r in extra); init=zeros(Int, 0, n))
-end
-
-function css_logical_operators(HX::Matrix{Int}, HZ::Matrix{Int})
-    RX, pivX = f2_rref(HX)
-    RZ, pivZ = f2_rref(HZ)
-    kerZ = f2_nullspace(HZ)
-    kerX = f2_nullspace(HX)
-
-    LX = f2_complement_basis(RX, pivX, kerZ)
-    k = size(LX, 1)
-    LZ_raw = f2_complement_basis(RZ, pivZ, kerX)
-
-    ## Transform LZ so that LX * LZ' == I_k (mod 2)
-    G = mod.(LX * LZ_raw', 2)
-    aug = hcat(G, I_k_matrix(k))
-    R, _ = f2_rref(aug)
-    Ginv = R[:, (k + 1):(2k)]
-    LZ = mod.(Ginv' * LZ_raw, 2)
-    @assert mod.(LX * LZ', 2) == I_k_matrix(k)
-    return LX, LZ
-end
-
-I_k_matrix(k::Int) = [i == j ? 1 : 0 for i in 1:k, j in 1:k]
-
-# ## Steane `[[7, 1, 3]]` and Reed-Muller `[[15, 1, 3]]`: Basis vs. Full Check Set
+# ## 2. Steane `[[7, 1, 3]]` and Reed-Muller `[[15, 1, 3]]`: The Check-Basis Trap
 #
-# The Tanner graph only sees symmetries that preserve the chosen list of check vertices.
-# Using a minimal linearly independent basis of parity checks generally reveals only a
-# subgroup of the code's automorphism group, whereas including all minimum-weight
-# stabilizers recovers the full code automorphism group.
+# Because Tanner-graph automorphisms must permute the explicit check vertices present in the
+# graph, supplying only a minimal linearly independent check basis typically detects only a
+# small subgroup of the code's true symmetry group. Including all minimum-weight stabilizers
+# restores the full code automorphism group.
+#
+# For the self-dual Steane `[[7, 1, 3]]` code, the 3-row Hamming parity-check matrix
+# $H_{\mathrm{Hamming}}$ exposes only 6 CSS symmetries, whereas its 7 nonzero linear
+# combinations (all weight-4 stabilizers) recover the full projective group
+# $|\mathrm{GL}(3, \mathbb{F}_2)| = 168$, doubled to $336$ by the ZX-duality hub.
 
 H_hamming = [
     0 0 0 1 1 1 1
@@ -195,12 +141,104 @@ steane_zx_ord = group_order(
 @assert steane_full_ord == 168
 @assert steane_zx_ord == 336
 
-# For the punctured Reed-Muller `[[15, 1, 3]]` code, the 15 qubits correspond to the nonzero
-# vectors in $\mathbb{F}_2^4$. The 15 weight-8 $X$-stabilizers are the hyperplanes, and the
-# 105 weight-4 $Z$-plaquettes are the 2D affine planes avoiding the origin
-# ($\{a, b, c, a \oplus b \oplus c\}$). Passing a 4-row $H_X$ and 10-row $H_Z$ basis finds
-# only 24 automorphisms, whereas the full plaquette set recovers
-# $|\mathrm{GL}(4, \mathbb{F}_2)| = 20160$.
+# Plotting the Steane `[[7, 1, 3]]` ZX-duality Tanner graph (for the 3 $X$-checks and 3
+# $Z$-checks of $H_{\mathrm{Hamming}}$) makes the hub mechanism transparent: horizontal
+# mirror reflection across the central column of 7 data qubits exchanges $h_X \leftrightarrow h_Z$
+# and $X_i \leftrightarrow Z_i$ while fixing every data qubit $q_j$, realizing transversal
+# Hadamard $H^{\otimes 7}$.
+
+g_steane_vis = css_tanner_graph(H_hamming, H_hamming; zx_duality=true)
+sg_steane = Graphs.SimpleGraph{Int}(num_vertices(g_steane_vis))
+for e in edge_entries(g_steane_vis)
+    Graphs.add_edge!(sg_steane, e.src, e.dst)
+end
+
+c_qubit = RGBf(0.0, 0.45, 0.70)
+c_xchk = RGBf(0.90, 0.62, 0.0)
+c_zchk = RGBf(0.0, 0.62, 0.45)
+c_hub = RGBf(0.84, 0.37, 0.0)
+
+steane_pos = Point2f[
+    ## 7 data qubits down the central symmetry axis
+    [Point2f(0.0, 2.4 - 0.8 * (j - 1)) for j in 1:7]...,
+    ## 3 X-checks on the left
+    Point2f(-1.25, 1.5),
+    Point2f(-1.25, 0.0),
+    Point2f(-1.25, -1.5),
+    ## 3 Z-checks on the right
+    Point2f(1.25, 1.5),
+    Point2f(1.25, 0.0),
+    Point2f(1.25, -1.5),
+    ## ZX-duality hubs at the far left and far right
+    Point2f(-2.35, 0.0),
+    Point2f(2.35, 0.0),
+]
+
+steane_node_colors = vcat(
+    fill(c_qubit, 7), fill(c_xchk, 3), fill(c_zchk, 3), fill(c_hub, 2)
+)
+steane_labels = vcat(
+    ["q$j" for j in 1:7], ["X$i" for i in 1:3], ["Z$i" for i in 1:3], ["hX", "hZ"]
+)
+steane_edge_colors = [
+    if (Graphs.src(e) >= 14 || Graphs.dst(e) >= 14)
+        RGBf(0.84, 0.37, 0.0)
+    else
+        RGBf(0.55, 0.58, 0.62)
+    end for e in Graphs.edges(sg_steane)
+]
+steane_edge_widths = [
+    (Graphs.src(e) >= 14 || Graphs.dst(e) >= 14) ? 2.4 : 1.5 for
+    e in Graphs.edges(sg_steane)
+]
+
+fig_steane = Figure(; size=(780, 440))
+ax_st = Axis(
+    fig_steane[1, 1];
+    title="Steane [[7, 1, 3]] ZX-Duality Tanner Graph (Left-Right Mirror = Transversal Hadamard)",
+    titlesize=13,
+)
+graphplot!(
+    ax_st,
+    sg_steane;
+    layout=Returns(steane_pos),
+    node_color=steane_node_colors,
+    node_size=26,
+    edge_color=steane_edge_colors,
+    edge_width=steane_edge_widths,
+    nlabels=steane_labels,
+    nlabels_align=(:center, :center),
+    nlabels_color=:white,
+    nlabels_fontsize=10,
+)
+hidedecorations!(ax_st)
+hidespines!(ax_st)
+xlims!(ax_st, -2.85, 2.85)
+ylims!(ax_st, -3.0, 3.0)
+
+Legend(
+    fig_steane[2, 1],
+    [
+        MarkerElement(; color=c_qubit, marker=:circle, markersize=13),
+        MarkerElement(; color=c_xchk, marker=:circle, markersize=13),
+        MarkerElement(; color=c_zchk, marker=:circle, markersize=13),
+        MarkerElement(; color=c_hub, marker=:circle, markersize=13),
+    ],
+    ["Data qubits (7)", "X-checks (3)", "Z-checks (3)", "ZX-duality hubs (hX, hZ)"];
+    orientation=:horizontal,
+    framevisible=false,
+    labelsize=11,
+)
+rowsize!(fig_steane.layout, 2, Auto(0.14))
+fig_steane
+
+# The check-basis trap is even more dramatic on the punctured Reed-Muller `[[15, 1, 3]]`
+# code, whose 15 qubits correspond to the nonzero vectors in $\mathbb{F}_2^4$. Its 15
+# weight-8 $X$-stabilizers are the hyperplanes, and its 105 weight-4 $Z$-plaquettes are the
+# 2D affine planes avoiding the origin ($\{a, b, c, a \oplus b \oplus c\}$). Supplying a
+# minimal 4-row $H_X$ and 10-row $H_Z$ basis finds only 24 automorphisms, whereas the full
+# plaquette set recovers $|\mathrm{GL}(4, \mathbb{F}_2)| = 20{,}160$ (because $H_X$ and $H_Z$
+# have different check weights, this code has no ZX-duality).
 
 HX_rm_full = [isodd(count_ones(a & v)) ? 1 : 0 for a in 1:15, v in 1:15]
 HX_rm_basis = HX_rm_full[[1, 2, 4, 8], :]
@@ -218,21 +256,27 @@ HZ_rm_basis, _ = f2_rref(HZ_rm_full)
 
 rm_basis_ord = group_order(automorphism_group(css_tanner_graph(HX_rm_basis, HZ_rm_basis)))
 rm_full_ord = group_order(automorphism_group(css_tanner_graph(HX_rm_full, HZ_rm_full)))
+rm_zx_ord = group_order(
+    automorphism_group(css_tanner_graph(HX_rm_full, HZ_rm_full; zx_duality=true))
+)
 @assert rm_basis_ord == 24
 @assert rm_full_ord == 20160
+@assert rm_zx_ord == rm_full_ord
 
 (;
     steane=(; basis=steane_basis_ord, full=steane_full_ord, zx_duality=steane_zx_ord),
     reed_muller_15=(; basis=rm_basis_ord, full_plaquettes=rm_full_ord),
 )
 
-# ## Bring's `[[30, 8, 3]]` Hyperbolic Code
+# ## 3. Hyperbolic and Bivariate Bicycle qLDPC Codes
 #
-# Bring's surface is a genus-4 surface carrying a self-dual $\{5, 5\}$ tessellation with 12
-# vertices, 30 edges (qubits), and 12 pentagonal faces [Breuckmann2024](@cite). It can be
-# constructed directly from the icosahedron: the 30 icosahedral edges are the qubits, the 12
-# vertex stars (each of weight 5) are the $X$-checks, and the 12 link pentagons (the 5-cycle
-# induced by the neighbors of each vertex) are the $Z$-checks.
+# We now apply the exact same Tanner-graph machinery to three high-rate quantum LDPC codes.
+#
+# First, Bring's `[[30, 8, 3]]` hyperbolic surface code lives on a genus-4 self-dual
+# $\{5, 5\}$ tessellation with 12 vertices, 30 edges (qubits), and 12 pentagonal faces
+# [Breuckmann2024](@cite). Equivalently, it can be constructed directly from the icosahedron:
+# the 30 edges are the qubits, the 12 weight-5 vertex stars are the $X$-checks, and the 12
+# link pentagons are the $Z$-checks.
 
 function bring_code()
     icos_edges = Pair{Int,Int}[]
@@ -270,13 +314,11 @@ G_bring_zx = automorphism_group(css_tanner_graph(HX_bring, HZ_bring; zx_duality=
 @assert group_order(G_bring_css) == 120
 @assert group_order(G_bring_zx) == 240
 
-# ## IBM Bivariate Bicycle `[[72, 12, 6]]` and Gross `[[144, 12, 12]]` Codes
-#
-# Bivariate bicycle codes [Bravyi2024](@cite) define $H_X = [A \mid B]$ and
-# $H_Z = [B^T \mid A^T]$ from two group-algebra polynomials $A(x, y)$ and $B(x, y)$ over
-# $\mathbb{Z}_\ell \times \mathbb{Z}_m$. Both the `[[72, 12, 6]]` code ($\ell = 6, m = 6$)
-# and the Gross `[[144, 12, 12]]` code ($\ell = 12, m = 6$) use
-# $A = x^3 + y + y^2$ and $B = y^3 + x + x^2$.
+# Second, IBM's bivariate bicycle codes [Bravyi2024](@cite) set $H_X = [A \mid B]$ and
+# $H_Z = [B^T \mid A^T]$ from two group-algebra polynomials $A(x, y) = x^3 + y + y^2$ and
+# $B(x, y) = y^3 + x + x^2$ over $\mathbb{Z}_\ell \times \mathbb{Z}_m$. Setting
+# $(\ell, m) = (6, 6)$ gives the `[[72, 12, 6]]` code, and $(\ell, m) = (12, 6)$ gives the
+# Gross `[[144, 12, 12]]` code.
 
 function bivariate_bicycle_code(l::Int, m::Int, A_terms, B_terms)
     N = l * m
@@ -299,28 +341,179 @@ end
 A_terms = [(3, 0), (0, 1), (0, 2)]
 B_terms = [(0, 3), (1, 0), (2, 0)]
 
-HX_bb72, HZ_bb72 = bivariate_bicycle_code(6, 6, A_terms, B_terms)
+HX_biv72, HZ_biv72 = bivariate_bicycle_code(6, 6, A_terms, B_terms)
 HX_gross, HZ_gross = bivariate_bicycle_code(12, 6, A_terms, B_terms)
 
-G_bb72_css = automorphism_group(css_tanner_graph(HX_bb72, HZ_bb72))
-G_bb72_zx = automorphism_group(css_tanner_graph(HX_bb72, HZ_bb72; zx_duality=true))
+G_biv72_css = automorphism_group(css_tanner_graph(HX_biv72, HZ_biv72))
+G_biv72_zx = automorphism_group(css_tanner_graph(HX_biv72, HZ_biv72; zx_duality=true))
 G_gross_css = automorphism_group(css_tanner_graph(HX_gross, HZ_gross))
 G_gross_zx = automorphism_group(css_tanner_graph(HX_gross, HZ_gross; zx_duality=true))
 
-@assert group_order(G_bb72_css) == 432
-@assert group_order(G_bb72_zx) == 864
+@assert group_order(G_biv72_css) == 432
+@assert group_order(G_biv72_zx) == 864
 @assert group_order(G_gross_css) == 144
 @assert group_order(G_gross_zx) == 288
 
-# ## Extracting Transversal Logical Clifford Actions via $\mathbb{F}_2$ Elimination
+# Comparing $\log_{10}|\mathrm{Aut}|$ across all five code families highlights two structural
+# features: the self-dual codes (`Steane`, `Bring`, `Bivariate Bicycle`, and `Gross`) each
+# gain an exact factor-of-2 symmetry extension under the ZX-duality hub, whereas the
+# asymmetric Reed-Muller `[[15, 1, 3]]` code has no ZX-duality yet achieves the largest pure
+# CSS group via its affine geometry $\mathrm{GL}(4, \mathbb{F}_2)$.
+
+code_labels = [
+    "Gross [[144, 12, 12]]\n(n = 144)",
+    "Bivariate Bicycle [[72, 12, 6]]\n(n = 72)",
+    "Bring [[30, 8, 3]]\n(n = 30)",
+    "Reed-Muller [[15, 1, 3]]\n(n = 15)",
+    "Steane [[7, 1, 3]]\n(n = 7)",
+]
+css_orders = Int[
+    group_order(G_gross_css),
+    group_order(G_biv72_css),
+    group_order(G_bring_css),
+    rm_full_ord,
+    steane_full_ord,
+]
+zx_orders = Int[
+    group_order(G_gross_zx),
+    group_order(G_biv72_zx),
+    group_order(G_bring_zx),
+    rm_zx_ord,
+    steane_zx_ord,
+]
+
+y_idx = collect(1:length(code_labels))
+fig_orders = Figure(; size=(800, 420))
+ax_ord = Axis(
+    fig_orders[1, 1];
+    xlabel="log₁₀ |Aut(code)|",
+    title="Automorphism Group Orders Across Five Quantum CSS Code Families",
+    yticks=(y_idx, code_labels),
+)
+
+barplot!(
+    ax_ord,
+    y_idx .- 0.17,
+    log10.(css_orders);
+    direction=:x,
+    width=0.30,
+    color=c_qubit,
+    label="Pure CSS automorphisms",
+)
+barplot!(
+    ax_ord,
+    y_idx .+ 0.17,
+    log10.(zx_orders);
+    direction=:x,
+    width=0.30,
+    color=c_hub,
+    label="With ZX-duality hub",
+)
+
+for i in eachindex(y_idx)
+    text!(
+        ax_ord,
+        log10(css_orders[i]) + 0.08,
+        y_idx[i] - 0.17;
+        text="|CSS| = $(css_orders[i])",
+        align=(:left, :center),
+        fontsize=10,
+        color=c_qubit,
+    )
+    zx_tag = if zx_orders[i] > css_orders[i]
+        "|ZX| = $(zx_orders[i]) (2x)"
+    else
+        "|ZX| = $(zx_orders[i]) (no swap)"
+    end
+    text!(
+        ax_ord,
+        log10(zx_orders[i]) + 0.08,
+        y_idx[i] + 0.17;
+        text=zx_tag,
+        align=(:left, :center),
+        fontsize=10,
+        color=c_hub,
+    )
+end
+
+xlims!(ax_ord, 0.0, 5.75)
+axislegend(ax_ord; position=:rb, framevisible=true, labelsize=11)
+fig_orders
+
+# ## 4. Extracting Transversal Logical Clifford Actions over $\mathbb{F}_2$
 #
-# Given a generator $p$ of the ZX-duality Tanner graph, its restriction to qubits $1 \dots n$
-# acts on a binary Pauli support vector $v$ by $(P v)_j = v_{p[j]}$ (equivalently
-# `v[p[1:n]]`). If $p$ fixes the two check hubs $(h_X, h_Z)$, it maps logical $X$ operators
-# into logical $X$ operators modulo $\mathrm{row}(H_X)$ with an invertible matrix
-# $M_X \in \mathrm{GL}(k, \mathbb{F}_2)$, and logical $Z$ operators with
-# $M_Z = (M_X^{-1})^T$. If $p$ swaps $h_X \leftrightarrow h_Z$, it maps logical $X$ into
-# logical $Z$ and vice versa, realizing a fold-transversal Hadamard-type Clifford gate.
+# Finally, we compute the exact logical action of every physical symmetry generator on the
+# $k$-qubit encoded subspace. We first compute canonical symplectic logical bases
+# $(L_X, L_Z)$ satisfying $H_Z L_X^T = 0$, $H_X L_Z^T = 0$, and $L_X L_Z^T = I_k \pmod 2$.
+
+I_k_matrix(k::Int) = [i == j ? 1 : 0 for i in 1:k, j in 1:k]
+
+function f2_nullspace(M::AbstractMatrix{Int})
+    R, pivots = f2_rref(M)
+    n = size(M, 2)
+    piv_set = Set(pivots)
+    free_cols = [c for c in 1:n if !(c in piv_set)]
+    basis = zeros(Int, length(free_cols), n)
+    for (row, fc) in enumerate(free_cols)
+        basis[row, fc] = 1
+        for (i, pc) in enumerate(pivots)
+            basis[row, pc] = R[i, fc]
+        end
+    end
+    return basis
+end
+
+function f2_complement_basis(
+    subspace_rref::Matrix{Int}, sub_pivots::Vector{Int}, ambient::Matrix{Int}
+)
+    n = size(ambient, 2)
+    piv_rows = Dict(c => copy(subspace_rref[i, :]) for (i, c) in enumerate(sub_pivots))
+    extra = Vector{Int}[]
+    for i in axes(ambient, 1)
+        v = copy(ambient[i, :])
+        for c in 1:n
+            v[c] == 1 || continue
+            if haskey(piv_rows, c)
+                v .⊻= piv_rows[c]
+            else
+                piv_rows[c] = v
+                push!(extra, copy(ambient[i, :]))
+                break
+            end
+        end
+    end
+    return reduce(vcat, (r' for r in extra); init=zeros(Int, 0, n))
+end
+
+function css_logical_operators(HX::Matrix{Int}, HZ::Matrix{Int})
+    RX, pivX = f2_rref(HX)
+    RZ, pivZ = f2_rref(HZ)
+    kerZ = f2_nullspace(HZ)
+    kerX = f2_nullspace(HX)
+
+    LX = f2_complement_basis(RX, pivX, kerZ)
+    k = size(LX, 1)
+    LZ_raw = f2_complement_basis(RZ, pivZ, kerX)
+
+    G = mod.(LX * LZ_raw', 2)
+    aug = hcat(G, I_k_matrix(k))
+    R, _ = f2_rref(aug)
+    Ginv = R[:, (k + 1):(2k)]
+    LZ = mod.(Ginv' * LZ_raw, 2)
+    @assert mod.(LX * LZ', 2) == I_k_matrix(k)
+    return LX, LZ
+end
+
+# Given a generator $p$ of the ZX-duality Tanner graph, its qubit restriction `qperm = p[1:n]`
+# acts on a binary Pauli support vector $v$ as `v[qperm]`. Because $L_X L_Z^T = I_k$ and
+# $H_X L_Z^T = 0 \pmod 2$, projecting onto logical coordinates modulo stabilizers reduces to
+# a single matrix product over $\mathbb{F}_2$:
+#
+# - If $p$ fixes $(h_X, h_Z)$, it induces an invertible logical CNOT-and-SWAP matrix
+#   $M_X = L_X P L_Z^T \in \mathrm{GL}(k, \mathbb{F}_2)$ with $M_Z = (M_X^{-1})^T$.
+# - If $p$ swaps $h_X \leftrightarrow h_Z$, it maps logical $X$ into logical $Z$ via
+#   $M_{XZ} = L_X P L_X^T$ and $M_{ZX} = L_Z P L_Z^T$, realizing a fold-transversal
+#   Hadamard-type logical Clifford gate.
 
 function extract_logical_actions(HX::Matrix{Int}, HZ::Matrix{Int})
     mX, n = size(HX)
@@ -330,8 +523,6 @@ function extract_logical_actions(HX::Matrix{Int}, HZ::Matrix{Int})
     G_zx = automorphism_group(css_tanner_graph(HX, HZ; zx_duality=true))
     hx_hub = n + mX + mZ + 1
 
-    ## Because LX * LZ' = I_k and HX * LZ' = 0 (mod 2), projecting onto logical coordinates
-    ## modulo stabilizers is simply matrix multiplication by LZ' (for X) and LX' (for Z).
     nontrivial_css = 0
     duality_gens = 0
     sample_actions = NamedTuple[]
@@ -366,9 +557,12 @@ function extract_logical_actions(HX::Matrix{Int}, HZ::Matrix{Int})
 end
 
 code_summary = [
-    (; name="Bring [[30,8,3]]", extract_logical_actions(HX_bring, HZ_bring)...),
-    (; name="BB [[72,12,6]]", extract_logical_actions(HX_bb72, HZ_bb72)...),
-    (; name="Gross [[144,12,12]]", extract_logical_actions(HX_gross, HZ_gross)...),
+    (; name="Bring [[30, 8, 3]]", extract_logical_actions(HX_bring, HZ_bring)...),
+    (;
+        name="Bivariate Bicycle [[72, 12, 6]]",
+        extract_logical_actions(HX_biv72, HZ_biv72)...,
+    ),
+    (; name="Gross [[144, 12, 12]]", extract_logical_actions(HX_gross, HZ_gross)...),
 ]
 for row in code_summary
     @assert row.nontrivial_css_generators >= 1

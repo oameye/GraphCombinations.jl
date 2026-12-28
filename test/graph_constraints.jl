@@ -170,71 +170,71 @@ end
     end
 end
 
-@testset "phi-four vacuum and 2-point irreducibility" begin
-    # Vacuum phi^4 at 2, 3, 4, 5 loops (V = 1, 2, 3, 4)
-    expected_vac_2pi = Dict(1 => 1, 2 => 1, 3 => 1, 4 => 2)
-    expected_vac_1pi = Dict(1 => 1, 2 => 2, 3 => 4, 4 => 10)
+@testset "edge-connectivity and bridge-free predicates" begin
+    # 4-regular multigraphs (V = 1..4) with no boundary vertices
+    expected_vac_3ec = Dict(1 => 1, 2 => 1, 3 => 1, 4 => 2)
+    expected_vac_2ec = Dict(1 => 1, 2 => 2, 3 => 4, 4 => 10)
     scratch = PruningScratch()
     for V in 1:4
         p = DegreeHistogram([0, 0, 0, V])
         results = generate_graphs(p, Connected)
-        n_1pi = 0
-        n_2pi = 0
+        n_2ec = 0
+        n_3ec = 0
         for r in results
             g = r.graph
-            b1 = is_1pi(scratch, g)
-            b2 = is_2pi(scratch, g)
-            @test b1 == is_1pi(g) == _brute_internal_1pi(g, Int[])
-            @test b2 == is_2pi(g) == _brute_internal_2pi(g, Int[])
-            @test b2 <= b1
-            n_1pi += Int(b1)
-            n_2pi += Int(b2)
+            b2 = is_2edge_connected(scratch, g)
+            b3 = is_3edge_connected(scratch, g)
+            @test b2 == is_2edge_connected(g) == _brute_internal_1pi(g, Int[])
+            @test b3 == is_3edge_connected(g) == _brute_internal_2pi(g, Int[])
+            @test b3 <= b2
+            n_2ec += Int(b2)
+            n_3ec += Int(b3)
         end
-        @test n_1pi == expected_vac_1pi[V]
-        @test n_2pi == expected_vac_2pi[V]
+        @test n_2ec == expected_vac_2ec[V]
+        @test n_3ec == expected_vac_3ec[V]
     end
 
-    # 2-point phi^4 self-energy at 1, 2, 3, 4 loops (V = 1, 2, 3, 4)
-    expected_se_1pi = Dict(1 => 1, 2 => 2, 3 => 5, 4 => 18)
-    expected_se_2pi = Dict(1 => 1, 2 => 1, 3 => 1, 4 => 3)
+    # Multigraphs with 2 degree-1 boundary vertices and V degree-4 interior vertices
+    expected_se_2ec = Dict(1 => 1, 2 => 2, 3 => 5, 4 => 18)
+    expected_se_3ec = Dict(1 => 1, 2 => 1, 3 => 1, 4 => 3)
     for V in 1:4
         p = DegreeHistogram([2, 0, 0, V])
         results = generate_graphs(p, Connected)
-        n_1pi = 0
-        n_2pi = 0
+        n_2ec = 0
+        n_3ec = 0
         for r in results
             g = r.graph
-            b1 = is_1pi(scratch, g; external_vertices=[1, 2])
-            b2 = is_2pi(scratch, g; external_vertices=[1, 2])
-            @test b1 == _brute_internal_1pi(g, [1, 2])
-            @test b2 == _brute_internal_2pi(g, [1, 2])
-            @test b2 <= b1
-            n_1pi += Int(b1)
-            n_2pi += Int(b2)
+            b2 = is_2edge_connected(scratch, g; boundary_vertices=[1, 2])
+            b3 = is_3edge_connected(scratch, g; boundary_vertices=[1, 2])
+            @test b2 == _brute_internal_1pi(g, [1, 2])
+            @test b3 == _brute_internal_2pi(g, [1, 2])
+            @test b3 <= b2
+            n_2ec += Int(b2)
+            n_3ec += Int(b3)
         end
-        @test n_1pi == expected_se_1pi[V]
-        @test n_2pi == expected_se_2pi[V]
+        @test n_2ec == expected_se_2ec[V]
+        @test n_3ec == expected_se_3ec[V]
     end
 
-    # Tadpole-free checks: 1PR chain without self-loops is tadpole-free, tadpole lobe is not
-    chain_1pr = ColoredGraph(
+    # Bridge-free checks: chain with separating bridge between boundary vertices vs lobe
+    chain_bridge = ColoredGraph(
         [1, 2, 3, 3, 3, 3], [1 => 3, 3 => 4, 3 => 4, 4 => 5, 5 => 6, 5 => 6, 6 => 2]
     )
-    @test is_tadpole_free(chain_1pr; external_vertices=[1, 2])
-    @test !is_1pi(chain_1pr; external_vertices=[1, 2])
-    @test !is_tadpole_free(chain_1pr) # Vacuum view: bridge 4--5 is a tadpole
+    @test is_bridge_free(chain_bridge; boundary_vertices=[1, 2])
+    @test !is_2edge_connected(chain_bridge; boundary_vertices=[1, 2])
+    @test !is_bridge_free(chain_bridge) # No boundary: bridge 4--5 isolates components
 
-    tadpole_lobe = ColoredGraph(
+    lobe_bridge = ColoredGraph(
         [1, 2, 3, 3, 3], [1 => 3, 2 => 3, 3 => 4, 4 => 5, 4 => 5, 4 => 5]
     )
-    @test !is_tadpole_free(tadpole_lobe; external_vertices=[1, 2])
-    @test !is_1pi(tadpole_lobe; external_vertices=[1, 2])
+    @test !is_bridge_free(lobe_bridge; boundary_vertices=[1, 2])
+    @test !is_2edge_connected(lobe_bridge; boundary_vertices=[1, 2])
 
-    # Snowman has self-loop -> 1PI but NOT tadpole-free and NOT 2PI
-    snowman = ColoredGraph([1, 2, 3, 3], [1 => 3, 2 => 3, 3 => 4, 3 => 4, 4 => 4])
-    @test is_1pi(snowman; external_vertices=[1, 2])
-    @test !is_tadpole_free(snowman; external_vertices=[1, 2])
-    @test !is_2pi(snowman; external_vertices=[1, 2])
+    # Graph with self-loop -> 2-edge-connected on interior, not bridge-free, not 3-edge-connected
+    looped_g = ColoredGraph([1, 2, 3, 3], [1 => 3, 2 => 3, 3 => 4, 3 => 4, 4 => 4])
+    @test is_2edge_connected(looped_g; boundary_vertices=[1, 2])
+    @test !is_bridge_free(looped_g; boundary_vertices=[1, 2])
+    @test !is_3edge_connected(looped_g; boundary_vertices=[1, 2])
 
     # True Type-2 2-edge cut: two double-edged triangles joined by 2 single edges (no Type-1 cut)
     type2_cut = ColoredGraph(
@@ -256,11 +256,11 @@ end
             3 => 5,
         ],
     )
-    @test is_1pi(type2_cut)
-    @test !is_2pi(type2_cut)
+    @test is_2edge_connected(type2_cut)
+    @test !is_3edge_connected(type2_cut)
     @test _brute_internal_2pi(type2_cut, Int[]) == false
 
-    # Adding a 3rd bridge between the two triangles makes it 2PI!
+    # Adding a 3rd bridge between the two triangles makes it 3-edge-connected
     type2_fixed = ColoredGraph(
         6,
         [
@@ -281,47 +281,60 @@ end
             1 => 6,
         ],
     )
-    @test is_2pi(type2_fixed)
+    @test is_3edge_connected(type2_fixed)
     @test _brute_internal_2pi(type2_fixed, Int[]) == true
 
     # Directed multigraphs with opposite edges and multiple colors
     dir_2edge = ColoredDiGraph([1, 1], [(1, 2, 1), (2, 1, 2)])
-    @test is_1pi(dir_2edge)
-    @test !is_2pi(dir_2edge)
+    @test is_2edge_connected(dir_2edge)
+    @test !is_3edge_connected(dir_2edge)
     dir_3edge = ColoredDiGraph([1, 1], [(1, 2, 1), (2, 1, 2), (1, 2, 2)])
-    @test is_2pi(dir_3edge)
+    @test is_3edge_connected(dir_3edge)
 end
 
 @testset "GraphConstraints and zero-allocation PruningScratch" begin
     k4 = ColoredGraph(4, [1 => 2, 1 => 3, 1 => 4, 2 => 3, 2 => 4, 3 => 4])
     c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
     fig8 = ColoredGraph([1], [1 => 1, 1 => 1])
+    disc = ColoredGraph(4, [1 => 2, 3 => 4])
 
-    @test satisfies_constraints(k4, GraphConstraints(; irreducibility=TwoPI, min_girth=3))
+    @test satisfies_constraints(
+        k4, GraphConstraints(; min_edge_connectivity=3, min_girth=3)
+    )
     @test !satisfies_constraints(k4, GraphConstraints(; min_girth=4))
-    @test satisfies_constraints(c4, GraphConstraints(; irreducibility=OnePI, min_girth=4))
-    @test !satisfies_constraints(c4, GraphConstraints(; irreducibility=TwoPI))
+    @test satisfies_constraints(
+        c4, GraphConstraints(; min_edge_connectivity=2, min_girth=4)
+    )
+    @test !satisfies_constraints(c4, GraphConstraints(; min_edge_connectivity=3))
+    @test satisfies_constraints(
+        disc, GraphConstraints(; connectivity=AnyConnectivity, min_edge_connectivity=0)
+    )
+    @test !satisfies_constraints(
+        disc, GraphConstraints(; connectivity=AnyConnectivity, min_edge_connectivity=1)
+    )
     @test !satisfies_constraints(fig8, GraphConstraints(; allow_loops=false))
     @test !satisfies_constraints(fig8, GraphConstraints(; max_multiplicity=1))
     @test !satisfies_constraints(k4, GraphConstraints(; max_degree=2))
     @test satisfies_constraints(k4, GraphConstraints(; max_degree=3))
 
     @test_throws ArgumentError GraphConstraints(; max_multiplicity=-1)
+    @test_throws ArgumentError GraphConstraints(; min_edge_connectivity=-1)
+    @test_throws ArgumentError GraphConstraints(; min_edge_connectivity=4)
     @test_throws ArgumentError GraphConstraints(; min_girth=-1)
     @test_throws ArgumentError GraphConstraints(; max_degree=-1)
 
     # Zero-allocation reuse of PruningScratch after warmup
     scratch = PruningScratch()
     constraints = GraphConstraints(;
-        irreducibility=TwoPI, tadpole_free=true, min_girth=3, max_degree=4
+        min_edge_connectivity=3, bridge_free=true, min_girth=3, max_degree=4
     )
-    is_tadpole_free(scratch, k4)
-    is_1pi(scratch, k4)
-    is_2pi(scratch, k4)
+    is_bridge_free(scratch, k4)
+    is_2edge_connected(scratch, k4)
+    is_3edge_connected(scratch, k4)
     satisfies_constraints(scratch, k4, constraints)
-    @test (@allocated is_tadpole_free(scratch, k4)) == 0
-    @test (@allocated is_1pi(scratch, k4)) == 0
-    @test (@allocated is_2pi(scratch, k4)) == 0
+    @test (@allocated is_bridge_free(scratch, k4)) == 0
+    @test (@allocated is_2edge_connected(scratch, k4)) == 0
+    @test (@allocated is_3edge_connected(scratch, k4)) == 0
     @test (@allocated satisfies_constraints(scratch, k4, constraints)) == 0
 end
 
@@ -331,30 +344,32 @@ end
     # Exact agreement on complete graphs (remaining_degrees == 0)
     for V in 1:3
         for p in (DegreeHistogram([0, 0, 0, V]), DegreeHistogram([2, 0, 0, V]))
-            ext = p == DegreeHistogram([2, 0, 0, V]) ? [1, 2] : Int[]
+            bnd = p == DegreeHistogram([2, 0, 0, V]) ? [1, 2] : Int[]
             for r in generate_graphs(p, AnyConnectivity)
                 g = r.graph
                 zeros_rem = zeros(Int, num_vertices(g))
                 @test GC._prune_partial_connectivity(scratch, g, zeros_rem) ==
                     !GC._is_weakly_connected!(scratch, g)
-                @test GC._prune_partial_1pi(scratch, g, zeros_rem; external_vertices=ext) ==
-                    !is_1pi(g; external_vertices=ext)
-                @test GC._prune_partial_2pi(scratch, g, zeros_rem; external_vertices=ext) ==
-                    !is_2pi(g; external_vertices=ext)
+                @test GC._prune_partial_2edge_connected(
+                    scratch, g, zeros_rem; boundary_vertices=bnd
+                ) == !is_2edge_connected(g; boundary_vertices=bnd)
+                @test GC._prune_partial_3edge_connected(
+                    scratch, g, zeros_rem; boundary_vertices=bnd
+                ) == !is_3edge_connected(g; boundary_vertices=bnd)
             end
         end
     end
 
-    # Soundness: never prune any partial subgraph of a valid 1PI / 2PI graph
-    for (p, ext) in (
+    # Soundness: never prune any partial subgraph of a valid 2-edge- or 3-edge-connected graph
+    for (p, bnd) in (
         (DegreeHistogram([0, 0, 0, 3]), Int[]),
         (DegreeHistogram([2, 0, 0, 2]), [1, 2]),
         (DegreeHistogram([2, 0, 0, 3]), [1, 2]),
     )
         for r in generate_graphs(p, Connected)
             g = r.graph
-            g_1pi = is_1pi(g; external_vertices=ext)
-            g_2pi = is_2pi(g; external_vertices=ext)
+            g_2ec = is_2edge_connected(g; boundary_vertices=bnd)
+            g_3ec = is_3edge_connected(g; boundary_vertices=bnd)
             edges = expanded_edges(g)
             n = num_vertices(g)
             full_deg = zeros(Int, n)
@@ -372,11 +387,11 @@ end
                     rem[v] -= 1
                 end
                 @test !GC._prune_partial_connectivity(scratch, partial, rem)
-                g_1pi && @test !GC._prune_partial_1pi(
-                    scratch, partial, rem; external_vertices=ext
+                g_2ec && @test !GC._prune_partial_2edge_connected(
+                    scratch, partial, rem; boundary_vertices=bnd
                 )
-                g_2pi && @test !GC._prune_partial_2pi(
-                    scratch, partial, rem; external_vertices=ext
+                g_3ec && @test !GC._prune_partial_3edge_connected(
+                    scratch, partial, rem; boundary_vertices=bnd
                 )
             end
         end
@@ -388,9 +403,11 @@ end
     @test GC._prune_partial_connectivity(scratch, g_disc, [0, 0, 2, 2])
     # 2. Insufficient edge budget to connect 3 components (only 1 edge left)
     @test GC._prune_partial_connectivity(scratch, g_disc, [0, 1, 1, 0])
-    # 3. Eswaran-Tarjan budget: 2 isolated blocks with only 1 remaining edge cannot be 1PI
-    @test GC._prune_partial_1pi(scratch, ColoredGraph(2, Tuple{Int,Int}[]), [1, 1])
-    # 4. Closed 2-edge cut cannot be repaired to 2PI even with open vertices elsewhere
-    g_bad2pi = ColoredGraph(4, [1 => 2, 1 => 2, 2 => 3, 2 => 4, 3 => 4])
-    @test GC._prune_partial_2pi(scratch, g_bad2pi, [0, 0, 2, 2])
+    # 3. Eswaran-Tarjan budget: 2 isolated blocks with only 1 remaining edge cannot be 2-edge-connected
+    @test GC._prune_partial_2edge_connected(
+        scratch, ColoredGraph(2, Tuple{Int,Int}[]), [1, 1]
+    )
+    # 4. Closed 2-edge cut cannot be repaired to 3-edge-connected even with open vertices elsewhere
+    g_bad3ec = ColoredGraph(4, [1 => 2, 1 => 2, 2 => 3, 2 => 4, 3 => 4])
+    @test GC._prune_partial_3edge_connected(scratch, g_bad3ec, [0, 0, 2, 2])
 end

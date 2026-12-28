@@ -178,8 +178,8 @@ else
         include("unconnected_graphs.jl")
     end
 
-    @testset "lattice clusters and embeddings" begin
-        include("lattice_clusters.jl")
+    @testset "subgraph embeddings" begin
+        include("subgraph_embeddings.jl")
     end
 
     @testset "permutation BSGS" begin
@@ -190,20 +190,12 @@ else
         include("double_coset.jl")
     end
 
-    @testset "physics pruning" begin
-        include("physics_pruning.jl")
-    end
-
-    @testset "fermion loops" begin
-        include("fermion_loops.jl")
+    @testset "graph constraints" begin
+        include("graph_constraints.jl")
     end
 
     @testset "canonical augmentation" begin
         include("canonical_augmentation.jl")
-    end
-
-    @testset "diagram calculus" begin
-        include("diagram_calculus.jl")
     end
 
     @testset "dynamic canonicalization and lazy cache" begin

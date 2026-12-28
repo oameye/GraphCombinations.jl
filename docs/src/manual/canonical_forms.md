@@ -4,7 +4,7 @@ CurrentModule = GraphCombinations
 
 # Canonical forms and isomorphism
 
-Two labelings of the same diagram are different values, yet we want to recognize them as one graph. The package does this by canonical labeling. It assigns every vertex a canonical position that depends only on the graph and not on its labels, so relabeling a graph into its canonical positions sends all labelings of one graph to the same value. Comparing graphs then reduces to comparing values, and a canonical form can serve as a dictionary key.
+Two labelings of the same graph are different values, yet we want to recognize them as one isomorphism class. The package does this by canonical labeling. It assigns every vertex a canonical position that depends only on the graph and not on its labels, so relabeling a graph into its canonical positions sends all labelings of one graph to the same value. Comparing graphs then reduces to comparing values, and a canonical form can serve as a dictionary key.
 
 ```@docs
 canonicalize
@@ -33,7 +33,7 @@ relabel(scrambled, canonical_permutation(c)) == canonical_form(scrambled, c)
 
 ## Symmetry as a by-product
 
-The search that finds the canonical positions also finds the symmetries of the graph, the relabelings that leave it unchanged. Their number comes with every canonicalization at no extra cost. It counts vertex relabelings only. A Feynman symmetry factor also counts exchanges of parallel edges and of the two ends of a loop, which is why generation computes it from weights instead.
+The search that finds the canonical positions also finds the symmetries of the graph, the relabelings that leave it unchanged. Their number comes with every canonicalization at no extra cost. It counts vertex relabelings only. A multigraph [`symmetry_factor`](@ref) also counts exchanges of parallel edges and of the two ends of an undirected loop.
 
 ```@docs
 group_order
@@ -85,9 +85,26 @@ p = isomorphism(cycle, scrambled)
 is_isomorphic(cycle, colored), relabel(cycle, p) == scrambled
 ```
 
-## Dynamic canonicalization and MCMC moves
+## Subgraph embeddings
 
-For local search, branch-and-bound, and diagrammatic Monte Carlo (DiagMC), [`DynamicCanonicalState`](@ref) tracks an editable graph with nested [`checkpoint!`](@ref) and [`rollback!`](@ref), `O(1)` restoration of cached canonical states, surviving-automorphism filtering, exact single-edge stabilizers, orbit-reduced edge proposals, and exact symmetry-factor ratios:
+[`count_embeddings`](@ref) counts exact unlabeled induced or edge-monomorphic embeddings of a
+pattern graph inside a host graph, preserving vertex colors, edge colors, and multiplicities.
+Grochow-Kellis symmetry-breaking constraints derived from [`automorphism_group`](@ref) ensure
+every unlabeled embedding is visited once with exact `|Aut(pattern)|` speedup.
+
+```@docs
+count_embeddings
+```
+
+```@example canon
+tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
+k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4])
+count_embeddings(tri, k4; induced=true)
+```
+
+## Dynamic canonicalization and incremental edits
+
+For local search, branch-and-bound, and Markov-chain graph updates, [`DynamicCanonicalState`](@ref) tracks an editable graph with nested [`checkpoint!`](@ref) and [`rollback!`](@ref), `O(1)` restoration of cached canonical states, surviving-automorphism filtering, exact single-edge stabilizers, orbit-reduced edge proposals, and exact multigraph symmetry-factor ratios:
 
 ```@docs
 DynamicCanonicalState

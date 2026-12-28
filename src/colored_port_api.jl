@@ -188,7 +188,7 @@ struct AcceptAllPortPolicy end
     MultiplicityPortTransport()
 
 Default weight transport. It preserves the initial unit weight and multiplies by the exact target
-port multiplicity at every extension. This reproduces ordinary bosonic/integer multiplicity
+port multiplicity at every extension. This reproduces ordinary unsigned integer multiplicity
 accumulation.
 """
 const MultiplicityPortTransport = _MultiplicityPortTransport

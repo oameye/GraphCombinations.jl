@@ -31,7 +31,7 @@ function _brute_force_signed_group(
     return elems, vanishes
 end
 
-function _brute_force_dummy_group(n::Int, D::DummySymmetry)::Dict{Vector{Int},Int8}
+function _brute_force_dummy_group(n::Int, D::PairSymmetry)::Dict{Vector{Int},Int8}
     gens = Vector{Vector{Int}}()
     signs = Int[]
     num_pairs = length(D.pairs)
@@ -93,14 +93,14 @@ function _perm_parity(p::Vector{Int})::Int8
     return isodd(inv_cnt) ? Int8(-1) : Int8(1)
 end
 
-@testset "DummySymmetry validation" begin
-    @test_throws ArgumentError DummySymmetry([(1, 1)])
-    @test_throws ArgumentError DummySymmetry([(0, 2)])
-    @test_throws ArgumentError DummySymmetry([(1, 2), (2, 3)])
-    @test_throws ArgumentError DummySymmetry([(1, 2)], [1], [true], [true])
-    @test_throws ArgumentError DummySymmetry([(1, 2)], [2], [true], [false])
-    @test_throws ArgumentError DummySymmetry([(1, 2)], [1, 1], [true], [false])
-    @test_throws ArgumentError DummySymmetry([(1, 2)], [1], [true, false], [false])
+@testset "PairSymmetry validation" begin
+    @test_throws ArgumentError PairSymmetry([(1, 1)])
+    @test_throws ArgumentError PairSymmetry([(0, 2)])
+    @test_throws ArgumentError PairSymmetry([(1, 2), (2, 3)])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [1], [true], [true])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [2], [true], [false])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [1, 1], [true], [false])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [1], [true, false], [false])
 end
 
 @testset "Riemann tensor R_{abcd} (D_4 signed symmetries)" begin
@@ -112,7 +112,7 @@ end
     @test !S_riem.vanishes
 
     # Free indices (a=1, b=2, c=3, d=4): R_{abcd}, R_{bacd}, R_{cdab}, R_{dcba}.
-    D_free = DummySymmetry()
+    D_free = PairSymmetry()
     c_abcd, s_abcd = double_coset_canonicalize(S_riem, D_free, [1, 2, 3, 4])
     c_bacd, s_bacd = double_coset_canonicalize(S_riem, D_free, [2, 1, 3, 4])
     c_abdc, s_abdc = double_coset_canonicalize(S_riem, D_free, [1, 2, 4, 3])
@@ -126,15 +126,15 @@ end
     @test c_dcba == c_abcd && s_dcba == Int8(1)
 
     # Contraction R_{aabc} -> 0 (dummy pair (1, 2) symmetric, free b=3, c=4).
-    D_aabc = DummySymmetry([(1, 2)])
+    D_aabc = PairSymmetry([(1, 2)])
     _, s_aabc = double_coset_canonicalize(S_riem, D_aabc, [1, 2, 3, 4])
     @test s_aabc == Int8(0)
     # R_{abcc} -> 0 (dummy pair (3, 4) symmetric).
-    D_abcc = DummySymmetry([(3, 4)])
+    D_abcc = PairSymmetry([(3, 4)])
     _, s_abcc = double_coset_canonicalize(S_riem, D_abcc, [1, 2, 3, 4])
     @test s_abcc == Int8(0)
     # Ricci contraction R_{abac} != 0 (dummy pair (1, 3) symmetric, slots 1 and 3).
-    D_ricci = DummySymmetry([(1, 3)])
+    D_ricci = PairSymmetry([(1, 3)])
     c_ricci1, s_ricci1 = double_coset_canonicalize(S_riem, D_ricci, [1, 2, 3, 4])
     c_ricci2, s_ricci2 = double_coset_canonicalize(S_riem, D_ricci, [2, 1, 3, 4])
     @test s_ricci1 != Int8(0)
@@ -152,7 +152,7 @@ end
     ]
     signs_R2 = [-1, -1, 1, -1, -1, 1, 1]
     S_R2 = bsgs(8, gens_R2; known_order=128, signs=signs_R2)
-    D_R2 = DummySymmetry([(1, 2), (3, 4), (5, 6), (7, 8)])
+    D_R2 = PairSymmetry([(1, 2), (3, 4), (5, 6), (7, 8)])
     # R_{abcd} R^{abcd}: slots 1..4 hold (1,3,5,7), slots 5..8 hold (2,4,6,8).
     c1, s1 = double_coset_canonicalize(S_R2, D_R2, [1, 3, 5, 7, 2, 4, 6, 8])
     # R_{abcd} R^{abdc}: slots 1..4 hold (1,3,5,7), slots 5..8 hold (2,4,8,6).
@@ -165,7 +165,7 @@ end
 @testset "Symmetric/antisymmetric and symplectic contractions" begin
     # F^{ab} S_{ab} -> 0 (F antisymmetric on slots 1,2; S symmetric on slots 3,4).
     S_FS = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; known_order=4, signs=[-1, 1])
-    D_2pairs = DummySymmetry([(1, 2), (3, 4)])
+    D_2pairs = PairSymmetry([(1, 2), (3, 4)])
     _, s_FS = double_coset_canonicalize(S_FS, D_2pairs, [1, 3, 2, 4])
     @test s_FS == Int8(0)
 
@@ -181,7 +181,7 @@ end
     # Symplectic / antisymmetric metric epsilon_{AB}:
     # S^{AB} epsilon_{AB} -> 0.
     S_sym2 = bsgs(2, [[2, 1]]; known_order=2, signs=[1])
-    D_eps1 = DummySymmetry([(1, 2)]; antisymmetric=true)
+    D_eps1 = PairSymmetry([(1, 2)]; antisymmetric=true)
     _, s_seps = double_coset_canonicalize(S_sym2, D_eps1, [1, 2])
     @test s_seps == Int8(0)
 
@@ -194,7 +194,7 @@ end
 
     # Two symplectic pairs: A^{AB} B^{CD} epsilon_{AC} epsilon_{BD}.
     S_AB = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; known_order=4, signs=[-1, -1])
-    D_eps2 = DummySymmetry([(1, 2), (3, 4)]; antisymmetric=true)
+    D_eps2 = PairSymmetry([(1, 2), (3, 4)]; antisymmetric=true)
     c_e1, s_e1 = double_coset_canonicalize(S_AB, D_eps2, [1, 3, 2, 4])
     c_e2, s_e2 = double_coset_canonicalize(S_AB, D_eps2, [1, 3, 4, 2])
     @test s_e1 != Int8(0)
@@ -211,12 +211,12 @@ end
         (4, [[2, 3, 1, 4]], [-1]),  # vanishes!
     ]
     d_specs = [
-        DummySymmetry(),
-        DummySymmetry([(1, 2), (3, 4)]),
-        DummySymmetry([(1, 2), (3, 4)]; antisymmetric=true),
-        DummySymmetry([(1, 2), (3, 4)]; symmetric=false),
-        DummySymmetry([(1, 2), (3, 4)], [1, 2], [true, false], [false, true]),
-        DummySymmetry([(1, 2)], [1], [false], [true]),
+        PairSymmetry(),
+        PairSymmetry([(1, 2), (3, 4)]),
+        PairSymmetry([(1, 2), (3, 4)]; antisymmetric=true),
+        PairSymmetry([(1, 2), (3, 4)]; symmetric=false),
+        PairSymmetry([(1, 2), (3, 4)], [1, 2], [true, false], [false, true]),
+        PairSymmetry([(1, 2)], [1], [false], [true]),
     ]
     test_gs = [[1, 2, 3, 4], [1, 3, 2, 4], [2, 1, 4, 3], [3, 1, 4, 2], [4, 2, 3, 1]]
 
@@ -242,9 +242,9 @@ end
     signs6 = [-1, -1, -1, 1]
     S6_elems, S6_van = _brute_force_signed_group(6, gens6, signs6)
     B6 = bsgs(6, gens6; signs=signs6)
-    D6_sym = DummySymmetry([(1, 2), (3, 4), (5, 6)])
-    D6_asym = DummySymmetry([(1, 2), (3, 4), (5, 6)]; antisymmetric=true)
-    D6_dir = DummySymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
+    D6_sym = PairSymmetry([(1, 2), (3, 4), (5, 6)])
+    D6_asym = PairSymmetry([(1, 2), (3, 4), (5, 6)]; antisymmetric=true)
+    D6_dir = PairSymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
     for D6 in (D6_sym, D6_asym, D6_dir)
         D6_elems = _brute_force_dummy_group(6, D6)
         for g in ([1, 3, 2, 5, 4, 6], [1, 2, 3, 4, 5, 6], [6, 4, 2, 5, 3, 1])
@@ -265,12 +265,12 @@ end
     S_asym10 = bsgs(k, [swap12, cyc10]; known_order=factorial(k), signs=[-1, -1])
     @test !S_asym10.vanishes
     g_rev = collect(k:-1:1)
-    c_free, s_free = double_coset_canonicalize(S_asym10, DummySymmetry(), g_rev)
+    c_free, s_free = double_coset_canonicalize(S_asym10, PairSymmetry(), g_rev)
     @test c_free == collect(1:k)
     @test s_free == _perm_parity(g_rev)
 
     # 2. A_{a1..a10} contracted with symplectic metric eps^{a1 a2} ... eps^{a9 a10} (non-zero!).
-    D_eps5 = DummySymmetry([(2i - 1, 2i) for i in 1:5]; antisymmetric=true)
+    D_eps5 = PairSymmetry([(2i - 1, 2i) for i in 1:5]; antisymmetric=true)
     c_pf1, s_pf1 = double_coset_canonicalize(S_asym10, D_eps5, collect(1:k))
     g_swapped = collect(1:k)
     g_swapped[1], g_swapped[3] = g_swapped[3], g_swapped[1]
@@ -280,7 +280,7 @@ end
 
     # 3. S_{a1..a10} (totally symmetric) contracted with 5 symmetric pairs (non-zero!).
     S_sym10 = bsgs(k, [swap12, cyc10]; known_order=factorial(k), signs=[1, 1])
-    D_sym5 = DummySymmetry([(2i - 1, 2i) for i in 1:5])
+    D_sym5 = PairSymmetry([(2i - 1, 2i) for i in 1:5])
     c_s10, s_s10 = double_coset_canonicalize(
         S_sym10, D_sym5, [1, 3, 5, 7, 9, 2, 4, 6, 8, 10]
     )
@@ -300,7 +300,7 @@ end
         known_order=BigInt(factorial(10))^2,
         signs=[-1, -1, -1, -1],
     )
-    D_sym10 = DummySymmetry([(2i - 1, 2i) for i in 1:10])
+    D_sym10 = PairSymmetry([(2i - 1, 2i) for i in 1:10])
     g_ab1 = [2i - 1 for i in 1:10]
     append!(g_ab1, [2i for i in 1:10])
     g_ab2 = copy(g_ab1)
@@ -326,7 +326,7 @@ end
     # Each labeled matching pairs source i -> target sigma(i) with Wick sign = parity(sigma).
     # Swapping two vertices (source_i <-> source_j AND target_i <-> target_j) is an EVEN
     # permutation of all 6 fermionic operators (sign +1), while renaming directed edges is
-    # DummySymmetry([(1,2), (3,4), (5,6)]; symmetric=false).
+    # PairSymmetry([(1,2), (3,4), (5,6)]; symmetric=false).
     p3 = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
     ms_results = generate_graphs(p3, AnyConnectivity, GC.MatchingSigns(p3))
     ms_by_canon = Dict(
@@ -336,7 +336,7 @@ end
     # Slot ordering: slots 1,2,3 = sources (v1,v2,v3); slots 4,5,6 = targets (v1,v2,v3).
     # Vertex relabeling S_3 acts simultaneously on (1,2,3) and (4,5,6) with sign +1.
     S_v3 = bsgs(6, [[2, 1, 3, 5, 4, 6], [2, 3, 1, 5, 6, 4]]; known_order=6, signs=[1, 1])
-    D_dir3 = DummySymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
+    D_dir3 = PairSymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
 
     # Group all 3! = 6 labeled matchings by their canonical digraph.
     sigma = [1, 2, 3]
@@ -390,9 +390,9 @@ end
     # with sign +1): slots 3,4 are NOT swapped, so g = [1, 3, 2, 4] is NOT fixed by (1,2)!
     # With indistinguishable bosonic targets on slots 3,4 (sign +1) and antisymmetric sources
     # on slots 1,2 (sign -1): (1,2)(3,4) in S has sign (-1)*(+1) = -1 and fixes g = [1,3,2,4]
-    # under D_dir2 = DummySymmetry([(1,2),(3,4)]; symmetric=false)!
+    # under D_dir2 = PairSymmetry([(1,2),(3,4)]; symmetric=false)!
     S_cancel = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; known_order=4, signs=[-1, 1])
-    D_dir2 = DummySymmetry([(1, 2), (3, 4)]; symmetric=false)
+    D_dir2 = PairSymmetry([(1, 2), (3, 4)]; symmetric=false)
     _, s_cancel = double_coset_canonicalize(S_cancel, D_dir2, [1, 3, 2, 4])
     @test s_cancel == Int8(0)
 end

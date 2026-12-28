@@ -385,16 +385,19 @@ end
     h = DegreeHistogram([2, 0, 0, 2])
     got_h = GeneratedGraph[]
     foreach_graph(r -> push!(got_h, r), h, Connected)
+    sort!(got_h; by=r -> r.graph)
     @test [(r.graph, r.weight) for r in got_h] == [(r.graph, r.weight) for r in generate_graphs(h, Connected)]
 
     ds = DegreeSequence([2, 2, 2, 2])
     got_ds = GeneratedGraph[]
     foreach_graph(r -> push!(got_ds, r), ds, AnyConnectivity)
+    sort!(got_ds; by=r -> r.graph)
     @test [(r.graph, r.weight) for r in got_ds] == [(r.graph, r.weight) for r in generate_graphs(ds, AnyConnectivity)]
 
     pm = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
     got_pm = GeneratedGraph[]
     foreach_graph(r -> push!(got_pm, r), pm, AnyConnectivity)
+    sort!(got_pm; by=r -> r.graph)
     @test [(r.graph, r.weight, r.port_edges) for r in got_pm] == [(r.graph, r.weight, r.port_edges) for r in generate_graphs(pm, AnyConnectivity)]
 
     # General n > 64 fallback path.

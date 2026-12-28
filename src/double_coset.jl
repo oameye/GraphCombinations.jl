@@ -1,29 +1,29 @@
 # --- Butler-Portugal Signed Double-Coset Canonicalization ---
 
 """
-    DummySymmetry(pairs, pair_classes, class_symmetric, class_antisymmetric)
-    DummySymmetry(pairs; symmetric=true, antisymmetric=false)
-    DummySymmetry()
+    PairSymmetry(pairs, pair_classes, class_symmetric, class_antisymmetric)
+    PairSymmetry(pairs; symmetric=true, antisymmetric=false)
+    PairSymmetry()
 
-Analytic dummy-index symmetry group `D` acting on contracted index names `1:n`.
+Analytic paired-slot symmetry group `D` acting on `1:n` as a direct product of wreath products
+`C_2 wr S_m` (with `+1` or `-1` pair-flip character) and symmetric groups `S_m`.
 
-Each entry `(a, b)` in `pairs` is a contracted dummy pair belonging to class
+Each entry `(a, b)` in `pairs` is a disjoint ordered pair belonging to class
 `c = pair_classes[k]`. Pairs within the same class `c` can be arbitrarily permuted with sign
-`+1` (`S_m`). Flipping the two halves `(a, b) -> (b, a)` of a pair in class `c` is:
-- allowed with sign `+1` when `class_symmetric[c]` is `true` (symmetric metric, `C_2 wr S_m`),
-- allowed with sign `-1` when `class_antisymmetric[c]` is `true` (antisymmetric/symplectic
-  metric, `C_2 wr S_m` with `-1` pair flip),
-- disallowed when both are `false` (directed non-metric contraction, `S_m`).
+`+1` (`S_m`). Swapping the two endpoints `(a, b) -> (b, a)` of a pair in class `c` is:
+- allowed with sign `+1` when `class_symmetric[c]` is `true` (`C_2 wr S_m` with `+1` pair flip),
+- allowed with sign `-1` when `class_antisymmetric[c]` is `true` (`C_2 wr S_m` with `-1` pair flip),
+- disallowed when both are `false` (oriented pair symmetry, `S_m`).
 
-Indices not appearing in `pairs` are free indices fixed by every element of `D`.
+Points not appearing in `pairs` are fixed by every element of `D`.
 """
-struct DummySymmetry
+struct PairSymmetry
     pairs::Vector{Tuple{Int,Int}}
     pair_classes::Vector{Int}
     class_symmetric::Vector{Bool}
     class_antisymmetric::Vector{Bool}
 
-    function DummySymmetry(
+    function PairSymmetry(
         pairs::Vector{Tuple{Int,Int}},
         pair_classes::Vector{Int},
         class_symmetric::Vector{Bool},
@@ -31,12 +31,12 @@ struct DummySymmetry
     )
         length(pairs) == length(pair_classes) || throw(
             ArgumentError(
-                "DummySymmetry: pairs length $(length(pairs)) must match pair_classes length $(length(pair_classes))",
+                "PairSymmetry: pairs length $(length(pairs)) must match pair_classes length $(length(pair_classes))",
             ),
         )
         length(class_symmetric) == length(class_antisymmetric) || throw(
             ArgumentError(
-                "DummySymmetry: class_symmetric and class_antisymmetric must have equal length",
+                "PairSymmetry: class_symmetric and class_antisymmetric must have equal length",
             ),
         )
         num_classes = length(class_symmetric)
@@ -44,7 +44,7 @@ struct DummySymmetry
             if class_symmetric[c] && class_antisymmetric[c]
                 throw(
                     ArgumentError(
-                        "DummySymmetry: class $c cannot be both symmetric and antisymmetric"
+                        "PairSymmetry: class $c cannot be both symmetric and antisymmetric"
                     ),
                 )
             end
@@ -53,17 +53,17 @@ struct DummySymmetry
         for (idx, (a, b)) in enumerate(pairs)
             (a >= 1 && b >= 1) || throw(
                 ArgumentError(
-                    "DummySymmetry: pair endpoints must be positive integers, got ($a, $b)",
+                    "PairSymmetry: pair endpoints must be positive integers, got ($a, $b)",
                 ),
             )
             a != b || throw(
                 ArgumentError(
-                    "DummySymmetry: pair endpoints must be distinct, got ($a, $b)"
+                    "PairSymmetry: pair endpoints must be distinct, got ($a, $b)"
                 ),
             )
             c = pair_classes[idx]
             (1 <= c <= num_classes) || throw(
-                ArgumentError("DummySymmetry: pair class $c out of range 1:$num_classes"),
+                ArgumentError("PairSymmetry: pair class $c out of range 1:$num_classes")
             )
             a > max_idx && (max_idx = a)
             b > max_idx && (max_idx = b)
@@ -72,7 +72,7 @@ struct DummySymmetry
         for (a, b) in pairs
             (seen[a] || seen[b]) && throw(
                 ArgumentError(
-                    "DummySymmetry: index appears in more than one dummy pair: ($a, $b)"
+                    "PairSymmetry: point appears in more than one pair: ($a, $b)"
                 ),
             )
             seen[a] = true
@@ -82,13 +82,13 @@ struct DummySymmetry
     end
 end
 
-function DummySymmetry(
+function PairSymmetry(
     pairs::AbstractVector{Tuple{Int,Int}},
     pair_classes::AbstractVector{<:Integer},
     class_symmetric::AbstractVector{Bool},
     class_antisymmetric::AbstractVector{Bool},
 )
-    return DummySymmetry(
+    return PairSymmetry(
         collect(Tuple{Int,Int}, pairs),
         Int[Int(c) for c in pair_classes],
         collect(Bool, class_symmetric),
@@ -96,13 +96,13 @@ function DummySymmetry(
     )
 end
 
-function DummySymmetry(
+function PairSymmetry(
     pairs::AbstractVector{Tuple{Int,Int}};
     antisymmetric::Bool=false,
     symmetric::Bool=!antisymmetric,
 )
-    isempty(pairs) && return DummySymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
-    return DummySymmetry(
+    isempty(pairs) && return PairSymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
+    return PairSymmetry(
         collect(Tuple{Int,Int}, pairs),
         fill(1, length(pairs)),
         Bool[symmetric],
@@ -110,12 +110,12 @@ function DummySymmetry(
     )
 end
 
-DummySymmetry() = DummySymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
+PairSymmetry() = PairSymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
 
-function Base.show(io::IO, D::DummySymmetry)
+function Base.show(io::IO, D::PairSymmetry)
     print(
         io,
-        "DummySymmetry(pairs=",
+        "PairSymmetry(pairs=",
         length(D.pairs),
         ", classes=",
         length(D.class_symmetric),
@@ -124,9 +124,9 @@ function Base.show(io::IO, D::DummySymmetry)
     return nothing
 end
 
-# --- Internal O(1) DummySymmetry state and double-coset search context ---
+# --- Internal O(1) PairSymmetry state and double-coset search context ---
 
-struct _DummyState
+struct _PairState
     n::Int
     num_pairs::Int
     num_classes::Int
@@ -145,7 +145,7 @@ struct _DummyState
     pair_fixed::Vector{Bool}
 end
 
-function _DummyState(D::DummySymmetry, n::Int)::_DummyState
+function _PairState(D::PairSymmetry, n::Int)::_PairState
     num_pairs = length(D.pairs)
     num_classes = length(D.class_symmetric)
     pair_a = Vector{Int}(undef, num_pairs)
@@ -158,9 +158,7 @@ function _DummyState(D::DummySymmetry, n::Int)::_DummyState
     @inbounds for k in 1:num_pairs
         a, b = D.pairs[k]
         (a <= n && b <= n) || throw(
-            ArgumentError(
-                "double_coset_canonicalize: dummy pair ($a, $b) exceeds degree $n"
-            ),
+            ArgumentError("double_coset_canonicalize: pair ($a, $b) exceeds degree $n")
         )
         pair_a[k] = a
         pair_b[k] = b
@@ -214,7 +212,7 @@ function _DummyState(D::DummySymmetry, n::Int)::_DummyState
         sort!(view(class_pairs_s2, lo:hi); by=k -> @inbounds(pair_b[k]))
     end
 
-    return _DummyState(
+    return _PairState(
         n,
         num_pairs,
         num_classes,
@@ -234,9 +232,9 @@ function _DummyState(D::DummySymmetry, n::Int)::_DummyState
     )
 end
 
-# Returns `(r_min, target_pair)` for index `q` under the current stabilizer `D^(i)`.
+# Returns `(r_min, target_pair)` for point `q` under the current stabilizer `D^(i)`.
 # `target_pair == 0` means `q` is fixed by `D^(i)`.
-@inline function _dummy_orbit_min(state::_DummyState, q::Int)::Tuple{Int,Int}
+@inline function _pair_orbit_min(state::_PairState, q::Int)::Tuple{Int,Int}
     @inbounds k = state.pair_of[q]
     (iszero(k) || @inbounds(state.pair_fixed[k])) && return q, 0
     @inbounds c = state.pair_class[k]
@@ -268,8 +266,8 @@ end
 end
 
 # Applies a coset rep `d in D^(i)` mapping `q -> r_min` on the right of `g_vec`, returning `chi_D(d)`.
-function _dummy_apply_coset_right!(
-    g_vec::Vector{Int}, state::_DummyState, q::Int, r_min::Int, target_pair::Int
+function _pair_apply_coset_right!(
+    g_vec::Vector{Int}, state::_PairState, q::Int, r_min::Int, target_pair::Int
 )::Int8
     iszero(target_pair) && return Int8(1)
     @inbounds k = state.pair_of[q]
@@ -327,7 +325,7 @@ function _dummy_apply_coset_right!(
 end
 
 # Tests whether bijection `d_img` belongs to the current stabilizer `D^(i)` and returns `(in_D, chi_D(d))`.
-function _dummy_check_perm(state::_DummyState, d_img::Vector{Int})::Tuple{Bool,Int8}
+function _pair_check_perm(state::_PairState, d_img::Vector{Int})::Tuple{Bool,Int8}
     n = state.n
     pair_of = state.pair_of
     pair_fixed = state.pair_fixed
@@ -362,7 +360,7 @@ end
 
 mutable struct _DoubleCosetCtx
     S::PermutationBSGS
-    state::_DummyState
+    state::_PairState
     has_best::Bool
     vanished::Bool
     best::Vector{Int}
@@ -374,7 +372,7 @@ mutable struct _DoubleCosetCtx
     cand_pos::Vector{Int}
 end
 
-function _DoubleCosetCtx(S::PermutationBSGS, state::_DummyState)
+function _DoubleCosetCtx(S::PermutationBSGS, state::_PairState)
     n = S.n
     return _DoubleCosetCtx(
         S,
@@ -455,7 +453,7 @@ function _dc_prune_candidates!(
                 sx = _csr_eval(goff, gdom, gimg, n, gen_id, x)
                 d_img[g_cur[sx]] = g_cur[x]
             end
-            in_D, d_sgn = _dummy_check_perm(state, d_img)
+            in_D, d_sgn = _pair_check_perm(state, d_img)
             if in_D
                 s_sgn = S.has_character ? S.gen_sign[gen_id] : Int8(1)
                 if Int8(s_sgn * d_sgn) == Int8(-1)
@@ -494,7 +492,7 @@ function _dc_prune_candidates!(
 
     # Step B (Niehoff-style fast path): test same-pair transpositions `(p0, p)` and cross-pair
     # double transpositions `(p0, p)(p0', p')` in `S^(lvl)` to collapse symmetric/antisymmetric
-    # slot orbits in polynomial time and detect vanishing contractions immediately.
+    # slot orbits in polynomial time and detect vanishing double cosets immediately.
     g_inv = ctx.g_inv
     @inbounds for x in 1:n
         g_inv[g_cur[x]] = x
@@ -605,12 +603,12 @@ function _dc_search!(
     if !active_lvl
         # Slot `slot` is fixed by `S^(lvl)`: only `p = slot` is reachable.
         q = @inbounds g_cur[slot]
-        r_min, target_pair = _dummy_orbit_min(state, q)
+        r_min, target_pair = _pair_orbit_min(state, q)
         if ctx.has_best && iszero(prefix_cmp) && r_min > @inbounds(ctx.best[slot])
             return nothing
         end
         g_next = copy(g_cur)
-        d_sgn = _dummy_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        d_sgn = _pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
         toggled_pair = 0
         @inbounds begin
             rk = state.pair_of[r_min]
@@ -634,7 +632,7 @@ function _dc_search!(
     @inbounds for idx in lo:hi
         pt = Int(S.orbit_pts[idx])
         q = g_cur[pt]
-        cand_r, _ = _dummy_orbit_min(state, q)
+        cand_r, _ = _pair_orbit_min(state, q)
         if cand_r < r_min
             r_min = cand_r
             empty!(cands)
@@ -668,10 +666,10 @@ function _dc_search!(
         end
 
         q = @inbounds g_cur[pt]
-        _, target_pair = _dummy_orbit_min(state, q)
+        _, target_pair = _pair_orbit_min(state, q)
         copyto!(g_next, g_cur)
         s_sgn = _apply_bsgs_coset_left!(g_next, ctx.tmp_left, S, lvl, pt)
-        d_sgn = _dummy_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        d_sgn = _pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
 
         toggled_pair = 0
         @inbounds begin
@@ -690,18 +688,18 @@ function _dc_search!(
 end
 
 """
-    double_coset_canonicalize(S::PermutationBSGS, D::DummySymmetry, g::AbstractVector{<:Integer}) -> Tuple{Vector{Int}, Int8}
+    double_coset_canonicalize(S::PermutationBSGS, D::PairSymmetry, g::AbstractVector{<:Integer}) -> Tuple{Vector{Int}, Int8}
 
 Compute the signed lexicographically minimal representative `(canonical_g, sign)` in the
-double coset `S * g * D`, where `(s * g * d)[i] = d[g[s[i]]]` (slot symmetry `s in S` acts on
-the left, dummy-index symmetry `d in D` acts on the right).
+double coset `S * g * D`, where `(s * g * d)[i] = d[g[s[i]]]` (left symmetry `s in S` acts on
+the left, paired-slot symmetry `d in D` acts on the right).
 
-Returns `(canonical_g, Int8(0))` if and only if the tensor vanishes identically, i.e.,
+Returns `(canonical_g, Int8(0))` if and only if the signed double coset vanishes identically, i.e.,
 `S.vanishes` is `true` or there exist `s in S` and `d in D` with `s * g * d == g` and
 `chi_S(s) * chi_D(d) == -1`.
 """
 function double_coset_canonicalize(
-    S::PermutationBSGS, D::DummySymmetry, g::AbstractVector{<:Integer}
+    S::PermutationBSGS, D::PairSymmetry, g::AbstractVector{<:Integer}
 )::Tuple{Vector{Int},Int8}
     n = S.n
     length(g) == n || throw(
@@ -725,7 +723,7 @@ function double_coset_canonicalize(
     S.vanishes && return g_vec, Int8(0)
     n == 0 && return Int[], Int8(1)
 
-    state = _DummyState(D, n)
+    state = _PairState(D, n)
     S_inc = _bsgs_rebase_increasing(S)
     ctx = _DoubleCosetCtx(S_inc, state)
     _dc_search!(ctx, 1, 1, g_vec, Int8(1))

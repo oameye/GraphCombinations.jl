@@ -158,24 +158,43 @@ function bond_curves(g::ColoredGraph; inc=0.18)
     return d
 end
 
-fig = Figure(; size=(750, 750))
+fig = Figure(; size=(780, 760))
+Label(
+    fig[0, 1:3],
+    "All 9 Constitutional Carbon Skeletons of C₄H₆ (Rings, Double & Triple Bonds)";
+    fontsize=14,
+    font=:bold,
+)
 for (idx, item) in enumerate(c4h6_isomers)
     row, col = divrem(idx - 1, 3) .+ 1
     title = "R=$(item.rings), DB=$(item.double_bonds), TB=$(item.triple_bonds)"
-    ax = Axis(fig[row, col]; title=title, titlesize=13)
+    ax = Axis(fig[row, col]; title=title, titlesize=12.5)
+    dg = MolDrawable(item.graph)
+    pts = Point2f.(NL.Stress()(dg))
     graphplot!(
         ax,
-        MolDrawable(item.graph);
-        layout=NL.Stress(),
+        dg;
+        layout=Returns(pts),
         curve_distance=bond_curves(item.graph),
         curve_distance_usage=true,
         node_size=14,
-        node_color=:steelblue,
+        node_color=RGBf(0.0, 0.45, 0.70),
+        edge_color=RGBf(0.22, 0.24, 0.28),
+        edge_width=2.0,
     )
+    xs = first.(pts)
+    ys = last.(pts)
+    span = max(maximum(xs) - minimum(xs), maximum(ys) - minimum(ys), 1.0)
+    xm = 0.5 * (minimum(xs) + maximum(xs))
+    ym = 0.5 * (minimum(ys) + maximum(ys))
+    xlims!(ax, xm - 0.70 * span, xm + 0.70 * span)
+    ylims!(ax, ym - 0.70 * span, ym + 0.70 * span)
     hidedecorations!(ax)
     hidespines!(ax)
     ax.aspect = DataAspect()
 end
+colgap!(fig.layout, 12)
+rowgap!(fig.layout, 12)
 fig
 
 # ## 4. Statistical-Mechanics Symmetry Numbers
@@ -184,8 +203,8 @@ fig
 # proportional to the symmetry number $\sigma$, and exact molecular-graph automorphism group
 # orders `group_order(canonicalize(g))` encode both rigid rotational symmetries and internal
 # methyl/hydrogen permutation symmetries. Below we evaluate exact graph automorphism orders
-# for methane ($\mathrm{CH}_4$), ethane ($\mathrm{C}_2\mathrm{H}_6$), cyclopropane
-# ($\mathrm{C}_3\mathrm{H}_6$), and benzene ($\mathrm{C}_6\mathrm{H}_6$), using colors
+# for methane ($\mathrm{CH}_4$), ethane ($\mathrm{C}_2\mathrm{H}_6$), benzene
+# ($\mathrm{C}_6\mathrm{H}_6$), and neopentane ($\mathrm{C}(\mathrm{CH}_3)_4$), using colors
 # `1 = C`, `2 = H`.
 
 # Methane: 1 C + 4 H -> |Aut| = 4! = 24 (full T_d + reflections; rotational sigma = 12)

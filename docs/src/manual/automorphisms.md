@@ -74,9 +74,9 @@ project_invariant
 
 ## Signed double-coset canonicalization
 
-Monoterm tensor index symmetries with signed characters and dummy-index contractions are canonicalized via Butler-Portugal double-coset search:
+Signed double-coset representatives `S * g * D` under a left permutation group with ``\mathbb{Z}_2`` character ([`PermutationBSGS`](@ref)) and a right paired-slot symmetry group ([`PairSymmetry`](@ref)) are computed via Butler-Portugal double-coset search:
 
 ```@docs
-DummySymmetry
+PairSymmetry
 double_coset_canonicalize
 ```

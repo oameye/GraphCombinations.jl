@@ -46,14 +46,11 @@ include("canonical_hash.jl")
 include("generation_api.jl")
 include("vertex_augmentation.jl")
 include("matching_signs.jl")
-include("lattice_clusters.jl")
 include("subgraph_embeddings.jl")
 include("permutation_bsgs.jl")
 include("double_coset.jl")
-include("physics_pruning.jl")
-include("fermion_loops.jl")
+include("graph_constraints.jl")
 include("canonical_augmentation.jl")
-include("diagram_calculus.jl")
 include("dynamic_canonical.jl")
 
 export ColoredGraph,
@@ -105,7 +102,6 @@ export DegreeHistogram,
     Multigraphs,
     generate_graphs,
     foreach_graph,
-    canonical_generate,
     GeneratedGraph,
     Connectivity,
     Connected,
@@ -119,18 +115,7 @@ export DegreeHistogram,
     allowed_loops,
     source_ports,
     target_ports
-export PeriodicLattice,
-    LatticeCluster,
-    square_lattice,
-    triangular_lattice,
-    honeycomb_lattice,
-    kagome_lattice,
-    cubic_lattice,
-    build_lattice_ball,
-    enumerate_clusters,
-    count_embeddings,
-    nlce_embedding_matrix,
-    nlce_subcluster_weights
+export count_embeddings
 export PermutationBSGS,
     bsgs,
     base_points,
@@ -138,20 +123,14 @@ export PermutationBSGS,
     stabilizer,
     setwise_pair_stabilizer,
     project_invariant,
-    DummySymmetry,
+    PairSymmetry,
     double_coset_canonicalize
-export ParticleIrreducibility,
-    AnyReducibility,
-    OnePI,
-    TwoPI,
-    GraphConstraints,
+export GraphConstraints,
     PruningScratch,
-    is_tadpole_free,
-    is_1pi,
-    is_2pi,
+    is_bridge_free,
+    is_2edge_connected,
+    is_3edge_connected,
     satisfies_constraints
-export FermionLoopTransport, count_fermion_loops
-export cut_edges, functional_derivative, amputate, attach_legs, nickel_index
 export DynamicCanonicalState,
     current_graph,
     insert_edge!,
