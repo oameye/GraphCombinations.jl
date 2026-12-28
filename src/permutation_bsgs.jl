@@ -1250,25 +1250,31 @@ function _builder_build_h_orbit_tree!(
 end
 
 # Prunes redundant generators from `level_head[lvl]` on a certified level `lvl`:
-# keeps only those generators that actually appear as edges in level `lvl`'s Schreier tree.
+# keeps any generator that appears as an edge in a Schreier tree at any level `1:lvl`
+# (upper levels `1:(lvl-1)` may reference generators in `level_head[lvl]` in their trees).
 function _builder_prune_level_gens!(builder::_BSGSBuilder, lvl::Int)::Nothing
+    head = Int(@inbounds builder.level_head[lvl])
+    iszero(head) && return nothing
     n = builder.n
-    off = (lvl - 1) * n
     sgen = builder.schreier_gen
-    orb = builder.orbit_lists[lvl]
-    new_head = Int32(0)
-    g = Int(@inbounds builder.level_head[lvl])
-    @inbounds while !iszero(g)
-        nxt = Int(builder.gen_next[g])
-        used = false
+    num_gens = length(builder.gen_offsets) - 1
+    used = falses(num_gens)
+    @inbounds for u in 1:lvl
+        off = (u - 1) * n
+        orb = builder.orbit_lists[u]
         for pt32 in orb
             sg = Int(sgen[off + Int(pt32)])
-            if sg == g || sg == -g
-                used = true
-                break
+            if !iszero(sg) && sg != Int(_BSGS_ROOT_SENTINEL)
+                gid = sg > 0 ? sg : -sg
+                used[gid] = true
             end
         end
-        if used
+    end
+    new_head = Int32(0)
+    g = head
+    @inbounds while !iszero(g)
+        nxt = Int(builder.gen_next[g])
+        if used[g]
             builder.gen_next[g] = new_head
             new_head = Int32(g)
         end

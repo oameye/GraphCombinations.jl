@@ -46,7 +46,7 @@
   #310):** added `PermGroup(G)`, `Perm(c)`, and `relabel(g, p::AbstractPermutation)` for
   `PermutationGroups.jl`, uniform group sampling `rand`/`rand!` on `PermutationBSGS` for
   `Random`, and `@non_differentiable` rules for discrete queries in `ChainRulesCore.jl`.
-- **Machine-checked Lean `4.37.1` formal verification suite (`verification/lean/`):** added a
+- **Machine-checked Lean `4.37.1` formal verification suite (`verification/lean/`) (#326):** added a
   zero-dependency Lean 4 proof suite formalizing 57 audited theorems (`0 sorry`) across
   canonicalization, 1-WL singleton stripping, 2-core leaf peeling, twin-module quotienting,
   monotone constraint pruning, BSGS sifting, Butler-Portugal double-coset canonicalization,
@@ -71,11 +71,21 @@
   signatures), root 1-WL singleton-cell stripping, and recursive dynamic component
   decomposition inside the 2-queue sparse solver (delivering `0.67x` geomean vs the fastest
   canonicalizer on `mz-aug-20/30/50` with `0 B` warmed allocations).
-- **Audit correctness, C-ABI, coverage, and API hardening:** hardened core correctness,
-  C-ABI, and test coverage, added `0 B` mixed-directedness `is_isomorphic`/`isomorphism`
-  fallbacks on `ColoredMultigraph` and `GraphsExt`, wired `CheckConcreteStructs` concrete-field
-  verification into `test/runtests.jl`, removed unused internal struct fields and legacy files,
-  and documented `PrunedMultiplicities` hereditary/invariance preconditions.
+- **BSGS scaling, cold TTFX, dense twins, and `0 B` dynamic canonicalization (#329):** added
+  sparse random Schreier-Sims warm-start and hybrid Sims Verify deterministic closure
+  (`S_5 wr S_40` at `n = 200` in ~180 ms, `> 1,500x` speedup), collapsed sparse-queue `Val`
+  specialization bloat with `@noinline` packed dispatch barriers and a zero-dependency
+  precompile workload (`using GraphCombinations` ~32 ms, first `canonicalize!` `< 50 ms`),
+  lifted dense twin-quotienting density caps via `O(n * W)` packed-row twin detection
+  (`K_128`/`K_256`/`K_512`/`K_{64,64}` `24x-56x` faster at `0 B`), added `0 B` `GraphBuilder`
+  `automorphism_group!`/`canonicalize_with_group!`, and eliminated warmed allocations in dirty
+  `DynamicCanonicalState` updates and promoted `CanonicalCache` lookups (`0 B`).
+- **Audit correctness, C-ABI, coverage, and API hardening (#327, #328):** hardened core
+  correctness, C-ABI, and test coverage, added `0 B` mixed-directedness
+  `is_isomorphic`/`isomorphism` fallbacks on `ColoredMultigraph` and `GraphsExt`, wired
+  `CheckConcreteStructs` concrete-field verification into `test/runtests.jl`, removed unused
+  internal struct fields and legacy files, and documented `PrunedMultiplicities`
+  hereditary/invariance preconditions.
 - **Package-wide audit fixes across core kernels, C-ABI, extensions, and benchmarks (#319,
   #320):** gated sparse queue `bestcell` selection away from weighted multigraphs, enforced
   pairwise girth checks on mandatory neighbors in `SimpleGraphs` (`n > 64`), fixed directed
