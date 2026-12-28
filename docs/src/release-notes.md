@@ -2,7 +2,71 @@
 
 ## Unreleased
 
+### Added
+
+- **Sparse-support `AutomorphismGroup` and `0 B` `automorphism_group!` (#305):** added
+  sparse-support permutation representations (`SparsePermutation`, `SparseGeneratorList`,
+  `sparse_generators`, `num_generators`, `generator`, `support_size`, `support_domain`,
+  `support_images`), workspace-reusing `automorphism_group!(ws, g)` and
+  `canonicalize_with_group!(ws, g)` (both `0 B` warmed), `canonicalize_with_group`,
+  `vertex_orbits`, `edge_orbits`, and `restrict_to`.
+- **Native multi-edge-color canonicalization and `0 B` `GraphBuilder` fast paths (#315):**
+  added first-class multi-edge-color support directly inside the `Packed64`/`128`/`256`/`512`
+  and sparse queue refinement kernels without vertex subdivision, together with `0 B` warmed
+  `GraphBuilder` loading paths.
+- **`0 B` `canonical_hash128!`, 5-stage isomorphism tests, and direct `GraphsExt` verbs (#314):**
+  added `canonical_hash128` and `canonical_hash128!` for allocation-free 128-bit canonical
+  digests, 5-stage `is_isomorphic!` and `isomorphism!` with fast degree-multiset and 1-WL
+  filters, and direct `0 B` warmed `Graphs.SimpleGraph` / `Graphs.SimpleDiGraph` methods in
+  `GraphsExt`.
+- **Certified `PermutationBSGS`, `PairSymmetry`, and Butler-Portugal double-coset
+  canonicalization (#303):** added deterministic Schreier-Sims base and strong generating sets
+  (`PermutationBSGS`, `bsgs`, `base_points`, `orbit`, `stabilizer`, `setwise_pair_stabilizer`,
+  `project_invariant`), paired-slot symmetry groups (`PairSymmetry`), and signed double-coset
+  canonicalization (`double_coset_canonicalize`) with exact `sign == 0` vanishing certificates
+  and Niehoff symmetric-block collapse.
+- **McKay edge- and vertex-augmentation CCP, streaming `foreach_graph`, and parallel sharding
+  (#307, #313):** added `SimpleGraphs`, `BipartiteGraphs`, and `Multigraphs` problems using
+  McKay vertex-augmentation canonical construction paths, McKay edge-augmentation CCP for
+  degree-constrained multigraphs, unified streaming `foreach_graph`, multithreaded execution
+  (`threads=true`), and disjoint sharding (`shard=(res, mod)`).
+- **Structural constraints and sound in-flight pruning (#304, #313):** added `GraphConstraints`
+  and exact predicates (`is_bridge_free`, `is_2edge_connected`, `is_3edge_connected`,
+  `satisfies_constraints`) together with monotone in-flight pruning (`min_edge_connectivity`,
+  `bridge_free`, `min_girth`, `allow_loops`, `max_multiplicity`).
+- **Exact subgraph embedding counting (#301):** added `count_embeddings` for exact unlabeled
+  induced and edge-monomorphic subgraph embeddings on vertex- and edge-colored multigraphs and
+  digraphs using Grochow-Kellis BSGS symmetry-breaking, RI matching order, and bitset
+  intersection.
+- **Incremental `DynamicCanonicalState` and two-tier `CanonicalCache` (#310):** added editable
+  canonical states with nested `checkpoint!`/`rollback!`, `current_graph`, `insert_edge!`,
+  `remove_edge!`, `surviving_automorphisms`, `edge_stabilizer`, `symmetry_factor_ratio`, and
+  `equivalent_edge_orbit`, alongside a 1-WL-indexed `CanonicalCache` and `cache_stats`.
+- **Package extensions (`PermutationGroupsExt`, `RandomExt`, `ChainRulesCoreExt`) (#298, #303,
+  #310):** added `PermGroup(G)`, `Perm(c)`, and `relabel(g, p::AbstractPermutation)` for
+  `PermutationGroups.jl`, uniform group sampling `rand`/`rand!` on `PermutationBSGS` for
+  `Random`, and `@non_differentiable` rules for discrete queries in `ChainRulesCore.jl`.
+- **Standalone `--trim=safe` C-ABI library in `cabi/` (#311):** added `make cabi` to compile a
+  standalone `libgraphcombinations.so` bundle with 0-based CSR entrypoints and per-thread
+  workspaces for C, C++, Python, and Rust callers.
+- **Reproducible 8-solver benchmark harness in `benchmarks/solver_suite/` (#297):** added a
+  native build and cross-verification harness comparing against pinned builds of `densenauty`,
+  `sparsenauty`, `Traces`, `bliss`, `dejavu`, `sassy+Traces`, `sassy+nauty`, and `sassy+bliss`
+  across core, frontier, Miyazaki-augmented, multi-edge-color, and DIMACS corpora.
+- **Nine visual domain examples (#302, #317, #318):** added executable `Literate.jl` examples
+  in `examples/` spanning Feynman diagrams, 2PI vacuum and Keldysh fermions, NLCE on frustrated
+  lattices, quantum LDPC codes, optimization symmetry reduction, molecular isomers, breaking
+  1-WL on SRGs, symbolic tensor canonicalization, and high-throughput ego-net hashing.
+
 ### Changed
+
+- **Unified parametric `PackedRefinementScratch{N,W,I}` and dead-kernel cleanup (#299, #300):**
+  consolidated the 64-, 128-, 256-, and 512-bit packed refinement workspaces into a single
+  parametric `PackedRefinementScratch{N,W,I}` kernel and removed obsolete legacy directed
+  kernels.
+- **Frontier search kernels (#308):** added sparse queue refinement trace aborts,
+  birthday-paradox walk leaf hashing, blueprint replay, and shallow-BFS strongly regular graph
+  lookahead.
 
 - **Fast `automorphism_group` with automorphism-only search and structural/twin fast paths (#294):**
   added automorphism-only search (`find_canonical = false`) that aborts immediately when a branch

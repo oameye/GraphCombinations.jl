@@ -4,6 +4,7 @@ using GraphCombinations:
     ColoredDiGraph,
     ColoredGraph,
     automorphism_group,
+    automorphism_group!,
     canonical_permutation,
     canonicalize!,
     group_order,
@@ -162,6 +163,39 @@ function measure_us(f::F; timing_secs::Float64=0.25, max_single_secs::Float64=2.
     return best_ns * 1e-3
 end
 
+function measure_native_us(
+    call_once::F,
+    elapsed_ns_ref::Base.RefValue{Cdouble},
+    first_ns::Float64;
+    timing_secs::Float64=0.25,
+    max_single_secs::Float64=2.0,
+) where {F}
+    dt0 = first_ns * 1e-9
+    dt0 >= max_single_secs && return first_ns * 1e-3
+
+    best_ns = first_ns
+    budget_ns = timing_secs * 1e9
+    max_trials = if dt0 < 1e-4
+        128
+    elseif dt0 < 5e-3
+        40
+    elseif dt0 < 0.05
+        20
+    else
+        5
+    end
+
+    wall_start = time_ns()
+    trials = 1
+    while trials < max_trials && (trials < 3 || Float64(time_ns() - wall_start) < budget_ns)
+        call_once()
+        ns = Float64(elapsed_ns_ref[])
+        ns < best_ns && (best_ns = ns)
+        trials += 1
+    end
+    return best_ns * 1e-3
+end
+
 # ---------------------------------------------------------------------------
 # GraphCombinations public-API drivers
 # ---------------------------------------------------------------------------
@@ -196,21 +230,22 @@ function _gc_canon_typed(
 end
 
 function _gc_aut_typed(gc_g::G, timing_secs::Float64, timeout_secs::Float64) where {G}
+    ws = CanonicalizationWorkspace()
     t0 = time_ns()
     cold_bytes = @allocated begin
-        G0 = automorphism_group(gc_g)
+        G0 = automorphism_group!(ws, gc_g)
         group_order(G0)
     end
     dt0 = (time_ns() - t0) * 1e-9
 
-    G_aut = automorphism_group(gc_g)
+    G_aut = automorphism_group!(ws, gc_g)
     lg = Float64(log10(BigFloat(group_order(G_aut))))
-    warm_bytes = @allocated automorphism_group(gc_g)
+    warm_bytes = @allocated automorphism_group!(ws, gc_g)
     time_us = if dt0 > timeout_secs
         dt0 * 1e6
     else
         measure_us(
-            () -> (automorphism_group(gc_g); nothing);
+            () -> (automorphism_group!(ws, gc_g); nothing);
             timing_secs=timing_secs,
             max_single_secs=timeout_secs,
         )
@@ -225,15 +260,20 @@ function run_gc(
     timeout_secs::Float64=2.0,
     want_form::Bool=false,
 )
+    edges_in = if isempty(g.edge_colors)
+        g.edges
+    else
+        [(u, v, ec) for ((u, v), ec) in zip(g.edges, g.edge_colors)]
+    end
     if g.directed
-        gc_g = ColoredDiGraph(g.colors, g.edges)
+        gc_g = ColoredDiGraph(g.colors, edges_in)
         if task === :canon
             return _gc_canon_typed(gc_g, timing_secs, timeout_secs, want_form)
         else
             return _gc_aut_typed(gc_g, timing_secs, timeout_secs), nothing
         end
     else
-        gc_g = ColoredGraph(g.colors, g.edges)
+        gc_g = ColoredGraph(g.colors, edges_in)
         if task === :canon
             return _gc_canon_typed(gc_g, timing_secs, timeout_secs, want_form)
         else
@@ -248,24 +288,50 @@ end
 
 function _prepare_c_arrays(g::BenchmarkGraph)
     m = length(g.edges)
-    u_arr = Vector{Cint}(undef, max(m, 1))
-    v_arr = Vector{Cint}(undef, max(m, 1))
-    @inbounds for (i, (u, v)) in enumerate(g.edges)
-        u_arr[i] = Cint(u - 1)
-        v_arr[i] = Cint(v - 1)
-    end
     cmin = isempty(g.colors) ? 0 : minimum(g.colors)
-    c_arr = Vector{Cint}(undef, max(g.n, 1))
+    if isempty(g.edge_colors)
+        u_arr = Vector{Cint}(undef, max(m, 1))
+        v_arr = Vector{Cint}(undef, max(m, 1))
+        @inbounds for (i, (u, v)) in enumerate(g.edges)
+            u_arr[i] = Cint(u - 1)
+            v_arr[i] = Cint(v - 1)
+        end
+        c_arr = Vector{Cint}(undef, max(g.n, 1))
+        @inbounds for i in 1:g.n
+            c_arr[i] = Cint(g.colors[i] - cmin)
+        end
+        return g.n, m, u_arr, v_arr, c_arr
+    end
+
+    # Standard edge-subdivision encoding for native solvers without multi-edge colors.
+    cmax = isempty(g.colors) ? 0 : maximum(g.colors)
+    ecmin = minimum(g.edge_colors)
+    ec_offset = (cmax - cmin) + 1
+    n_c = g.n + m
+    m_c = 2 * m
+    u_arr = Vector{Cint}(undef, max(m_c, 1))
+    v_arr = Vector{Cint}(undef, max(m_c, 1))
+    c_arr = Vector{Cint}(undef, max(n_c, 1))
     @inbounds for i in 1:g.n
         c_arr[i] = Cint(g.colors[i] - cmin)
     end
-    return u_arr, v_arr, c_arr
+    @inbounds for (i, (u, v)) in enumerate(g.edges)
+        w = g.n + i
+        c_arr[w] = Cint(ec_offset + g.edge_colors[i] - ecmin)
+        u_arr[2i - 1] = Cint(u - 1)
+        v_arr[2i - 1] = Cint(w - 1)
+        u_arr[2i] = Cint(w - 1)
+        v_arr[2i] = Cint(v - 1)
+    end
+    return n_c, m_c, u_arr, v_arr, c_arr
 end
 
 function _run_densenauty(
     lib::NativeLibHandles,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -274,15 +340,15 @@ function _run_densenauty(
 )
     :densenauty in lib.available ||
         return skipped_result(:densenauty, task, "library not built")
-    g.n > 1024 && return skipped_result(:densenauty, task, "n > 1024")
+    n_c > 1024 && return skipped_result(:densenauty, task, "n > 1024")
 
     f_create = dlsym(lib.nauty_handle, :nauty_dense_create)
     f_run = dlsym(lib.nauty_handle, :nauty_dense_run)
     f_free = dlsym(lib.nauty_handle, :nauty_dense_free)
 
     ptr = @ccall $f_create(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -316,12 +382,13 @@ function _run_densenauty(
             :densenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err"
         )
         lg = log10(gs1[]) + Float64(gs2[])
-        dt0 = elapsed_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            elapsed_ns,
+            Float64(elapsed_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(:densenauty, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -332,6 +399,8 @@ function _run_sparsenauty(
     lib::NativeLibHandles,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -340,17 +409,17 @@ function _run_sparsenauty(
 )
     :sparsenauty in lib.available ||
         return skipped_result(:sparsenauty, task, "library not built")
-    (g.directed && g.n >= 1000) &&
+    (g.directed && n_c >= 1000) &&
         return skipped_result(:sparsenauty, task, "directed n >= 1000")
-    g.n > 20000 && return skipped_result(:sparsenauty, task, "n > 20000")
+    n_c > 20000 && return skipped_result(:sparsenauty, task, "n > 20000")
 
     f_create = dlsym(lib.nauty_handle, :nauty_sparse_create)
     f_run = dlsym(lib.nauty_handle, :nauty_sparse_run)
     f_free = dlsym(lib.nauty_handle, :nauty_sparse_free)
 
     ptr = @ccall $f_create(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -385,12 +454,13 @@ function _run_sparsenauty(
             :sparsenauty, task, :error, NaN, NaN, -1, -1, -1, "nauty err=$err"
         )
         lg = log10(gs1[]) + Float64(gs2[])
-        dt0 = elapsed_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            elapsed_ns,
+            Float64(elapsed_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(:sparsenauty, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -401,6 +471,8 @@ function _run_traces(
     lib::NativeLibHandles,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -415,8 +487,8 @@ function _run_traces(
     f_free = dlsym(lib.nauty_handle, :nauty_sparse_free)
 
     ptr = @ccall $f_create(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -448,12 +520,13 @@ function _run_traces(
             :traces, task, :error, NaN, NaN, -1, -1, -1, "traces err=$err"
         )
         lg = log10(gs1[]) + Float64(gs2[])
-        dt0 = elapsed_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            elapsed_ns,
+            Float64(elapsed_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(:traces, task, :ok, t_us, lg, -1, -1, Int(nodes[]), "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -464,6 +537,8 @@ function _run_bliss(
     lib::NativeLibHandles,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -484,8 +559,8 @@ function _run_bliss(
     )
 
     ptr = @ccall $f_make(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -516,12 +591,13 @@ function _run_bliss(
         end
 
         call_once()
-        dt0 = out_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            out_ns,
+            Float64(out_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(
             :bliss, task, :ok, t_us, Float64(out_lg[]), -1, -1, Int(out_nodes[]), ""
         )
@@ -534,6 +610,8 @@ function _run_dejavu(
     lib::NativeLibHandles,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -548,8 +626,8 @@ function _run_dejavu(
     f_free = dlsym(lib.dejavu_handle, :dejavu_free_undir)
 
     ptr = @ccall $f_make(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -567,12 +645,13 @@ function _run_dejavu(
             )::Cvoid
 
         call_once()
-        dt0 = out_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            out_ns,
+            Float64(out_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(:dejavu, task, :ok, t_us, Float64(out_lg[]), -1, -1, -1, "")
     finally
         @ccall $f_free(ptr::Ptr{Cvoid})::Cvoid
@@ -584,6 +663,8 @@ function _run_sassy(
     solver::Symbol,
     g::BenchmarkGraph,
     task::Symbol,
+    n_c::Int,
+    m_c::Int,
     u_arr::Vector{Cint},
     v_arr::Vector{Cint},
     c_arr::Vector{Cint};
@@ -608,8 +689,8 @@ function _run_sassy(
     f_free = dlsym(lib.sassy_handle, :sassy_free_undir)
 
     ptr = @ccall $f_make(
-        Cint(g.n)::Cint,
-        Cint(length(g.edges))::Cint,
+        Cint(n_c)::Cint,
+        Cint(m_c)::Cint,
         u_arr::Ptr{Cint},
         v_arr::Ptr{Cint},
         c_arr::Ptr{Cint},
@@ -631,12 +712,13 @@ function _run_sassy(
             )::Cvoid
 
         call_once()
-        dt0 = out_ns[] * 1e-9
-        t_us = if dt0 > timeout_secs
-            dt0 * 1e6
-        else
-            measure_us(call_once; timing_secs=timing_secs, max_single_secs=timeout_secs)
-        end
+        t_us = measure_native_us(
+            call_once,
+            out_ns,
+            Float64(out_ns[]);
+            timing_secs=timing_secs,
+            max_single_secs=timeout_secs,
+        )
         return SolverResult(
             solver, task, :ok, t_us, Float64(out_lg[]), -1, -1, Int(out_red_n[]), ""
         )
@@ -658,19 +740,21 @@ function run_solver(
     timing_secs::Float64=0.25,
     timeout_secs::Float64=2.0,
     want_form::Bool=false,
-    c_arrays::Union{Nothing,Tuple{Vector{Cint},Vector{Cint},Vector{Cint}}}=nothing,
+    c_arrays::Union{Nothing,Tuple{Int,Int,Vector{Cint},Vector{Cint},Vector{Cint}}}=nothing,
 )
     if solver === :gc
         return run_gc(
             g, task; timing_secs=timing_secs, timeout_secs=timeout_secs, want_form=want_form
         )
     end
-    u_arr, v_arr, c_arr = c_arrays === nothing ? _prepare_c_arrays(g) : c_arrays
+    n_c, m_c, u_arr, v_arr, c_arr = c_arrays === nothing ? _prepare_c_arrays(g) : c_arrays
     res = if solver === :densenauty
         _run_densenauty(
             lib,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;
@@ -682,6 +766,8 @@ function run_solver(
             lib,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;
@@ -693,6 +779,8 @@ function run_solver(
             lib,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;
@@ -704,6 +792,8 @@ function run_solver(
             lib,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;
@@ -715,6 +805,8 @@ function run_solver(
             lib,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;
@@ -727,6 +819,8 @@ function run_solver(
             solver,
             g,
             task,
+            n_c,
+            m_c,
             u_arr,
             v_arr,
             c_arr;

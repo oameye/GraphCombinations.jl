@@ -1,7 +1,7 @@
 # Multi-Solver Benchmark Suite
 
 Reproducible benchmark harness comparing `GraphCombinations.jl` (`canonicalize!` and
-`automorphism_group`) against pinned native C/C++ builds of reference graph
+`automorphism_group!`, both `0 B` warmed) against pinned native C/C++ builds of reference graph
 canonicalization and automorphism solvers:
 
 | Solver key | Library / version | Tasks | Graph types |
@@ -41,11 +41,13 @@ julia --project=. -e '
 
 ## 2. Build Pinned Native Solvers
 
-Compile all reference solvers natively from source (`-O3 -march=native -fPIC -shared`)
-with pinned commits/tarballs:
+Compile all reference solvers natively from source (`-O3 -march=native -fPIC -shared`,
+customizable via `ARCH_FLAGS` for heterogeneous cluster nodes) with pinned commits/tarballs:
 
 ```bash
 benchmarks/solver_suite/build_solvers.sh
+# Or target a common cluster ISA explicitly:
+ARCH_FLAGS="-march=haswell" benchmarks/solver_suite/build_solvers.sh
 ```
 
 This builds four shared libraries into `benchmarks/solver_suite/native_libs/` (or a custom
@@ -102,7 +104,7 @@ julia --project=benchmarks/solver_suite benchmarks/solver_suite/run_suite.jl \
 
 ### Key CLI flags
 
-- `--suite=core|frontier|dimacs`: benchmark corpus to run (default: `core`)
+- `--suite=core|frontier|mz_aug|edge_colored|dimacs`: benchmark corpus to run (default: `core`)
 - `--dimacs-dir=PATH`: root directory for `--suite=dimacs`
 - `--directed`: treat DIMACS inputs as directed graphs
 - `--task=canon|aut|both`: canonical labeling, automorphism group, or both (default: `canon`)
@@ -114,7 +116,7 @@ julia --project=benchmarks/solver_suite benchmarks/solver_suite/run_suite.jl \
 - `--timing-secs=T`: adaptive timing budget per graph/solver (default: `0.25`)
 - `--timeout-secs=T`: single-call threshold above which repeated trials are skipped (default: `2.0`)
 - `--lib-dir=PATH`: directory containing compiled `lib*.so` shared libraries
-- `--verify`: enforce `0` `log10(|Aut|)` mismatches across all solvers, `0 B` warmed allocations in `canonicalize!`, and canonical form invariance across relabelings (exits non-zero on failure)
+- `--verify`: enforce `0` `log10(|Aut|)` mismatches across all solvers, `0 B` warmed allocations in `canonicalize!` and `automorphism_group!`, and canonical form invariance across relabelings (exits non-zero on failure)
 - `--output=FILE`: write full JSON results with CPU, Julia, and git metadata
 
 ## 4. Generating Reports and Dolan-More Profiles

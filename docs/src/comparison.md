@@ -76,10 +76,14 @@ Dedicated `UInt64`, `UInt128`, 4-word (`256`-bit), and 8-word (`512`-bit) bitset
 
 ## Reproducing
 
-The nauty harness lives in `benchmarks/nauty`, with its own environment. `build_native_nauty.sh` downloads and builds nauty natively; with `NAUTY_LIB` set to the library it prints, `nauty_comparison.jl` times every GraphCombinations route and every nauty routine on the hard corpus and checks the group orders:
+The reproducible multi-solver harness lives in `benchmarks/solver_suite/`, with its own project environment. `build_solvers.sh` downloads and compiles pinned native builds of nauty 2.8.9 (`densenauty`, `sparsenauty`, `Traces`), `bliss 0.77`, `dejavu 2.1`, and `sassy` (`sassy+Traces`, `sassy+nauty`, `sassy+bliss`); `run_suite.jl` benchmarks every solver across the `core`, `frontier`, `mz_aug`, `edge_colored`, or external DIMACS corpora with exact `log10(|Aut|)` and `0 B` warmed allocation checks; and `report.jl` formats Markdown summary tables and Dolan-More performance profiles:
 
 ```bash
-benchmarks/nauty/build_native_nauty.sh /tmp/nauty
-export NAUTY_LIB=/tmp/nauty/libnautyTL.so
-julia --project=benchmarks/nauty benchmarks/nauty/nauty_comparison.jl
+benchmarks/solver_suite/build_solvers.sh
+julia --project=benchmarks/solver_suite benchmarks/solver_suite/run_suite.jl \
+    --suite=core --task=both --solvers=all --verify --output=results_core.json
+julia --project=benchmarks/solver_suite benchmarks/solver_suite/report.jl \
+    results_core.json --out=report_core.md
 ```
+
+On heterogeneous clusters, override the target ISA with `ARCH_FLAGS="-march=haswell"` (or the appropriate microarchitecture flag) when invoking `build_solvers.sh`.

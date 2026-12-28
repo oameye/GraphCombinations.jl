@@ -3,7 +3,7 @@
 #
 # Usage:
 #   julia --project=benchmarks/solver_suite benchmarks/solver_suite/run_suite.jl \
-#       --suite=core|frontier|dimacs [--dimacs-dir=...] [--directed] \
+#       --suite=core|frontier|mz_aug|edge_colored|dimacs [--dimacs-dir=...] [--directed] \
 #       --task=canon|aut|both --solvers=all|gc,... --relabelings=1 \
 #       [--seed=20260101] [--filter=REGEX] [--max-graphs=0] \
 #       [--timing-secs=0.25] [--timeout-secs=2.0] [--lib-dir=...] \
@@ -51,15 +51,24 @@ function parse_cli_args(args::Vector{String})
     verify = false
     output_path = ""
 
-    for arg in args
+    i = 1
+    while i <= length(args)
+        arg = args[i]
         if arg == "--verify"
             verify = true
         elseif arg == "--directed"
             directed = true
+        elseif arg == "--suite" && i < length(args)
+            i += 1
+            suite = Symbol(args[i])
+            suite in (:core, :frontier, :mz_aug, :edge_colored, :dimacs) || error(
+                "Invalid --suite=$suite (expected core, frontier, mz_aug, edge_colored, or dimacs)",
+            )
         elseif startswith(arg, "--suite=")
             suite = Symbol(split(arg, "="; limit=2)[2])
-            suite in (:core, :frontier, :dimacs) ||
-                error("Invalid --suite=$suite (expected core, frontier, or dimacs)")
+            suite in (:core, :frontier, :mz_aug, :edge_colored, :dimacs) || error(
+                "Invalid --suite=$suite (expected core, frontier, mz_aug, edge_colored, or dimacs)",
+            )
         elseif startswith(arg, "--dimacs-dir=")
             dimacs_dir = split(arg, "="; limit=2)[2]
         elseif startswith(arg, "--task=")
@@ -88,7 +97,8 @@ function parse_cli_args(args::Vector{String})
             println(
                 """
                 Usage: run_suite.jl [options]
-                  --suite=core|frontier|dimacs   Benchmark corpus (default: core)
+                  --suite=core|frontier|mz_aug|edge_colored|dimacs
+                                                 Benchmark corpus (default: core)
                   --dimacs-dir=PATH              Directory of DIMACS/bliss files (for --suite=dimacs)
                   --directed                     Interpret DIMACS inputs as directed graphs
                   --task=canon|aut|both          Task to run (default: canon)
@@ -108,6 +118,7 @@ function parse_cli_args(args::Vector{String})
         else
             error("Unknown argument: $arg")
         end
+        i += 1
     end
 
     tasks = if task_str == "canon"
@@ -205,6 +216,10 @@ function load_corpus(cfg::SuiteConfig)
         core_corpus()
     elseif cfg.suite === :frontier
         frontier_corpus()
+    elseif cfg.suite === :mz_aug
+        mz_aug_corpus()
+    elseif cfg.suite === :edge_colored
+        edge_colored_corpus()
     else
         dimacs_corpus(cfg.dimacs_dir; directed=cfg.directed)
     end
@@ -239,16 +254,12 @@ function run_benchmark_suite(cfg::SuiteConfig)
             for s in active_solvers
                 @printf(" | %9s", string(s))
             end
-            if :gc in active_solvers && task === :canon
+            if :gc in active_solvers
                 @printf(" | %5s", "wB")
             end
             println()
             println(
-                "-"^(
-                    48 +
-                    12 * length(active_solvers) +
-                    (:gc in active_solvers && task === :canon ? 8 : 0)
-                ),
+                "-"^(48 + 12 * length(active_solvers) + (:gc in active_solvers ? 8 : 0))
             )
             flush(stdout)
 
@@ -286,13 +297,13 @@ function run_benchmark_suite(cfg::SuiteConfig)
                         )
                         solver_results[s] = res
 
-                        if s === :gc && task === :canon && res.status === :ok
+                        if s === :gc && res.status === :ok
                             if res.warm_bytes != 0
                                 nonzero_warm_allocs += 1
-                                @warn "Non-zero warmed canonicalize! allocation" graph =
-                                    g.name warm_bytes = res.warm_bytes
+                                @warn "Non-zero warmed GC allocation" task graph = g.name warm_bytes =
+                                    res.warm_bytes
                             end
-                            if want_form && cform !== nothing
+                            if task === :canon && want_form && cform !== nothing
                                 if r_idx == 1
                                     ref_canon_form = cform
                                 elseif cform != ref_canon_form
@@ -343,7 +354,7 @@ function run_benchmark_suite(cfg::SuiteConfig)
                         r = solver_results[s]
                         @printf(" | %s", _fmt_us_col(r.status === :ok ? r.time_us : NaN))
                     end
-                    if :gc in active_solvers && task === :canon
+                    if :gc in active_solvers
                         wb = solver_results[:gc].warm_bytes
                         @printf(" | %5d", wb)
                     end

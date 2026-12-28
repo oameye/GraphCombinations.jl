@@ -79,7 +79,7 @@ Nine executable worked examples demonstrate `GraphCombinations.jl` across quantu
 ### Quantum physics and statistical mechanics
 
 - [Feynman diagrams](examples/phi_four_topologies.md): scalar ``\phi^4`` propagator topologies, exact Wick weights, and symmetry factors from first through fourth order.
-- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 3-edge-connected (2PI) Luttinger-Ward vacuum topologies through 6 loops via `min_edge_connectivity=3`, orbit-cutting functional derivatives ($\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]$) using [`edge_orbits`](@ref), custom $(-N_f)^L$ [`AbstractTransport`](@ref) weighting, Grassmann [`MatchingSigns`](@ref), and online causal pruning.
+- [2PI vacuum and Keldysh fermions](examples/keldysh_fermionic_diagrams.md): native in-flight 3-edge-connected (2PI) Luttinger-Ward vacuum topologies through 7 loops (`L = 2..7`) via `min_edge_connectivity=3`, orbit-cutting functional derivatives (``\Phi[G] \to \Sigma[G] \to \Gamma_{\text{2PI}}^{(4)}[G]``) using [`edge_orbits`](@ref), custom ``(-N_f)^L`` [`AbstractTransport`](@ref) weighting, Grassmann [`MatchingSigns`](@ref), and online causal pruning.
 - [NLCE on frustrated lattices](examples/nlce_frustrated_lattice.md): exact 2D square site clusters (OEIS A001168) and isotropic vs. 3-color Kitaev honeycomb cluster splitting built with [`canonicalize!`](@ref), Grochow-Kellis [`count_embeddings`](@ref), poset Mobius inversion, and exact 2D Ising NLCE convergence onto Onsager's solution.
 
 ### Quantum information, optimization, and chemistry

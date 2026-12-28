@@ -128,3 +128,9 @@ equivalent_edge_orbit
 CanonicalCache
 cache_stats
 ```
+
+## Automatic differentiation (`ChainRulesCore.jl`)
+
+When `ChainRulesCore.jl` is loaded, the `ChainRulesCoreExt` extension marks discrete combinatorial queries (`canonicalize`, `canonicalize!`, `canonical_form`, `canonical_permutation`, `canonical_rank`, `automorphism_group`, `group_order`, `is_isomorphic`, `isomorphism`, `generate_graphs`, `bsgs`, `count_embeddings`, `is_bridge_free`, `is_2edge_connected`, and `is_3edge_connected`) with `ChainRulesCore.@non_differentiable`. Reverse-mode automatic differentiation backends therefore treat graph symmetries, canonical labelings, and enumerated topologies as fixed discrete structure without differentiating through search internals.
+
+Continuous calculations built on top of those discrete results remain end-to-end differentiable: [`project_invariant`](@ref) averages array entries over group orbits using standard differentiable indexing and arithmetic, and custom [`AbstractTransport`](@ref) implementations with generic numeric weights propagate gradients through accumulated diagram weights.
