@@ -2114,30 +2114,22 @@ function _run_frontier_slice64!(
     return nothing
 end
 
-function _foreach_simple_threaded(
-    f::F, p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
-)::Nothing where {F}
-    feasible, plan = _build_simple_plan(p)
-    feasible || return nothing
-    if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
-        _foreach_simple_serial(f, p, has_shard, shard_res, shard_mod)
-        return nothing
-    end
-    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+function _run_frontier_threaded!(
+    plan::_SimpleCCPPlan, nodes::Vector{_FrontierNode64}, cb::CB, need_leaf_aut::Bool
+)::Nothing where {CB}
     total = length(nodes)
     total == 0 && return nothing
     nt = min(Base.Threads.nthreads(), total)
     if nt <= 1
-        _run_frontier_slice64!(plan, nodes, 1, total, _EmitSimpleCallback(f), false)
+        _run_frontier_slice64!(plan, nodes, 1, total, cb, need_leaf_aut)
         return nothing
     end
     tasks = Vector{Task}(undef, nt)
-    cb = _EmitSimpleCallback(f)
     for tid in 1:nt
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
         tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
-            plan, nodes, lo, hi, cb, false
+            plan, nodes, lo, hi, cb, need_leaf_aut
         )
     end
     for tid in 1:nt
@@ -2146,23 +2138,19 @@ function _foreach_simple_threaded(
     return nothing
 end
 
-function _generate_simple_threaded(
-    p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
-)::Vector{ColoredGraph}
-    feasible, plan = _build_simple_plan(p)
-    feasible || return ColoredGraph[]
-    if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
-        return _generate_simple_serial(p, has_shard, shard_res, shard_mod)
-    end
-    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+struct _MakeSimpleCollectCb end
+@inline (::_MakeSimpleCollectCb)(bucket::Vector{ColoredGraph}) =
+    _CollectSimpleCanonical(bucket)
+
+function _collect_frontier_threaded!(
+    plan::_SimpleCCPPlan, nodes::Vector{_FrontierNode64}, make_cb::MC, need_leaf_aut::Bool
+)::Vector{ColoredGraph} where {MC}
     total = length(nodes)
     total == 0 && return ColoredGraph[]
     nt = min(Base.Threads.nthreads(), total)
     buckets = [ColoredGraph[] for _ in 1:nt]
     if nt <= 1
-        _run_frontier_slice64!(
-            plan, nodes, 1, total, _CollectSimpleCanonical(buckets[1]), false
-        )
+        _run_frontier_slice64!(plan, nodes, 1, total, make_cb(buckets[1]), need_leaf_aut)
         return sort!(buckets[1])
     end
     tasks = Vector{Task}(undef, nt)
@@ -2171,7 +2159,7 @@ function _generate_simple_threaded(
         hi = div(tid * total, nt)
         bucket = buckets[tid]
         tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
-            plan, nodes, lo, hi, _CollectSimpleCanonical(bucket), false
+            plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut
         )
     end
     for tid in 1:nt
@@ -2189,6 +2177,32 @@ function _generate_simple_threaded(
         end
     end
     return sort!(out)
+end
+
+function _foreach_simple_threaded(
+    f::F, p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Nothing where {F}
+    feasible, plan = _build_simple_plan(p)
+    feasible || return nothing
+    if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
+        _foreach_simple_serial(f, p, has_shard, shard_res, shard_mod)
+        return nothing
+    end
+    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+    _run_frontier_threaded!(plan, nodes, _EmitSimpleCallback(f), false)
+    return nothing
+end
+
+function _generate_simple_threaded(
+    p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Vector{ColoredGraph}
+    feasible, plan = _build_simple_plan(p)
+    feasible || return ColoredGraph[]
+    if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
+        return _generate_simple_serial(p, has_shard, shard_res, shard_mod)
+    end
+    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+    return _collect_frontier_threaded!(plan, nodes, _MakeSimpleCollectCb(), false)
 end
 
 # --- Stage 2: Multigraphs decoration modulo Aut(G_simple) ---
@@ -2814,27 +2828,15 @@ function _foreach_multigraph_threaded(
     sfeasible, splan = _build_simple_plan(mplan.simple_problem)
     sfeasible || return nothing
     nodes = _collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
-    total = length(nodes)
-    total == 0 && return nothing
-    nt = min(Base.Threads.nthreads(), total)
-    cb = _MultigraphLeafCallback64(mplan, f, true)
-    if nt <= 1
-        _run_frontier_slice64!(splan, nodes, 1, total, cb, true)
-        return nothing
-    end
-    tasks = Vector{Task}(undef, nt)
-    for tid in 1:nt
-        lo = div((tid - 1) * total, nt) + 1
-        hi = div(tid * total, nt)
-        tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
-            splan, nodes, lo, hi, cb, true
-        )
-    end
-    for tid in 1:nt
-        wait(tasks[tid])
-    end
+    _run_frontier_threaded!(splan, nodes, _MultigraphLeafCallback64(mplan, f, true), true)
     return nothing
 end
+
+struct _MakeMultigraphCollectCb
+    mplan::_MultigraphPlan
+end
+@inline (m::_MakeMultigraphCollectCb)(bucket::Vector{ColoredGraph}) =
+    _MultigraphLeafCallback64(m.mplan, _PushGraph(bucket), true)
 
 function _generate_multigraph_threaded(
     p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
@@ -2847,50 +2849,7 @@ function _generate_multigraph_threaded(
     sfeasible, splan = _build_simple_plan(mplan.simple_problem)
     sfeasible || return ColoredGraph[]
     nodes = _collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
-    total = length(nodes)
-    total == 0 && return ColoredGraph[]
-    nt = min(Base.Threads.nthreads(), total)
-    buckets = [ColoredGraph[] for _ in 1:nt]
-    if nt <= 1
-        _run_frontier_slice64!(
-            splan,
-            nodes,
-            1,
-            total,
-            _MultigraphLeafCallback64(mplan, _PushGraph(buckets[1]), true),
-            true,
-        )
-        return sort!(buckets[1])
-    end
-    tasks = Vector{Task}(undef, nt)
-    for tid in 1:nt
-        lo = div((tid - 1) * total, nt) + 1
-        hi = div(tid * total, nt)
-        bucket = buckets[tid]
-        tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
-            splan,
-            nodes,
-            lo,
-            hi,
-            _MultigraphLeafCallback64(mplan, _PushGraph(bucket), true),
-            true,
-        )
-    end
-    for tid in 1:nt
-        wait(tasks[tid])
-    end
-    total_graphs = sum(length, buckets; init=0)
-    out = Vector{ColoredGraph}(undef, total_graphs)
-    pos = 1
-    for tid in 1:nt
-        b = buckets[tid]
-        nb = length(b)
-        if nb > 0
-            copyto!(out, pos, b, 1, nb)
-            pos += nb
-        end
-    end
-    return sort!(out)
+    return _collect_frontier_threaded!(splan, nodes, _MakeMultigraphCollectCb(mplan), true)
 end
 
 # --- Public entry points (Base.@constprop :aggressive keeps threads=false trim-safe) ---

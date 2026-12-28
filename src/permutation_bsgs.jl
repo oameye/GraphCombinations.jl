@@ -136,25 +136,25 @@ end
 end
 
 # Replaces `perm` with `perm * g` where `(perm * g)[x] = g[perm[x]]`.
-function _csr_apply_right!(
-    perm::Vector{Int32},
+@inline function _csr_apply_right!(
+    perm::Vector{T},
     offsets::Vector{Int},
     domain::Vector{Int32},
     images::Vector{Int32},
     n::Int,
     gen_id::Int,
-)::Nothing
+)::Nothing where {T<:Integer}
     @inbounds lo = offsets[gen_id]
     @inbounds hi = offsets[gen_id + 1] - 1
     lo > hi && return nothing
     if hi - lo + 1 == n
         @inbounds for v in 1:n
-            perm[v] = images[lo + Int(perm[v]) - 1]
+            perm[v] = T(images[lo + Int(perm[v]) - 1])
         end
         return nothing
     end
     @inbounds for v in 1:n
-        perm[v] = Int32(_csr_eval(offsets, domain, images, n, gen_id, Int(perm[v])))
+        perm[v] = T(_csr_eval(offsets, domain, images, n, gen_id, Int(perm[v])))
     end
     return nothing
 end
@@ -183,14 +183,14 @@ function _csr_apply_word_right!(
 end
 
 # Replaces `out` with `g * out` where `(g * out)[x] = out[g[x]]`, touching only `supp(g)`.
-function _csr_apply_left!(
-    out::Vector{Int},
-    tmp::Vector{Int},
+@inline function _csr_apply_left!(
+    out::Vector{T},
+    tmp::Vector{T},
     offsets::Vector{Int},
     domain::Vector{Int32},
     images::Vector{Int32},
     gen_id::Int,
-)::Nothing
+)::Nothing where {T<:Integer}
     @inbounds lo = offsets[gen_id]
     @inbounds hi = offsets[gen_id + 1] - 1
     supp = hi - lo + 1
@@ -210,31 +210,58 @@ function _csr_apply_left!(
     return nothing
 end
 
-function _csr_apply_left_i32!(
-    out::Vector{Int32},
-    tmp::Vector{Int32},
-    offsets::Vector{Int},
-    domain::Vector{Int32},
-    images::Vector{Int32},
-    gen_id::Int,
-)::Nothing
-    @inbounds lo = offsets[gen_id]
-    @inbounds hi = offsets[gen_id + 1] - 1
-    supp = hi - lo + 1
-    supp <= 0 && return nothing
-    if supp == 2
-        @inbounds a = Int(domain[lo])
-        @inbounds b = Int(domain[lo + 1])
-        @inbounds out[a], out[b] = out[b], out[a]
-        return nothing
-    end
-    @inbounds for idx in 1:supp
-        tmp[idx] = out[Int(images[lo + idx - 1])]
-    end
-    @inbounds for idx in 1:supp
-        out[Int(domain[lo + idx - 1])] = tmp[idx]
+@inline function _csr_apply_left_step!(
+    out::Vector{T},
+    tmp::Vector{T},
+    gen_offsets::Vector{Int},
+    gen_domain::Vector{Int32},
+    gen_images::Vector{Int32},
+    inv_offsets::Vector{Int},
+    inv_domain::Vector{Int32},
+    inv_images::Vector{Int32},
+    step::Int,
+)::Nothing where {T<:Integer}
+    if step > 0
+        _csr_apply_left!(out, tmp, gen_offsets, gen_domain, gen_images, step)
+    else
+        _csr_apply_left!(out, tmp, inv_offsets, inv_domain, inv_images, -step)
     end
     return nothing
+end
+
+# Appends sparse CSR representation of dense `perm` and its inverse to the given CSR arrays.
+# Returns the 64-bit support hash mask of `perm`.
+function _csr_append_dense_perm!(
+    gen_offsets::Vector{Int},
+    gen_domain::Vector{Int32},
+    gen_images::Vector{Int32},
+    inv_offsets::Vector{Int},
+    inv_domain::Vector{Int32},
+    inv_images::Vector{Int32},
+    perm::Vector{Int32},
+    inv_buf::Vector{Int32},
+    n::Int,
+)::UInt64
+    supp_mask = UInt64(0)
+    @inbounds for v in 1:n
+        img = Int(perm[v])
+        inv_buf[img] = Int32(v)
+        if img != v
+            push!(gen_domain, Int32(v))
+            push!(gen_images, Int32(img))
+            supp_mask |= UInt64(1) << (v & 63)
+        end
+    end
+    push!(gen_offsets, length(gen_domain) + 1)
+    @inbounds for y in 1:n
+        pre = Int(inv_buf[y])
+        if pre != y
+            push!(inv_domain, Int32(y))
+            push!(inv_images, Int32(pre))
+        end
+    end
+    push!(inv_offsets, length(inv_domain) + 1)
+    return supp_mask
 end
 
 # --- Internal SplitMix64 PRNG (zero global mutable state) ---
@@ -386,31 +413,17 @@ function _builder_add_level!(builder::_BSGSBuilder, base_pt::Int)::Int
 end
 
 function _builder_store_perm!(builder::_BSGSBuilder, perm::Vector{Int32}, sgn::Int8)::Int
-    n = builder.n
-    inv_buf = builder.inv_buf
-    gen_dom = builder.gen_domain
-    gen_img = builder.gen_images
-    inv_dom = builder.inv_domain
-    inv_img = builder.inv_images
-    supp_mask = UInt64(0)
-    @inbounds for v in 1:n
-        img = Int(perm[v])
-        inv_buf[img] = Int32(v)
-        if img != v
-            push!(gen_dom, Int32(v))
-            push!(gen_img, Int32(img))
-            supp_mask |= UInt64(1) << (v & 63)
-        end
-    end
-    push!(builder.gen_offsets, length(gen_dom) + 1)
-    @inbounds for y in 1:n
-        pre = Int(inv_buf[y])
-        if pre != y
-            push!(inv_dom, Int32(y))
-            push!(inv_img, Int32(pre))
-        end
-    end
-    push!(builder.inv_offsets, length(inv_dom) + 1)
+    supp_mask = _csr_append_dense_perm!(
+        builder.gen_offsets,
+        builder.gen_domain,
+        builder.gen_images,
+        builder.inv_offsets,
+        builder.inv_domain,
+        builder.inv_images,
+        perm,
+        builder.inv_buf,
+        builder.n,
+    )
     push!(builder.gen_next, Int32(0))
     push!(builder.gen_supp_mask, supp_mask)
     if builder.has_character
@@ -428,10 +441,8 @@ function _builder_insert_gen_at_level!(
     return gen_id
 end
 
-# Rebuilds level `lvl`'s Schreier tree from scratch by BFS over all generators at levels `lvl:L`.
-function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
+@inline function _builder_reset_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Nothing
     n = builder.n
-    L = _builder_num_levels(builder)
     off = (lvl - 1) * n
     base_pt = Int(@inbounds builder.base[lvl])
     sgen = builder.schreier_gen
@@ -440,8 +451,6 @@ function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
     smask = builder.schreier_mask
     ssign = builder.schreier_sign
     has_char = builder.has_character
-    gsign = builder.gen_sign
-    gmask = builder.gen_supp_mask
     @inbounds for v in 1:n
         sgen[off + v] = Int32(0)
         sprev[off + v] = Int32(0)
@@ -454,22 +463,69 @@ function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
     @inbounds sdepth[off + base_pt] = Int32(0)
     @inbounds smask[off + base_pt] = UInt64(0)
     has_char && (@inbounds ssign[off + base_pt] = Int8(1))
-
     orb = builder.orbit_lists[lvl]
     empty!(orb)
     push!(orb, Int32(base_pt))
+    return nothing
+end
 
+@inline function _builder_schreier_relax!(
+    sgen::Vector{Int32},
+    sprev::Vector{Int32},
+    sdepth::Vector{Int32},
+    smask::Vector{UInt64},
+    ssign::Vector{Int8},
+    orb::Vector{Int32},
+    has_char::Bool,
+    off::Int,
+    u::Int,
+    v::Int,
+    signed_gen::Int32,
+    depth_u::Int,
+    mask_u::UInt64,
+    sgn_u::Int8,
+    gs::Int8,
+    gm::UInt64,
+    max_depth::Int,
+)::Tuple{Bool,Int}
+    @inbounds if iszero(sgen[off + v])
+        sgen[off + v] = signed_gen
+        sprev[off + v] = Int32(u)
+        depth_v = depth_u + 1
+        sdepth[off + v] = Int32(depth_v)
+        smask[off + v] = mask_u | gm
+        depth_v > max_depth && (max_depth = depth_v)
+        has_char && (ssign[off + v] = Int8(sgn_u * gs))
+        push!(orb, Int32(v))
+        return true, max_depth
+    end
+    return false, max_depth
+end
+
+@inline function _builder_schreier_expand_queue!(
+    builder::_BSGSBuilder, lvl::Int, qpos::Int, max_depth::Int
+)::Int
+    n = builder.n
+    L = _builder_num_levels(builder)
+    off = (lvl - 1) * n
+    orb = builder.orbit_lists[lvl]
     goff = builder.gen_offsets
     gdom = builder.gen_domain
     gimg = builder.gen_images
     ioff = builder.inv_offsets
     idom = builder.inv_domain
     iimg = builder.inv_images
+    sgen = builder.schreier_gen
+    sprev = builder.schreier_prev
+    sdepth = builder.schreier_depth
+    smask = builder.schreier_mask
+    ssign = builder.schreier_sign
+    has_char = builder.has_character
+    gsign = builder.gen_sign
+    gmask = builder.gen_supp_mask
     lhead = builder.level_head
     gnext = builder.gen_next
 
-    qpos = 1
-    max_depth = 0
     @inbounds while qpos <= length(orb)
         u = Int(orb[qpos])
         qpos += 1
@@ -482,32 +538,56 @@ function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
                 gs = has_char ? gsign[gen_id] : Int8(1)
                 gm = gmask[gen_id]
                 v = _csr_eval(goff, gdom, gimg, n, gen_id, u)
-                if iszero(sgen[off + v])
-                    sgen[off + v] = Int32(gen_id)
-                    sprev[off + v] = Int32(u)
-                    depth_v = depth_u + 1
-                    sdepth[off + v] = Int32(depth_v)
-                    smask[off + v] = mask_u | gm
-                    depth_v > max_depth && (max_depth = depth_v)
-                    has_char && (ssign[off + v] = Int8(sgn_u * gs))
-                    push!(orb, Int32(v))
-                end
+                _, max_depth = _builder_schreier_relax!(
+                    sgen,
+                    sprev,
+                    sdepth,
+                    smask,
+                    ssign,
+                    orb,
+                    has_char,
+                    off,
+                    u,
+                    v,
+                    Int32(gen_id),
+                    depth_u,
+                    mask_u,
+                    sgn_u,
+                    gs,
+                    gm,
+                    max_depth,
+                )
                 v2 = _csr_eval(ioff, idom, iimg, n, gen_id, u)
-                if iszero(sgen[off + v2])
-                    sgen[off + v2] = Int32(-gen_id)
-                    sprev[off + v2] = Int32(u)
-                    depth_v = depth_u + 1
-                    sdepth[off + v2] = Int32(depth_v)
-                    smask[off + v2] = mask_u | gm
-                    depth_v > max_depth && (max_depth = depth_v)
-                    has_char && (ssign[off + v2] = Int8(sgn_u * gs))
-                    push!(orb, Int32(v2))
-                end
+                _, max_depth = _builder_schreier_relax!(
+                    sgen,
+                    sprev,
+                    sdepth,
+                    smask,
+                    ssign,
+                    orb,
+                    has_char,
+                    off,
+                    u,
+                    v2,
+                    Int32(-gen_id),
+                    depth_u,
+                    mask_u,
+                    sgn_u,
+                    gs,
+                    gm,
+                    max_depth,
+                )
                 gen_id = Int(gnext[gen_id])
             end
         end
     end
     return max_depth
+end
+
+# Rebuilds level `lvl`'s Schreier tree from scratch by BFS over all generators at levels `lvl:L`.
+function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
+    _builder_reset_schreier_level!(builder, lvl)
+    return _builder_schreier_expand_queue!(builder, lvl, 1, 0)
 end
 
 # Materializes the coset representative `u_v` (mapping `base[lvl] -> target_pt`) into `perm`.
@@ -532,12 +612,9 @@ function _builder_coset_rep!(
     iimg = builder.inv_images
     cur = target_pt
     @inbounds while cur != base_pt
-        step = Int(sgen[off + cur])
-        if step > 0
-            _csr_apply_left_i32!(perm, tmp, goff, gdom, gimg, step)
-        else
-            _csr_apply_left_i32!(perm, tmp, ioff, idom, iimg, -step)
-        end
+        _csr_apply_left_step!(
+            perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(sgen[off + cur])
+        )
         cur = Int(sprev[off + cur])
     end
     return if builder.has_character
@@ -592,7 +669,6 @@ end
 # Incrementally extends level `lvl`'s Schreier tree with newly added generator `new_gen`.
 function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_gen::Int)::Int
     n = builder.n
-    L = _builder_num_levels(builder)
     off = (lvl - 1) * n
     orb = builder.orbit_lists[lvl]
     old_len = length(orb)
@@ -608,12 +684,8 @@ function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_ge
     smask = builder.schreier_mask
     ssign = builder.schreier_sign
     has_char = builder.has_character
-    gsign = builder.gen_sign
-    gmask = builder.gen_supp_mask
-    lhead = builder.level_head
-    gnext = builder.gen_next
-    new_sgn = has_char ? (@inbounds gsign[new_gen]) : Int8(1)
-    new_mask = @inbounds gmask[new_gen]
+    new_sgn = has_char ? (@inbounds builder.gen_sign[new_gen]) : Int8(1)
+    new_mask = @inbounds builder.gen_supp_mask[new_gen]
     max_depth = 0
 
     @inbounds for idx in 1:old_len
@@ -623,67 +695,47 @@ function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_ge
         mask_u = smask[off + u]
         sgn_u = has_char ? ssign[off + u] : Int8(1)
         v = _csr_eval(goff, gdom, gimg, n, new_gen, u)
-        if iszero(sgen[off + v])
-            sgen[off + v] = Int32(new_gen)
-            sprev[off + v] = Int32(u)
-            depth_v = depth_u + 1
-            sdepth[off + v] = Int32(depth_v)
-            smask[off + v] = mask_u | new_mask
-            depth_v > max_depth && (max_depth = depth_v)
-            has_char && (ssign[off + v] = Int8(sgn_u * new_sgn))
-            push!(orb, Int32(v))
-        end
+        _, max_depth = _builder_schreier_relax!(
+            sgen,
+            sprev,
+            sdepth,
+            smask,
+            ssign,
+            orb,
+            has_char,
+            off,
+            u,
+            v,
+            Int32(new_gen),
+            depth_u,
+            mask_u,
+            sgn_u,
+            new_sgn,
+            new_mask,
+            max_depth,
+        )
         v2 = _csr_eval(ioff, idom, iimg, n, new_gen, u)
-        if iszero(sgen[off + v2])
-            sgen[off + v2] = Int32(-new_gen)
-            sprev[off + v2] = Int32(u)
-            depth_v = depth_u + 1
-            sdepth[off + v2] = Int32(depth_v)
-            smask[off + v2] = mask_u | new_mask
-            depth_v > max_depth && (max_depth = depth_v)
-            has_char && (ssign[off + v2] = Int8(sgn_u * new_sgn))
-            push!(orb, Int32(v2))
-        end
+        _, max_depth = _builder_schreier_relax!(
+            sgen,
+            sprev,
+            sdepth,
+            smask,
+            ssign,
+            orb,
+            has_char,
+            off,
+            u,
+            v2,
+            Int32(-new_gen),
+            depth_u,
+            mask_u,
+            sgn_u,
+            new_sgn,
+            new_mask,
+            max_depth,
+        )
     end
-    qpos = old_len + 1
-    @inbounds while qpos <= length(orb)
-        u = Int(orb[qpos])
-        qpos += 1
-        depth_u = Int(sdepth[off + u])
-        mask_u = smask[off + u]
-        sgn_u = has_char ? ssign[off + u] : Int8(1)
-        for k in lvl:L
-            gen_id = Int(lhead[k])
-            while !iszero(gen_id)
-                gs = has_char ? gsign[gen_id] : Int8(1)
-                gm = gmask[gen_id]
-                v = _csr_eval(goff, gdom, gimg, n, gen_id, u)
-                if iszero(sgen[off + v])
-                    sgen[off + v] = Int32(gen_id)
-                    sprev[off + v] = Int32(u)
-                    depth_v = depth_u + 1
-                    sdepth[off + v] = Int32(depth_v)
-                    smask[off + v] = mask_u | gm
-                    depth_v > max_depth && (max_depth = depth_v)
-                    has_char && (ssign[off + v] = Int8(sgn_u * gs))
-                    push!(orb, Int32(v))
-                end
-                v2 = _csr_eval(ioff, idom, iimg, n, gen_id, u)
-                if iszero(sgen[off + v2])
-                    sgen[off + v2] = Int32(-gen_id)
-                    sprev[off + v2] = Int32(u)
-                    depth_v = depth_u + 1
-                    sdepth[off + v2] = Int32(depth_v)
-                    smask[off + v2] = mask_u | gm
-                    depth_v > max_depth && (max_depth = depth_v)
-                    has_char && (ssign[off + v2] = Int8(sgn_u * gs))
-                    push!(orb, Int32(v2))
-                end
-                gen_id = Int(gnext[gen_id])
-            end
-        end
-    end
-    return max_depth
+    return _builder_schreier_expand_queue!(builder, lvl, old_len + 1, max_depth)
 end
 
 # Propagates a newly added strong generator at `added_level` into Schreier trees `added_level:-1:1`.
@@ -877,6 +929,43 @@ end
     return nothing
 end
 
+@inline function _csr_apply_right_sparse_step!(
+    perm::Vector{Int32},
+    inv_perm::Vector{Int32},
+    tmp::Vector{Int32},
+    touched::Vector{Int32},
+    stamp::Vector{Int32},
+    cur_stamp::Int32,
+    ntouched::Int,
+    goff::Vector{Int},
+    gdom::Vector{Int32},
+    gimg::Vector{Int32},
+    ioff::Vector{Int},
+    idom::Vector{Int32},
+    iimg::Vector{Int32},
+    step::Int,
+)::Int
+    if step > 0
+        return _csr_apply_right_sparse!(
+            perm, inv_perm, tmp, touched, stamp, cur_stamp, ntouched, goff, gdom, gimg, step
+        )
+    else
+        return _csr_apply_right_sparse!(
+            perm,
+            inv_perm,
+            tmp,
+            touched,
+            stamp,
+            cur_stamp,
+            ntouched,
+            ioff,
+            idom,
+            iimg,
+            -step,
+        )
+    end
+end
+
 # Sparse-state sift of `builder.word_ids[1:wlen]` with sign `sgn`, starting at `start_level`.
 # Uses `(sift_perm, sift_inv, sift_touched, sift_stamp)` so each generator step takes
 # `O(|supp(step)|)` with zero dynamic resizing and every base-point lookup is `O(1)`.
@@ -912,36 +1001,22 @@ function _builder_sift_word_and_add!(
     ntouched = 0
 
     @inbounds for idx in 1:wlen
-        step = Int(word_ids[idx])
-        if step > 0
-            ntouched = _csr_apply_right_sparse!(
-                perm,
-                inv_perm,
-                tmp,
-                touched,
-                stamp,
-                cur_stamp,
-                ntouched,
-                goff,
-                gdom,
-                gimg,
-                step,
-            )
-        else
-            ntouched = _csr_apply_right_sparse!(
-                perm,
-                inv_perm,
-                tmp,
-                touched,
-                stamp,
-                cur_stamp,
-                ntouched,
-                ioff,
-                idom,
-                iimg,
-                -step,
-            )
-        end
+        ntouched = _csr_apply_right_sparse_step!(
+            perm,
+            inv_perm,
+            tmp,
+            touched,
+            stamp,
+            cur_stamp,
+            ntouched,
+            goff,
+            gdom,
+            gimg,
+            ioff,
+            idom,
+            iimg,
+            Int(word_ids[idx]),
+        )
     end
 
     @inbounds for lvl in start_level:L
@@ -958,36 +1033,22 @@ function _builder_sift_word_and_add!(
         has_char && (cur_sgn = Int8(cur_sgn * ssign[off + img]))
         cur = img
         while cur != base_pt
-            step = -Int(sgen[off + cur])
-            if step > 0
-                ntouched = _csr_apply_right_sparse!(
-                    perm,
-                    inv_perm,
-                    tmp,
-                    touched,
-                    stamp,
-                    cur_stamp,
-                    ntouched,
-                    goff,
-                    gdom,
-                    gimg,
-                    step,
-                )
-            else
-                ntouched = _csr_apply_right_sparse!(
-                    perm,
-                    inv_perm,
-                    tmp,
-                    touched,
-                    stamp,
-                    cur_stamp,
-                    ntouched,
-                    ioff,
-                    idom,
-                    iimg,
-                    -step,
-                )
-            end
+            ntouched = _csr_apply_right_sparse_step!(
+                perm,
+                inv_perm,
+                tmp,
+                touched,
+                stamp,
+                cur_stamp,
+                ntouched,
+                goff,
+                gdom,
+                gimg,
+                ioff,
+                idom,
+                iimg,
+                -Int(sgen[off + cur]),
+            )
             cur = Int(sprev[off + cur])
         end
     end
@@ -1151,22 +1212,8 @@ function _builder_build_h_orbit_tree!(
         base_pos[Int(builder.base[p])] = Int32(p)
     end
 
-    @inbounds for v in 1:n
-        sgen[off + v] = Int32(0)
-        sprev[off + v] = Int32(0)
-        sdepth[off + v] = Int32(0)
-        smask[off + v] = UInt64(0)
-        has_char && (ssign[off + v] = Int8(0))
-    end
-    @inbounds sgen[off + base_pt] = _BSGS_ROOT_SENTINEL
-    @inbounds sprev[off + base_pt] = Int32(base_pt)
-    @inbounds sdepth[off + base_pt] = Int32(0)
-    @inbounds smask[off + base_pt] = UInt64(0)
-    has_char && (@inbounds ssign[off + base_pt] = Int8(1))
-
+    _builder_reset_schreier_level!(builder, lvl)
     orb = builder.orbit_lists[lvl]
-    empty!(orb)
-    push!(orb, Int32(base_pt))
 
     orbit_reps = Int32[Int32(base_pt)]
     orbit_sizes = Int[1]
@@ -1189,15 +1236,26 @@ function _builder_build_h_orbit_tree!(
                 else
                     _csr_eval(ioff, idom, iimg, n, gen_id, u)
                 end
-                iszero(sgen[off + v]) || continue
-                sgen[off + v] = iszero(dir) ? Int32(gen_id) : Int32(-gen_id)
-                sprev[off + v] = Int32(u)
-                depth_v = depth_u + 1
-                sdepth[off + v] = Int32(depth_v)
-                smask[off + v] = mask_u | gm
-                depth_v > max_depth && (max_depth = depth_v)
-                has_char && (ssign[off + v] = Int8(sgn_u * gs))
-                push!(orb, Int32(v))
+                added_v, max_depth = _builder_schreier_relax!(
+                    sgen,
+                    sprev,
+                    sdepth,
+                    smask,
+                    ssign,
+                    orb,
+                    has_char,
+                    off,
+                    u,
+                    v,
+                    iszero(dir) ? Int32(gen_id) : Int32(-gen_id),
+                    depth_u,
+                    mask_u,
+                    sgn_u,
+                    gs,
+                    gm,
+                    max_depth,
+                )
+                added_v || continue
 
                 # Flood-fill the entire `H`-orbit of `v` using only generators from `(lvl+1):L`.
                 h_start = length(orb)
@@ -1215,36 +1273,37 @@ function _builder_build_h_orbit_tree!(
                         while !iszero(hg)
                             hgs = has_char ? gsign[hg] : Int8(1)
                             hgm = gmask[hg]
-                            hv = _csr_eval(goff, gdom, gimg, n, hg, hu)
-                            if iszero(sgen[off + hv])
-                                sgen[off + hv] = Int32(hg)
-                                sprev[off + hv] = Int32(hu)
-                                dv = d_hu + 1
-                                sdepth[off + hv] = Int32(dv)
-                                smask[off + hv] = m_hu | hgm
-                                dv > max_depth && (max_depth = dv)
-                                has_char && (ssign[off + hv] = Int8(s_hu * hgs))
-                                push!(orb, Int32(hv))
-                                bp = Int(base_pos[hv])
-                                if !iszero(bp) && (iszero(best_bp) || bp < best_bp)
-                                    best_bp = bp
-                                    best_rep = hv
+                            for hdir in 0:1
+                                hv = if iszero(hdir)
+                                    _csr_eval(goff, gdom, gimg, n, hg, hu)
+                                else
+                                    _csr_eval(ioff, idom, iimg, n, hg, hu)
                                 end
-                            end
-                            hv2 = _csr_eval(ioff, idom, iimg, n, hg, hu)
-                            if iszero(sgen[off + hv2])
-                                sgen[off + hv2] = Int32(-hg)
-                                sprev[off + hv2] = Int32(hu)
-                                dv = d_hu + 1
-                                sdepth[off + hv2] = Int32(dv)
-                                smask[off + hv2] = m_hu | hgm
-                                dv > max_depth && (max_depth = dv)
-                                has_char && (ssign[off + hv2] = Int8(s_hu * hgs))
-                                push!(orb, Int32(hv2))
-                                bp = Int(base_pos[hv2])
-                                if !iszero(bp) && (iszero(best_bp) || bp < best_bp)
-                                    best_bp = bp
-                                    best_rep = hv2
+                                added_hv, max_depth = _builder_schreier_relax!(
+                                    sgen,
+                                    sprev,
+                                    sdepth,
+                                    smask,
+                                    ssign,
+                                    orb,
+                                    has_char,
+                                    off,
+                                    hu,
+                                    hv,
+                                    iszero(hdir) ? Int32(hg) : Int32(-hg),
+                                    d_hu,
+                                    m_hu,
+                                    s_hu,
+                                    hgs,
+                                    hgm,
+                                    max_depth,
+                                )
+                                if added_hv
+                                    bp = Int(base_pos[hv])
+                                    if !iszero(bp) && (iszero(best_bp) || bp < best_bp)
+                                        best_bp = bp
+                                        best_rep = hv
+                                    end
                                 end
                             end
                             hg = Int(gnext[hg])
@@ -1294,6 +1353,48 @@ function _builder_prune_level_gens!(builder::_BSGSBuilder, lvl::Int)::Nothing
     return nothing
 end
 
+@inline function _builder_check_schreier_word!(
+    builder::_BSGSBuilder, lvl::Int, pt::Int, gen_id::Int
+)::Int
+    wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_id)
+    if wlen > 0
+        return _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
+    elseif builder.has_character && w_sgn == Int8(-1)
+        builder.vanishes = true
+    end
+    return 0
+end
+
+function _builder_check_level_gens!(builder::_BSGSBuilder, lvl::Int)::Int
+    orb = builder.orbit_lists[lvl]
+    @inbounds for v_idx in 1:length(orb)
+        pt = Int(orb[v_idx])
+        gen_id = Int(builder.level_head[lvl])
+        while !iszero(gen_id)
+            added = _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+            !iszero(added) && return added
+            gen_id = Int(builder.gen_next[gen_id])
+        end
+    end
+    return 0
+end
+
+function _builder_check_deeper_gens!(
+    builder::_BSGSBuilder, lvl::Int, pt::Int, start_k::Int, end_k::Int, smask::UInt64
+)::Int
+    @inbounds for k in start_k:end_k
+        gen_id = Int(builder.level_head[k])
+        while !iszero(gen_id)
+            if !iszero(smask & builder.gen_supp_mask[gen_id])
+                added = _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+                !iszero(added) && return added
+            end
+            gen_id = Int(builder.gen_next[gen_id])
+        end
+    end
+    return 0
+end
+
 # Deterministic Sims Verify + Schreier closure (also verifies `Z_2` character consistency).
 # Verifies levels bottom-up (`L:-1:1`). At each level `lvl` where `H = G^(lvl+1)` is already
 # certified, builds an `H`-orbit-first Schreier tree and checks:
@@ -1309,32 +1410,11 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
             lvl -= 1
             continue
         end
-        added = 0
         off = (lvl - 1) * n
 
         if lvl == L
-            # Bottom level: `H = {1}`, check all `(pt, g)` for `g` in `S_lvl`.
-            v_idx = 1
-            while v_idx <= length(orb) && iszero(added)
-                pt = Int(orb[v_idx])
-                v_idx += 1
-                gen_id = Int(builder.level_head[lvl])
-                while !iszero(gen_id)
-                    wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_id)
-                    if wlen > 0
-                        added = _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
-                        !iszero(added) && break
-                    elseif builder.has_character && w_sgn == Int8(-1)
-                        builder.vanishes = true
-                    end
-                    gen_id = Int(builder.gen_next[gen_id])
-                end
-            end
-            if !iszero(added)
-                lvl = max(added, _builder_num_levels(builder))
-            else
-                lvl -= 1
-            end
+            added = _builder_check_level_gens!(builder, lvl)
+            lvl = !iszero(added) ? max(added, _builder_num_levels(builder)) : (lvl - 1)
             continue
         end
 
@@ -1343,29 +1423,14 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
         orb = builder.orbit_lists[lvl]
 
         # Check (I): Schreier generators for `g` in `S_lvl` (level `lvl` only).
-        v_idx = 1
-        while v_idx <= length(orb) && iszero(added)
-            pt = Int(orb[v_idx])
-            v_idx += 1
-            gen_id = Int(builder.level_head[lvl])
-            while !iszero(gen_id)
-                wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_id)
-                if wlen > 0
-                    added = _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
-                    !iszero(added) && break
-                elseif builder.has_character && w_sgn == Int8(-1)
-                    builder.vanishes = true
-                end
-                gen_id = Int(builder.gen_next[gen_id])
-            end
-        end
+        added = _builder_check_level_gens!(builder, lvl)
 
         # Check (II): For each non-trivial `H`-orbit `O_i` (`i >= 2`), verify either:
         #   - via base swap (`u_{γ_i} * H_{γ_i} * u_{γ_i}^{-1} ⊆ H`) when `γ_i` is already
         #     at or near `lvl + 1`, OR
         #   - directly over `pt in O_i` when `|O_i|` is small or `γ_i` is far down the base.
         if iszero(added)
-            h_orb_off = 2 # `orb[1]` is `base[lvl]`, `O_i` occupies `orb[h_orb_off : h_orb_off + osz - 1]`
+            h_orb_off = 2
             for oi in 2:length(orbit_reps)
                 gamma = Int(orbit_reps[oi])
                 osz = orbit_sizes[oi]
@@ -1392,53 +1457,26 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
                     for j in (p - 1):-1:(lvl + 1)
                         _builder_swap_adjacent!(builder, j)
                     end
-                    smask = builder.schreier_mask[off + gamma]
-                    L_cur = _builder_num_levels(builder)
-                    for k in (lvl + 2):L_cur
-                        gen_id = Int(builder.level_head[k])
-                        while !iszero(gen_id)
-                            if !iszero(smask & builder.gen_supp_mask[gen_id])
-                                wlen, w_sgn = _builder_load_schreier_word!(
-                                    builder, lvl, gamma, gen_id
-                                )
-                                if wlen > 0
-                                    added = _builder_sift_word_and_add!(
-                                        builder, wlen, w_sgn, lvl + 1
-                                    )
-                                    !iszero(added) && break
-                                elseif builder.has_character && w_sgn == Int8(-1)
-                                    builder.vanishes = true
-                                end
-                            end
-                            gen_id = Int(builder.gen_next[gen_id])
-                        end
-                        !iszero(added) && break
-                    end
+                    added = _builder_check_deeper_gens!(
+                        builder,
+                        lvl,
+                        gamma,
+                        lvl + 2,
+                        _builder_num_levels(builder),
+                        builder.schreier_mask[off + gamma],
+                    )
                 else
                     L_cur = _builder_num_levels(builder)
                     for idx in o_start:o_end
                         pt = Int(orb[idx])
-                        smask = builder.schreier_mask[off + pt]
-                        for k in (lvl + 1):L_cur
-                            gen_id = Int(builder.level_head[k])
-                            while !iszero(gen_id)
-                                if !iszero(smask & builder.gen_supp_mask[gen_id])
-                                    wlen, w_sgn = _builder_load_schreier_word!(
-                                        builder, lvl, pt, gen_id
-                                    )
-                                    if wlen > 0
-                                        added = _builder_sift_word_and_add!(
-                                            builder, wlen, w_sgn, lvl + 1
-                                        )
-                                        !iszero(added) && break
-                                    elseif builder.has_character && w_sgn == Int8(-1)
-                                        builder.vanishes = true
-                                    end
-                                end
-                                gen_id = Int(builder.gen_next[gen_id])
-                            end
-                            !iszero(added) && break
-                        end
+                        added = _builder_check_deeper_gens!(
+                            builder,
+                            lvl,
+                            pt,
+                            lvl + 1,
+                            L_cur,
+                            builder.schreier_mask[off + pt],
+                        )
                         !iszero(added) && break
                     end
                 end
@@ -1459,22 +1497,13 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
     return nothing
 end
 
-# Bounded random Schreier + Product Replacement warm-start for deterministic `bsgs`.
-# Runs sparse random Schreier closure first to keep strong generators sparse, then draws
-# bounded PRA words to catch any remaining generators before exact deterministic verification.
-function _builder_random_warmstart!(
-    builder::_BSGSBuilder, init_perms::Vector{Vector{Int32}}, init_signs::Vector{Int8}
-)::Nothing
-    isempty(init_perms) && return nothing
-    n = builder.n
-    batch_budget = max(64, 4 * n)
-    for _ in 1:16
-        _builder_random_schreier_batch!(builder, batch_budget) || break
-    end
-    n >= 16 || return nothing
-
+function _pra_init_bag(
+    builder::_BSGSBuilder,
+    init_perms::Vector{Vector{Int32}},
+    init_signs::Vector{Int8},
+    bag_size::Int,
+)::Tuple{Vector{Vector{Int32}},Vector{Int8}}
     num_init = length(init_perms)
-    bag_size = clamp(2 * num_init, 10, 32)
     bag = Vector{Vector{Int32}}(undef, bag_size)
     bag_sgn = Vector{Int8}(undef, bag_size)
     for idx in 1:bag_size
@@ -1482,10 +1511,18 @@ function _builder_random_warmstart!(
         bag[idx] = copy(init_perms[src])
         bag_sgn[idx] = builder.has_character ? init_signs[src] : Int8(1)
     end
-    work = Vector{Int32}(undef, n)
+    return bag, bag_sgn
+end
 
-    warmup = 2 * bag_size
-    @inbounds for _ in 1:warmup
+@inline function _pra_step!(
+    builder::_BSGSBuilder,
+    bag::Vector{Vector{Int32}},
+    bag_sgn::Vector{Int8},
+    work::Vector{Int32},
+    bag_size::Int,
+)::Int8
+    n = builder.n
+    @inbounds begin
         i = Int(mod(_builder_rand!(builder), UInt64(bag_size))) + 1
         j = Int(mod(_builder_rand!(builder), UInt64(bag_size - 1))) + 1
         j >= i && (j += 1)
@@ -1502,30 +1539,38 @@ function _builder_random_warmstart!(
         end
         copyto!(bi, work)
         builder.has_character && (bag_sgn[i] = Int8(bag_sgn[i] * bag_sgn[j]))
+        return bag_sgn[i]
+    end
+end
+
+# Bounded random Schreier + Product Replacement warm-start for deterministic `bsgs`.
+# Runs sparse random Schreier closure first to keep strong generators sparse, then draws
+# bounded PRA words to catch any remaining generators before exact deterministic verification.
+function _builder_random_warmstart!(
+    builder::_BSGSBuilder, init_perms::Vector{Vector{Int32}}, init_signs::Vector{Int8}
+)::Nothing
+    isempty(init_perms) && return nothing
+    n = builder.n
+    batch_budget = max(64, 4 * n)
+    for _ in 1:16
+        _builder_random_schreier_batch!(builder, batch_budget) || break
+    end
+    n >= 16 || return nothing
+
+    bag_size = clamp(2 * length(init_perms), 10, 32)
+    bag, bag_sgn = _pra_init_bag(builder, init_perms, init_signs, bag_size)
+    work = Vector{Int32}(undef, n)
+
+    for _ in 1:(2 * bag_size)
+        _pra_step!(builder, bag, bag_sgn, work, bag_size)
     end
 
     stale_rounds = 0
     while stale_rounds < 2
         progress = false
-        @inbounds for _ in 1:16
-            i = Int(mod(_builder_rand!(builder), UInt64(bag_size))) + 1
-            j = Int(mod(_builder_rand!(builder), UInt64(bag_size - 1))) + 1
-            j >= i && (j += 1)
-            bi = bag[i]
-            bj = bag[j]
-            if iszero(_builder_rand!(builder) & UInt64(1))
-                for v in 1:n
-                    work[v] = bj[Int(bi[v])]
-                end
-            else
-                for v in 1:n
-                    work[v] = bi[Int(bj[v])]
-                end
-            end
-            copyto!(bi, work)
-            builder.has_character && (bag_sgn[i] = Int8(bag_sgn[i] * bag_sgn[j]))
-            added = _builder_sift_perm_and_add!(builder, work, bag_sgn[i], 1)
-            if !iszero(added)
+        for _ in 1:16
+            sgn = _pra_step!(builder, bag, bag_sgn, work, bag_size)
+            if !iszero(_builder_sift_perm_and_add!(builder, work, sgn, 1))
                 progress = true
             end
         end
@@ -1557,14 +1602,8 @@ function _builder_verify_character!(builder::_BSGSBuilder)::Nothing
                 gen_id = Int(builder.level_head[k])
                 while !iszero(gen_id)
                     if !(is_deeper && iszero(smask & gmask_arr[gen_id]))
-                        wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_id)
-                        if wlen > 0
-                            _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
-                            builder.vanishes && return nothing
-                        elseif w_sgn == Int8(-1)
-                            builder.vanishes = true
-                            return nothing
-                        end
+                        _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+                        builder.vanishes && return nothing
                     end
                     gen_id = Int(builder.gen_next[gen_id])
                 end
@@ -1659,36 +1698,13 @@ function _builder_known_order_closure!(
         )
     end
 
-    # Initialize Product Replacement bag.
+    # Initialize and warm up the Product Replacement bag.
     bag_size = max(10, 2 * num_init)
-    bag = Vector{Vector{Int32}}(undef, bag_size)
-    bag_sgn = Vector{Int8}(undef, bag_size)
-    for idx in 1:bag_size
-        src = mod1(idx, num_init)
-        bag[idx] = copy(init_perms[src])
-        bag_sgn[idx] = builder.has_character ? init_signs[src] : Int8(1)
-    end
+    bag, bag_sgn = _pra_init_bag(builder, init_perms, init_signs, bag_size)
     work = Vector{Int32}(undef, n)
 
-    # Warm up the PRA bag.
-    warmup = 4 * bag_size
-    @inbounds for _ in 1:warmup
-        i = Int(mod(_builder_rand!(builder), UInt64(bag_size))) + 1
-        j = Int(mod(_builder_rand!(builder), UInt64(bag_size - 1))) + 1
-        j >= i && (j += 1)
-        bi = bag[i]
-        bj = bag[j]
-        if iszero(_builder_rand!(builder) & UInt64(1))
-            for v in 1:n
-                work[v] = bj[Int(bi[v])]
-            end
-        else
-            for v in 1:n
-                work[v] = bi[Int(bj[v])]
-            end
-        end
-        copyto!(bi, work)
-        builder.has_character && (bag_sgn[i] = Int8(bag_sgn[i] * bag_sgn[j]))
+    for _ in 1:(4 * bag_size)
+        _pra_step!(builder, bag, bag_sgn, work, bag_size)
     end
 
     stale_rounds = 0
@@ -1698,24 +1714,9 @@ function _builder_known_order_closure!(
         cur_order >= target_order && break
 
         # Draw PRA elements and sift into the partial BSGS.
-        @inbounds for _ in 1:32
-            i = Int(mod(_builder_rand!(builder), UInt64(bag_size))) + 1
-            j = Int(mod(_builder_rand!(builder), UInt64(bag_size - 1))) + 1
-            j >= i && (j += 1)
-            bi = bag[i]
-            bj = bag[j]
-            if iszero(_builder_rand!(builder) & UInt64(1))
-                for v in 1:n
-                    work[v] = bj[Int(bi[v])]
-                end
-            else
-                for v in 1:n
-                    work[v] = bi[Int(bj[v])]
-                end
-            end
-            copyto!(bi, work)
-            builder.has_character && (bag_sgn[i] = Int8(bag_sgn[i] * bag_sgn[j]))
-            added = _builder_sift_perm_and_add!(builder, work, bag_sgn[i], 1)
+        for _ in 1:32
+            sgn = _pra_step!(builder, bag, bag_sgn, work, bag_size)
+            added = _builder_sift_perm_and_add!(builder, work, sgn, 1)
             if !iszero(added)
                 progress = true
                 cur_order = _builder_order(builder)
@@ -2188,14 +2189,17 @@ function _bsgs_coset_rep(
     tmp = Vector{Int32}(undef, n)
     cur = target_pt
     @inbounds while cur != base_pt
-        step = Int(G.schreier_gen[off + cur])
-        if step > 0
-            _csr_apply_left_i32!(perm, tmp, G.gen_offsets, G.gen_domain, G.gen_images, step)
-        else
-            _csr_apply_left_i32!(
-                perm, tmp, G.inv_offsets, G.inv_domain, G.inv_images, -step
-            )
-        end
+        _csr_apply_left_step!(
+            perm,
+            tmp,
+            G.gen_offsets,
+            G.gen_domain,
+            G.gen_images,
+            G.inv_offsets,
+            G.inv_domain,
+            G.inv_images,
+            Int(G.schreier_gen[off + cur]),
+        )
         cur = Int(G.schreier_prev[off + cur])
     end
     sgn = G.has_character ? (@inbounds G.schreier_sign[off + target_pt]) : Int8(1)
@@ -2241,23 +2245,17 @@ function _bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::Permutat
             old_y = Int(G.gen_images[k])
             dense[Int(conj_perm[old_x])] = conj_perm[old_y]
         end
-        for v in 1:n
-            img = Int(dense[v])
-            inv_dense[img] = Int32(v)
-            if img != v
-                push!(new_gen_domain, Int32(v))
-                push!(new_gen_images, Int32(img))
-            end
-        end
-        push!(new_gen_offsets, length(new_gen_domain) + 1)
-        for y in 1:n
-            pre = Int(inv_dense[y])
-            if pre != y
-                push!(new_inv_domain, Int32(y))
-                push!(new_inv_images, Int32(pre))
-            end
-        end
-        push!(new_inv_offsets, length(new_inv_domain) + 1)
+        _csr_append_dense_perm!(
+            new_gen_offsets,
+            new_gen_domain,
+            new_gen_images,
+            new_inv_offsets,
+            new_inv_domain,
+            new_inv_images,
+            dense,
+            inv_dense,
+            n,
+        )
     end
 
     new_sgen = zeros(Int32, L * n)
@@ -2483,23 +2481,17 @@ function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
             # Apply `u_x` on the left (walk up old level `i` from `x` to `b1`).
             cur = x
             while cur != b1
-                step = Int(old_sgen1[cur])
-                if step > 0
-                    _csr_apply_left_i32!(cand_perm, tmp, goff, gdom, gimg, step)
-                else
-                    _csr_apply_left_i32!(cand_perm, tmp, ioff, idom, iimg, -step)
-                end
+                _csr_apply_left_step!(
+                    cand_perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(old_sgen1[cur])
+                )
                 cur = Int(old_sprev1[cur])
             end
             # Apply `w_y` on the left (walk up old level `i + 1` from `y` to `b2`).
             cur = y
             while cur != b2
-                step = Int(old_sgen2[cur])
-                if step > 0
-                    _csr_apply_left_i32!(cand_perm, tmp, goff, gdom, gimg, step)
-                else
-                    _csr_apply_left_i32!(cand_perm, tmp, ioff, idom, iimg, -step)
-                end
+                _csr_apply_left_step!(
+                    cand_perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(old_sgen2[cur])
+                )
                 cur = Int(old_sprev2[cur])
             end
 
@@ -2701,12 +2693,9 @@ function _bsgs_sample_i32!(
         has_char && (sgn = Int8(sgn * ssign[off + pt]))
         cur = pt
         while cur != base_pt
-            step = Int(sgen[off + cur])
-            if step > 0
-                _csr_apply_left_i32!(perm, tmp, goff, gdom, gimg, step)
-            else
-                _csr_apply_left_i32!(perm, tmp, ioff, idom, iimg, -step)
-            end
+            _csr_apply_left_step!(
+                perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(sgen[off + cur])
+            )
             cur = Int(sprev[off + cur])
         end
     end
@@ -2862,24 +2851,17 @@ function _bsgs_prepend_pair_swap(
     new_inv_offsets = copy(sub_G.inv_offsets)
     new_inv_domain = copy(sub_G.inv_domain)
     new_inv_images = copy(sub_G.inv_images)
-    inv_buf = Vector{Int32}(undef, n)
-    @inbounds for x in 1:n
-        img = Int(swap_perm[x])
-        inv_buf[img] = Int32(x)
-        if img != x
-            push!(new_gen_domain, Int32(x))
-            push!(new_gen_images, Int32(img))
-        end
-    end
-    push!(new_gen_offsets, length(new_gen_domain) + 1)
-    @inbounds for y in 1:n
-        pre = Int(inv_buf[y])
-        if pre != y
-            push!(new_inv_domain, Int32(y))
-            push!(new_inv_images, Int32(pre))
-        end
-    end
-    push!(new_inv_offsets, length(new_inv_domain) + 1)
+    _csr_append_dense_perm!(
+        new_gen_offsets,
+        new_gen_domain,
+        new_gen_images,
+        new_inv_offsets,
+        new_inv_domain,
+        new_inv_images,
+        swap_perm,
+        Vector{Int32}(undef, n),
+        n,
+    )
     swap_id = length(new_gen_offsets) - 1
 
     new_gen_next = copy(sub_G.gen_next)
@@ -3043,29 +3025,6 @@ end
 
 # --- Exact uniform random sampling along the stabilizer chain ---
 
-@inline function _csr_apply_right_int!(
-    out::Vector{Int},
-    offsets::Vector{Int},
-    domain::Vector{Int32},
-    images::Vector{Int32},
-    n::Int,
-    gen_id::Int,
-)::Nothing
-    @inbounds lo = offsets[gen_id]
-    @inbounds hi = offsets[gen_id + 1] - 1
-    lo > hi && return nothing
-    if hi - lo + 1 == n
-        @inbounds for v in 1:n
-            out[v] = Int(images[lo + out[v] - 1])
-        end
-        return nothing
-    end
-    @inbounds for v in 1:n
-        out[v] = _csr_eval(offsets, domain, images, n, gen_id, out[v])
-    end
-    return nothing
-end
-
 # Replaces `out` with `u_1^{-1} * ... * u_L^{-1} = (u_L * ... * u_1)^{-1}`, where each
 # coset representative `u_lvl` is sampled uniformly and independently along the stabilizer chain.
 # Since inversion is a bijection on `G`, `out` is uniformly distributed on `G` with 0 B allocations.
@@ -3106,9 +3065,9 @@ function _bsgs_rand_perm!(
         while cur != base_pt
             step = Int(sgen[off + cur])
             if step > 0
-                _csr_apply_right_int!(out, ioff, idom, iimg, n, step)
+                _csr_apply_right!(out, ioff, idom, iimg, n, step)
             else
-                _csr_apply_right_int!(out, goff, gdom, gimg, n, -step)
+                _csr_apply_right!(out, goff, gdom, gimg, n, -step)
             end
             cur = Int(sprev[off + cur])
         end

@@ -72,46 +72,29 @@ function _has_low_degree_diversity!(
     tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
 )::Bool where {D}
     offsets = g.offsets
+    deg = tw.class_size
+    if !D
+        length(deg) < n && resize!(deg, n)
+        @inbounds for v in 1:n
+            deg[v] = 0
+        end
+        targets = g.targets
+        @inbounds for u in 1:n
+            lo = offsets[u]
+            hi = offsets[u + 1] - 1
+            deg[u] += hi - lo + 1
+            for idx in lo:hi
+                v = targets[idx]
+                v != u && (deg[v] += 1)
+            end
+        end
+    end
     d1 = -1
     d2 = -1
     d3 = -1
     d4 = -1
-    if D
-        @inbounds for v in 1:n
-            d = offsets[v + 1] - offsets[v]
-            if d == d1 || d == d2 || d == d3 || d == d4
-                continue
-            elseif d1 == -1
-                d1 = d
-            elseif d2 == -1
-                d2 = d
-            elseif d3 == -1
-                d3 = d
-            elseif d4 == -1
-                d4 = d
-            else
-                return false
-            end
-        end
-        return true
-    end
-    deg = tw.class_size
-    length(deg) < n && resize!(deg, n)
     @inbounds for v in 1:n
-        deg[v] = 0
-    end
-    targets = g.targets
-    @inbounds for u in 1:n
-        lo = offsets[u]
-        hi = offsets[u + 1] - 1
-        deg[u] += hi - lo + 1
-        for idx in lo:hi
-            v = targets[idx]
-            v != u && (deg[v] += 1)
-        end
-    end
-    @inbounds for v in 1:n
-        d = deg[v]
+        d = D ? (offsets[v + 1] - offsets[v]) : deg[v]
         if d == d1 || d == d2 || d == d3 || d == d4
             continue
         elseif d1 == -1
@@ -185,27 +168,7 @@ end
     end
 end
 
-@inline function _twin_false_hash(
-    colors::Vector{Int},
-    has_loop::Vector{UInt8},
-    out_xor::Vector{UInt64},
-    in_xor::Vector{UInt64},
-    u::Int,
-    directed::Bool,
-)::UInt64
-    @inbounds begin
-        h = _splitmix64(
-            out_xor[u] ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
-            (UInt64(has_loop[u]) << 63),
-        )
-        if directed
-            h ⊻= _splitmix64(in_xor[u] ⊻ 0xbf58476d1ce4e5b9)
-        end
-        return h
-    end
-end
-
-@inline function _twin_true_hash(
+@inline function _twin_sig_hash(
     colors::Vector{Int},
     has_loop::Vector{UInt8},
     out_xor::Vector{UInt64},
@@ -213,9 +176,10 @@ end
     vhash::Vector{UInt64},
     u::Int,
     directed::Bool,
-)::UInt64
+    ::Val{IS_TRUE},
+)::UInt64 where {IS_TRUE}
     @inbounds begin
-        ku = vhash[u]
+        ku = IS_TRUE ? vhash[u] : UInt64(0)
         h = _splitmix64(
             (out_xor[u] ⊻ ku) ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
@@ -334,7 +298,53 @@ end
     return _twin_next_stamp_block!(tw, n, 1)
 end
 
-@noinline function _verify_false_twin(
+@inline function _twin_verify_adj_list(
+    adj_off::Vector{Int},
+    adj_t::Vector{Int},
+    stamp::Vector{Int},
+    u::Int,
+    v::Int,
+    deg_u::Int,
+    s_match::Int,
+    s_both::Int,
+    directed::Bool,
+    ::Val{IS_TRUE},
+)::Bool where {IS_TRUE}
+    @inbounds begin
+        lo = adj_off[v]
+        hi = adj_off[v + 1] - 1
+        (hi - lo + 1) == deg_u || return false
+        if IS_TRUE
+            saw_u = false
+            for idx in lo:hi
+                x = adj_t[idx]
+                if x == u
+                    saw_u = true
+                else
+                    sx = stamp[x]
+                    if directed
+                        (sx == s_match || sx == s_both) || return false
+                    else
+                        sx == s_match || return false
+                    end
+                end
+            end
+            return saw_u
+        else
+            for idx in lo:hi
+                sx = stamp[adj_t[idx]]
+                if directed
+                    (sx == s_match || sx == s_both) || return false
+                else
+                    sx == s_match || return false
+                end
+            end
+            return true
+        end
+    end
+end
+
+@noinline function _verify_twin(
     tw::TwinScratch,
     u::Int,
     v::Int,
@@ -344,103 +354,207 @@ end
     s_in::Int,
     s_both::Int,
     directed::Bool,
-)::Bool
-    out_off = tw.adj_out_offsets
-    out_t = tw.adj_out_targets
+    ::Val{IS_TRUE},
+)::Bool where {IS_TRUE}
     stamp = tw.stamp
-    @inbounds begin
-        lo = out_off[v]
-        hi = out_off[v + 1] - 1
-        (hi - lo + 1) == deg_u_out || return false
-        sv = stamp[v]
+    @inbounds sv = stamp[v]
+    if IS_TRUE
+        (directed ? sv == s_both : sv == s_out) || return false
+    else
         if directed
-            (sv == s_out || sv == s_both) && return false
-            for idx in lo:hi
-                sx = stamp[out_t[idx]]
-                (sx == s_out || sx == s_both) || return false
-            end
-            in_off = tw.adj_in_offsets
-            in_t = tw.adj_in_targets
-            ilo = in_off[v]
-            ihi = in_off[v + 1] - 1
-            (ihi - ilo + 1) == deg_u_in || return false
-            (sv == s_in || sv == s_both) && return false
-            for idx in ilo:ihi
-                sx = stamp[in_t[idx]]
-                (sx == s_in || sx == s_both) || return false
-            end
+            (sv == s_out || sv == s_in || sv == s_both) && return false
         else
             sv == s_out && return false
-            for idx in lo:hi
-                stamp[out_t[idx]] == s_out || return false
-            end
         end
+    end
+    _twin_verify_adj_list(
+        tw.adj_out_offsets,
+        tw.adj_out_targets,
+        stamp,
+        u,
+        v,
+        deg_u_out,
+        s_out,
+        s_both,
+        directed,
+        Val(IS_TRUE),
+    ) || return false
+    if directed
+        _twin_verify_adj_list(
+            tw.adj_in_offsets,
+            tw.adj_in_targets,
+            stamp,
+            u,
+            v,
+            deg_u_in,
+            s_in,
+            s_both,
+            true,
+            Val(IS_TRUE),
+        ) || return false
     end
     return true
 end
 
-@noinline function _verify_true_twin(
+function _detect_twins_pass!(
     tw::TwinScratch,
-    u::Int,
-    v::Int,
-    deg_u_out::Int,
-    deg_u_in::Int,
-    s_out::Int,
-    s_in::Int,
-    s_both::Int,
+    colors::Vector{Int},
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
     directed::Bool,
-)::Bool
+    ht_size::Int,
+    ht_mask::UInt64,
+    adj_built::Bool,
+    q::Int,
+    ::Val{IS_TRUE},
+)::Tuple{Bool,Int} where {IS_TRUE}
+    has_loop = tw.has_loop
+    out_xor = tw.out_xor
+    in_xor = tw.in_xor
+    vhash = tw.vhash
+    ht_head = tw.ht_head
+    ht_next = tw.ht_next
+    v_class = tw.v_class
+    fill!(view(ht_head, 1:ht_size), 0)
+
+    has_cand = false
+    @inbounds for u in 1:n
+        (IS_TRUE && adj_built && !iszero(v_class[u])) && continue
+        h = _twin_sig_hash(
+            colors, has_loop, out_xor, in_xor, vhash, u, directed, Val(IS_TRUE)
+        )
+        slot = Int(h & ht_mask) + 1
+        head = ht_head[slot]
+        if !iszero(head) && !has_cand
+            cu = colors[u]
+            lu = has_loop[u]
+            ku = IS_TRUE ? vhash[u] : UInt64(0)
+            oxu = out_xor[u] ⊻ ku
+            ixu = directed ? (in_xor[u] ⊻ ku) : UInt64(0)
+            w = head
+            while !iszero(w)
+                kw = IS_TRUE ? vhash[w] : UInt64(0)
+                if colors[w] == cu &&
+                    has_loop[w] == lu &&
+                    (out_xor[w] ⊻ kw) == oxu &&
+                    (!directed || (in_xor[w] ⊻ kw) == ixu)
+                    has_cand = true
+                    break
+                end
+                w = ht_next[w]
+            end
+        end
+        ht_next[u] = head
+        ht_head[slot] = u
+    end
+
+    has_cand || return (adj_built, q)
+
+    if !adj_built
+        _twin_build_full_adj!(tw, offsets, targets, n, directed)
+        adj_built = true
+        resize!(v_class, n)
+        fill!(view(v_class, 1:n), 0)
+        if length(tw.stamp) < n
+            resize!(tw.stamp, n)
+            fill!(tw.stamp, 0)
+            tw.stamp_val = 0
+        end
+        empty!(tw.class_rep)
+        empty!(tw.class_type)
+    end
     out_off = tw.adj_out_offsets
     out_t = tw.adj_out_targets
+    in_off = tw.adj_in_offsets
+    in_t = tw.adj_in_targets
     stamp = tw.stamp
-    @inbounds begin
-        lo = out_off[v]
-        hi = out_off[v + 1] - 1
-        (hi - lo + 1) == deg_u_out || return false
-        if directed
-            stamp[v] == s_both || return false
-            saw_u = false
-            for idx in lo:hi
-                x = out_t[idx]
-                if x == u
-                    saw_u = true
-                else
-                    sx = stamp[x]
-                    (sx == s_out || sx == s_both) || return false
+    class_tag = IS_TRUE ? UInt8(2) : UInt8(1)
+
+    @inbounds for slot in 1:ht_size
+        u = ht_head[slot]
+        iszero(u) && continue
+        iszero(ht_next[u]) && continue
+        while !iszero(u)
+            if iszero(v_class[u])
+                cu = colors[u]
+                lu = has_loop[u]
+                ku = IS_TRUE ? vhash[u] : UInt64(0)
+                oxu = out_xor[u] ⊻ ku
+                ixu = directed ? (in_xor[u] ⊻ ku) : UInt64(0)
+                w = ht_next[u]
+                any_match = false
+                while !iszero(w)
+                    kw = IS_TRUE ? vhash[w] : UInt64(0)
+                    if iszero(v_class[w]) &&
+                        colors[w] == cu &&
+                        has_loop[w] == lu &&
+                        (out_xor[w] ⊻ kw) == oxu &&
+                        (!directed || (in_xor[w] ⊻ kw) == ixu)
+                        any_match = true
+                        break
+                    end
+                    w = ht_next[w]
+                end
+                if any_match
+                    s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
+                    lo = out_off[u]
+                    hi = out_off[u + 1] - 1
+                    deg_u_out = hi - lo + 1
+                    for idx in lo:hi
+                        stamp[out_t[idx]] = s_out
+                    end
+                    s_in = 0
+                    s_both = 0
+                    deg_u_in = 0
+                    if directed
+                        s_in = s_out + 1
+                        s_both = s_out + 2
+                        ilo = in_off[u]
+                        ihi = in_off[u + 1] - 1
+                        deg_u_in = ihi - ilo + 1
+                        for idx in ilo:ihi
+                            x = in_t[idx]
+                            stamp[x] = stamp[x] == s_out ? s_both : s_in
+                        end
+                    end
+                    cid = 0
+                    while !iszero(w)
+                        kw = IS_TRUE ? vhash[w] : UInt64(0)
+                        if iszero(v_class[w]) &&
+                            colors[w] == cu &&
+                            has_loop[w] == lu &&
+                            (out_xor[w] ⊻ kw) == oxu &&
+                            (!directed || (in_xor[w] ⊻ kw) == ixu) &&
+                            _verify_twin(
+                                tw,
+                                u,
+                                w,
+                                deg_u_out,
+                                deg_u_in,
+                                s_out,
+                                s_in,
+                                s_both,
+                                directed,
+                                Val(IS_TRUE),
+                            )
+                            if iszero(cid)
+                                q += 1
+                                cid = q
+                                v_class[u] = cid
+                                push!(tw.class_rep, u)
+                                push!(tw.class_type, class_tag)
+                            end
+                            v_class[w] = cid
+                        end
+                        w = ht_next[w]
+                    end
                 end
             end
-            saw_u || return false
-            in_off = tw.adj_in_offsets
-            in_t = tw.adj_in_targets
-            ilo = in_off[v]
-            ihi = in_off[v + 1] - 1
-            (ihi - ilo + 1) == deg_u_in || return false
-            saw_u_in = false
-            for idx in ilo:ihi
-                x = in_t[idx]
-                if x == u
-                    saw_u_in = true
-                else
-                    sx = stamp[x]
-                    (sx == s_in || sx == s_both) || return false
-                end
-            end
-            saw_u_in || return false
-        else
-            stamp[v] == s_out || return false
-            saw_u = false
-            for idx in lo:hi
-                x = out_t[idx]
-                if x == u
-                    saw_u = true
-                elseif stamp[x] != s_out
-                    return false
-                end
-            end
-            saw_u || return false
+            u = ht_next[u]
         end
     end
-    return true
+    return (adj_built, q)
 end
 
 # Detects exact true/false twin equivalence classes in O(n + m).
@@ -514,273 +628,18 @@ end
 
     ht_size = 1 << (64 - leading_zeros(max(2 * n - 1, 1)))
     ht_mask = UInt64(ht_size - 1)
-    ht_head = tw.ht_head
-    ht_next = tw.ht_next
-    resize!(ht_head, ht_size)
-    resize!(ht_next, n)
-    fill!(view(ht_head, 1:ht_size), 0)
+    resize!(tw.ht_head, ht_size)
+    resize!(tw.ht_next, n)
 
-    has_false_cand = false
-    @inbounds for u in 1:n
-        h = _twin_false_hash(colors, has_loop, out_xor, in_xor, u, directed)
-        slot = Int(h & ht_mask) + 1
-        head = ht_head[slot]
-        if !iszero(head) && !has_false_cand
-            cu = colors[u]
-            lu = has_loop[u]
-            oxu = out_xor[u]
-            ixu = directed ? in_xor[u] : UInt64(0)
-            w = head
-            while !iszero(w)
-                if colors[w] == cu &&
-                    has_loop[w] == lu &&
-                    out_xor[w] == oxu &&
-                    (!directed || in_xor[w] == ixu)
-                    has_false_cand = true
-                    break
-                end
-                w = ht_next[w]
-            end
-        end
-        ht_next[u] = head
-        ht_head[slot] = u
-    end
-
-    adj_built = false
-    v_class = tw.v_class
-    q = 0
-
-    if has_false_cand
-        _twin_build_full_adj!(tw, offsets, targets, n, directed)
-        adj_built = true
-        resize!(v_class, n)
-        fill!(view(v_class, 1:n), 0)
-        if length(tw.stamp) < n
-            resize!(tw.stamp, n)
-            fill!(tw.stamp, 0)
-            tw.stamp_val = 0
-        end
-        empty!(tw.class_rep)
-        empty!(tw.class_type)
-        out_off = tw.adj_out_offsets
-        out_t = tw.adj_out_targets
-        in_off = tw.adj_in_offsets
-        in_t = tw.adj_in_targets
-        stamp = tw.stamp
-
-        @inbounds for slot in 1:ht_size
-            u = ht_head[slot]
-            iszero(u) && continue
-            iszero(ht_next[u]) && continue
-            while !iszero(u)
-                if iszero(v_class[u])
-                    cu = colors[u]
-                    lu = has_loop[u]
-                    oxu = out_xor[u]
-                    ixu = directed ? in_xor[u] : UInt64(0)
-                    # Check whether any later vertex in the chain shares the exact XOR signature.
-                    w = ht_next[u]
-                    any_match = false
-                    while !iszero(w)
-                        if iszero(v_class[w]) &&
-                            colors[w] == cu &&
-                            has_loop[w] == lu &&
-                            out_xor[w] == oxu &&
-                            (!directed || in_xor[w] == ixu)
-                            any_match = true
-                            break
-                        end
-                        w = ht_next[w]
-                    end
-                    if any_match
-                        s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
-                        lo = out_off[u]
-                        hi = out_off[u + 1] - 1
-                        deg_u_out = hi - lo + 1
-                        for idx in lo:hi
-                            stamp[out_t[idx]] = s_out
-                        end
-                        s_in = 0
-                        s_both = 0
-                        deg_u_in = 0
-                        if directed
-                            s_in = s_out + 1
-                            s_both = s_out + 2
-                            ilo = in_off[u]
-                            ihi = in_off[u + 1] - 1
-                            deg_u_in = ihi - ilo + 1
-                            for idx in ilo:ihi
-                                x = in_t[idx]
-                                stamp[x] = stamp[x] == s_out ? s_both : s_in
-                            end
-                        end
-                        cid = 0
-                        while !iszero(w)
-                            if iszero(v_class[w]) &&
-                                colors[w] == cu &&
-                                has_loop[w] == lu &&
-                                out_xor[w] == oxu &&
-                                (!directed || in_xor[w] == ixu) &&
-                                _verify_false_twin(
-                                    tw,
-                                    u,
-                                    w,
-                                    deg_u_out,
-                                    deg_u_in,
-                                    s_out,
-                                    s_in,
-                                    s_both,
-                                    directed,
-                                )
-                                if iszero(cid)
-                                    q += 1
-                                    cid = q
-                                    v_class[u] = cid
-                                    push!(tw.class_rep, u)
-                                    push!(tw.class_type, UInt8(1))
-                                end
-                                v_class[w] = cid
-                            end
-                            w = ht_next[w]
-                        end
-                    end
-                end
-                u = ht_next[u]
-            end
-        end
-    end
-
-    # True-twin pass over all vertices not already in a non-trivial false-twin class.
-    fill!(view(ht_head, 1:ht_size), 0)
-    has_true_cand = false
-    @inbounds for u in 1:n
-        (adj_built && !iszero(v_class[u])) && continue
-        h = _twin_true_hash(colors, has_loop, out_xor, in_xor, vhash, u, directed)
-        slot = Int(h & ht_mask) + 1
-        head = ht_head[slot]
-        if !iszero(head) && !has_true_cand
-            cu = colors[u]
-            lu = has_loop[u]
-            cxu = out_xor[u] ⊻ vhash[u]
-            cixu = directed ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
-            w = head
-            while !iszero(w)
-                if colors[w] == cu &&
-                    has_loop[w] == lu &&
-                    (out_xor[w] ⊻ vhash[w]) == cxu &&
-                    (!directed || (in_xor[w] ⊻ vhash[w]) == cixu)
-                    has_true_cand = true
-                    break
-                end
-                w = ht_next[w]
-            end
-        end
-        ht_next[u] = head
-        ht_head[slot] = u
-    end
-
-    if has_true_cand
-        if !adj_built
-            _twin_build_full_adj!(tw, offsets, targets, n, directed)
-            adj_built = true
-            resize!(v_class, n)
-            fill!(view(v_class, 1:n), 0)
-            if length(tw.stamp) < n
-                resize!(tw.stamp, n)
-                fill!(tw.stamp, 0)
-                tw.stamp_val = 0
-            end
-            empty!(tw.class_rep)
-            empty!(tw.class_type)
-        end
-        out_off = tw.adj_out_offsets
-        out_t = tw.adj_out_targets
-        in_off = tw.adj_in_offsets
-        in_t = tw.adj_in_targets
-        stamp = tw.stamp
-
-        @inbounds for slot in 1:ht_size
-            u = ht_head[slot]
-            iszero(u) && continue
-            iszero(ht_next[u]) && continue
-            while !iszero(u)
-                if iszero(v_class[u])
-                    cu = colors[u]
-                    lu = has_loop[u]
-                    cxu = out_xor[u] ⊻ vhash[u]
-                    cixu = directed ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
-                    w = ht_next[u]
-                    any_match = false
-                    while !iszero(w)
-                        if iszero(v_class[w]) &&
-                            colors[w] == cu &&
-                            has_loop[w] == lu &&
-                            (out_xor[w] ⊻ vhash[w]) == cxu &&
-                            (!directed || (in_xor[w] ⊻ vhash[w]) == cixu)
-                            any_match = true
-                            break
-                        end
-                        w = ht_next[w]
-                    end
-                    if any_match
-                        s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
-                        lo = out_off[u]
-                        hi = out_off[u + 1] - 1
-                        deg_u_out = hi - lo + 1
-                        for idx in lo:hi
-                            stamp[out_t[idx]] = s_out
-                        end
-                        s_in = 0
-                        s_both = 0
-                        deg_u_in = 0
-                        if directed
-                            s_in = s_out + 1
-                            s_both = s_out + 2
-                            ilo = in_off[u]
-                            ihi = in_off[u + 1] - 1
-                            deg_u_in = ihi - ilo + 1
-                            for idx in ilo:ihi
-                                x = in_t[idx]
-                                stamp[x] = stamp[x] == s_out ? s_both : s_in
-                            end
-                        end
-                        cid = 0
-                        while !iszero(w)
-                            if iszero(v_class[w]) &&
-                                colors[w] == cu &&
-                                has_loop[w] == lu &&
-                                (out_xor[w] ⊻ vhash[w]) == cxu &&
-                                (!directed || (in_xor[w] ⊻ vhash[w]) == cixu) &&
-                                _verify_true_twin(
-                                    tw,
-                                    u,
-                                    w,
-                                    deg_u_out,
-                                    deg_u_in,
-                                    s_out,
-                                    s_in,
-                                    s_both,
-                                    directed,
-                                )
-                                if iszero(cid)
-                                    q += 1
-                                    cid = q
-                                    v_class[u] = cid
-                                    push!(tw.class_rep, u)
-                                    push!(tw.class_type, UInt8(2))
-                                end
-                                v_class[w] = cid
-                            end
-                            w = ht_next[w]
-                        end
-                    end
-                end
-                u = ht_next[u]
-            end
-        end
-    end
+    adj_built, q = _detect_twins_pass!(
+        tw, colors, offsets, targets, n, directed, ht_size, ht_mask, false, 0, Val(false)
+    )
+    adj_built, q = _detect_twins_pass!(
+        tw, colors, offsets, targets, n, directed, ht_size, ht_mask, adj_built, q, Val(true)
+    )
 
     iszero(q) && return n
+    v_class = tw.v_class
 
     @inbounds for u in 1:n
         if iszero(v_class[u])

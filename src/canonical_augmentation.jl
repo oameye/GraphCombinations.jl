@@ -1119,6 +1119,31 @@ end
 
 # --- Zero-allocation CSR builders for active subgraph and full graph ---
 
+function _sort_csr_rows!(
+    offsets::Vector{Int}, targets::Vector{Int}, ec::Vector{Int}, mult::Vector{Int}, n::Int
+)::Nothing
+    @inbounds for u in 1:n
+        lo = offsets[u]
+        hi = offsets[u + 1] - 1
+        for i in (lo + 1):hi
+            t = targets[i]
+            c = ec[i]
+            m = mult[i]
+            j = i - 1
+            while j >= lo && (targets[j] > t || (targets[j] == t && ec[j] > c))
+                targets[j + 1] = targets[j]
+                ec[j + 1] = ec[j]
+                mult[j + 1] = mult[j]
+                j -= 1
+            end
+            targets[j + 1] = t
+            ec[j + 1] = c
+            mult[j + 1] = m
+        end
+    end
+    return nothing
+end
+
 function _build_active_graph!(
     ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
 )::ColoredMultigraph{D} where {D}
@@ -1172,26 +1197,7 @@ function _build_active_graph!(
         act_mult[p] = e_mult[i]
         act_cursor[src] = p + 1
     end
-    # Sort each row by (target, edge_color) ascending.
-    @inbounds for a in 1:na
-        lo = act_offsets[a]
-        hi = act_offsets[a + 1] - 1
-        for i in (lo + 1):hi
-            t = act_targets[i]
-            c = act_ec[i]
-            m = act_mult[i]
-            j = i - 1
-            while j >= lo && (act_targets[j] > t || (act_targets[j] == t && act_ec[j] > c))
-                act_targets[j + 1] = act_targets[j]
-                act_ec[j + 1] = act_ec[j]
-                act_mult[j + 1] = act_mult[j]
-                j -= 1
-            end
-            act_targets[j + 1] = t
-            act_ec[j + 1] = c
-            act_mult[j + 1] = m
-        end
-    end
+    _sort_csr_rows!(act_offsets, act_targets, act_ec, act_mult, na)
     return ColoredMultigraph{D}(
         act_colors, act_offsets, act_targets, act_ec, act_mult, ws.num_edges
     )
@@ -1233,28 +1239,7 @@ function _build_full_graph!(
         full_mult[p] = e_mult[i]
         full_cursor[u] = p + 1
     end
-    if sorted
-        @inbounds for u in 1:n
-            lo = full_offsets[u]
-            hi = full_offsets[u + 1] - 1
-            for i in (lo + 1):hi
-                t = full_targets[i]
-                c = full_ec[i]
-                m = full_mult[i]
-                j = i - 1
-                while j >= lo &&
-                      (full_targets[j] > t || (full_targets[j] == t && full_ec[j] > c))
-                    full_targets[j + 1] = full_targets[j]
-                    full_ec[j + 1] = full_ec[j]
-                    full_mult[j + 1] = full_mult[j]
-                    j -= 1
-                end
-                full_targets[j + 1] = t
-                full_ec[j + 1] = c
-                full_mult[j + 1] = m
-            end
-        end
-    end
+    sorted && _sort_csr_rows!(full_offsets, full_targets, full_ec, full_mult, n)
     return ColoredMultigraph{D}(
         spec.problem_colors, full_offsets, full_targets, full_ec, full_mult, ws.num_edges
     )
@@ -1369,39 +1354,12 @@ function _prune_partial_bridge_free(
     n <= 1 && return false
     m, _ = _prepare_partial_interior!(scratch, g, remaining_degrees, boundary_vertices)
     m <= 1 && return false
-
-    vmap = scratch.vmap
-    is_attached = scratch.is_attached
-    has_super = false
-    @inbounds for v in 1:n
-        if vmap[v] != 0 && (is_attached[v] || remaining_degrees[v] > 0)
-            has_super = true
-            break
-        end
-    end
-    has_super || return false
-
-    m_super = 1
-    @inbounds for v in 1:n
-        vmap[v] == 0 && continue
-        if is_attached[v] || remaining_degrees[v] > 0
-            vmap[v] = 1
-        else
-            m_super += 1
-            vmap[v] = m_super
-        end
-    end
-    m_super <= 1 && return false
-
+    has_super, m_super = _contract_supervertex!(
+        Val(:attached_or_open), scratch, n, remaining_degrees
+    )
+    (has_super && m_super > 1) || return false
     _build_mapped_undirected_csr!(scratch, g, m_super)
-    visited_count = _dfs_cover_analysis!(scratch, m_super; all_components=false)
-    visited_count == m_super || return true
-    order = scratch.order
-    cover_count = scratch.cover_count
-    @inbounds for idx in 2:m_super
-        cover_count[order[idx]] == 0 && return true
-    end
-    return false
+    return !_dfs_is_bridgeless!(scratch, m_super)
 end
 
 function _in_flight_prune!(
@@ -1748,97 +1706,44 @@ function _matching_sign_at_leaf(
     return iseven(total_e - cycles) ? 1 : -1
 end
 
-function _emit_leaf!(
-    sink::F,
-    ws::_AugmentationWorkspace{false},
-    spec::_EdgeProblemSpec{false},
+@inline function _build_leaf_result(
     ::_UndirectedEmitter,
-)::Nothing where {F}
-    g_leaf = _build_full_graph!(ws, spec; sorted=true)
-    if spec.has_constraints
-        satisfies_constraints(
-            ws.pruning_scratch,
-            g_leaf,
-            spec.constraints;
-            boundary_vertices=spec.boundary_vertices,
-        ) || return nothing
-    end
-    c_leaf = canonicalize!(ws.canon_ws, g_leaf)
-    canon_g = canonical_form(g_leaf, c_leaf)
-    sym_f = _symmetry_factor_from_canon(g_leaf, c_leaf)
-    weight, remainder = divrem(spec.combinatoric, sym_f)
-    iszero(remainder) ||
-        error("Internal error: symmetry factor does not divide combinatoric factor.")
-    sink(GeneratedGraph{ColoredGraph,BigInt,Nothing}(canon_g, weight, nothing))
-    return nothing
+    ::_AugmentationWorkspace{false},
+    ::_EdgeProblemSpec{false},
+    canon_g::ColoredGraph,
+    mult::BigInt,
+)
+    return GeneratedGraph{ColoredGraph,BigInt,Nothing}(canon_g, mult, nothing)
 end
 
-function _emit_leaf!(
-    sink::F,
+@inline function _build_leaf_result(
+    ::Union{_PortMultEmitter,_PrunedPortEmitter},
     ws::_AugmentationWorkspace{true},
     spec::_EdgeProblemSpec{true},
-    ::_PortMultEmitter,
-)::Nothing where {F}
-    g_leaf = _build_full_graph!(ws, spec; sorted=true)
-    if spec.has_constraints
-        satisfies_constraints(
-            ws.pruning_scratch,
-            g_leaf,
-            spec.constraints;
-            boundary_vertices=spec.boundary_vertices,
-        ) || return nothing
-    end
-    c_leaf = canonicalize!(ws.canon_ws, g_leaf)
-    canon_g = canonical_form(g_leaf, c_leaf)
-    sym_f = _symmetry_factor_from_canon(g_leaf, c_leaf)
-    weight, remainder = divrem(spec.combinatoric, sym_f)
-    iszero(remainder) ||
-        error("Internal error: symmetry factor does not divide combinatoric factor.")
-    pedges = _materialize_port_edges(ws, spec)
-    sink(
-        GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
-            canon_g, weight, pedges
-        ),
+    canon_g::ColoredDiGraph,
+    mult::BigInt,
+)
+    return GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
+        canon_g, mult, _materialize_port_edges(ws, spec)
     )
-    return nothing
 end
 
-function _emit_leaf!(
-    sink::F,
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
-    emitter::_PrunedPortEmitter,
-)::Nothing where {F}
-    g_leaf = _build_full_graph!(ws, spec; sorted=true)
-    if spec.has_constraints
-        satisfies_constraints(
-            ws.pruning_scratch,
-            g_leaf,
-            spec.constraints;
-            boundary_vertices=spec.boundary_vertices,
-        ) || return nothing
-    end
-    c_leaf = canonicalize!(ws.canon_ws, g_leaf)
-    canon_g = canonical_form(g_leaf, c_leaf)
-    sym_f = _symmetry_factor_from_canon(g_leaf, c_leaf)
-    weight, remainder = divrem(spec.combinatoric, sym_f)
-    iszero(remainder) ||
-        error("Internal error: symmetry factor does not divide combinatoric factor.")
-    pedges = _materialize_port_edges(ws, spec)
-    sink(
-        GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
-            canon_g, weight, pedges
-        ),
-    )
-    return nothing
-end
-
-function _emit_leaf!(
-    sink::F,
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
+@inline function _build_leaf_result(
     emitter::_MatchingSignsEmitter,
-)::Nothing where {F}
+    ws::_AugmentationWorkspace{true},
+    spec::_EdgeProblemSpec{true},
+    canon_g::ColoredDiGraph,
+    mult::BigInt,
+)
+    sgn = _matching_sign_at_leaf(ws, spec, emitter)
+    return GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
+        canon_g, sgn < 0 ? -mult : mult, _materialize_port_edges(ws, spec)
+    )
+end
+
+function _emit_leaf!(
+    sink::F, ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, emitter::E
+)::Nothing where {F,D,E}
     g_leaf = _build_full_graph!(ws, spec; sorted=true)
     if spec.has_constraints
         satisfies_constraints(
@@ -1854,14 +1759,7 @@ function _emit_leaf!(
     mult, remainder = divrem(spec.combinatoric, sym_f)
     iszero(remainder) ||
         error("Internal error: symmetry factor does not divide combinatoric factor.")
-    sgn = _matching_sign_at_leaf(ws, spec, emitter)
-    weight = sgn < 0 ? -mult : mult
-    pedges = _materialize_port_edges(ws, spec)
-    sink(
-        GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
-            canon_g, weight, pedges
-        ),
-    )
+    sink(_build_leaf_result(emitter, ws, spec, canon_g, mult))
     return nothing
 end
 
@@ -2364,98 +2262,47 @@ Base.@constprop :aggressive function foreach_graph(
     )
 end
 
-Base.@constprop :aggressive function foreach_graph(
+Base.@constprop :aggressive function _run_port_transport!(
     f::F,
-    p::PortMatching,
-    connectivity::Connectivity=Connected,
-    transport::Multiplicities=Multiplicities();
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    ::PortMatching,
+    spec::_EdgeProblemSpec{true},
+    ::GraphConstraints,
+    ::Bool,
+    ::Multiplicities,
+    threads::Bool,
+    shard_res::Int,
+    shard_mod::Int,
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
-        connectivity,
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
-    )
-    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     _run_ccp!(f, spec, _PortMultEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
 
-Base.@constprop :aggressive function foreach_graph(
+Base.@constprop :aggressive function _run_port_transport!(
     f::F,
-    p::PortMatching,
-    connectivity::Connectivity,
-    transport::PrunedMultiplicities;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    ::PortMatching,
+    spec::_EdgeProblemSpec{true},
+    ::GraphConstraints,
+    ::Bool,
+    transport::PrunedMultiplicities,
+    threads::Bool,
+    shard_res::Int,
+    shard_mod::Int,
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
-        connectivity,
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
-    )
-    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     _run_ccp!(f, spec, _PrunedPortEmitter(transport.rule), threads, shard_res, shard_mod)
     return nothing
 end
 
-Base.@constprop :aggressive function foreach_graph(
+Base.@constprop :aggressive function _run_port_transport!(
     f::F,
     p::PortMatching,
-    connectivity::Connectivity,
-    transport::MatchingSigns;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    spec::_EdgeProblemSpec{true},
+    ::GraphConstraints,
+    ::Bool,
+    transport::MatchingSigns,
+    threads::Bool,
+    shard_res::Int,
+    shard_mod::Int,
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
-        connectivity,
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
-    )
-    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     nonzero, emitter = _prepare_matching_signs(p, transport, spec)
     nonzero || return nothing
     _run_ccp!(f, spec, emitter, threads, shard_res, shard_mod)
@@ -2463,34 +2310,17 @@ Base.@constprop :aggressive function foreach_graph(
 end
 
 # Arbitrary custom AbstractTransport{W}: retain frontier-DAG backend unchanged.
-function foreach_graph(
+function _run_port_transport!(
     f::F,
     p::PortMatching,
-    connectivity::Connectivity,
-    transport::AbstractTransport;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    spec::_EdgeProblemSpec{true},
+    resolved_c::GraphConstraints,
+    has_c::Bool,
+    transport::AbstractTransport,
+    ::Bool,
+    shard_res::Int,
+    shard_mod::Int,
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
-        connectivity,
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
-    )
-    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
     raw, _ = _port_matchings(p, transport)
     results = _port_results(p, resolved_c.connectivity, raw)
     if has_c
@@ -2511,6 +2341,40 @@ function foreach_graph(
             f(results[idx])
         end
     end
+    return nothing
+end
+
+Base.@constprop :aggressive function foreach_graph(
+    f::F,
+    p::PortMatching,
+    connectivity::Connectivity=Connected,
+    transport::AbstractTransport=Multiplicities();
+    constraints::Union{Nothing,GraphConstraints}=nothing,
+    max_multiplicity::Union{Nothing,Integer}=nothing,
+    allow_loops::Union{Nothing,Bool}=nothing,
+    bridge_free::Union{Nothing,Bool}=nothing,
+    min_edge_connectivity::Union{Nothing,Integer}=nothing,
+    min_girth::Union{Nothing,Integer}=nothing,
+    max_degree::Union{Nothing,Integer}=nothing,
+    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    threads::Bool=false,
+    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+)::Nothing where {F}
+    shard_res, shard_mod = _parse_shard(shard)
+    resolved_c, has_c = _resolve_constraints(
+        connectivity,
+        constraints,
+        max_multiplicity,
+        allow_loops,
+        bridge_free,
+        min_edge_connectivity,
+        min_girth,
+        max_degree,
+    )
+    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
+    _run_port_transport!(
+        f, p, spec, resolved_c, has_c, transport, threads, shard_res, shard_mod
+    )
     return nothing
 end
 

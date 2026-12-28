@@ -212,19 +212,20 @@ function _make_snapshot(st::DynamicCanonicalState)::_CanonSnapshot
     )
 end
 
-# Fills `st`'s reusable CSR scratch buffers and returns a stack-allocated view over them.
-function _state_graph_view!(st::DynamicCanonicalState{D})::ColoredMultigraph{D} where {D}
+function _fill_state_csr!(
+    st::DynamicCanonicalState,
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    ecolors::Vector{Int},
+    mults::Vector{Int},
+)::Nothing
     n = st.n
-    offsets = st.csr_offsets
     length(offsets) != n + 1 && resize!(offsets, n + 1)
     @inbounds offsets[1] = 1
     @inbounds for u in 1:n
         offsets[u + 1] = offsets[u] + length(st.adj[u])
     end
     total_distinct = @inbounds offsets[n + 1] - 1
-    targets = st.csr_targets
-    ecolors = st.csr_edge_colors
-    mults = st.csr_multiplicities
     length(targets) != total_distinct && resize!(targets, total_distinct)
     length(ecolors) != total_distinct && resize!(ecolors, total_distinct)
     length(mults) != total_distinct && resize!(mults, total_distinct)
@@ -239,7 +240,22 @@ function _state_graph_view!(st::DynamicCanonicalState{D})::ColoredMultigraph{D} 
             mults[pos] = entry[3]
         end
     end
-    return ColoredMultigraph{D}(st.colors, offsets, targets, ecolors, mults, st.num_edges)
+    return nothing
+end
+
+# Fills `st`'s reusable CSR scratch buffers and returns a stack-allocated view over them.
+function _state_graph_view!(st::DynamicCanonicalState{D})::ColoredMultigraph{D} where {D}
+    _fill_state_csr!(
+        st, st.csr_offsets, st.csr_targets, st.csr_edge_colors, st.csr_multiplicities
+    )
+    return ColoredMultigraph{D}(
+        st.colors,
+        st.csr_offsets,
+        st.csr_targets,
+        st.csr_edge_colors,
+        st.csr_multiplicities,
+        st.num_edges,
+    )
 end
 
 function _refresh_top_snapshot!(st::DynamicCanonicalState)::Nothing
@@ -306,27 +322,11 @@ end
 Materialize the current graph stored in `st` as an immutable [`ColoredMultigraph`](@ref).
 """
 function current_graph(st::DynamicCanonicalState{D})::ColoredMultigraph{D} where {D}
-    n = st.n
-    offsets = Vector{Int}(undef, n + 1)
-    @inbounds offsets[1] = 1
-    @inbounds for u in 1:n
-        offsets[u + 1] = offsets[u] + length(st.adj[u])
-    end
-    total_distinct = @inbounds offsets[n + 1] - 1
-    targets = Vector{Int}(undef, total_distinct)
-    ecolors = Vector{Int}(undef, total_distinct)
-    mults = Vector{Int}(undef, total_distinct)
-    pos = 0
-    @inbounds for u in 1:n
-        row = st.adj[u]
-        for k in eachindex(row)
-            entry = row[k]
-            pos += 1
-            targets[pos] = entry[1]
-            ecolors[pos] = entry[2]
-            mults[pos] = entry[3]
-        end
-    end
+    offsets = Vector{Int}(undef, st.n + 1)
+    targets = Int[]
+    ecolors = Int[]
+    mults = Int[]
+    _fill_state_csr!(st, offsets, targets, ecolors, mults)
     return ColoredMultigraph{D}(
         copy(st.colors), offsets, targets, ecolors, mults, st.num_edges
     )
@@ -500,6 +500,41 @@ end
     return nothing
 end
 
+@inline function _store_order_cache!(
+    st::DynamicCanonicalState, order::Int, factors::AbstractVector{Int}
+)::Nothing
+    st.cached_order = order
+    if iszero(order)
+        _copy_into!(st.cached_factors, factors)
+    else
+        empty!(st.cached_factors)
+    end
+    return nothing
+end
+
+function _store_canon_cache!(
+    st::DynamicCanonicalState{D}, g::ColoredMultigraph{D}, c_view::Canonicalization
+)::Nothing where {D}
+    _copy_into!(st.cached_perm, c_view.permutation)
+    _copy_into!(st.cached_rank, c_view.rank)
+    _store_order_cache!(st, c_view.order, c_view.factors)
+    st.cached_hash = _canonical_graph_hash(g, st.cached_perm, st.cached_rank)
+    st.canon_valid = true
+    return nothing
+end
+
+function _store_aut_cache!(st::DynamicCanonicalState, G::AutomorphismGroup)::Nothing
+    _copy_into!(st.cached_orbits, G.orbits)
+    _copy_into!(st.cached_gen_offsets, G.gen_offsets)
+    _copy_into!(st.cached_gen_domain, G.gen_domain)
+    _copy_into!(st.cached_gen_images, G.gen_images)
+    empty!(st.cached_bsgs)
+    st.aut_valid = true
+    st.has_cached_gens = true
+    st.cached_aut_edit_pos = length(st.edits)
+    return nothing
+end
+
 function canonicalize!(
     st::DynamicCanonicalState{D}
 )::Canonicalization{Vector{Int}} where {D}
@@ -511,38 +546,11 @@ function canonicalize!(
     g = _state_graph_view!(st)
     if !st.aut_valid
         c_view, G = canonicalize_with_group!(st.ws, g)
-        _copy_into!(st.cached_perm, c_view.permutation)
-        _copy_into!(st.cached_rank, c_view.rank)
-        order = c_view.order
-        st.cached_order = order
-        if iszero(order)
-            _copy_into!(st.cached_factors, c_view.factors)
-        else
-            empty!(st.cached_factors)
-        end
-        st.cached_hash = _canonical_graph_hash(g, st.cached_perm, st.cached_rank)
-        st.canon_valid = true
-        _copy_into!(st.cached_orbits, G.orbits)
-        _copy_into!(st.cached_gen_offsets, G.gen_offsets)
-        _copy_into!(st.cached_gen_domain, G.gen_domain)
-        _copy_into!(st.cached_gen_images, G.gen_images)
-        empty!(st.cached_bsgs)
-        st.aut_valid = true
-        st.has_cached_gens = true
-        st.cached_aut_edit_pos = length(st.edits)
+        _store_canon_cache!(st, g, c_view)
+        _store_aut_cache!(st, G)
     else
         c_view = canonicalize!(st.ws, g)
-        _copy_into!(st.cached_perm, c_view.permutation)
-        _copy_into!(st.cached_rank, c_view.rank)
-        order = c_view.order
-        st.cached_order = order
-        if iszero(order)
-            _copy_into!(st.cached_factors, c_view.factors)
-        else
-            empty!(st.cached_factors)
-        end
-        st.cached_hash = _canonical_graph_hash(g, st.cached_perm, st.cached_rank)
-        st.canon_valid = true
+        _store_canon_cache!(st, g, c_view)
     end
     _refresh_top_snapshot!(st)
     return Canonicalization(
@@ -577,20 +585,8 @@ function automorphism_group(
     end
     g = _state_graph_view!(st)
     G = automorphism_group!(st.ws, g)
-    st.cached_order = G.order
-    if iszero(G.order)
-        _copy_into!(st.cached_factors, G.factors)
-    else
-        empty!(st.cached_factors)
-    end
-    _copy_into!(st.cached_orbits, G.orbits)
-    _copy_into!(st.cached_gen_offsets, G.gen_offsets)
-    _copy_into!(st.cached_gen_domain, G.gen_domain)
-    _copy_into!(st.cached_gen_images, G.gen_images)
-    empty!(st.cached_bsgs)
-    st.aut_valid = true
-    st.has_cached_gens = true
-    st.cached_aut_edit_pos = length(st.edits)
+    _store_order_cache!(st, G.order, G.factors)
+    _store_aut_cache!(st, G)
     _refresh_top_snapshot!(st)
     return copy(G)
 end
@@ -897,6 +893,22 @@ end
 
 const _WL1_ROUNDS = 3
 
+@inline function _wl1_accum!(
+    wl_sum::Vector{UInt64},
+    wl_xor::Vector{UInt64},
+    wl_deg::Vector{Int},
+    u::Int,
+    msg::UInt64,
+    xor_salt::UInt64,
+)::Nothing
+    @inbounds begin
+        wl_sum[u] += msg
+        wl_xor[u] ⊻= _splitmix64(msg ⊻ xor_salt)
+        wl_deg[u] += 1
+    end
+    return nothing
+end
+
 function _wl1_signature_hash!(
     wl_cur::Vector{UInt64},
     wl_nxt::Vector{UInt64},
@@ -943,31 +955,43 @@ function _wl1_signature_hash!(
                 etag = _splitmix64(ec_tag ⊻ m_tag)
                 if u == v
                     msg = _splitmix64(hu ⊻ etag ⊻ UInt64(0xd1b54a32d192ed03))
-                    wl_sum[u] += msg
-                    wl_xor[u] ⊻= _splitmix64(msg ⊻ UInt64(0x6c62272e07bb0142))
-                    wl_deg[u] += 1
+                    _wl1_accum!(wl_sum, wl_xor, wl_deg, u, msg, UInt64(0x6c62272e07bb0142))
                 elseif D
                     hv = wl_cur[v]
-                    msg_out = _splitmix64(hv ⊻ etag ⊻ UInt64(0xa0761d6478bd642f))
-                    wl_sum[u] += msg_out
-                    wl_xor[u] ⊻= _splitmix64(msg_out ⊻ UInt64(0xe7037ed1a0b428db))
-                    wl_deg[u] += 1
-
-                    msg_in = _splitmix64(hu ⊻ etag ⊻ UInt64(0x8ebc6af09c88c6e3))
-                    wl_sum[v] += msg_in
-                    wl_xor[v] ⊻= _splitmix64(msg_in ⊻ UInt64(0x589965cc75374cc3))
-                    wl_deg[v] += 1
+                    _wl1_accum!(
+                        wl_sum,
+                        wl_xor,
+                        wl_deg,
+                        u,
+                        _splitmix64(hv ⊻ etag ⊻ UInt64(0xa0761d6478bd642f)),
+                        UInt64(0xe7037ed1a0b428db),
+                    )
+                    _wl1_accum!(
+                        wl_sum,
+                        wl_xor,
+                        wl_deg,
+                        v,
+                        _splitmix64(hu ⊻ etag ⊻ UInt64(0x8ebc6af09c88c6e3)),
+                        UInt64(0x589965cc75374cc3),
+                    )
                 else
                     hv = wl_cur[v]
-                    msg_uv = _splitmix64(hv ⊻ etag ⊻ UInt64(0xa0761d6478bd642f))
-                    wl_sum[u] += msg_uv
-                    wl_xor[u] ⊻= _splitmix64(msg_uv ⊻ UInt64(0xe7037ed1a0b428db))
-                    wl_deg[u] += 1
-
-                    msg_vu = _splitmix64(hu ⊻ etag ⊻ UInt64(0xa0761d6478bd642f))
-                    wl_sum[v] += msg_vu
-                    wl_xor[v] ⊻= _splitmix64(msg_vu ⊻ UInt64(0xe7037ed1a0b428db))
-                    wl_deg[v] += 1
+                    _wl1_accum!(
+                        wl_sum,
+                        wl_xor,
+                        wl_deg,
+                        u,
+                        _splitmix64(hv ⊻ etag ⊻ UInt64(0xa0761d6478bd642f)),
+                        UInt64(0xe7037ed1a0b428db),
+                    )
+                    _wl1_accum!(
+                        wl_sum,
+                        wl_xor,
+                        wl_deg,
+                        v,
+                        _splitmix64(hu ⊻ etag ⊻ UInt64(0xa0761d6478bd642f)),
+                        UInt64(0xe7037ed1a0b428db),
+                    )
                 end
             end
         end
@@ -1039,6 +1063,7 @@ and scratch buffers, so it is not thread-safe and must be used from a single tas
 """
 mutable struct CanonicalCache{D,V}
     buckets::Dict{UInt64,_CacheBucket{D,V}}
+    empty_bucket::_CacheBucket{D,V}
     ws::CanonicalizationWorkspace
     wl_cur::Vector{UInt64}
     wl_nxt::Vector{UInt64}
@@ -1058,6 +1083,7 @@ function CanonicalCache{D,V}() where {D,V}
     )
     return CanonicalCache{D,V}(
         Dict{UInt64,_CacheBucket{D,V}}(),
+        _CacheBucket{D,V}(false, _CacheEntry{D,V}[]),
         CanonicalizationWorkspace(),
         UInt64[],
         UInt64[],
@@ -1166,19 +1192,25 @@ function cache_stats(
     )
 end
 
-function Base.haskey(cache::CanonicalCache{D,V}, g::ColoredMultigraph{D})::Bool where {D,V}
+# Two-tier lookup returning `(sig, bucket, idx, h128, tier1_miss)`.
+# `idx > 0` means hit at `bucket.entries[idx]`; `idx == 0` means miss (`tier1_miss == true` when
+# no bucket exists for `sig`, otherwise `h128` is already computed and `bucket` is promoted).
+@inline function _cache_lookup!(
+    cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}
+)::Tuple{UInt64,_CacheBucket{D,V},Int,UInt128,Bool} where {D,V}
     sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
+    empty_b = cache.empty_bucket
+    bucket = get(cache.buckets, sig, empty_b)
+    if bucket === empty_b
         cache.misses += 1
         cache.wl1_shortcuts += 1
-        return false
+        return sig, empty_b, 0, UInt128(0), true
     end
     if !bucket.promoted
         if (@inbounds bucket.entries[1].graph) == g
             cache.hits += 1
             cache.wl1_shortcuts += 1
-            return true
+            return sig, bucket, 1, UInt128(0), false
         end
         _promote_bucket!(cache, bucket)
     end
@@ -1186,38 +1218,59 @@ function Base.haskey(cache::CanonicalCache{D,V}, g::ColoredMultigraph{D})::Bool 
     idx = _find_in_entries!(cache, bucket.entries, h128, g)
     if idx > 0
         cache.hits += 1
-        return true
     else
         cache.misses += 1
-        return false
     end
+    return sig, bucket, idx, h128, false
+end
+
+function _cache_upsert!(
+    cache::CanonicalCache{D,V},
+    sig::UInt64,
+    g::ColoredMultigraph{D},
+    v_conv::V,
+    has_h128::Bool,
+    h128::UInt128,
+    count_shortcut::Bool,
+)::Nothing where {D,V}
+    bucket = get(cache.buckets, sig, nothing)
+    if bucket === nothing
+        cache.buckets[sig] = _CacheBucket{D,V}(
+            has_h128, _CacheEntry{D,V}[_CacheEntry{D,V}(h128, g, v_conv)]
+        )
+        cache.count += 1
+        count_shortcut && (cache.wl1_shortcuts += 1)
+        return nothing
+    end
+    if !bucket.promoted
+        if !has_h128 && (@inbounds bucket.entries[1].graph) == g
+            @inbounds bucket.entries[1] = _CacheEntry{D,V}(UInt128(0), g, v_conv)
+            count_shortcut && (cache.wl1_shortcuts += 1)
+            return nothing
+        end
+        _promote_bucket!(cache, bucket)
+    end
+    h_use = has_h128 ? h128 : _cache_hash128!(cache, g)
+    idx = _find_in_entries!(cache, bucket.entries, h_use, g)
+    if idx > 0
+        existing = @inbounds bucket.entries[idx]
+        @inbounds bucket.entries[idx] = _CacheEntry{D,V}(h_use, existing.graph, v_conv)
+    else
+        push!(bucket.entries, _CacheEntry{D,V}(h_use, g, v_conv))
+        cache.count += 1
+    end
+    return nothing
+end
+
+function Base.haskey(cache::CanonicalCache{D,V}, g::ColoredMultigraph{D})::Bool where {D,V}
+    _, _, idx, _, _ = _cache_lookup!(cache, g)
+    return idx > 0
 end
 
 function Base.getindex(cache::CanonicalCache{D,V}, g::ColoredMultigraph{D})::V where {D,V}
-    sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.misses += 1
-        cache.wl1_shortcuts += 1
-        throw(KeyError(g))
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            cache.hits += 1
-            cache.wl1_shortcuts += 1
-            return @inbounds bucket.entries[1].val
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        cache.hits += 1
-        return @inbounds bucket.entries[idx].val
-    else
-        cache.misses += 1
-        throw(KeyError(g))
-    end
+    _, bucket, idx, _, _ = _cache_lookup!(cache, g)
+    idx > 0 && return @inbounds bucket.entries[idx].val
+    return throw(KeyError(g))
 end
 
 function Base.setindex!(
@@ -1225,202 +1278,47 @@ function Base.setindex!(
 )::CanonicalCache{D,V} where {D,V}
     v_conv = convert(V, val)
     sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.buckets[sig] = _CacheBucket{D,V}(
-            false, _CacheEntry{D,V}[_CacheEntry{D,V}(UInt128(0), g, v_conv)]
-        )
-        cache.count += 1
-        cache.wl1_shortcuts += 1
-        return cache
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            @inbounds bucket.entries[1] = _CacheEntry{D,V}(UInt128(0), g, v_conv)
-            cache.wl1_shortcuts += 1
-            return cache
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        existing = @inbounds bucket.entries[idx]
-        @inbounds bucket.entries[idx] = _CacheEntry{D,V}(h128, existing.graph, v_conv)
-    else
-        push!(bucket.entries, _CacheEntry{D,V}(h128, g, v_conv))
-        cache.count += 1
-    end
+    _cache_upsert!(cache, sig, g, v_conv, false, UInt128(0), true)
     return cache
 end
 
 function Base.get(cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}, default) where {D,V}
-    sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.misses += 1
-        cache.wl1_shortcuts += 1
-        return default
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            cache.hits += 1
-            cache.wl1_shortcuts += 1
-            return @inbounds bucket.entries[1].val
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        cache.hits += 1
-        return @inbounds bucket.entries[idx].val
-    else
-        cache.misses += 1
-        return default
-    end
+    _, bucket, idx, _, _ = _cache_lookup!(cache, g)
+    idx > 0 && return @inbounds bucket.entries[idx].val
+    return default
 end
 
 function Base.get(
     f::F, cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}
 ) where {F<:Union{Function,Type},D,V}
-    sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.misses += 1
-        cache.wl1_shortcuts += 1
-        return f()
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            cache.hits += 1
-            cache.wl1_shortcuts += 1
-            return @inbounds bucket.entries[1].val
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        cache.hits += 1
-        return @inbounds bucket.entries[idx].val
-    else
-        cache.misses += 1
-        return f()
-    end
+    _, bucket, idx, _, _ = _cache_lookup!(cache, g)
+    idx > 0 && return @inbounds bucket.entries[idx].val
+    return f()
 end
 
 function Base.get!(
     f::F, cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}
 )::V where {F<:Union{Function,Type},D,V}
-    sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.misses += 1
-        cache.wl1_shortcuts += 1
-        v_conv = convert(V, f())
-        bucket_after = get(cache.buckets, sig, nothing)
-        if bucket_after === nothing
-            cache.buckets[sig] = _CacheBucket{D,V}(
-                false, _CacheEntry{D,V}[_CacheEntry{D,V}(UInt128(0), g, v_conv)]
-            )
-            cache.count += 1
-            return v_conv
-        end
-        if !bucket_after.promoted
-            if (@inbounds bucket_after.entries[1].graph) == g
-                @inbounds bucket_after.entries[1] = _CacheEntry{D,V}(UInt128(0), g, v_conv)
-                return v_conv
-            end
-            _promote_bucket!(cache, bucket_after)
-        end
-        h128 = _cache_hash128!(cache, g)
-        idx = _find_in_entries!(cache, bucket_after.entries, h128, g)
-        if idx > 0
-            existing = @inbounds bucket_after.entries[idx]
-            @inbounds bucket_after.entries[idx] = _CacheEntry{D,V}(
-                h128, existing.graph, v_conv
-            )
-        else
-            push!(bucket_after.entries, _CacheEntry{D,V}(h128, g, v_conv))
-            cache.count += 1
-        end
-        return v_conv
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            cache.hits += 1
-            cache.wl1_shortcuts += 1
-            return @inbounds bucket.entries[1].val
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        cache.hits += 1
-        return @inbounds bucket.entries[idx].val
-    else
-        cache.misses += 1
-        v_conv = convert(V, f())
-        bucket_after = get(cache.buckets, sig, nothing)
-        if bucket_after === nothing
-            cache.buckets[sig] = _CacheBucket{D,V}(
-                true, _CacheEntry{D,V}[_CacheEntry{D,V}(h128, g, v_conv)]
-            )
-            cache.count += 1
-            return v_conv
-        end
-        if !bucket_after.promoted
-            _promote_bucket!(cache, bucket_after)
-        end
-        idx_after = _find_in_entries!(cache, bucket_after.entries, h128, g)
-        if idx_after > 0
-            existing = @inbounds bucket_after.entries[idx_after]
-            @inbounds bucket_after.entries[idx_after] = _CacheEntry{D,V}(
-                h128, existing.graph, v_conv
-            )
-        else
-            push!(bucket_after.entries, _CacheEntry{D,V}(h128, g, v_conv))
-            cache.count += 1
-        end
-        return v_conv
-    end
+    sig, bucket, idx, h128, tier1_miss = _cache_lookup!(cache, g)
+    idx > 0 && return @inbounds bucket.entries[idx].val
+    v_conv = convert(V, f())
+    _cache_upsert!(cache, sig, g, v_conv, !tier1_miss, h128, false)
+    return v_conv
 end
 
 function Base.get!(
     cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}, default
 )::V where {D,V}
-    sig = _cache_wl1_hash!(cache, g)
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
-        cache.misses += 1
-        cache.wl1_shortcuts += 1
-        v_conv = convert(V, default)
+    sig, bucket, idx, h128, tier1_miss = _cache_lookup!(cache, g)
+    idx > 0 && return @inbounds bucket.entries[idx].val
+    v_conv = convert(V, default)
+    if tier1_miss
         cache.buckets[sig] = _CacheBucket{D,V}(
             false, _CacheEntry{D,V}[_CacheEntry{D,V}(UInt128(0), g, v_conv)]
         )
-        cache.count += 1
-        return v_conv
-    end
-    if !bucket.promoted
-        if (@inbounds bucket.entries[1].graph) == g
-            cache.hits += 1
-            cache.wl1_shortcuts += 1
-            return @inbounds bucket.entries[1].val
-        end
-        _promote_bucket!(cache, bucket)
-    end
-    h128 = _cache_hash128!(cache, g)
-    idx = _find_in_entries!(cache, bucket.entries, h128, g)
-    if idx > 0
-        cache.hits += 1
-        return @inbounds bucket.entries[idx].val
     else
-        cache.misses += 1
-        v_conv = convert(V, default)
         push!(bucket.entries, _CacheEntry{D,V}(h128, g, v_conv))
-        cache.count += 1
-        return v_conv
     end
+    cache.count += 1
+    return v_conv
 end
