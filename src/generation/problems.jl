@@ -9,16 +9,6 @@ It is the default `allowed` of [`DegreeSequence`](@ref) and [`PortMatching`](@re
 """
 struct AllPairs end
 
-"""
-    Connectivity
-
-Which graphs [`generate_graphs`](@ref) keeps: `Connected` or `AnyConnectivity`.
-
-`Connected` keeps the weakly connected graphs and `AnyConnectivity` every graph. The graph without
-vertices counts as connected.
-"""
-@enum Connectivity Connected AnyConnectivity
-
 function check_problem_colors(colors::Vector{Int}, n::Int)::Int
     length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
     isempty(colors) && return 0

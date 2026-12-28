@@ -1,5 +1,41 @@
 # --- Zero-allocation 128-bit canonical hashing and 5-stage isomorphism testing ---
 
+mutable struct HashScratch
+    row_keys::Vector{UInt64}
+    row_offsets::Vector{Int}
+    row_cursor::Vector{Int}
+    row_targets::Vector{Int}
+    row_ecolors::Vector{Int}
+    row_mults::Vector{Int}
+    perm_g::Vector{Int}
+    rank_g::Vector{Int}
+    colors_a::Vector{Int}
+    colors_b::Vector{Int}
+    deg_a::Vector{UInt64}
+    deg_b::Vector{UInt64}
+    row_mark::Vector{Int}
+    row_val::Vector{Int}
+end
+
+function HashScratch()
+    return HashScratch(
+        UInt64[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        Int[],
+        UInt64[],
+        UInt64[],
+        Int[],
+        Int[],
+    )
+end
+
 @inline function hash_fold(h1::UInt64, h2::UInt64, x::UInt64)::Tuple{UInt64,UInt64}
     h1 = splitmix64((h1 * 0x9e3779b97f4a7c15) ⊻ x)
     h2 = splitmix64((h2 * 0xbf58476d1ce4e5b9) ⊻ (x + 0x94d049bb133111eb))
@@ -28,25 +64,13 @@ end
     @inbounds return lt.colors[a] < lt.colors[b]
 end
 
-"""
-    canonical_hash128!(ws, g) -> UInt128
-    canonical_hash128!(ws, g, c) -> UInt128
-
-Compute a 128-bit isomorphism-invariant hash of `g` using the reusable workspace `ws`, without
-materializing [`canonical_form`](@ref).
-
-When a [`Canonicalization`](@ref) `c` of `g` is already available, passing `c` hashes the
-canonical edge stream directly without a second search. Isomorphic graphs always produce the
-same `UInt128` digest. After warmup, repeated calls allocate zero bytes.
-
-See also [`canonical_hash128`](@ref), [`CanonicalizationWorkspace`](@ref).
-"""
-function canonical_hash128!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, c::Canonicalization
+function canonical_hash128_core!(
+    hs::HashScratch,
+    g::ColoredMultigraph{D},
+    perm::AbstractVector{Int},
+    rank::AbstractVector{Int},
 )::UInt128 where {D}
     n = num_vertices(g)
-    perm = canonical_permutation(c)
-    rank = c.rank
     if length(perm) != n || length(rank) != n
         throw(ArgumentError("Canonicalization length must match the graph vertex count."))
     end
@@ -66,7 +90,6 @@ function canonical_hash128!(
 
     m_distinct == 0 && return hash_finalize(h1, h2)
 
-    hs = ws.hash
     goff = g.offsets
     gtgt = g.targets
     gec = g.edge_colors
@@ -174,54 +197,7 @@ function canonical_hash128!(
     return hash_finalize(h1, h2)
 end
 
-function canonical_hash128!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
-)::UInt128 where {D}
-    c = canonicalize!(ws, g)
-    return canonical_hash128!(ws, g, c)
-end
-
-function canonical_hash128!(
-    ws::CanonicalizationWorkspace,
-    b::GraphBuilder{ColoredMultigraph{D}},
-    c::Canonicalization,
-)::UInt128 where {D}
-    g_view = materialize_builder_csr!(ws.builder, b)
-    return canonical_hash128!(ws, g_view, c)
-end
-
-function canonical_hash128!(
-    ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
-)::UInt128 where {D}
-    g_view = materialize_builder_csr!(ws.builder, b)
-    return canonical_hash128!(ws, g_view)
-end
-
-"""
-    canonical_hash128(g) -> UInt128
-
-Return a 128-bit isomorphism-invariant hash of `g`, where `g` is a [`ColoredMultigraph`](@ref)
-or a [`GraphBuilder`](@ref).
-
-Two isomorphic graphs always receive the same `UInt128` digest without materializing
-[`canonical_form`](@ref). Loops use [`canonical_hash128!`](@ref) with a reusable
-[`CanonicalizationWorkspace`](@ref).
-
-# Examples
-```jldoctest
-julia> g = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6]);
-
-julia> canonical_hash128(g) == canonical_hash128(relabel(g, [4, 1, 6, 3, 5, 2]))
-true
-```
-
-See also [`canonical_hash128!`](@ref), [`canonical_form`](@ref).
-"""
-function canonical_hash128(g::Union{ColoredMultigraph,GraphBuilder})::UInt128
-    return canonical_hash128!(CanonicalizationWorkspace(), g)
-end
-
-# --- 5-stage zero-allocation graph isomorphism ---
+# --- 5-stage zero-allocation graph isomorphism helpers ---
 
 @inline function signature_multiset_equal(
     a::Vector{UInt64}, b::Vector{UInt64}, n::Int
@@ -341,25 +317,24 @@ function wl_round!(
     return nothing
 end
 
-# Runs the 5-stage isomorphism pipeline using `ws` with zero warmed allocations.
-# When returning `true` with `need_map = true`, `ws.hash.colors_a[1:n]` holds `phi`
-# where `phi[u]` is the vertex in `h` corresponding to vertex `u` in `g`.
-function verify_isomorphic!(
-    ws::CanonicalizationWorkspace,
-    g::ColoredMultigraph{D},
-    h::ColoredMultigraph{D},
-    need_map::Bool,
-)::Bool where {D}
+# Runs Stages 0-2 (structural, color multiset, degree/loop signatures, 2-round 1-WL)
+# using `hs` with zero warmed allocations.
+# Returns:
+# - `Int8(-1)`: definitely non-isomorphic
+# - `Int8(1)`: definitely isomorphic (with `hs.colors_a[1:n]` populated when `need_map`)
+# - `Int8(0)`: inconclusive, proceed to Stage 3 canonicalization
+function verify_isomorphic_prefilter!(
+    hs::HashScratch, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}, need_map::Bool
+)::Int8 where {D}
     # Stage 0: O(1) structural invariants and trivial sizes.
     n = num_vertices(g)
-    num_vertices(h) == n || return false
-    g.num_edges == h.num_edges || return false
+    num_vertices(h) == n || return Int8(-1)
+    g.num_edges == h.num_edges || return Int8(-1)
     m_distinct = length(g.targets)
-    length(h.targets) == m_distinct || return false
-    hs = ws.hash
+    length(h.targets) == m_distinct || return Int8(-1)
 
     if n == 0
-        return true
+        return Int8(1)
     elseif g === h
         if need_map
             length(hs.colors_a) < n && resize!(hs.colors_a, n)
@@ -367,20 +342,20 @@ function verify_isomorphic!(
                 hs.colors_a[u] = u
             end
         end
-        return true
+        return Int8(1)
     elseif n == 1
-        @inbounds g.colors[1] == h.colors[1] || return false
+        @inbounds g.colors[1] == h.colors[1] || return Int8(-1)
         @inbounds for idx in 1:m_distinct
             if g.edge_colors[idx] != h.edge_colors[idx] ||
                 g.multiplicities[idx] != h.multiplicities[idx]
-                return false
+                return Int8(-1)
             end
         end
         if need_map
             length(hs.colors_a) < 1 && resize!(hs.colors_a, 1)
             @inbounds hs.colors_a[1] = 1
         end
-        return true
+        return Int8(1)
     end
 
     # Stage 1: O(n + m) vertex-color multiset, degree/loop signatures, edge histogram.
@@ -395,7 +370,7 @@ function verify_isomorphic!(
     heapsort_range!(ca, 1, n)
     heapsort_range!(cb, 1, n)
     @inbounds for u in 1:n
-        ca[u] == cb[u] || return false
+        ca[u] == cb[u] || return Int8(-1)
     end
 
     if m_distinct == 0
@@ -414,7 +389,7 @@ function verify_isomorphic!(
                 ca[pg[i]] = ph[i]
             end
         end
-        return true
+        return Int8(1)
     end
 
     da = hs.deg_a
@@ -432,35 +407,32 @@ function verify_isomorphic!(
     esum_h, exor_h = stage1_signatures!(
         db, hs.row_offsets, hs.row_cursor, hs.row_mark, hs.row_val, h, n
     )
-    (esum_g == esum_h && exor_g == exor_h) || return false
-    signature_multiset_equal(da, db, n) || return false
+    (esum_g == esum_h && exor_g == exor_h) || return Int8(-1)
+    signature_multiset_equal(da, db, n) || return Int8(-1)
 
     # Stage 2: O(n + m) 2-round lightweight 1-WL signature short-circuit.
     length(hs.row_keys) < n && resize!(hs.row_keys, n)
     wl_round!(da, hs.row_keys, g, n)
     wl_round!(db, hs.row_keys, h, n)
-    signature_multiset_equal(da, db, n) || return false
+    signature_multiset_equal(da, db, n) || return Int8(-1)
 
     wl_round!(da, hs.row_keys, g, n)
     wl_round!(db, hs.row_keys, h, n)
-    signature_multiset_equal(da, db, n) || return false
+    signature_multiset_equal(da, db, n) || return Int8(-1)
 
-    # Stage 3: Single-workspace canonicalization and group-order match.
-    cg = canonicalize!(ws, g)
-    order_g = cg.order
-    rank_g = hs.rank_g
-    length(rank_g) < n && resize!(rank_g, n)
-    crank_g = cg.rank
-    @inbounds for u in 1:n
-        rank_g[u] = crank_g[u]
-    end
+    return Int8(0)
+end
 
-    ch = canonicalize!(ws, h)
-    order_g == ch.order || return false
-
-    # Stage 4: O(n + m log d) zero-allocation edge verification of candidate bijection `phi`.
+# Stage 4: O(n + m log d) zero-allocation edge verification of candidate bijection `phi`.
+function verify_isomorphic_candidate!(
+    hs::HashScratch,
+    g::ColoredMultigraph{D},
+    h::ColoredMultigraph{D},
+    cperm_h::AbstractVector{Int},
+)::Bool where {D}
+    n = num_vertices(g)
     phi = hs.colors_a
-    cperm_h = ch.permutation
+    rank_g = hs.rank_g
     @inbounds for u in 1:n
         phi[u] = cperm_h[rank_g[u]]
     end
@@ -523,126 +495,3 @@ function verify_isomorphic!(
 
     return true
 end
-
-"""
-    is_isomorphic!(ws, g, h) -> Bool
-
-Test whether `g` and `h` are isomorphic using the reusable workspace `ws`, preserving vertex
-and edge colors.
-
-Fast structural, degree-multiset, and 1-WL invariant filters reject most non-isomorphic pairs
-in linear time before canonicalization; matching candidates are verified directly against the
-adjacency lists without calling [`relabel`](@ref). After warmup, repeated calls allocate zero
-bytes.
-
-See also [`is_isomorphic`](@ref), [`isomorphism!`](@ref), [`CanonicalizationWorkspace`](@ref).
-"""
-function is_isomorphic!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Bool where {D}
-    return verify_isomorphic!(ws, g, h, false)
-end
-
-function is_isomorphic!(
-    ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
-)::Bool
-    return false
-end
-
-"""
-    is_isomorphic(g, h) -> Bool
-
-Return whether the graphs `g` and `h` are isomorphic, preserving vertex and edge colors.
-
-Loops use [`is_isomorphic!`](@ref) with a reusable [`CanonicalizationWorkspace`](@ref).
-
-See also [`is_isomorphic!`](@ref), [`isomorphism`](@ref).
-"""
-function is_isomorphic(g::ColoredMultigraph{D}, h::ColoredMultigraph{D})::Bool where {D}
-    return is_isomorphic!(CanonicalizationWorkspace(), g, h)
-end
-
-is_isomorphic(::ColoredMultigraph, ::ColoredMultigraph)::Bool = false
-
-"""
-    isomorphism!(out::Vector{Int}, ws, g, h) -> Bool
-    isomorphism!(ws, g, h) -> Vector{Int}
-
-Find an isomorphism `p` with `relabel(g, p) == h` using the reusable workspace `ws`.
-
-The four-argument form writes `p` into `out` and returns `true` when `g` and `h` are
-isomorphic, or returns `false` otherwise; after warmup with `length(out) == num_vertices(g)`,
-it allocates zero bytes. The three-argument form allocates and returns `p` on a match, or
-returns an empty `Vector{Int}` (`Int[]`) when `g` and `h` are not isomorphic.
-
-See also [`isomorphism`](@ref), [`is_isomorphic!`](@ref), [`relabel`](@ref).
-"""
-function isomorphism!(
-    out::Vector{Int},
-    ws::CanonicalizationWorkspace,
-    g::ColoredMultigraph{D},
-    h::ColoredMultigraph{D},
-)::Bool where {D}
-    verify_isomorphic!(ws, g, h, true) || return false
-    n = num_vertices(g)
-    length(out) != n && resize!(out, n)
-    phi = ws.hash.colors_a
-    @inbounds for u in 1:n
-        out[phi[u]] = u
-    end
-    return true
-end
-
-function isomorphism!(
-    ::Vector{Int}, ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
-)::Bool
-    return false
-end
-
-function isomorphism!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Vector{Int} where {D}
-    verify_isomorphic!(ws, g, h, true) || return Int[]
-    n = num_vertices(g)
-    out = Vector{Int}(undef, n)
-    phi = ws.hash.colors_a
-    @inbounds for u in 1:n
-        out[phi[u]] = u
-    end
-    return out
-end
-
-function isomorphism!(
-    ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
-)::Vector{Int}
-    return Int[]
-end
-
-"""
-    isomorphism(g, h) -> Vector{Int}
-
-Return a permutation `p` with `relabel(g, p) == h`, or an empty `Vector{Int}` (`Int[]`) if
-the graphs `g` and `h` are not isomorphic.
-
-Isomorphisms preserve vertex and edge colors. Loops use [`isomorphism!`](@ref) with a reusable
-[`CanonicalizationWorkspace`](@ref).
-
-# Examples
-```jldoctest
-julia> g, h = ColoredGraph([1, 2], [1 => 2]), ColoredGraph([2, 1], [1 => 2]);
-
-julia> isomorphism(g, h)
-2-element Vector{Int64}:
- 2
- 1
-```
-
-See also [`isomorphism!`](@ref), [`is_isomorphic`](@ref), [`relabel`](@ref).
-"""
-function isomorphism(
-    g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Vector{Int} where {D}
-    return isomorphism!(CanonicalizationWorkspace(), g, h)
-end
-
-isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Vector{Int} = Int[]

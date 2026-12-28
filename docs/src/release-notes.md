@@ -65,6 +65,22 @@
 
 ### Changed
 
+- **Pre-0.8 architectural cleanup and API harmonization:** reorganized `src/` into acyclic
+  domain subdirectories (`core/`, `graphs/`, `canonicalization/`, `groups/`, `embeddings/`,
+  `dynamic/`, `generation/`) with decomposed scratch structs (`LeafPoolScratch`,
+  `TraceBfsScratch`, `CanonicalCacheState`), removed the unreachable legacy generation and
+  directed graph stacks, eliminated all `Union{Nothing, ...}` patterns and leading-underscore
+  internal definitions/fields across `src/`, `ext/`, and `cabi/`, and added a permanent
+  `hygiene` quality gate in `test/quality/hygiene.jl`.
+- **Concrete API seams in `v0.8.0`:** `isomorphism` and `isomorphism!` now return `Int[]`
+  when two graphs are not isomorphic; `GeneratedGraph.port_edges` is always a concrete
+  `Vector{ColoredPortEdge}` (`ColoredPortEdge[]` for non-port problems); `shard` defaults to
+  `(0, 1)`, `GraphConstraints` uses concrete chained defaults, and `PortMatching` provides
+  separate 4- and 5-argument constructors; `PermutationBSGS` now implements `generators`,
+  `sparse_generators`, `num_generators`, `generator`, and `vertex_orbits` matching
+  `AutomorphismGroup` (with `PermutationGroupsExt` using only public APIs); `GraphBuilder`
+  and `DynamicCanonicalState` now expose `num_vertices`, `num_edges`, `vertex_colors`, and
+  `vertex_color`.
 - **Canonical-safe sparse preprocessing and dynamic component recursion (#321):** added
   allocation-free iterative 2-core degree-1 tree appendage peeling (via exact AHU subtree
   signatures), root 1-WL singleton-cell stripping, and recursive dynamic component

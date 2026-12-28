@@ -1,505 +1,4 @@
-# --- Reusable production storage for directed canonicalization ---
-
-const DIRECTED_STORED_GENERATORS = 128
-const DIRECTED_LEAF_POOL = 32
-const TRACE_MAX_DEPTH = 8
-const TRACE_MAX_STEPS = 32
-const SCHREIER_SIMS_LEAF_SLOTS = 256
-const BFS_MAX_DEPTH = 3
-const BFS_MAX_WIDTH = 64
-
-mutable struct DirectedSchreierSimsScratch
-    num_perms::Int
-    perm_cap::Int
-    perms::Vector{Int32}
-    inv_perms::Vector{Int32}
-    perm_next::Vector{Int32}
-    level_head::Vector{Int32}
-    schreier_gen::Vector{Int32}
-    schreier_prev::Vector{Int32}
-    orbit_pts::Vector{Int32}
-    orbit_len::Vector{Int32}
-    target_starts::Vector{Int}
-    target_sizes::Vector{Int}
-    dead::Vector{UInt8}
-    sift_perm::Vector{Int32}
-    word_ids::Vector{Int32}
-    rev_buf::Vector{Int32}
-    rng_state::UInt64
-    unioned_above::Int
-    # Birthday-paradox open-addressed hash table of non-automorphic walk leaves.
-    walk_leaf_ready::Bool
-    walk_leaf_stride::Int
-    walk_leaf_hash::Vector{UInt64}
-    walk_leaf_d0::Vector{Int32}
-    walk_leaf_inv::Vector{Int32}
-    walk_leaf_ref::Vector{Int}
-    # First-path splitter blueprint for zero-queue replay during queue-kernel walks.
-    bp_len::Int
-    bp_level_off::Vector{Int}
-    bp_splitter::Vector{Int}
-    bp_cells_after::Vector{Int}
-    bp_active::Vector{Bool}
-end
-
-function DirectedSchreierSimsScratch()
-    return DirectedSchreierSimsScratch(
-        0,
-        0,
-        Int32[],
-        Int32[],
-        Int32[],
-        Int32[],
-        Int32[],
-        Int32[],
-        Int32[],
-        Int32[],
-        Int[],
-        Int[],
-        UInt8[],
-        Int32[],
-        Int32[],
-        Int32[],
-        UInt64(0x9e3779b97f4a7c15),
-        0,
-        false,
-        0,
-        UInt64[],
-        Int32[],
-        Int32[],
-        Int[],
-        0,
-        Int[],
-        Int[],
-        Int[],
-        Bool[],
-    )
-end
-
-"""
-    DirectedCanonicalizationWorkspace(capacity)
-
-Reusable flat scratch storage for repeated exact directed canonicalization of graphs with at most
-`capacity` vertices. The workspace owns the complete individualization/refinement search scratch,
-including one color column per possible search depth, flat refinement signatures,
-ordering/count buffers, both witness orientations, and search counters.
-"""
-mutable struct DirectedCanonicalizationWorkspace
-    colors::Vector{Int}
-    root_colors::Vector{Int}
-    refined_colors::Vector{Int}
-    order::Vector{Int}
-    cell_counts::Vector{Int}
-    inverse_mapping::Vector{Int}
-    best_inverse_mapping::Vector{Int}
-    # Automorphism pruning: the first leaf, the vertices chosen on the first, best and
-    # current paths, and the orbits of the automorphisms found so far (union-find whose root
-    # is the smallest vertex of its orbit).
-    first_inverse_mapping::Vector{Int}
-    first_path::Vector{Int}
-    best_path::Vector{Int}
-    current_path::Vector{Int}
-    orbit_parent::Vector{Int}
-    # Node invariants, as nauty's: the code of each depth on the first, best and current
-    # paths, whether the current path's codes equal the first path's up to a depth, and how
-    # they compare with the best path's (negative: better, as `directed_leaf_compare`).
-    first_codes::Vector{Int}
-    best_codes::Vector{Int}
-    current_codes::Vector{Int}
-    equal_first::Vector{Bool}
-    versus_best::Vector{Int}
-    # Orbits, by depth, of the automorphisms found below the current node of that depth: they
-    # fix its path, so they prune its children (union-find whose root is the smallest vertex).
-    # Stored flat with `length(colors)` entries per depth up to `depth_capacity`.
-    local_orbits::Vector{Int}
-    depth_capacity::Int
-    # Whether the local orbits of a depth are set up for its current node, and whether that
-    # node is on the first path, whose global orbits prune instead.
-    local_ready::Vector{Bool}
-    node_on_first_path::Vector{Bool}
-    # Up to `DIRECTED_STORED_GENERATORS` automorphisms, as nauty stores them: each one's fixed
-    # points and the smallest vertex of each of its cycles, `words` words per set. A stored
-    # automorphism that fixes a node's path prunes the children outside its cycle minima.
-    # `path_bits` holds each depth's chosen vertices above it, `allowed` each depth's children
-    # left by the stored automorphisms, and `allowed_count` how many it has applied.
-    generator_count::Int
-    generator_fixed::Vector{UInt64}
-    generator_minima::Vector{UInt64}
-    # The stored automorphisms as images of the vertices, `length(colors)` slots each; fixed
-    # points and cycle minima are found only for the first `generators_ready`, when a node off
-    # the first path needs them.
-    generator_images::Vector{Int}
-    generators_ready::Int
-    path_bits::Vector{UInt64}
-    allowed::Vector{UInt64}
-    allowed_count::Vector{Int}
-    # The stored automorphisms that fix each depth's path, `DIRECTED_STORED_GENERATORS` slots
-    # per depth, and their number.
-    applicable::Vector{Int}
-    applicable_count::Vector{Int}
-    # The members of each active depth's target cell in increasing order, stacked flat;
-    # `target_offsets[depth]` is the 0-based start offset for `depth`.
-    target_members::Vector{Int}
-    target_offsets::Vector{Int}
-    # The orbit size of the first leaf's vertex at each depth of the first path, whose product
-    # is the group order, and whether that product overflows an `Int`.
-    order_factors::Vector{Int}
-    order_overflowed::Bool
-    # In recording mode, every automorphism the search finds, stored sparsely in CSR form:
-    # generator `k` moves `recorded_domain[lo:hi]` to `recorded_images[lo:hi]` where
-    # `lo = recorded_offsets[k]` and `hi = recorded_offsets[k + 1] - 1`.
-    recording::Bool
-    recorded_offsets::Vector{Int}
-    recorded_domain::Vector{Int32}
-    recorded_images::Vector{Int32}
-    # Lazy leaf hash pool for discovering automorphisms between non-best leaves (e.g.
-    # Miyazaki-type search trees); allocated only once a search sees at least 4 leaves.
-    leaf_hashes::Vector{UInt64}
-    leaf_depths::Vector{Int}
-    leaf_invs::Vector{Int}
-    leaf_paths::Vector{Int}
-    leaf_scratch_inv::Vector{Int}
-    leaf_scratch_path::Vector{Int}
-    leaf_pool_count::Int
-    leaf_pool_next::Int
-    # Lazy Schreier-Sims BSGS scratch for high-symmetry targeted experimental walks.
-    schreier_sims::Vector{DirectedSchreierSimsScratch}
-    first_target_starts::Vector{Int}
-    ss_active::Bool
-    ss_unwinding::Bool
-    ss_unwind_to::Int
-    # Step-by-step Traces-style refinement traces for shallow depths (`2..TRACE_MAX_DEPTH`).
-    first_trace::Matrix{UInt64}
-    best_trace::Matrix{UInt64}
-    cur_trace::Matrix{UInt64}
-    first_trace_len::Vector{Int}
-    cur_trace_len::Vector{Int}
-    trace_active::Bool
-    trace_aborted::Bool
-    trace_eq_first::Bool
-    trace_vs_best::Int
-    # Reusable scratch for shallow-BFS level expansion (`depth <= BFS_MAX_DEPTH`).
-    bfs_codes::Vector{Int}
-    bfs_order::Vector{Int}
-    find_canonical::Bool
-    known_twin_free::Bool
-    skip_root_refine::Bool
-    first_leaf_depth::Int
-    first_leaf_composite::Bool
-    best_leaf_depth::Int
-    best_leaf_composite::Bool
-    automorphism_order::Int
-    has_best::Bool
-    search_nodes::Int
-    search_leaves::Int
-    refinement_rounds::Int
-end
-
-@noinline allocate_vector(::Type{T}, n::Int) where {T} = Vector{T}(undef, n)
-@noinline allocate_zeros(::Type{T}, n::Int) where {T} = zeros(T, n)
-@noinline allocate_ones(::Type{T}, n::Int) where {T} = ones(T, n)
-@noinline allocate_fill(val::T, n::Int) where {T} = fill(val, n)
-
-struct WorkspaceColorLess
-    colors::Vector{Int}
-end
-@inline (lt::WorkspaceColorLess)(a::Int, b::Int)::Bool =
-    @inbounds lt.colors[a] < lt.colors[b]
-
-function DirectedCanonicalizationWorkspace(capacity::Integer)
-    n = Int(capacity)
-    n >= 0 || throw(ArgumentError("capacity must be non-negative."))
-    words = cld(n, 64)
-    small = n <= 64
-    depth_cap = small ? n + 1 : min(n + 1, 16)
-    return DirectedCanonicalizationWorkspace(
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_vector(Int, n),
-        allocate_zeros(Int, n + 1),
-        allocate_zeros(Int, n + 1),
-        allocate_zeros(Int, n + 1),
-        allocate_zeros(Bool, n + 1),
-        allocate_zeros(Int, n + 1),
-        allocate_zeros(Int, n * depth_cap),
-        depth_cap,
-        allocate_zeros(Bool, n + 1),
-        allocate_zeros(Bool, n + 1),
-        0,
-        allocate_zeros(UInt64, small ? words * DIRECTED_STORED_GENERATORS : 0),
-        allocate_zeros(UInt64, small ? words * DIRECTED_STORED_GENERATORS : 0),
-        allocate_zeros(Int, small ? n * DIRECTED_STORED_GENERATORS : 0),
-        0,
-        allocate_zeros(UInt64, words * (depth_cap + 1)),
-        allocate_zeros(UInt64, words * (depth_cap + 1)),
-        allocate_zeros(Int, n + 2),
-        allocate_zeros(Int, DIRECTED_STORED_GENERATORS * (depth_cap + 1)),
-        allocate_zeros(Int, n + 2),
-        allocate_zeros(Int, max(2 * n, 64)),
-        allocate_zeros(Int, n + 2),
-        allocate_ones(Int, n + 1),
-        false,
-        false,
-        Int[1],
-        Int32[],
-        Int32[],
-        UInt64[],
-        Int[],
-        Int[],
-        Int[],
-        Int[],
-        Int[],
-        0,
-        0,
-        DirectedSchreierSimsScratch[],
-        allocate_zeros(Int, n + 1),
-        false,
-        false,
-        0,
-        zeros(UInt64, TRACE_MAX_STEPS, TRACE_MAX_DEPTH),
-        zeros(UInt64, TRACE_MAX_STEPS, TRACE_MAX_DEPTH),
-        zeros(UInt64, TRACE_MAX_STEPS, TRACE_MAX_DEPTH),
-        allocate_zeros(Int, TRACE_MAX_DEPTH),
-        allocate_zeros(Int, TRACE_MAX_DEPTH),
-        false,
-        false,
-        false,
-        0,
-        allocate_zeros(Int, BFS_MAX_DEPTH * BFS_MAX_WIDTH),
-        allocate_zeros(Int, BFS_MAX_DEPTH * BFS_MAX_WIDTH),
-        true,
-        false,
-        false,
-        0,
-        false,
-        0,
-        false,
-        0,
-        false,
-        0,
-        0,
-        0,
-    )
-end
-
-@inline function ensure_depth_capacity!(
-    workspace::DirectedCanonicalizationWorkspace, depth::Int
-)::Nothing
-    depth <= workspace.depth_capacity && return nothing
-    cap = length(workspace.colors)
-    new_depth = min(cap + 1, max(depth, 2 * max(workspace.depth_capacity, 1)))
-    words = cld(cap, 64)
-    resize!(workspace.local_orbits, cap * new_depth)
-    resize!(workspace.path_bits, words * (new_depth + 1))
-    resize!(workspace.allowed, words * (new_depth + 1))
-    resize!(workspace.applicable, DIRECTED_STORED_GENERATORS * (new_depth + 1))
-    workspace.depth_capacity = new_depth
-    return nothing
-end
-
-@inline function ensure_target_capacity!(
-    workspace::DirectedCanonicalizationWorkspace, needed::Int
-)::Nothing
-    needed <= length(workspace.target_members) && return nothing
-    resize!(workspace.target_members, max(needed, 2 * length(workspace.target_members)))
-    return nothing
-end
-
-"""
-    DirectedCanonicalizationBuffer(capacity)
-
-Reusable output storage for internal directed canonicalization on graphs with at most
-`capacity` vertices. It retains the old-vertex -> canonical-rank witness, the inverse
-canonical-rank -> old-vertex order, and the exact color-preserving automorphism order.
-"""
-mutable struct DirectedCanonicalizationBuffer
-    old_to_canonical::Vector{Int}
-    canonical_to_old::Vector{Int}
-    automorphism_order::Int
-    num_vertices::Int
-end
-
-function DirectedCanonicalizationBuffer(capacity::Integer)
-    n = Int(capacity)
-    n >= 0 || throw(ArgumentError("capacity must be non-negative."))
-    return DirectedCanonicalizationBuffer(
-        Vector{Int}(undef, n), Vector{Int}(undef, n), 0, n
-    )
-end
-
-@noinline function check_directed_workspace_capacity(
-    buffer::DirectedCanonicalizationBuffer,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::G,
-)::Nothing where {G}
-    n = graph.num_vertices
-    length(workspace.colors) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.root_colors) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.refined_colors) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.order) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.cell_counts) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.inverse_mapping) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(workspace.best_inverse_mapping) >= n || throw(
-        DimensionMismatch("directed canonicalization workspace capacity is too small")
-    )
-    length(buffer.old_to_canonical) >= n ||
-        throw(DimensionMismatch("directed canonicalization buffer capacity is too small"))
-    length(buffer.canonical_to_old) >= n ||
-        throw(DimensionMismatch("directed canonicalization buffer capacity is too small"))
-    return nothing
-end
-
-function directed_workspace_initialize_colors!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int
-)::Nothing
-    iszero(n) && return nothing
-    colors = workspace.colors
-    first_color = @inbounds colors[1]
-    uniform = true
-    @inbounds for vertex in 2:n
-        if colors[vertex] != first_color
-            uniform = false
-            break
-        end
-    end
-    if uniform
-        @inbounds for vertex in 1:n
-            workspace.root_colors[vertex] = 1
-        end
-        return nothing
-    end
-    order = workspace.order
-    @inbounds for vertex in 1:n
-        order[vertex] = vertex
-    end
-    heapsort_range!(order, 1, n, WorkspaceColorLess(colors))
-
-    next_color = 0
-    previous_value = 0
-    @inbounds for index in 1:n
-        vertex = order[index]
-        value = colors[vertex]
-        if index == 1 || value != previous_value
-            next_color += 1
-            previous_value = value
-        end
-        workspace.root_colors[vertex] = next_color
-    end
-    return nothing
-end
-
-# Orbit helpers for any search workspace with `orbit_parent`, `inverse_mapping` and
-# `current_path`.
-@inline function directed_orbit_root(workspace::W, vertex::Int)::Int where {W}
-    parent = workspace.orbit_parent
-    @inbounds while parent[vertex] != vertex
-        p = parent[vertex]
-        parent[vertex] = parent[p]
-        vertex = p
-    end
-    return vertex
-end
-
-@inline function directed_orbit_union!(
-    workspace::W, left::Int, right::Int
-)::Nothing where {W}
-    parent = workspace.orbit_parent
-    @inbounds parent[left] == parent[right] && return nothing
-    left_root = directed_orbit_root(workspace, left)
-    right_root = directed_orbit_root(workspace, right)
-    @inbounds if left_root < right_root
-        parent[right_root] = left_root
-    elseif right_root < left_root
-        parent[left_root] = right_root
-    end
-    return nothing
-end
-
-# Records the automorphism that maps the current leaf onto the leaf `reference` and returns
-# the depth of the deepest common ancestor of the current path, which leads to a leaf at
-# `depth`, and `path`. The automorphism fixes the common prefix and maps the current child of
-# that ancestor to the child on `path`, so the current child's subtree holds nothing new.
-function directed_workspace_automorphism!(
-    workspace::W, n::Int, depth::Int, reference::Vector{Int}, path::Vector{Int}
-)::Int where {W}
-    directed_record_automorphism!(workspace, n, reference)
-    @inbounds for position in 1:n
-        s = workspace.inverse_mapping[position]
-        t = reference[position]
-        s == t && continue
-        directed_orbit_union!(workspace, s, t)
-    end
-    ancestor = 1
-    @inbounds while ancestor < depth && workspace.current_path[ancestor] == path[ancestor]
-        ancestor += 1
-    end
-    return ancestor
-end
-
-@inline function clear_recorded!(workspace::DirectedCanonicalizationWorkspace)::Nothing
-    empty!(workspace.recorded_offsets)
-    push!(workspace.recorded_offsets, 1)
-    empty!(workspace.recorded_domain)
-    empty!(workspace.recorded_images)
-    return nothing
-end
-
-# Appends the automorphism from the current leaf to `reference` in recording mode.
-directed_record_automorphism!(::Any, ::Int, ::Vector{Int}) = nothing
-function directed_record_automorphism!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
-)::Nothing
-    workspace.recording || return nothing
-    dom = workspace.recorded_domain
-    img = workspace.recorded_images
-    start_len = length(dom)
-    inv_map = workspace.inverse_mapping
-    @inbounds for position in 1:n
-        u = inv_map[position]
-        v = reference[position]
-        if u != v
-            push!(dom, Int32(u))
-            push!(img, Int32(v))
-        end
-    end
-    if length(dom) > start_len
-        push!(workspace.recorded_offsets, length(dom) + 1)
-    end
-    return nothing
-end
-
-# Appends the transposition of `a` and `b` in recording mode.
-function directed_record_transposition!(
-    workspace::DirectedCanonicalizationWorkspace, ::Int, a::Int, b::Int
-)::Nothing
-    a == b && return nothing
-    lo, hi = a < b ? (a, b) : (b, a)
-    push!(workspace.recorded_domain, Int32(lo), Int32(hi))
-    push!(workspace.recorded_images, Int32(hi), Int32(lo))
-    push!(workspace.recorded_offsets, length(workspace.recorded_domain) + 1)
-    return nothing
-end
+# --- McKay-DFS individualization-refinement search engine ---
 
 # Restores parent partition state after child `child_depth` returns.
 @inline directed_restore_parent!(::Any, ::DirectedCanonicalizationWorkspace, ::Int) =
@@ -513,23 +12,24 @@ end
 @noinline function leaf_pool_ensure!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Int
-    if isempty(workspace.leaf_hashes)
-        resize!(workspace.leaf_hashes, DIRECTED_LEAF_POOL)
-        resize!(workspace.leaf_depths, DIRECTED_LEAF_POOL)
-        resize!(workspace.leaf_invs, DIRECTED_LEAF_POOL * n)
-        resize!(workspace.leaf_paths, DIRECTED_LEAF_POOL * n)
-        resize!(workspace.leaf_scratch_inv, n)
-        resize!(workspace.leaf_scratch_path, n)
+    lp = workspace.leaf_pool
+    if isempty(lp.hashes)
+        resize!(lp.hashes, DIRECTED_LEAF_POOL)
+        resize!(lp.depths, DIRECTED_LEAF_POOL)
+        resize!(lp.invs, DIRECTED_LEAF_POOL * n)
+        resize!(lp.paths, DIRECTED_LEAF_POOL * n)
+        resize!(lp.scratch_inv, n)
+        resize!(lp.scratch_path, n)
         return n
     end
-    stride = div(length(workspace.leaf_invs), DIRECTED_LEAF_POOL)
+    stride = div(length(lp.invs), DIRECTED_LEAF_POOL)
     if stride < n
-        resize!(workspace.leaf_invs, DIRECTED_LEAF_POOL * n)
-        resize!(workspace.leaf_paths, DIRECTED_LEAF_POOL * n)
-        resize!(workspace.leaf_scratch_inv, n)
-        resize!(workspace.leaf_scratch_path, n)
-        workspace.leaf_pool_count = 0
-        workspace.leaf_pool_next = 0
+        resize!(lp.invs, DIRECTED_LEAF_POOL * n)
+        resize!(lp.paths, DIRECTED_LEAF_POOL * n)
+        resize!(lp.scratch_inv, n)
+        resize!(lp.scratch_path, n)
+        lp.count = 0
+        lp.next = 0
         return n
     end
     return stride
@@ -538,9 +38,10 @@ end
 @noinline function leaf_pool_accept!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int, off::Int
 )::Int
-    paths = workspace.leaf_paths
-    scratch_inv = workspace.leaf_scratch_inv
-    scratch_path = workspace.leaf_scratch_path
+    lp = workspace.leaf_pool
+    paths = lp.paths
+    scratch_inv = lp.scratch_inv
+    scratch_path = lp.scratch_path
     @inbounds for level in 1:(depth - 1)
         scratch_path[level] = paths[off + level]
     end
@@ -554,16 +55,17 @@ end
 @noinline function leaf_pool_store!(
     workspace::DirectedCanonicalizationWorkspace, h::UInt64, n::Int, depth::Int, stride::Int
 )::Nothing
-    pool_count = workspace.leaf_pool_count
-    slot = (workspace.leaf_pool_next & (DIRECTED_LEAF_POOL - 1)) + 1
-    workspace.leaf_pool_next += 1
-    pool_count < DIRECTED_LEAF_POOL && (workspace.leaf_pool_count = pool_count + 1)
+    lp = workspace.leaf_pool
+    pool_count = lp.count
+    slot = (lp.next & (DIRECTED_LEAF_POOL - 1)) + 1
+    lp.next += 1
+    pool_count < DIRECTED_LEAF_POOL && (lp.count = pool_count + 1)
     off = (slot - 1) * stride
     @inbounds begin
-        workspace.leaf_hashes[slot] = h
-        workspace.leaf_depths[slot] = depth
-        invs = workspace.leaf_invs
-        paths = workspace.leaf_paths
+        lp.hashes[slot] = h
+        lp.depths[slot] = depth
+        invs = lp.invs
+        paths = lp.paths
         for i in 1:n
             invs[off + i] = workspace.inverse_mapping[i]
         end
@@ -581,11 +83,12 @@ function directed_leaf_pool_match_or_store!(
     h = directed_leaf_hash(refine!, workspace, graph)
     iszero(h) && return 0
     stride = leaf_pool_ensure!(workspace, n)
-    pool_count = workspace.leaf_pool_count
-    hashes = workspace.leaf_hashes
-    depths = workspace.leaf_depths
-    invs = workspace.leaf_invs
-    scratch_inv = workspace.leaf_scratch_inv
+    lp = workspace.leaf_pool
+    pool_count = lp.count
+    hashes = lp.hashes
+    depths = lp.depths
+    invs = lp.invs
+    scratch_inv = lp.scratch_inv
     @inbounds for slot in 1:pool_count
         hashes[slot] == h && depths[slot] == depth || continue
         off = (slot - 1) * stride
@@ -645,14 +148,15 @@ end
         workspace.equal_first[level] = true
         workspace.versus_best[level] = 0
     end
+    tb = workspace.trace_bfs
     max_td = min(depth, TRACE_MAX_DEPTH)
     @inbounds for level in 2:max_td
-        tlen = workspace.cur_trace_len[level]
-        workspace.first_trace_len[level] = tlen
+        tlen = tb.cur_trace_len[level]
+        tb.first_trace_len[level] = tlen
         for s in 1:tlen
-            v = workspace.cur_trace[s, level]
-            workspace.first_trace[s, level] = v
-            workspace.best_trace[s, level] = v
+            v = tb.cur_trace[s, level]
+            tb.first_trace[s, level] = v
+            tb.best_trace[s, level] = v
         end
     end
     workspace.first_leaf_depth = depth
@@ -677,11 +181,12 @@ end
         workspace.best_codes[level] = workspace.current_codes[level]
         workspace.versus_best[level] = 0
     end
+    tb = workspace.trace_bfs
     max_td = min(depth, TRACE_MAX_DEPTH)
     @inbounds for level in 2:max_td
-        tlen = workspace.cur_trace_len[level]
+        tlen = tb.cur_trace_len[level]
         for s in 1:tlen
-            workspace.best_trace[s, level] = workspace.cur_trace[s, level]
+            tb.best_trace[s, level] = tb.cur_trace[s, level]
         end
     end
     workspace.best_leaf_depth = depth
@@ -987,13 +492,14 @@ function directed_node_invariant!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
 )::Bool where {R,G}
     is_comp = directed_has_decoupled_components(refine!)
-    if workspace.trace_active
-        workspace.trace_aborted && return false
+    tb = workspace.trace_bfs
+    if tb.active
+        tb.aborted && return false
         code = directed_node_code(refine!, workspace, graph, depth)
         @inbounds workspace.current_codes[depth] = code
         workspace.has_best || return true
-        eq_first = workspace.trace_eq_first
-        versus = workspace.trace_vs_best
+        eq_first = tb.eq_first
+        versus = tb.vs_best
         if is_comp
             if depth != workspace.first_leaf_depth || !workspace.first_leaf_composite
                 eq_first = false
@@ -1118,10 +624,11 @@ end
 )::Int where {R,G}
     n = graph.num_vertices
     bfs_off = (depth - 1) * BFS_MAX_WIDTH
-    bfs_codes = workspace.bfs_codes
-    bfs_order = workspace.bfs_order
-    cur_trace = workspace.cur_trace
-    best_trace = workspace.best_trace
+    tb = workspace.trace_bfs
+    bfs_codes = tb.bfs_codes
+    bfs_order = tb.bfs_order
+    cur_trace = tb.cur_trace
+    best_trace = tb.best_trace
     best_gen = 0
     best_code = typemin(Int)
     saw_diff = false
@@ -1132,26 +639,26 @@ end
             refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
         )
         workspace.current_path[depth] = chosen_vertex
-        workspace.trace_active = false
-        workspace.trace_aborted = false
+        tb.active = false
+        tb.aborted = false
         abort_vs_best = !iszero(best_gen)
         directed_probe_trace!(
             refine!, workspace, graph, child_depth, target_color, abort_vs_best
         )
-        if workspace.trace_active
-            if workspace.trace_aborted
+        if tb.active
+            if tb.aborted
                 saw_diff = true
                 bfs_codes[bfs_off + member] = 0
             else
-                tlen = workspace.cur_trace_len[child_depth]
-                if iszero(best_gen) || workspace.trace_vs_best < 0
+                tlen = tb.cur_trace_len[child_depth]
+                if iszero(best_gen) || tb.vs_best < 0
                     !iszero(best_gen) && (saw_diff = true)
                     best_gen += 1
                     for s in 1:tlen
                         best_trace[s, child_depth] = cur_trace[s, child_depth]
                     end
                     bfs_codes[bfs_off + member] = best_gen
-                elseif iszero(workspace.trace_vs_best)
+                elseif iszero(tb.vs_best)
                     bfs_codes[bfs_off + member] = best_gen
                 else
                     saw_diff = true
@@ -1178,8 +685,8 @@ end
             break
         end
     end
-    workspace.trace_active = false
-    workspace.trace_aborted = false
+    tb.active = false
+    tb.aborted = false
     use_bfs || return 0
     max_count = 0
     @inbounds for member in 1:member_count
@@ -1200,8 +707,9 @@ function search_directed_partition_workspace!(
     singleton_color::Int,
 )::Int where {R,G}
     workspace.search_nodes += 1
-    workspace.trace_active = false
-    workspace.trace_aborted = false
+    tb = workspace.trace_bfs
+    tb.active = false
+    tb.aborted = false
     if depth == 1 && workspace.skip_root_refine
         workspace.skip_root_refine = false
     else
@@ -1297,7 +805,7 @@ function search_directed_partition_workspace!(
     end
     child_dirty = false
     @inbounds for iter in 1:iter_count
-        member = use_bfs ? workspace.bfs_order[bfs_off + iter] : iter
+        member = use_bfs ? tb.bfs_order[bfs_off + iter] : iter
         chosen_vertex = workspace.target_members[members + member]
         # Off the first path, the automorphisms found below this node and the stored ones
         # that fix its path prune.
@@ -1380,57 +888,4 @@ function search_directed_partition_workspace!(
         workspace.order_overflowed |= overflowed
     end
     return depth - 1
-end
-
-# The group order written to a buffer; 0 when it overflows an `Int`, in which case the factors
-# stay in the workspace and `canonical_automorphism_order` throws.
-@inline function directed_reported_order(workspace::DirectedCanonicalizationWorkspace)::Int
-    return workspace.order_overflowed ? 0 : workspace.automorphism_order
-end
-
-# Starts a general search: trivial automorphism group and singleton orbits.
-function start_directed_workspace_search!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int
-)::Nothing
-    reset_directed_workspace_search!(workspace)
-    workspace.automorphism_order = 1
-    workspace.order_overflowed = false
-    if workspace.recording
-        @inbounds for level in 1:(n + 1)
-            workspace.order_factors[level] = 1
-        end
-        @inbounds for vertex in 1:n
-            workspace.orbit_parent[vertex] = vertex
-        end
-    end
-    return nothing
-end
-
-function reset_directed_workspace_search!(
-    workspace::DirectedCanonicalizationWorkspace
-)::Nothing
-    workspace.automorphism_order = 0
-    workspace.has_best = false
-    workspace.generator_count = 0
-    workspace.generators_ready = 0
-    workspace.search_nodes = 0
-    workspace.search_leaves = 0
-    workspace.refinement_rounds = 0
-    workspace.leaf_pool_count = 0
-    workspace.leaf_pool_next = 0
-    workspace.ss_active = false
-    workspace.ss_unwinding = false
-    workspace.ss_unwind_to = 0
-    workspace.trace_active = false
-    workspace.trace_aborted = false
-    workspace.skip_root_refine = false
-    workspace.first_leaf_depth = 0
-    workspace.first_leaf_composite = false
-    workspace.best_leaf_depth = 0
-    workspace.best_leaf_composite = false
-    @inbounds for d in 1:TRACE_MAX_DEPTH
-        workspace.first_trace_len[d] = 0
-        workspace.cur_trace_len[d] = 0
-    end
-    return nothing
 end
