@@ -33,7 +33,7 @@ function ComponentScratch()
     return ComponentScratch((Int[] for _ in 1:19)..., Int[], Int[], UInt64[], Int[])
 end
 
-function _cert_ht_reset!(cs::ComponentScratch, count::Int)::UInt64
+function certificate_hash_table_reset!(cs::ComponentScratch, count::Int)::UInt64
     ht_size = 1 << (64 - leading_zeros(max(2 * count - 1, 15)))
     head = cs.cert_ht_head
     if length(head) < ht_size
@@ -50,12 +50,14 @@ function _cert_ht_reset!(cs::ComponentScratch, count::Int)::UInt64
     return UInt64(length(head) - 1)
 end
 
-function _cert_ht_insert_new!(cs::ComponentScratch, c::Int, h::UInt64, mask::UInt64)::Bool
+function certificate_hash_table_insert_new!(
+    cs::ComponentScratch, c::Int, h::UInt64, mask::UInt64
+)::Bool
     slot = Int(h & mask) + 1
     head = @inbounds cs.cert_ht_head[slot]
     c0 = head
     @inbounds while !iszero(c0)
-        if cs.cert_ht_hash[c0] == h && _certificate_equal_sized(cs, c0, c)
+        if cs.cert_ht_hash[c0] == h && certificate_equal_sized(cs, c0, c)
             return false
         end
         c0 = cs.cert_ht_next[c0]
@@ -139,7 +141,7 @@ function SingletonStripScratch()
     )
 end
 
-@inline function _strip_count_nonsingletons(
+@inline function strip_count_nonsingletons(
     queue::DirectedQueueRefinementScratch, n::Int
 )::Int
     cend = queue.cell_end
@@ -153,7 +155,7 @@ end
     return n_R
 end
 
-function _strip_extract_subgraph!(
+function strip_extract_subgraph!(
     st::SingletonStripScratch,
     queue::DirectedQueueRefinementScratch,
     g::ColoredMultigraph{D},
@@ -236,7 +238,7 @@ function _strip_extract_subgraph!(
     )
 end
 
-function _strip_lift_canon!(
+function strip_lift_canonicalization!(
     st::SingletonStripScratch,
     n::Int,
     n_R::Int,
@@ -265,7 +267,7 @@ function _strip_lift_canon!(
     return cR_order
 end
 
-function _strip_lift_aut!(
+function strip_lift_automorphisms!(
     st::SingletonStripScratch, aut::AutomorphismScratch, n::Int, n_R::Int
 )::Nothing
     r_verts = st.r_verts
@@ -289,7 +291,7 @@ function _strip_lift_aut!(
     return nothing
 end
 
-mutable struct _GraphFrame
+mutable struct GraphFrame
     colors::Vector{Int}
     offsets::Vector{Int}
     targets::Vector{Int}
@@ -301,17 +303,17 @@ mutable struct _GraphFrame
     flags::UInt8
 end
 
-function _GraphFrame()
-    return _GraphFrame(Int[], Int[], Int[], Int[], Int[], 0, 0, 0, UInt8(0))
+function GraphFrame()
+    return GraphFrame(Int[], Int[], Int[], Int[], Int[], 0, 0, 0, UInt8(0))
 end
 
-const _SLOT_EMPTY = UInt8(0)
-const _SLOT_BUFFER = UInt8(1)
-const _SLOT_STRUCTURAL = UInt8(2)
-const _SLOT_COMPONENTS = UInt8(3)
-const _SLOT_TWINS = UInt8(4)
-const _SLOT_TWOCORE = UInt8(5)
-const _SLOT_STRIP = UInt8(6)
+const SLOT_EMPTY = UInt8(0)
+const SLOT_BUFFER = UInt8(1)
+const SLOT_STRUCTURAL = UInt8(2)
+const SLOT_COMPONENTS = UInt8(3)
+const SLOT_TWINS = UInt8(4)
+const SLOT_TWOCORE = UInt8(5)
+const SLOT_STRIP = UInt8(6)
 
 """
     CanonicalizationWorkspace()
@@ -342,7 +344,7 @@ mutable struct CanonicalizationWorkspace
     adj_b::SimpleAdjScratch
     bundles::EdgeBundleScratch
     builder::BuilderScratch
-    frames::Vector{_GraphFrame}
+    frames::Vector{GraphFrame}
     res_slot::UInt8
     res_order::Int
     res_fac_len::Int
@@ -365,19 +367,19 @@ function CanonicalizationWorkspace()
         SimpleAdjScratch(),
         EdgeBundleScratch(),
         BuilderScratch(),
-        [_GraphFrame(), _GraphFrame(), _GraphFrame(), _GraphFrame()],
-        _SLOT_EMPTY,
+        [GraphFrame(), GraphFrame(), GraphFrame(), GraphFrame()],
+        SLOT_EMPTY,
         1,
         0,
     )
 end
 
-@inline function _load_frame!(
+@inline function load_frame!(
     ws::CanonicalizationWorkspace, depth::Int, g::ColoredMultigraph{D}, n::Int, flags::UInt8
-)::_GraphFrame where {D}
+)::GraphFrame where {D}
     frames = ws.frames
     while length(frames) < depth
-        push!(frames, _GraphFrame())
+        push!(frames, GraphFrame())
     end
     @inbounds f = frames[depth]
     f.colors = g.colors
@@ -392,13 +394,13 @@ end
     return f
 end
 
-@inline function _frame_graph(f::_GraphFrame, ::Val{D})::ColoredMultigraph{D} where {D}
+@inline function frame_graph(f::GraphFrame, ::Val{D})::ColoredMultigraph{D} where {D}
     return ColoredMultigraph{D}(
         f.colors, f.offsets, f.targets, f.edge_colors, f.multiplicities, f.num_edges
     )
 end
 
-@inline function _set_res!(
+@inline function set_result!(
     ws::CanonicalizationWorkspace, slot::UInt8, order::Int, fac_len::Int
 )
     ws.res_slot = slot
@@ -407,49 +409,49 @@ end
     return nothing
 end
 
-@inline function _res_perm_vec(ws::CanonicalizationWorkspace)::Vector{Int}
+@inline function result_permutation_vector(ws::CanonicalizationWorkspace)::Vector{Int}
     s = ws.res_slot
-    s == _SLOT_BUFFER && return ws.buffers[1].canonical_to_old
-    s == _SLOT_STRUCTURAL && return ws.structural.ord
-    s == _SLOT_COMPONENTS && return ws.components.permutation
-    s == _SLOT_TWINS && return ws.twins.perm
-    s == _SLOT_TWOCORE && return ws.twocore.perm
-    s == _SLOT_STRIP && return ws.strip.perm
+    s == SLOT_BUFFER && return ws.buffers[1].canonical_to_old
+    s == SLOT_STRUCTURAL && return ws.structural.ord
+    s == SLOT_COMPONENTS && return ws.components.permutation
+    s == SLOT_TWINS && return ws.twins.perm
+    s == SLOT_TWOCORE && return ws.twocore.perm
+    s == SLOT_STRIP && return ws.strip.perm
     return ws.empty_vec
 end
 
-@inline function _res_rank_vec(ws::CanonicalizationWorkspace)::Vector{Int}
+@inline function result_rank_vector(ws::CanonicalizationWorkspace)::Vector{Int}
     s = ws.res_slot
-    s == _SLOT_BUFFER && return ws.buffers[1].old_to_canonical
-    s == _SLOT_STRUCTURAL && return ws.structural.rank
-    s == _SLOT_COMPONENTS && return ws.components.rank
-    s == _SLOT_TWINS && return ws.twins.rank
-    s == _SLOT_TWOCORE && return ws.twocore.rank
-    s == _SLOT_STRIP && return ws.strip.rank
+    s == SLOT_BUFFER && return ws.buffers[1].old_to_canonical
+    s == SLOT_STRUCTURAL && return ws.structural.rank
+    s == SLOT_COMPONENTS && return ws.components.rank
+    s == SLOT_TWINS && return ws.twins.rank
+    s == SLOT_TWOCORE && return ws.twocore.rank
+    s == SLOT_STRIP && return ws.strip.rank
     return ws.empty_vec
 end
 
-@inline function _res_factors_vec(ws::CanonicalizationWorkspace)::Vector{Int}
+@inline function result_factors_vector(ws::CanonicalizationWorkspace)::Vector{Int}
     s = ws.res_slot
-    s == _SLOT_BUFFER && return ws.kernels[1].general.order_factors
-    s == _SLOT_STRUCTURAL && return ws.structural.factors
-    s == _SLOT_COMPONENTS && return ws.components.factors
-    s == _SLOT_TWINS && return ws.twins.factors
-    s == _SLOT_TWOCORE && return ws.twocore.factors
-    s == _SLOT_STRIP && return ws.strip.factors
+    s == SLOT_BUFFER && return ws.kernels[1].general.order_factors
+    s == SLOT_STRUCTURAL && return ws.structural.factors
+    s == SLOT_COMPONENTS && return ws.components.factors
+    s == SLOT_TWINS && return ws.twins.factors
+    s == SLOT_TWOCORE && return ws.twocore.factors
+    s == SLOT_STRIP && return ws.strip.factors
     return ws.empty_vec
 end
 
-@inline function _res_canon_view(ws::CanonicalizationWorkspace, n::Int)::_CanonView
+@inline function result_canonical_view(ws::CanonicalizationWorkspace, n::Int)::CanonicalView
     return Canonicalization(
-        view(_res_perm_vec(ws), 1:n),
-        view(_res_rank_vec(ws), 1:n),
+        view(result_permutation_vector(ws), 1:n),
+        view(result_rank_vector(ws), 1:n),
         ws.res_order,
-        view(_res_factors_vec(ws), 1:ws.res_fac_len),
+        view(result_factors_vector(ws), 1:ws.res_fac_len),
     )
 end
 
-function _reserve!(ws::CanonicalizationWorkspace, n::Int)
+function reserve!(ws::CanonicalizationWorkspace, n::Int)
     if isempty(ws.kernels) || n > ws.capacity
         capacity = max(n, 2 * ws.capacity, 8)
         empty!(ws.kernels)
@@ -479,7 +481,9 @@ struct Canonicalization{V<:AbstractVector{Int}}
     factors::V
 end
 
-const _CanonView = Canonicalization{SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}
+const CanonicalView = Canonicalization{
+    SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}
+}
 
 function Base.copy(c::Canonicalization)
     factors = iszero(c.order) ? collect(c.factors) : Int[]
@@ -549,7 +553,7 @@ has_trivial_automorphisms(c::Canonicalization)::Bool = isone(c.order)
 #   into `Packed64/128/256/512` with overflow-safe vertex colors.
 # - Tier 2 (`b * n > 512`): native edge-colored sparse queue refinement on `n` vertices.
 # Returns the vertex count passed to the kernel (`b * n` for Tier 1, `n` for Tier 2).
-function _solve_bundles!(
+function solve_bundles!(
     ws::CanonicalizationWorkspace,
     directed::Bool,
     n::Int;
@@ -562,39 +566,39 @@ function _solve_bundles!(
     b = L <= 1 ? 1 : 64 - leading_zeros(UInt64(L))
     N_layered = b * n
     if N_layered <= 512
-        _reserve!(ws, N_layered)
+        reserve!(ws, N_layered)
         kernel = ws.kernels[1]
         buffer = ws.buffers[1]
         general = kernel.general
         if record
             general.recording = true
             general.find_canonical = find_canonical
-            _clear_recorded!(general)
+            clear_recorded!(general)
         end
         general.known_twin_free = twin_free && b == 1
         try
             if N_layered <= 64
-                p64 = _ensure_packed64!(kernel)
-                _pb_load_layered!(p64, eb, directed, n, b)
-                _canonicalize_directed_packed!(
+                p64 = ensure_packed64!(kernel)
+                packed_load_layered!(p64, eb, directed, n, b)
+                canonicalize_directed_packed!(
                     buffer, general, p64, N_layered, eb.layered_colors
                 )
             elseif N_layered <= 128
-                p128 = _ensure_packed128!(kernel)
-                _pb_load_layered!(p128, eb, directed, n, b)
-                _canonicalize_directed_packed!(
+                p128 = ensure_packed128!(kernel)
+                packed_load_layered!(p128, eb, directed, n, b)
+                canonicalize_directed_packed!(
                     buffer, general, p128, N_layered, eb.layered_colors
                 )
             elseif N_layered <= 256
-                p256 = _ensure_packed256!(kernel)
-                _pb_load_layered!(p256, eb, directed, n, b)
-                _canonicalize_directed_packed!(
+                p256 = ensure_packed256!(kernel)
+                packed_load_layered!(p256, eb, directed, n, b)
+                canonicalize_directed_packed!(
                     buffer, general, p256, N_layered, eb.layered_colors
                 )
             else
-                p512 = _ensure_packed512!(kernel)
-                _pb_load_layered!(p512, eb, directed, n, b)
-                _canonicalize_directed_packed!(
+                p512 = ensure_packed512!(kernel)
+                packed_load_layered!(p512, eb, directed, n, b)
+                canonicalize_directed_packed!(
                     buffer, general, p512, N_layered, eb.layered_colors
                 )
             end
@@ -607,20 +611,20 @@ function _solve_bundles!(
         end
         return N_layered
     else
-        _reserve!(ws, n)
+        reserve!(ws, n)
         kernel = ws.kernels[1]
         buffer = ws.buffers[1]
         general = kernel.general
-        queue = _ensure_queue!(kernel)
-        _directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
+        queue = ensure_queue!(kernel)
+        directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
         if record
             general.recording = true
             general.find_canonical = find_canonical
-            _clear_recorded!(general)
+            clear_recorded!(general)
         end
         general.known_twin_free = twin_free
         try
-            _canonicalize_directed_queue!(
+            canonicalize_directed_queue!(
                 buffer, kernel, queue.rows, eb.eff_colors; compute_inverse=find_canonical
             )
         finally
@@ -638,7 +642,7 @@ end
 
 # Groups `items` by the component `key(item)` into `flat`, with the items of component `c`
 # at `flat[offsets[c]:(offsets[c + 1] - 1)]` in increasing order.
-function _group_by_component!(offsets, flat, items, key::F, count::Int) where {F}
+function group_by_component!(offsets, flat, items, key::F, count::Int) where {F}
     resize!(offsets, count + 1)
     fill!(offsets, 0)
     @inbounds for item in items
@@ -662,42 +666,43 @@ function _group_by_component!(offsets, flat, items, key::F, count::Int) where {F
     return nothing
 end
 
-struct _ColorPosLess
+struct ColorPositionLess
     colors::Vector{Int}
     position::Vector{Int}
 end
 
-@inline function (lt::_ColorPosLess)(a::Int, b::Int)::Bool
+@inline function (lt::ColorPositionLess)(a::Int, b::Int)::Bool
     @inbounds begin
         ca, cb = lt.colors[a], lt.colors[b]
         return ca != cb ? ca < cb : lt.position[a] < lt.position[b]
     end
 end
 
-struct _CertEdgeLess
+struct CertificateEdgeLess
     codes::Vector{Int}
     ec::Vector{Int}
 end
 
-@inline function (lt::_CertEdgeLess)(a::Int, b::Int)::Bool
+@inline function (lt::CertificateEdgeLess)(a::Int, b::Int)::Bool
     @inbounds begin
         ca, cb = lt.codes[a], lt.codes[b]
         return ca != cb ? ca < cb : lt.ec[a] < lt.ec[b]
     end
 end
 
-struct _CertOrderLess
+struct CertificateOrderLess
     cs::ComponentScratch
 end
 
-@inline (lt::_CertOrderLess)(a::Int, b::Int)::Bool = _certificate_less_sized(lt.cs, a, b)
+@inline (lt::CertificateOrderLess)(a::Int, b::Int)::Bool =
+    certificate_less_sized(lt.cs, a, b)
 
-function _certificate_range(cs::ComponentScratch, c::Int)
+function certificate_range(cs::ComponentScratch, c::Int)
     return cs.certificate_offsets[c]:(cs.certificate_offsets[c + 1] - 1)
 end
 
-function _certificate_less_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
-    ra, rb = _certificate_range(cs, a), _certificate_range(cs, b)
+function certificate_less_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
+    ra, rb = certificate_range(cs, a), certificate_range(cs, b)
     sa = @inbounds cs.certificates[first(ra)]
     sb = @inbounds cs.certificates[first(rb)]
     sa == sb || return sa < sb
@@ -709,11 +714,11 @@ function _certificate_less_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
     return false
 end
 
-function _certificate_equal_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
-    return !_certificate_less_sized(cs, a, b) && !_certificate_less_sized(cs, b, a)
+function certificate_equal_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
+    return !certificate_less_sized(cs, a, b) && !certificate_less_sized(cs, b, a)
 end
 
-@inline function _uniform_edge_colors(g::ColoredMultigraph)::Bool
+@inline function uniform_edge_colors(g::ColoredMultigraph)::Bool
     ec = g.edge_colors
     m = length(ec)
     m <= 1 && return true
@@ -725,7 +730,7 @@ end
     return iszero(acc)
 end
 
-function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph)::Int
+function weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph)::Int
     n = length(g.colors)
     n <= 1 && return n
     parent = cs.parent
@@ -740,7 +745,7 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
         lo = offsets[u]
         hi = offsets[u + 1] - 1
         lo > hi && continue
-        a = _find_root(parent, u)
+        a = find_root(parent, u)
         for idx in lo:hi
             v = targets[idx]
             pv = parent[v]
@@ -750,7 +755,7 @@ function _weak_components_multigraph!(cs::ComponentScratch, g::ColoredMultigraph
                 (unions += 1) == n - 1 && return 1
                 continue
             end
-            b = _find_root(parent, pv)
+            b = find_root(parent, pv)
             a == b && continue
             if a < b
                 parent[b] = a
@@ -775,7 +780,7 @@ end
 
 # Checks whether component `c` has uniform edge colors and all unit multiplicities, and
 # returns `(is_simple_uniform, edge_entry_count)`.
-function _component_is_simple_uniform(
+function component_is_simple_uniform(
     g::ColoredMultigraph, verts::Vector{Int}, first_v::Int, sz::Int
 )::Tuple{Bool,Int}
     offsets = g.offsets
@@ -809,7 +814,7 @@ function _component_is_simple_uniform(
     return (simple_uniform, edge_count)
 end
 
-@noinline function _components_finalize_order_and_perm!(
+@noinline function components_finalize_order_and_permutation!(
     cs::ComponentScratch,
     aut::AutomorphismScratch,
     gcolors::Vector{Int},
@@ -823,7 +828,7 @@ end
     @inbounds for c in 1:count
         cs.order[c] = c
     end
-    heapsort_range!(cs.order, 1, count, _CertOrderLess(cs))
+    heapsort_range!(cs.order, 1, count, CertificateOrderLess(cs))
 
     if compute_aut
         ord = cs.order
@@ -833,7 +838,7 @@ end
         @inbounds while i1 <= count
             c1 = ord[i1]
             i2 = i1
-            while i2 < count && _certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
+            while i2 < count && certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
                 i2 += 1
             end
             m = i2 - i1 + 1
@@ -846,7 +851,7 @@ end
                 off1 = voff[c1]
                 off2 = voff[c2]
                 if sz == 1
-                    _aut_push_transposition!(aut, canon[off1], canon[off2])
+                    automorphism_push_transposition!(aut, canon[off1], canon[off2])
                 else
                     need = 2 * sz
                     if length(aut.tmp_dom) < need
@@ -864,7 +869,7 @@ end
                         aut.tmp_dom[pos] = b
                         aut.tmp_img[pos] = a
                     end
-                    _aut_push_unsorted_gen!(aut, need)
+                    automorphism_push_unsorted_generator!(aut, need)
                 end
                 if m >= 3
                     need_c = m * sz
@@ -884,7 +889,7 @@ end
                             aut.tmp_img[pos] = Int32(canon[ob + r])
                         end
                     end
-                    _aut_push_unsorted_gen!(aut, need_c)
+                    automorphism_push_unsorted_generator!(aut, need_c)
                 end
             end
             i1 = i2 + 1
@@ -892,7 +897,7 @@ end
     else
         run = 1
         for i in 2:count
-            run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+            run = certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
             run > 1 && push!(cs.factors, run)
         end
     end
@@ -909,7 +914,7 @@ end
                 f > 1 && push!(aut.factors, f)
             end
         end
-        _aut_compute_orbits!(aut, n)
+        automorphism_compute_orbits!(aut, n)
     end
 
     if compute_canon
@@ -944,7 +949,7 @@ end
                     cs.position[v] = k
                 end
             end
-            heapsort_range!(cs.permutation, 1, n, _ColorPosLess(gcolors, cs.position))
+            heapsort_range!(cs.permutation, 1, n, ColorPositionLess(gcolors, cs.position))
             @inbounds for i in 1:n
                 cs.rank[cs.permutation[i]] = i
             end
@@ -953,7 +958,7 @@ end
     return order
 end
 
-@noinline function _components_emit_cert_and_aut!(
+@noinline function components_emit_certificate_and_automorphisms!(
     ws::CanonicalizationWorkspace,
     cs::ComponentScratch,
     gcolors::Vector{Int},
@@ -1071,7 +1076,7 @@ end
                 @inbounds for k in 1:ne
                     cidx[k] = k
                 end
-                heapsort_range!(cidx, 1, ne, _CertEdgeLess(ccodes, cec))
+                heapsort_range!(cidx, 1, ne, CertificateEdgeLess(ccodes, cec))
                 push!(certificates, ne)
                 @inbounds for k in 1:ne
                     j = cidx[k]
@@ -1092,15 +1097,17 @@ end
             @inbounds for idx in cert_start:cert_end
                 h = (h ⊻ reinterpret(UInt64, certificates[idx])) * UInt64(0x100000001b3)
             end
-            need_gens = _cert_ht_insert_new!(cs, c, h, cert_mask)
+            need_gens = certificate_hash_table_insert_new!(cs, c, h, cert_mask)
         end
         if need_gens
             if was_structural
                 if struct_order != 1
-                    _emit_structural_component_aut!(ws.structural, ws.aut, verts, first_v)
+                    emit_structural_component_automorphisms!(
+                        ws.structural, ws.aut, verts, first_v
+                    )
                 end
             else
-                _aut_push_lifted_recorded!(
+                automorphism_push_lifted_recorded!(
                     ws.aut, ws.kernels[1].general, verts, first_v, sz
                 )
             end
@@ -1114,7 +1121,7 @@ end
 # carrying original `(edge_color, multiplicity)` values whenever the graph has multiple edge
 # colors, computes wreath swaps and deduplicated component generators when `compute_aut=true`,
 # and runs in 0 B warmed allocations.
-function _components_core!(
+function components_core!(
     ws::CanonicalizationWorkspace,
     g::ColoredMultigraph{D},
     n::Int,
@@ -1123,13 +1130,13 @@ function _components_core!(
     compute_aut::Bool=false,
     twin_free::Bool=false,
 )::Int where {D}
-    _reserve!(ws, n)
+    reserve!(ws, n)
     cs = ws.components
     component = cs.component
     gcolors = g.colors
-    is_uniform_g = _uniform_edge_colors(g)
-    is_simple_g = _all_unit_multiplicities(g.multiplicities)
-    _group_by_component!(cs.vertex_offsets, cs.vertices, 1:n, v -> component[v], count)
+    is_uniform_g = uniform_edge_colors(g)
+    is_simple_g = all_unit_multiplicities(g.multiplicities)
+    group_by_component!(cs.vertex_offsets, cs.vertices, 1:n, v -> component[v], count)
     resize!(cs.local_index, n)
     @inbounds for c in 1:count
         first_v = cs.vertex_offsets[c]
@@ -1153,8 +1160,8 @@ function _components_core!(
     empty!(cs.factors)
     cert_mask = UInt64(0)
     if compute_aut
-        _aut_reset!(ws.aut, n)
-        cert_mask = _cert_ht_reset!(cs, count)
+        automorphism_reset!(ws.aut, n)
+        cert_mask = certificate_hash_table_reset!(cs, count)
     end
     offsets = g.offsets
     targets = g.targets
@@ -1182,7 +1189,7 @@ function _components_core!(
                 end
                 (true, ec_cnt)
             else
-                _component_is_simple_uniform(g, verts, first_v, sz)
+                component_is_simple_uniform(g, verts, first_v, sz)
             end
 
             if comp_simple_uniform
@@ -1193,7 +1200,7 @@ function _components_core!(
                 kernel = ws.kernels[1]
                 buffer = ws.buffers[1]
                 general = kernel.general
-                struct_order = _try_canonicalize_structural_component!(
+                struct_order = try_canonicalize_structural_component!(
                     ws.structural,
                     buffer,
                     general.order_factors,
@@ -1213,7 +1220,7 @@ function _components_core!(
                         general.recording = true
                         general.find_canonical = need_comp_canon
                         general.known_twin_free = twin_free
-                        _clear_recorded!(general)
+                        clear_recorded!(general)
                     end
                     try
                         if sz <= 128 ||
@@ -1223,36 +1230,36 @@ function _components_core!(
                                 (D ? comp_edges > 8 * sz : 2 * comp_edges > 12 * sz)
                             )
                             if sz <= 64
-                                p64 = _ensure_packed64!(kernel)
-                                _pb_load_component!(p64, g, verts, first_v, sz, lidx)
-                                _canonicalize_directed_packed!(
+                                p64 = ensure_packed64!(kernel)
+                                packed_load_component!(p64, g, verts, first_v, sz, lidx)
+                                canonicalize_directed_packed!(
                                     buffer, general, p64, sz, cs.colors
                                 )
                             elseif sz <= 128
-                                p128 = _ensure_packed128!(kernel)
-                                _pb_load_component!(p128, g, verts, first_v, sz, lidx)
-                                _canonicalize_directed_packed!(
+                                p128 = ensure_packed128!(kernel)
+                                packed_load_component!(p128, g, verts, first_v, sz, lidx)
+                                canonicalize_directed_packed!(
                                     buffer, general, p128, sz, cs.colors
                                 )
                             elseif sz <= 256
-                                p256 = _ensure_packed256!(kernel)
-                                _pb_load_component!(p256, g, verts, first_v, sz, lidx)
-                                _canonicalize_directed_packed!(
+                                p256 = ensure_packed256!(kernel)
+                                packed_load_component!(p256, g, verts, first_v, sz, lidx)
+                                canonicalize_directed_packed!(
                                     buffer, general, p256, sz, cs.colors
                                 )
                             else
-                                p512 = _ensure_packed512!(kernel)
-                                _pb_load_component!(p512, g, verts, first_v, sz, lidx)
-                                _canonicalize_directed_packed!(
+                                p512 = ensure_packed512!(kernel)
+                                packed_load_component!(p512, g, verts, first_v, sz, lidx)
+                                canonicalize_directed_packed!(
                                     buffer, general, p512, sz, cs.colors
                                 )
                             end
                         else
-                            queue = _ensure_queue!(kernel)
-                            _directed_rows_from_component!(
+                            queue = ensure_queue!(kernel)
+                            directed_rows_from_component!(
                                 queue.rows, queue.cursor, g, verts, first_v, sz, lidx
                             )
-                            _canonicalize_directed_queue!(
+                            canonicalize_directed_queue!(
                                 buffer, kernel, queue.rows, cs.colors; compute_inverse=false
                             )
                         end
@@ -1265,8 +1272,8 @@ function _components_core!(
                     end
                 end
             else
-                _bundle_load_component!(ws.bundles, g, verts, first_v, sz, lidx)
-                total_c = _solve_bundles!(
+                bundle_load_component!(ws.bundles, g, verts, first_v, sz, lidx)
+                total_c = solve_bundles!(
                     ws, D, sz; record=compute_aut, find_canonical=need_comp_canon
                 )
             end
@@ -1285,7 +1292,7 @@ function _components_core!(
             end
         end
 
-        _components_emit_cert_and_aut!(
+        components_emit_certificate_and_automorphisms!(
             ws,
             cs,
             gcolors,
@@ -1306,26 +1313,26 @@ function _components_core!(
             D,
         )
     end
-    return _components_finalize_order_and_perm!(
+    return components_finalize_order_and_permutation!(
         cs, ws.aut, gcolors, n, count, compute_canon, compute_aut
     )
 end
 
-const _FLAG_TWIN_FREE = UInt8(1)
-const _FLAG_ALLOW_TWINS = UInt8(2)
-const _FLAG_ALLOW_PEEL = UInt8(4)
-const _FLAG_ALLOW_STRIP = UInt8(8)
-const _FLAG_ALL_PREP = _FLAG_ALLOW_TWINS | _FLAG_ALLOW_PEEL | _FLAG_ALLOW_STRIP
+const FLAG_TWIN_FREE = UInt8(1)
+const FLAG_ALLOW_TWINS = UInt8(2)
+const FLAG_ALLOW_PEEL = UInt8(4)
+const FLAG_ALLOW_STRIP = UInt8(8)
+const FLAG_ALL_PREPROCESSING = FLAG_ALLOW_TWINS | FLAG_ALLOW_PEEL | FLAG_ALLOW_STRIP
 
-@inline function _should_use_packed(n::Int, num_edges::Int, ::Val{D})::Bool where {D}
+@inline function should_use_packed(n::Int, num_edges::Int, ::Val{D})::Bool where {D}
     return n <= 128 ||
            (n <= 256 && (D || 2 * num_edges > 4 * n)) ||
            (n <= 512 && (D ? num_edges > 8 * n : 2 * num_edges > 12 * n))
 end
 
-function _solve_twocore!(
+function solve_twocore!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     depth::Int,
     ::Val{NEED_CANON},
     ::Val{NEED_AUT},
@@ -1333,87 +1340,87 @@ function _solve_twocore!(
     tc = ws.twocore
     n = frame.n
     n_core = frame.aux
-    kgraph = _twocore_graph(tc)
-    subframe = _load_frame!(
-        ws, depth + 1, kgraph, n_core, frame.flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_PEEL)
+    kgraph = twocore_graph(tc)
+    subframe = load_frame!(
+        ws, depth + 1, kgraph, n_core, frame.flags & ~(FLAG_TWIN_FREE | FLAG_ALLOW_PEEL)
     )
-    _solve_dispatch!(ws, subframe, depth + 1, Val(false), Val(NEED_CANON), Val(NEED_AUT))
+    solve_dispatch!(ws, subframe, depth + 1, Val(false), Val(NEED_CANON), Val(NEED_AUT))
     if NEED_CANON && NEED_AUT
-        _twocore_lift_canon!(
+        twocore_lift_canonicalization!(
             tc,
             frame.colors,
             n,
             n_core,
-            view(_res_perm_vec(ws), 1:n_core),
+            view(result_permutation_vector(ws), 1:n_core),
             ws.res_order,
             view(ws.aut.factors, 1:length(ws.aut.factors)),
         )
-        order = _twocore_lift_aut!(tc, ws.aut, n, n_core, ws.res_order)
-        _set_res!(ws, _SLOT_TWOCORE, order, length(ws.aut.factors))
+        order = twocore_lift_automorphisms!(tc, ws.aut, n, n_core, ws.res_order)
+        set_result!(ws, SLOT_TWOCORE, order, length(ws.aut.factors))
     elseif NEED_AUT
-        ws.res_order = _twocore_lift_aut!(tc, ws.aut, n, n_core, ws.res_order)
+        ws.res_order = twocore_lift_automorphisms!(tc, ws.aut, n, n_core, ws.res_order)
     else
-        order = _twocore_lift_canon!(
+        order = twocore_lift_canonicalization!(
             tc,
             frame.colors,
             n,
             n_core,
-            view(_res_perm_vec(ws), 1:n_core),
+            view(result_permutation_vector(ws), 1:n_core),
             ws.res_order,
-            view(_res_factors_vec(ws), 1:ws.res_fac_len),
+            view(result_factors_vector(ws), 1:ws.res_fac_len),
         )
-        _set_res!(ws, _SLOT_TWOCORE, order, length(tc.factors))
+        set_result!(ws, SLOT_TWOCORE, order, length(tc.factors))
     end
     return nothing
 end
 
-@noinline function _solve_connected_simple_uniform!(
+@noinline function solve_connected_simple_uniform!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     depth::Int,
     ::Val{D},
     ::Val{NEED_CANON},
     ::Val{NEED_AUT},
 )::Nothing where {D,NEED_CANON,NEED_AUT}
-    g = _frame_graph(frame, Val(D))
+    g = frame_graph(frame, Val(D))
     n = frame.n
     flags = frame.flags
     if NEED_CANON
         ss = ws.structural
-        struct_order = _try_canonicalize_structural_connected!(
+        struct_order = try_canonicalize_structural_connected!(
             ss, g, n; need_canon=true, save_aut=NEED_AUT
         )
         if struct_order >= 0
             if NEED_AUT
-                _aut_from_structural!(ws, n, struct_order)
-                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
+                automorphism_from_structural!(ws, n, struct_order)
+                set_result!(ws, SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
             else
-                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+                set_result!(ws, SLOT_STRUCTURAL, struct_order, length(ss.factors))
             end
             return nothing
         end
     end
-    if !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-        n_core = _try_peel_twocore!(ws.twocore, g, n)
+    if !D && !iszero(flags & FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
+        n_core = try_peel_twocore!(ws.twocore, g, n)
         if n_core > 0
             frame.aux = n_core
-            return _solve_twocore!(ws, frame, depth, Val(NEED_CANON), Val(NEED_AUT))
+            return solve_twocore!(ws, frame, depth, Val(NEED_CANON), Val(NEED_AUT))
         end
     end
-    _reserve!(ws, n)
+    reserve!(ws, n)
     kernel, buffer = ws.kernels[1], ws.buffers[1]
     general = kernel.general
-    queue = _ensure_queue!(kernel)
-    _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
+    queue = ensure_queue!(kernel)
+    directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
     root_ready = false
-    if !iszero(flags & _FLAG_ALLOW_STRIP) && n > 512
+    if !iszero(flags & FLAG_ALLOW_STRIP) && n > 512
         @inbounds for v in 1:n
             general.colors[v] = g.colors[v]
         end
-        _start_directed_workspace_search!(general, n)
-        _directed_workspace_initialize_colors!(general, n)
-        _directed_queue_refine!(general, queue, queue.rows, n, 1, 0, true, false)
-        n_R = _strip_count_nonsingletons(queue, n)
+        start_directed_workspace_search!(general, n)
+        directed_workspace_initialize_colors!(general, n)
+        queue_refine!(general, queue, queue.rows, n, 1, 0, true, false)
+        n_R = strip_count_nonsingletons(queue, n)
         if iszero(n_R)
             if NEED_CANON
                 copyto!(buffer.canonical_to_old, 1, queue.lab, 1, n)
@@ -1424,13 +1431,13 @@ end
                 buffer.num_vertices = n
             end
             if NEED_AUT
-                _aut_reset!(ws.aut, n)
+                automorphism_reset!(ws.aut, n)
                 @inbounds for v in 1:n
                     ws.aut.orbits[v] = v
                 end
             end
             if NEED_CANON
-                _set_res!(ws, _SLOT_BUFFER, 1, 0)
+                set_result!(ws, SLOT_BUFFER, 1, 0)
             else
                 ws.res_order = 1
             end
@@ -1439,36 +1446,34 @@ end
         n_S = n - n_R
         if n_S > 0 && (n_R <= 512 || n_S >= max(32, n >> 2))
             st = ws.strip
-            gR = _strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=NEED_CANON)
-            subframe = _load_frame!(
-                ws, depth + 1, gR, n_R, flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_STRIP)
+            gR = strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=NEED_CANON)
+            subframe = load_frame!(
+                ws, depth + 1, gR, n_R, flags & ~(FLAG_TWIN_FREE | FLAG_ALLOW_STRIP)
             )
-            _solve_dispatch!(
-                ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT)
-            )
+            solve_dispatch!(ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT))
             if NEED_CANON && NEED_AUT
-                _strip_lift_canon!(
+                strip_lift_canonicalization!(
                     st,
                     n,
                     n_R,
-                    view(_res_perm_vec(ws), 1:n_R),
+                    view(result_permutation_vector(ws), 1:n_R),
                     ws.res_order,
                     view(ws.aut.factors, 1:length(ws.aut.factors)),
                 )
-                _strip_lift_aut!(st, ws.aut, n, n_R)
-                _set_res!(ws, _SLOT_STRIP, ws.res_order, length(ws.aut.factors))
+                strip_lift_automorphisms!(st, ws.aut, n, n_R)
+                set_result!(ws, SLOT_STRIP, ws.res_order, length(ws.aut.factors))
             elseif NEED_AUT
-                _strip_lift_aut!(st, ws.aut, n, n_R)
+                strip_lift_automorphisms!(st, ws.aut, n, n_R)
             else
-                order = _strip_lift_canon!(
+                order = strip_lift_canonicalization!(
                     st,
                     n,
                     n_R,
-                    view(_res_perm_vec(ws), 1:n_R),
+                    view(result_permutation_vector(ws), 1:n_R),
                     ws.res_order,
-                    view(_res_factors_vec(ws), 1:ws.res_fac_len),
+                    view(result_factors_vector(ws), 1:ws.res_fac_len),
                 )
-                _set_res!(ws, _SLOT_STRIP, order, length(st.factors))
+                set_result!(ws, SLOT_STRIP, order, length(st.factors))
             end
             return nothing
         end
@@ -1477,7 +1482,7 @@ end
     if NEED_AUT
         general.recording = true
         general.find_canonical = NEED_CANON
-        _clear_recorded!(general)
+        clear_recorded!(general)
         if root_ready
             @inbounds for level in 1:(n + 1)
                 general.order_factors[level] = 1
@@ -1487,9 +1492,9 @@ end
             end
         end
     end
-    general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
+    general.known_twin_free = !iszero(flags & FLAG_TWIN_FREE)
     try
-        _canonicalize_directed_queue!(
+        canonicalize_directed_queue!(
             buffer,
             kernel,
             queue.rows,
@@ -1505,28 +1510,30 @@ end
         general.known_twin_free = false
     end
     if NEED_AUT
-        order = _aut_from_general!(ws.aut, general, n, n)
+        order = automorphism_from_general!(ws.aut, general, n, n)
         if NEED_CANON
-            _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
+            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
         else
             ws.res_order = order
         end
     else
-        _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+        set_result!(ws, SLOT_BUFFER, buffer.automorphism_order, n + 1)
     end
     return nothing
 end
 
-@inline _pb_row_hash(x::UInt64)::UInt64 = _splitmix64(x)
-@inline _pb_row_hash(x::UInt128)::UInt64 =
-    _splitmix64((x % UInt64) ⊻ _splitmix64((x >> 64) % UInt64))
-@inline _pb_row_hash_rec(w::UInt64)::UInt64 = _splitmix64(w)
-@inline function _pb_row_hash_rec(w::UInt64, rest::Vararg{UInt64,M})::UInt64 where {M}
-    return _splitmix64(w ⊻ _pb_row_hash_rec(rest...))
+@inline packed_row_hash(x::UInt64)::UInt64 = splitmix64(x)
+@inline packed_row_hash(x::UInt128)::UInt64 =
+    splitmix64((x % UInt64) ⊻ splitmix64((x >> 64) % UInt64))
+@inline packed_row_hash_recursive(w::UInt64)::UInt64 = splitmix64(w)
+@inline function packed_row_hash_recursive(
+    w::UInt64, rest::Vararg{UInt64,M}
+)::UInt64 where {M}
+    return splitmix64(w ⊻ packed_row_hash_recursive(rest...))
 end
-@inline _pb_row_hash(x::NTuple{N,UInt64}) where {N} = _pb_row_hash_rec(x...)
+@inline packed_row_hash(x::NTuple{N,UInt64}) where {N} = packed_row_hash_recursive(x...)
 
-@inline function _pb_has_twins_pass!(
+@inline function packed_has_twins_pass!(
     tw::TwinScratch,
     p::PackedRefinementScratch{N,W,I},
     colors::Vector{Int},
@@ -1544,34 +1551,34 @@ end
         ht_head[s] = 0
     end
     @inbounds for u in 1:n
-        bit_u = _pb_bit0(W, u - 1)
+        bit_u = packed_bit0(W, u - 1)
         ru = out_rows[u]
-        lu = !_pb_iszero(_pb_and(ru, bit_u))
-        ou = IS_TRUE ? _pb_or(ru, bit_u) : _pb_andnot(ru, bit_u)
+        lu = !packed_is_zero(packed_and(ru, bit_u))
+        ou = IS_TRUE ? packed_or(ru, bit_u) : packed_andnot(ru, bit_u)
         iu = if DIR
-            (IS_TRUE ? _pb_or(in_rows[u], bit_u) : _pb_andnot(in_rows[u], bit_u))
+            (IS_TRUE ? packed_or(in_rows[u], bit_u) : packed_andnot(in_rows[u], bit_u))
         else
-            _pb_zero(W)
+            packed_zero(W)
         end
         cu = colors[u]
-        h = _splitmix64(
-            _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+        h = splitmix64(
+            packed_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
             (lu ? (UInt64(1) << 63) : UInt64(0)),
         )
-        DIR && (h ⊻= _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
+        DIR && (h ⊻= splitmix64(packed_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
         slot = Int(h & ht_mask) + 1
         w = ht_head[slot]
         while !iszero(w)
             if colors[w] == cu
-                bit_w = _pb_bit0(W, w - 1)
+                bit_w = packed_bit0(W, w - 1)
                 rw = out_rows[w]
-                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
-                    (IS_TRUE ? _pb_or(rw, bit_w) : _pb_andnot(rw, bit_w)) == ou &&
+                if (!packed_is_zero(packed_and(rw, bit_w))) == lu &&
+                    (IS_TRUE ? packed_or(rw, bit_w) : packed_andnot(rw, bit_w)) == ou &&
                     (!DIR || (
                         if IS_TRUE
-                            _pb_or(in_rows[w], bit_w)
+                            packed_or(in_rows[w], bit_w)
                         else
-                            _pb_andnot(in_rows[w], bit_w)
+                            packed_andnot(in_rows[w], bit_w)
                         end
                     ) == iu)
                     return true
@@ -1588,7 +1595,7 @@ end
 # Exact O(n * W) twin existence check directly on loaded packed rows (zero warmed allocations).
 # Returns `true` iff `p` has at least one pair of true or false twins matching vertex colors
 # and self-loop bits; returns `false` iff the graph is strictly twin-free.
-function _pb_has_twins!(
+function packed_has_twins!(
     tw::TwinScratch,
     p::PackedRefinementScratch{N,W,I},
     colors::Vector{Int},
@@ -1600,16 +1607,18 @@ function _pb_has_twins!(
     length(tw.ht_head) < ht_size && resize!(tw.ht_head, ht_size)
     length(tw.ht_next) < n && resize!(tw.ht_next, n)
     if directed
-        return _pb_has_twins_pass!(
+        return packed_has_twins_pass!(
             tw, p, colors, n, ht_size, ht_mask, Val(true), Val(false)
-        ) || _pb_has_twins_pass!(tw, p, colors, n, ht_size, ht_mask, Val(true), Val(true))
+        ) || packed_has_twins_pass!(
+            tw, p, colors, n, ht_size, ht_mask, Val(true), Val(true)
+        )
     end
-    return _pb_has_twins_pass!(
+    return packed_has_twins_pass!(
         tw, p, colors, n, ht_size, ht_mask, Val(false), Val(false)
-    ) || _pb_has_twins_pass!(tw, p, colors, n, ht_size, ht_mask, Val(false), Val(true))
+    ) || packed_has_twins_pass!(tw, p, colors, n, ht_size, ht_mask, Val(false), Val(true))
 end
 
-@inline function _frame_uniform_simple(f::_GraphFrame)::Bool
+@inline function frame_uniform_simple(f::GraphFrame)::Bool
     ec = f.edge_colors
     m = length(ec)
     if m > 1
@@ -1618,13 +1627,13 @@ end
             ec[i] == c0 || return false
         end
     end
-    return _all_unit_multiplicities(f.multiplicities)
+    return all_unit_multiplicities(f.multiplicities)
 end
 
-@inline function _run_packed!(
+@inline function run_packed!(
     ws::CanonicalizationWorkspace,
     p::PackedRefinementScratch{N,W,I},
-    frame::_GraphFrame,
+    frame::GraphFrame,
     n::Int,
     flags::UInt8,
     directed::Bool,
@@ -1633,16 +1642,16 @@ end
 )::Nothing where {N,W,I<:Unsigned}
     if find_canonical && !directed && (frame.num_edges == n - 1 || frame.num_edges == n)
         ss = ws.structural
-        g_u = _frame_graph(frame, Val(false))
-        struct_order = _try_canonicalize_structural_connected!(
+        g_u = frame_graph(frame, Val(false))
+        struct_order = try_canonicalize_structural_connected!(
             ss, g_u, n; need_canon=true, save_aut=record
         )
         if struct_order >= 0
             if record
-                _aut_from_structural!(ws, n, struct_order)
-                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
+                automorphism_from_structural!(ws, n, struct_order)
+                set_result!(ws, SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
             else
-                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+                set_result!(ws, SLOT_STRUCTURAL, struct_order, length(ss.factors))
             end
             return nothing
         end
@@ -1652,11 +1661,11 @@ end
     if record
         general.recording = true
         general.find_canonical = find_canonical
-        _clear_recorded!(general)
+        clear_recorded!(general)
     end
-    general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
+    general.known_twin_free = !iszero(flags & FLAG_TWIN_FREE)
     try
-        _canonicalize_directed_packed!(buffer, general, p, n, frame.colors)
+        canonicalize_directed_packed!(buffer, general, p, n, frame.colors)
     finally
         if record
             general.recording = false
@@ -1665,29 +1674,29 @@ end
         general.known_twin_free = false
     end
     if record
-        order = _aut_from_general!(ws.aut, general, n, n)
+        order = automorphism_from_general!(ws.aut, general, n, n)
         if find_canonical
-            _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
+            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
         else
             ws.res_order = order
         end
     else
-        _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+        set_result!(ws, SLOT_BUFFER, buffer.automorphism_order, n + 1)
     end
     return nothing
 end
 
-# Packed-dispatch status codes returned by `_dispatch_packed!` so the parametric
+# Packed-dispatch status codes returned by `dispatch_packed!` so the parametric
 # packed helper never participates in polymorphic recursion across `{N,W,I}` widths.
-const _PACKED_UNHANDLED = 0
-const _PACKED_SOLVED = 1
-const _PACKED_DISCONNECTED = 2
-const _PACKED_TWINS = 3
-const _PACKED_TWOCORE = 4
+const PACKED_UNHANDLED = 0
+const PACKED_SOLVED = 1
+const PACKED_DISCONNECTED = 2
+const PACKED_TWINS = 3
+const PACKED_TWOCORE = 4
 
-@noinline function _dispatch_packed!(
+@noinline function dispatch_packed!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     p::PackedRefinementScratch{N,W,I},
     directed::Bool,
     record::Bool,
@@ -1697,116 +1706,110 @@ const _PACKED_TWOCORE = 4
     n = frame.n
     flags = frame.flags
     can_peel =
-        !directed && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && frame.num_edges >= n
-    _frame_uniform_simple(frame) || return _PACKED_UNHANDLED
-    _pb_load_rows!(p, frame.offsets, frame.targets, n, directed)
-    _pb_finalize_connected!(p, n, directed) || return _PACKED_DISCONNECTED
+        !directed && !iszero(flags & FLAG_ALLOW_PEEL) && n >= 19 && frame.num_edges >= n
+    frame_uniform_simple(frame) || return PACKED_UNHANDLED
+    packed_load_rows!(p, frame.offsets, frame.targets, n, directed)
+    packed_finalize_connected!(p, n, directed) || return PACKED_DISCONNECTED
     if check_twins &&
         N > 1 &&
-        !iszero(flags & _FLAG_ALLOW_TWINS) &&
-        iszero(flags & _FLAG_TWIN_FREE)
-        if _pb_has_twins!(ws.twins, p, frame.colors, n, directed)
-            q = _detect_twins!(
+        !iszero(flags & FLAG_ALLOW_TWINS) &&
+        iszero(flags & FLAG_TWIN_FREE)
+        if packed_has_twins!(ws.twins, p, frame.colors, n, directed)
+            q = detect_twins!(
                 ws.twins, frame.colors, frame.offsets, frame.targets, n, directed
             )
             if n - q >= max(16, n >> 4)
                 frame.aux = q
-                return _PACKED_TWINS
+                return PACKED_TWINS
             end
         else
-            flags |= _FLAG_TWIN_FREE
+            flags |= FLAG_TWIN_FREE
         end
     end
-    if can_peel && _pb_has_deg1(p, n)
-        n_core = _try_peel_twocore!(ws.twocore, _frame_graph(frame, Val(false)), n)
+    if can_peel && packed_has_degree1(p, n)
+        n_core = try_peel_twocore!(ws.twocore, frame_graph(frame, Val(false)), n)
         if n_core > 0
             frame.aux = n_core
-            return _PACKED_TWOCORE
+            return PACKED_TWOCORE
         end
     end
-    _run_packed!(ws, p, frame, n, flags, directed, record, find_canonical)
-    return _PACKED_SOLVED
+    run_packed!(ws, p, frame, n, flags, directed, record, find_canonical)
+    return PACKED_SOLVED
 end
 
-function _solve_no_twins!(
+function solve_no_twins!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     depth::Int,
     ::Val{D},
     ::Val{NEED_CANON},
     ::Val{NEED_AUT},
 )::Nothing where {D,NEED_CANON,NEED_AUT}
-    g = _frame_graph(frame, Val(D))
+    g = frame_graph(frame, Val(D))
     n = frame.n
     flags = frame.flags
-    twin_free = !iszero(flags & _FLAG_TWIN_FREE)
-    if !NEED_CANON && _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
+    twin_free = !iszero(flags & FLAG_TWIN_FREE)
+    if !NEED_CANON && uniform_edge_colors(g) && all_unit_multiplicities(g.multiplicities)
         if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-            order = _try_canonicalize_structural_connected!(
+            order = try_canonicalize_structural_connected!(
                 ws.structural, g, n; need_canon=false, save_aut=true
             )
             if order >= 0
-                _aut_from_structural!(ws, n, order)
+                automorphism_from_structural!(ws, n, order)
                 ws.res_order = order
                 return nothing
             end
         end
     end
-    if _should_use_packed(n, g.num_edges, Val(D))
-        _reserve!(ws, n)
+    if should_use_packed(n, g.num_edges, Val(D))
+        reserve!(ws, n)
         kernel = ws.kernels[1]
         outcome = if n <= 64
-            _dispatch_packed!(
-                ws,
-                frame,
-                _ensure_packed64!(kernel),
-                D,
-                NEED_AUT,
-                NEED_CANON,
-                NEED_CANON,
+            dispatch_packed!(
+                ws, frame, ensure_packed64!(kernel), D, NEED_AUT, NEED_CANON, NEED_CANON
             )
         elseif n <= 128
-            _dispatch_packed!(
+            dispatch_packed!(
                 ws,
                 frame,
-                _ensure_packed128!(kernel),
+                ensure_packed128!(kernel),
                 D,
                 NEED_AUT,
                 NEED_CANON,
                 NEED_CANON,
             )
         elseif n <= 256
-            _dispatch_packed!(
+            dispatch_packed!(
                 ws,
                 frame,
-                _ensure_packed256!(kernel),
+                ensure_packed256!(kernel),
                 D,
                 NEED_AUT,
                 NEED_CANON,
                 NEED_CANON,
             )
         else
-            _dispatch_packed!(
+            dispatch_packed!(
                 ws,
                 frame,
-                _ensure_packed512!(kernel),
+                ensure_packed512!(kernel),
                 D,
                 NEED_AUT,
                 NEED_CANON,
                 NEED_CANON,
             )
         end
-        if outcome == _PACKED_SOLVED
+        if outcome == PACKED_SOLVED
             return nothing
-        elseif NEED_CANON && outcome == _PACKED_TWINS
-            return _solve_twin_quotient!(
+        elseif NEED_CANON && outcome == PACKED_TWINS
+            return solve_twin_quotient!(
                 ws, frame, depth, 1, Val(D), Val(NEED_CANON), Val(NEED_AUT)
             )
-        elseif outcome == _PACKED_TWOCORE
-            return _solve_twocore!(ws, frame, depth, Val(NEED_CANON), Val(NEED_AUT))
-        elseif outcome == _PACKED_DISCONNECTED
-            count = _weak_components_multigraph!(ws.components, g)
-            order = _components_core!(
+        elseif outcome == PACKED_TWOCORE
+            return solve_twocore!(ws, frame, depth, Val(NEED_CANON), Val(NEED_AUT))
+        elseif outcome == PACKED_DISCONNECTED
+            count = weak_components_multigraph!(ws.components, g)
+            order = components_core!(
                 ws,
                 g,
                 n,
@@ -1817,16 +1820,16 @@ function _solve_no_twins!(
             )
             if NEED_CANON
                 fac_len = NEED_AUT ? length(ws.aut.factors) : length(ws.components.factors)
-                _set_res!(ws, _SLOT_COMPONENTS, order, fac_len)
+                set_result!(ws, SLOT_COMPONENTS, order, fac_len)
             else
                 ws.res_order = order
             end
             return nothing
         end
     end
-    count = _weak_components_multigraph!(ws.components, g)
+    count = weak_components_multigraph!(ws.components, g)
     if count > 1
-        order = _components_core!(
+        order = components_core!(
             ws,
             g,
             n,
@@ -1837,35 +1840,35 @@ function _solve_no_twins!(
         )
         if NEED_CANON
             fac_len = NEED_AUT ? length(ws.aut.factors) : length(ws.components.factors)
-            _set_res!(ws, _SLOT_COMPONENTS, order, fac_len)
+            set_result!(ws, SLOT_COMPONENTS, order, fac_len)
         else
             ws.res_order = order
         end
         return nothing
     end
-    if _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
-        return _solve_connected_simple_uniform!(
+    if uniform_edge_colors(g) && all_unit_multiplicities(g.multiplicities)
+        return solve_connected_simple_uniform!(
             ws, frame, depth, Val(D), Val(NEED_CANON), Val(NEED_AUT)
         )
     end
-    _bundle_load_graph!(ws.bundles, g, n)
-    total = _solve_bundles!(ws, D, n; record=NEED_AUT, find_canonical=NEED_CANON)
+    bundle_load_graph!(ws.bundles, g, n)
+    total = solve_bundles!(ws, D, n; record=NEED_AUT, find_canonical=NEED_CANON)
     if NEED_AUT
-        order = _aut_from_general!(ws.aut, ws.kernels[1].general, n, total)
+        order = automorphism_from_general!(ws.aut, ws.kernels[1].general, n, total)
         if NEED_CANON
-            _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
+            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
         else
             ws.res_order = order
         end
     else
-        _set_res!(ws, _SLOT_BUFFER, ws.buffers[1].automorphism_order, total + 1)
+        set_result!(ws, SLOT_BUFFER, ws.buffers[1].automorphism_order, total + 1)
     end
     return nothing
 end
 
-function _solve_twin_quotient!(
+function solve_twin_quotient!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     depth::Int,
     tw_depth::Int,
     ::Val{D},
@@ -1889,9 +1892,9 @@ function _solve_twin_quotient!(
             end
         end
         if NEED_AUT
-            order = _twin_fill_symmetric_group!(ws.aut, n)
+            order = twin_fill_symmetric_group!(ws.aut, n)
             if NEED_CANON
-                _set_res!(ws, _SLOT_TWINS, order, length(ws.aut.factors))
+                set_result!(ws, SLOT_TWINS, order, length(ws.aut.factors))
             else
                 ws.res_order = order
             end
@@ -1906,34 +1909,34 @@ function _solve_twin_quotient!(
                     overflowed && (order = 0)
                 end
             end
-            _set_res!(ws, _SLOT_TWINS, order, length(factors))
+            set_result!(ws, SLOT_TWINS, order, length(factors))
         end
         return nothing
     end
 
-    level = NEED_AUT ? _ensure_twin_level!(tw, tw_depth) : _ensure_twin_level!(tw, 1)
-    NEED_AUT && _twin_save_partition!(level, tw, n, q)
-    qgraph = _build_twin_quotient!(tw, Val(D), q)
-    sub_flags = frame.flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_TWINS)
+    level = NEED_AUT ? ensure_twin_level!(tw, tw_depth) : ensure_twin_level!(tw, 1)
+    NEED_AUT && twin_save_partition!(level, tw, n, q)
+    qgraph = build_twin_quotient!(tw, Val(D), q)
+    sub_flags = frame.flags & ~(FLAG_TWIN_FREE | FLAG_ALLOW_TWINS)
     if !NEED_CANON && NEED_AUT && q >= 65
-        q2 = _detect_twins!(tw, qgraph, q)
+        q2 = detect_twins!(tw, qgraph, q)
         if q2 < q
-            subframe = _load_frame!(ws, depth + 1, qgraph, q, frame.flags)
+            subframe = load_frame!(ws, depth + 1, qgraph, q, frame.flags)
             subframe.aux = q2
-            _solve_twin_quotient!(
+            solve_twin_quotient!(
                 ws, subframe, depth + 1, tw_depth + 1, Val(D), Val(false), Val(true)
             )
         else
-            subframe = _load_frame!(ws, depth + 1, qgraph, q, sub_flags | _FLAG_TWIN_FREE)
-            _solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(false), Val(true))
+            subframe = load_frame!(ws, depth + 1, qgraph, q, sub_flags | FLAG_TWIN_FREE)
+            solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(false), Val(true))
         end
     else
-        subframe = _load_frame!(ws, depth + 1, qgraph, q, sub_flags)
-        _solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT))
+        subframe = load_frame!(ws, depth + 1, qgraph, q, sub_flags)
+        solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT))
     end
 
     if NEED_CANON
-        q_perm = _res_perm_vec(ws)
+        q_perm = result_permutation_vector(ws)
         coff = NEED_AUT ? level.class_offsets : tw.class_offsets
         cmem = NEED_AUT ? level.class_members : tw.class_members
         pos = 0
@@ -1949,9 +1952,9 @@ function _solve_twin_quotient!(
     end
 
     if NEED_AUT
-        order = _twin_lift_aut!(ws, n, q, level, ws.res_order)
+        order = twin_lift_automorphisms!(ws, n, q, level, ws.res_order)
         if NEED_CANON
-            _set_res!(ws, _SLOT_TWINS, order, length(ws.aut.factors))
+            set_result!(ws, SLOT_TWINS, order, length(ws.aut.factors))
         else
             ws.res_order = order
         end
@@ -1960,7 +1963,7 @@ function _solve_twin_quotient!(
         empty!(factors)
         order = ws.res_order
         if iszero(order)
-            q_facs = _res_factors_vec(ws)
+            q_facs = result_factors_vector(ws)
             @inbounds for i in 1:ws.res_fac_len
                 f = q_facs[i]
                 f > 1 && push!(factors, f)
@@ -1980,16 +1983,16 @@ function _solve_twin_quotient!(
                 end
             end
         end
-        _set_res!(ws, _SLOT_TWINS, order, length(factors))
+        set_result!(ws, SLOT_TWINS, order, length(factors))
     end
     return nothing
 end
 
 # --- Verbs ---
 
-function _solve_dispatch!(
+function solve_dispatch!(
     ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
+    frame::GraphFrame,
     depth::Int,
     ::Val{D},
     ::Val{NEED_CANON},
@@ -1997,9 +2000,9 @@ function _solve_dispatch!(
 )::Nothing where {D,NEED_CANON,NEED_AUT}
     n = frame.n
     if n == 0
-        NEED_AUT && _aut_reset!(ws.aut, 0)
+        NEED_AUT && automorphism_reset!(ws.aut, 0)
         if NEED_CANON
-            _set_res!(ws, _SLOT_EMPTY, 1, 0)
+            set_result!(ws, SLOT_EMPTY, 1, 0)
         else
             ws.res_order = 1
         end
@@ -2014,86 +2017,85 @@ function _solve_dispatch!(
             empty!(ss.factors)
         end
         if NEED_AUT
-            _aut_reset!(ws.aut, 1)
+            automorphism_reset!(ws.aut, 1)
             @inbounds ws.aut.orbits[1] = 1
         end
         if NEED_CANON
-            _set_res!(ws, _SLOT_STRUCTURAL, 1, 0)
+            set_result!(ws, SLOT_STRUCTURAL, 1, 0)
         else
             ws.res_order = 1
         end
         return nothing
     end
-    g = _frame_graph(frame, Val(D))
+    g = frame_graph(frame, Val(D))
     flags = frame.flags
     if !NEED_CANON
-        if _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
+        if uniform_edge_colors(g) && all_unit_multiplicities(g.multiplicities)
             if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-                order = _try_canonicalize_structural_connected!(
+                order = try_canonicalize_structural_connected!(
                     ws.structural, g, n; need_canon=false, save_aut=true
                 )
                 if order >= 0
-                    _aut_from_structural!(ws, n, order)
+                    automorphism_from_structural!(ws, n, order)
                     ws.res_order = order
                     return nothing
                 end
             end
-            if !iszero(flags & _FLAG_ALLOW_TWINS) && n >= 65
-                q = _detect_twins!(ws.twins, g, n)
+            if !iszero(flags & FLAG_ALLOW_TWINS) && n >= 65
+                q = detect_twins!(ws.twins, g, n)
                 if n - q >= max(16, n >> 4)
                     frame.aux = q
-                    return _solve_twin_quotient!(
+                    return solve_twin_quotient!(
                         ws, frame, depth, 1, Val(D), Val(false), Val(true)
                     )
                 end
-                frame.flags =
-                    q == n ? (flags | _FLAG_TWIN_FREE) : (flags & ~_FLAG_TWIN_FREE)
-                return _solve_no_twins!(ws, frame, depth, Val(D), Val(false), Val(true))
+                frame.flags = q == n ? (flags | FLAG_TWIN_FREE) : (flags & ~FLAG_TWIN_FREE)
+                return solve_no_twins!(ws, frame, depth, Val(D), Val(false), Val(true))
             end
         end
     else
-        enters_packed = _should_use_packed(n, g.num_edges, Val(D))
-        if !iszero(flags & _FLAG_ALLOW_TWINS) &&
+        enters_packed = should_use_packed(n, g.num_edges, Val(D))
+        if !iszero(flags & FLAG_ALLOW_TWINS) &&
             !enters_packed &&
             129 <= n <= 8192 &&
-            _uniform_edge_colors(g) &&
-            _all_unit_multiplicities(g.multiplicities)
+            uniform_edge_colors(g) &&
+            all_unit_multiplicities(g.multiplicities)
             if !D && (g.num_edges == n - 1 || g.num_edges == n)
                 ss = ws.structural
-                struct_order = _try_canonicalize_structural_connected!(
+                struct_order = try_canonicalize_structural_connected!(
                     ss, g, n; need_canon=true, save_aut=NEED_AUT
                 )
                 if struct_order >= 0
                     if NEED_AUT
-                        _aut_from_structural!(ws, n, struct_order)
-                        _set_res!(
-                            ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors)
+                        automorphism_from_structural!(ws, n, struct_order)
+                        set_result!(
+                            ws, SLOT_STRUCTURAL, struct_order, length(ws.aut.factors)
                         )
                     else
-                        _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+                        set_result!(ws, SLOT_STRUCTURAL, struct_order, length(ss.factors))
                     end
                     return nothing
                 end
             end
-            if _has_low_degree_diversity!(ws.twins, g, n)
-                q = _detect_twins!(ws.twins, g, n)
+            if has_low_degree_diversity!(ws.twins, g, n)
+                q = detect_twins!(ws.twins, g, n)
                 if n - q >= max(16, n >> 4)
                     frame.aux = q
-                    return _solve_twin_quotient!(
+                    return solve_twin_quotient!(
                         ws, frame, depth, 1, Val(D), Val(true), Val(NEED_AUT)
                     )
                 end
                 if q == n
-                    frame.flags = flags | _FLAG_TWIN_FREE
-                    return _solve_no_twins!(
+                    frame.flags = flags | FLAG_TWIN_FREE
+                    return solve_no_twins!(
                         ws, frame, depth, Val(D), Val(true), Val(NEED_AUT)
                     )
                 end
             end
         end
     end
-    frame.flags = flags & ~_FLAG_TWIN_FREE
-    return _solve_no_twins!(ws, frame, depth, Val(D), Val(NEED_CANON), Val(NEED_AUT))
+    frame.flags = flags & ~FLAG_TWIN_FREE
+    return solve_no_twins!(ws, frame, depth, Val(D), Val(NEED_CANON), Val(NEED_AUT))
 end
 
 """
@@ -2110,22 +2112,23 @@ See also [`CanonicalizationWorkspace`](@ref).
 """
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
     n = num_vertices(g)
-    frame = _load_frame!(ws, 1, g, n, _FLAG_ALL_PREP)
-    _solve_dispatch!(ws, frame, 1, Val(D), Val(true), Val(false))
-    return _res_canon_view(ws, n)
+    frame = load_frame!(ws, 1, g, n, FLAG_ALL_PREPROCESSING)
+    solve_dispatch!(ws, frame, 1, Val(D), Val(true), Val(false))
+    return result_canonical_view(ws, n)
 end
 
-@inline function _try_packed_builder!(
+@inline function try_packed_builder!(
     ws::CanonicalizationWorkspace,
     p::PackedRefinementScratch{N,W,I},
     b::GraphBuilder{ColoredMultigraph{D}},
     n::Int,
     can_peel::Bool,
 )::Bool where {N,W,I<:Unsigned,D}
-    _pb_load_builder!(p, b, n) == 1 && !(can_peel && _pb_has_deg1(p, n)) || return false
+    packed_load_builder!(p, b, n) == 1 && !(can_peel && packed_has_degree1(p, n)) ||
+        return false
     buffer = ws.buffers[1]
     general = ws.kernels[1].general
-    _canonicalize_directed_packed!(buffer, general, p, n, b.colors)
+    canonicalize_directed_packed!(buffer, general, p, n, b.colors)
     return true
 end
 
@@ -2149,13 +2152,13 @@ function canonicalize!(
     end
     m = length(b.sources)
     if n <= 128 && m >= n - 1 && (D || (m != n - 1 && m != n))
-        _reserve!(ws, n)
+        reserve!(ws, n)
         kernel = ws.kernels[1]
         can_peel = !D && n >= 19 && m >= n
         solved = if n <= 64
-            _try_packed_builder!(ws, _ensure_packed64!(kernel), b, n, can_peel)
+            try_packed_builder!(ws, ensure_packed64!(kernel), b, n, can_peel)
         else
-            _try_packed_builder!(ws, _ensure_packed128!(kernel), b, n, can_peel)
+            try_packed_builder!(ws, ensure_packed128!(kernel), b, n, can_peel)
         end
         if solved
             buffer = ws.buffers[1]
@@ -2167,7 +2170,7 @@ function canonicalize!(
             )
         end
     end
-    g_view = _materialize_builder_csr!(ws.builder, b)
+    g_view = materialize_builder_csr!(ws.builder, b)
     return canonicalize!(ws, g_view)
 end
 
@@ -2216,21 +2219,21 @@ canonical_form(b::GraphBuilder{G}) where {G} = canonical_form(G(b))
 
 # --- Automorphism groups and single-pass canonicalize_with_group ---
 
-function _aut_from_structural!(ws::CanonicalizationWorkspace, n::Int, order::Int)
+function automorphism_from_structural!(ws::CanonicalizationWorkspace, n::Int, order::Int)
     aut = ws.aut
     ss = ws.structural
-    _aut_reset!(aut, n)
-    order != 1 && _emit_structural_aut!(ss, aut)
+    automorphism_reset!(aut, n)
+    order != 1 && emit_structural_automorphisms!(ss, aut)
     if iszero(order)
         @inbounds for f in ss.factors
             f > 1 && push!(aut.factors, f)
         end
     end
-    _aut_compute_orbits!(aut, n)
-    return _aut_view(aut, n, order)
+    automorphism_compute_orbits!(aut, n)
+    return automorphism_view(aut, n, order)
 end
 
-function _twin_save_partition!(level::TwinLevel, tw::TwinScratch, n::Int, q::Int)::Nothing
+function twin_save_partition!(level::TwinLevel, tw::TwinScratch, n::Int, q::Int)::Nothing
     resize!(level.class_offsets, q + 1)
     copyto!(level.class_offsets, 1, tw.class_offsets, 1, q + 1)
     resize!(level.class_members, n)
@@ -2243,7 +2246,7 @@ end
 # Lifts the quotient AutomorphismGroup currently in `ws.aut` (on `1:q`) back to `1:n` using
 # the saved partition in `level`, writing the lifted CSR generators, orbits, and factors
 # directly into `ws.aut` without allocating on warmed calls.
-function _twin_lift_aut!(
+function twin_lift_automorphisms!(
     ws::CanonicalizationWorkspace, n::Int, q::Int, level::TwinLevel, Gq_order::Int
 )::Int
     aut = ws.aut
@@ -2262,7 +2265,7 @@ function _twin_lift_aut!(
     resize!(level.q_factors, nqf)
     nqf > 0 && copyto!(level.q_factors, 1, aut.factors, 1, nqf)
 
-    _aut_reset!(aut, n)
+    automorphism_reset!(aut, n)
     coff = level.class_offsets
     cmem = level.class_members
     csize = level.class_size
@@ -2297,7 +2300,7 @@ function _twin_lift_aut!(
                 aut.tmp_img[pos] = Int32(cmem[o2 + r])
             end
         end
-        _aut_push_unsorted_gen!(aut, total_s)
+        automorphism_push_unsorted_generator!(aut, total_s)
     end
 
     # Emit internal S_k generators (support 2 and sz) for one representative class per orbit.
@@ -2306,7 +2309,7 @@ function _twin_lift_aut!(
         sz = csize[c]
         sz >= 2 || continue
         o = coff[c]
-        _aut_push_transposition!(aut, cmem[o], cmem[o + 1])
+        automorphism_push_transposition!(aut, cmem[o], cmem[o + 1])
         if sz >= 3
             if length(aut.tmp_dom) < sz
                 resize!(aut.tmp_dom, sz)
@@ -2318,7 +2321,7 @@ function _twin_lift_aut!(
             end
             aut.tmp_dom[sz] = Int32(cmem[o + sz - 1])
             aut.tmp_img[sz] = Int32(cmem[o])
-            _aut_push_unsorted_gen!(aut, sz)
+            automorphism_push_unsorted_generator!(aut, sz)
         end
     end
 
@@ -2368,9 +2371,9 @@ function _twin_lift_aut!(
     return order
 end
 
-function _twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
-    _aut_reset!(aut, n)
-    _aut_push_transposition!(aut, 1, 2)
+function twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
+    automorphism_reset!(aut, n)
+    automorphism_push_transposition!(aut, 1, 2)
     if n >= 3
         if length(aut.tmp_dom) < n
             resize!(aut.tmp_dom, n)
@@ -2382,7 +2385,7 @@ function _twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
         end
         @inbounds aut.tmp_dom[n] = Int32(n)
         @inbounds aut.tmp_img[n] = Int32(1)
-        _aut_push_sorted_gen!(aut, n)
+        automorphism_push_sorted_generator!(aut, n)
     end
     @inbounds for v in 1:n
         aut.orbits[v] = 1
@@ -2416,15 +2419,15 @@ function automorphism_group!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
 ) where {D}
     n = num_vertices(g)
-    frame = _load_frame!(ws, 1, g, n, _FLAG_ALL_PREP)
-    _solve_dispatch!(ws, frame, 1, Val(D), Val(false), Val(true))
-    return _aut_view(ws.aut, n, ws.res_order)
+    frame = load_frame!(ws, 1, g, n, FLAG_ALL_PREPROCESSING)
+    solve_dispatch!(ws, frame, 1, Val(D), Val(false), Val(true))
+    return automorphism_view(ws.aut, n, ws.res_order)
 end
 
 function automorphism_group!(
     ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
 ) where {D}
-    g_view = _materialize_builder_csr!(ws.builder, b)
+    g_view = materialize_builder_csr!(ws.builder, b)
     return automorphism_group!(ws, g_view)
 end
 
@@ -2471,12 +2474,12 @@ function canonicalize_with_group!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
 ) where {D}
     n = num_vertices(g)
-    frame = _load_frame!(ws, 1, g, n, _FLAG_ALL_PREP)
-    _solve_dispatch!(ws, frame, 1, Val(D), Val(true), Val(true))
-    G = _aut_view(ws.aut, n, ws.res_order)
+    frame = load_frame!(ws, 1, g, n, FLAG_ALL_PREPROCESSING)
+    solve_dispatch!(ws, frame, 1, Val(D), Val(true), Val(true))
+    G = automorphism_view(ws.aut, n, ws.res_order)
     c = Canonicalization(
-        view(_res_perm_vec(ws), 1:n),
-        view(_res_rank_vec(ws), 1:n),
+        view(result_permutation_vector(ws), 1:n),
+        view(result_rank_vector(ws), 1:n),
         ws.res_order,
         view(ws.aut.factors, 1:length(ws.aut.factors)),
     )
@@ -2486,7 +2489,7 @@ end
 function canonicalize_with_group!(
     ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
 ) where {D}
-    g_view = _materialize_builder_csr!(ws.builder, b)
+    g_view = materialize_builder_csr!(ws.builder, b)
     return canonicalize_with_group!(ws, g_view)
 end
 
@@ -2519,15 +2522,13 @@ end
 
 struct UniformColors end
 
-@inline function _fill_simple_colors!(
-    scolors::Vector{Int}, n::Int, ::UniformColors
-)::Nothing
+@inline function fill_simple_colors!(scolors::Vector{Int}, n::Int, ::UniformColors)::Nothing
     length(scolors) != n && resize!(scolors, n)
     fill!(scolors, 1)
     return nothing
 end
 
-@inline function _fill_simple_colors!(
+@inline function fill_simple_colors!(
     scolors::Vector{Int}, n::Int, colors::AbstractVector{<:Integer}
 )::Nothing
     length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
@@ -2538,20 +2539,20 @@ end
     return nothing
 end
 
-@inline _check_simple_color_length(::UniformColors, ::Int)::Nothing = nothing
+@inline check_simple_color_length(::UniformColors, ::Int)::Nothing = nothing
 
-@inline function _check_simple_color_length(
+@inline function check_simple_color_length(
     colors::AbstractVector{<:Integer}, n::Int
 )::Nothing
     length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
     return nothing
 end
 
-function _load_simple_adjlist!(
+function load_simple_adjacency_list!(
     sa::SimpleAdjScratch, fadjlist::F, n::Int, num_edges::Int, colors::C, ::Val{D}
 )::ColoredMultigraph{D} where {F<:AbstractVector{<:AbstractVector{<:Integer}},C,D}
     scolors = sa.colors
-    _fill_simple_colors!(scolors, n, colors)
+    fill_simple_colors!(scolors, n, colors)
 
     offsets = sa.offsets
     length(offsets) != n + 1 && resize!(offsets, n + 1)
@@ -2601,7 +2602,7 @@ function _load_simple_adjlist!(
     return ColoredMultigraph{D}(scolors, offsets, targets, ec, mults, pos)
 end
 
-@inline function _run_simple_adjlist!(
+@inline function run_simple_adjacency_list!(
     verb::V,
     ws::CanonicalizationWorkspace,
     fadjlist::F,
@@ -2610,11 +2611,11 @@ end
     colors::C,
     directed::Val{D},
 ) where {V,F<:AbstractVector{<:AbstractVector{<:Integer}},C,D}
-    g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
+    g_view = load_simple_adjacency_list!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
     return verb(ws, g_view)
 end
 
-@inline function _run_pair_simple_adjlist!(
+@inline function run_pair_simple_adjacency_list!(
     verb::V,
     ws::CanonicalizationWorkspace,
     fadj1::F1,
@@ -2634,15 +2635,15 @@ end
     C2,
     D,
 }
-    _check_simple_color_length(c1, n1)
-    _check_simple_color_length(c2, n2)
+    check_simple_color_length(c1, n1)
+    check_simple_color_length(c2, n2)
     (n1 == n2 && m1 == m2) || return false
-    g_view = _load_simple_adjlist!(ws.adj_a, fadj1, n1, m1, c1, directed)
-    h_view = _load_simple_adjlist!(ws.adj_b, fadj2, n2, m2, c2, directed)
+    g_view = load_simple_adjacency_list!(ws.adj_a, fadj1, n1, m1, c1, directed)
+    h_view = load_simple_adjacency_list!(ws.adj_b, fadj2, n2, m2, c2, directed)
     return verb(ws, g_view, h_view)
 end
 
-function _extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
+function extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
     out = Vector{Int}(undef, n)
     phi = ws.hash.colors_a
     @inbounds for u in 1:n

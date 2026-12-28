@@ -1,13 +1,13 @@
 # --- Exact subgraph embedding counting with Grochow-Kellis BSGS symmetry-breaking ---
 
-mutable struct _BigCounter
+mutable struct BigCounter
     lo::UInt128
     hi::BigInt
 end
 
-_BigCounter() = _BigCounter(UInt128(0), BigInt(0))
+BigCounter() = BigCounter(UInt128(0), BigInt(0))
 
-@inline function _add_count!(counter::_BigCounter, delta::Integer)::Nothing
+@inline function add_count!(counter::BigCounter, delta::Integer)::Nothing
     counter.lo += UInt128(delta)
     if counter.lo > (UInt128(1) << 120)
         counter.hi += BigInt(counter.lo)
@@ -16,25 +16,25 @@ _BigCounter() = _BigCounter(UInt128(0), BigInt(0))
     return nothing
 end
 
-@inline function _counter_value(counter::_BigCounter)::BigInt
+@inline function counter_value(counter::BigCounter)::BigInt
     return iszero(counter.hi) ? BigInt(counter.lo) : counter.hi + BigInt(counter.lo)
 end
 
 # --- Grochow-Kellis BSGS symmetry-breaking via `PermutationBSGS` ---
 
-struct _SymmetryConstraints
+struct SymmetryConstraints
     lb_offsets::Vector{Int}
     lb_sources::Vector{Int}
     ub_margin::Vector{Int}
 end
 
-function _compute_symmetry_constraints(
+function compute_symmetry_constraints(
     pattern::ColoredMultigraph{D}, order::Vector{Int}, pos::Vector{Int}
-)::_SymmetryConstraints where {D}
+)::SymmetryConstraints where {D}
     k = num_vertices(pattern)
     aut = automorphism_group(pattern)
     if has_trivial_automorphisms(aut)
-        return _SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
+        return SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
     end
 
     G = bsgs(aut)
@@ -61,12 +61,12 @@ function _compute_symmetry_constraints(
         append!(lb_sources, lb_lists[t])
         lb_offsets[t + 1] = length(lb_sources) + 1
     end
-    return _SymmetryConstraints(lb_offsets, lb_sources, ub_margin)
+    return SymmetryConstraints(lb_offsets, lb_sources, ub_margin)
 end
 
 # --- CSR representation for general colored multigraphs ---
 
-struct _EmbGraphCSR
+struct EmbeddingGraphCSR
     n::Int
     colors::Vector{Int}
     loop_offsets::Vector{Int}
@@ -88,7 +88,7 @@ struct _EmbGraphCSR
     in_mult_sum::Vector{Int}
 end
 
-function _pack_adj_csr(
+function pack_adjacency_csr(
     n::Int,
     nbr_lists::Vector{Vector{Int}},
     edge_maps::Vector{Dict{Int,Vector{Tuple{Int,Int}}}},
@@ -125,7 +125,7 @@ function _pack_adj_csr(
     return nbr_offsets, nbrs, edge_offsets, edge_colors, edge_mults, deg_distinct, mult_sum
 end
 
-function _build_emb_csr(g::ColoredMultigraph{D})::_EmbGraphCSR where {D}
+function build_embedding_csr(g::ColoredMultigraph{D})::EmbeddingGraphCSR where {D}
     n = num_vertices(g)
     loop_lists = [Tuple{Int,Int}[] for _ in 1:n]
     out_nbr_lists = [Int[] for _ in 1:n]
@@ -174,12 +174,12 @@ function _build_emb_csr(g::ColoredMultigraph{D})::_EmbGraphCSR where {D}
         loop_offsets[u + 1] = length(loop_colors) + 1
     end
 
-    out_nbr_offsets, out_nbrs, out_edge_offsets, out_edge_colors, out_edge_mults, out_deg_distinct, out_mult_sum = _pack_adj_csr(
+    out_nbr_offsets, out_nbrs, out_edge_offsets, out_edge_colors, out_edge_mults, out_deg_distinct, out_mult_sum = pack_adjacency_csr(
         n, out_nbr_lists, out_edge_maps
     )
 
     if D
-        in_nbr_offsets, in_nbrs, in_edge_offsets, in_edge_colors, in_edge_mults, in_deg_distinct, in_mult_sum = _pack_adj_csr(
+        in_nbr_offsets, in_nbrs, in_edge_offsets, in_edge_colors, in_edge_mults, in_deg_distinct, in_mult_sum = pack_adjacency_csr(
             n, in_nbr_lists, in_edge_maps
         )
     else
@@ -192,7 +192,7 @@ function _build_emb_csr(g::ColoredMultigraph{D})::_EmbGraphCSR where {D}
         in_mult_sum = Int[]
     end
 
-    return _EmbGraphCSR(
+    return EmbeddingGraphCSR(
         n,
         g.colors,
         loop_offsets,
@@ -215,7 +215,7 @@ function _build_emb_csr(g::ColoredMultigraph{D})::_EmbGraphCSR where {D}
     )
 end
 
-@inline function _find_nbr_entry(
+@inline function find_neighbor_entry(
     offsets::Vector{Int}, nbrs::Vector{Int}, u::Int, target::Int
 )::Int
     lo = @inbounds offsets[u]
@@ -234,7 +234,7 @@ end
     return 0
 end
 
-@inline function _profile_matches(
+@inline function profile_matches(
     h_cols::Vector{Int},
     h_mults::Vector{Int},
     h_lo::Int,
@@ -267,7 +267,7 @@ end
     end
 end
 
-function _build_color_mult_table(
+function build_color_multiplicity_table(
     n::Int,
     nbr_offsets::Vector{Int},
     edge_offsets::Vector{Int},
@@ -287,7 +287,7 @@ function _build_color_mult_table(
     return tables
 end
 
-function _color_mult_compatible(h_tbl::Dict{Int,Int}, p_tbl::Dict{Int,Int})::Bool
+function color_multiplicity_compatible(h_tbl::Dict{Int,Int}, p_tbl::Dict{Int,Int})::Bool
     for (col, pm) in p_tbl
         get(h_tbl, col, 0) >= pm || return false
     end
@@ -296,8 +296,8 @@ end
 
 # --- RI-style connectivity-first matching order ---
 
-function _ri_matching_order(
-    pat::_EmbGraphCSR, ::Val{D}, dom_sizes::Vector{Int}
+function ri_matching_order(
+    pat::EmbeddingGraphCSR, ::Val{D}, dom_sizes::Vector{Int}
 )::Tuple{Vector{Int},Vector{Int}} where {D}
     k = pat.n
     # Build undirected underlying adjacency of pattern for connectivity scoring.
@@ -389,7 +389,7 @@ end
 
 # --- Fast UInt64 / UInt128 bitset search for simple single-edge-color hosts (n_host <= 128) ---
 
-struct _BitsetPlan{U<:Unsigned}
+struct BitsetPlan{U<:Unsigned}
     k::Int
     n_host::Int
     out_adj::Vector{U}
@@ -407,9 +407,9 @@ struct _BitsetPlan{U<:Unsigned}
     back_non_in_step::Vector{Int}
 end
 
-function _bitset_dfs!(
-    counter::_BigCounter,
-    plan::_BitsetPlan{U},
+function bitset_dfs!(
+    counter::BigCounter,
+    plan::BitsetPlan{U},
     matched_host::Vector{Int},
     step::Int,
     used_mask::U,
@@ -464,7 +464,7 @@ function _bitset_dfs!(
     end
 
     if step == plan.k
-        _add_count!(counter, count_ones(cand))
+        add_count!(counter, count_ones(cand))
         return nothing
     end
 
@@ -474,22 +474,22 @@ function _bitset_dfs!(
         h = trailing_zeros(cand) + 1
         cand ⊻= bit
         @inbounds matched_host[step] = h
-        _bitset_dfs!(
+        bitset_dfs!(
             counter, plan, matched_host, next_step, used_mask | bit, Val(D), Val(Induced)
         )
     end
     return nothing
 end
 
-function _count_embeddings_bitset(
+function count_embeddings_bitset(
     ::Type{U},
     pattern::ColoredMultigraph{D},
     host::ColoredMultigraph{D},
-    pat_csr::_EmbGraphCSR,
-    host_csr::_EmbGraphCSR,
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
     domain_lists::Vector{Vector{Int}},
     order::Vector{Int},
-    sym::_SymmetryConstraints,
+    sym::SymmetryConstraints,
     ::Val{Induced},
 )::BigInt where {U<:Unsigned,D,Induced}
     k = pat_csr.n
@@ -548,7 +548,7 @@ function _count_embeddings_bitset(
         for prev in 1:(step - 1)
             w = order[prev]
             has_w_to_u =
-                _find_nbr_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u) != 0
+                find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u) != 0
             if has_w_to_u
                 push!(back_out_step, prev)
             elseif Induced
@@ -556,7 +556,8 @@ function _count_embeddings_bitset(
             end
             if D
                 has_u_to_w =
-                    _find_nbr_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w) != 0
+                    find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w) !=
+                    0
                 if has_u_to_w
                     push!(back_in_step, prev)
                 elseif Induced
@@ -570,7 +571,7 @@ function _count_embeddings_bitset(
         back_non_in_off[step + 1] = length(back_non_in_step) + 1
     end
 
-    plan = _BitsetPlan{U}(
+    plan = BitsetPlan{U}(
         k,
         n_host,
         out_adj,
@@ -587,19 +588,19 @@ function _count_embeddings_bitset(
         back_non_in_off,
         back_non_in_step,
     )
-    counter = _BigCounter()
+    counter = BigCounter()
     matched_host = zeros(Int, k)
-    _bitset_dfs!(counter, plan, matched_host, 1, U(0), Val(D), Val(Induced))
-    return _counter_value(counter)
+    bitset_dfs!(counter, plan, matched_host, 1, U(0), Val(D), Val(Induced))
+    return counter_value(counter)
 end
 
 # --- General CSR backtracking search (arbitrary size, edge colors, multigraphs, directed/undirected) ---
 
-struct _GeneralPlan
+struct GeneralPlan
     k::Int
     n_host::Int
-    pat::_EmbGraphCSR
-    host::_EmbGraphCSR
+    pat::EmbeddingGraphCSR
+    host::EmbeddingGraphCSR
     domain_lists::Vector{Vector{Int}}
     in_domain::BitMatrix
     max_host::Vector{Int}
@@ -617,7 +618,7 @@ struct _GeneralPlan
     back_non_in_step::Vector{Int}
 end
 
-@inline function _first_gt_index(vec::Vector{Int}, lo::Int, hi::Int, target::Int)::Int
+@inline function first_greater_index(vec::Vector{Int}, lo::Int, hi::Int, target::Int)::Int
     l = lo
     r = hi + 1
     @inbounds while l < r
@@ -631,8 +632,8 @@ end
     return l
 end
 
-function _general_candidate_ok(
-    plan::_GeneralPlan,
+function general_candidate_ok(
+    plan::GeneralPlan,
     matched_host::Vector{Int},
     step::Int,
     h::Int,
@@ -646,9 +647,9 @@ function _general_candidate_ok(
         prev = plan.back_out_step[idx]
         pidx = plan.back_out_pidx[idx]
         hw = matched_host[prev]
-        hidx = _find_nbr_entry(host.out_nbr_offsets, host.out_nbrs, hw, h)
+        hidx = find_neighbor_entry(host.out_nbr_offsets, host.out_nbrs, hw, h)
         hidx == 0 && return false
-        _profile_matches(
+        profile_matches(
             host.out_edge_colors,
             host.out_edge_mults,
             host.out_edge_offsets[hidx],
@@ -666,9 +667,9 @@ function _general_candidate_ok(
             prev = plan.back_in_step[idx]
             pidx = plan.back_in_pidx[idx]
             hw = matched_host[prev]
-            hidx = _find_nbr_entry(host.in_nbr_offsets, host.in_nbrs, hw, h)
+            hidx = find_neighbor_entry(host.in_nbr_offsets, host.in_nbrs, hw, h)
             hidx == 0 && return false
-            _profile_matches(
+            profile_matches(
                 host.in_edge_colors,
                 host.in_edge_mults,
                 host.in_edge_offsets[hidx],
@@ -687,14 +688,15 @@ function _general_candidate_ok(
                       plan.back_non_out_off[step]:(plan.back_non_out_off[step + 1] - 1)
 
             hw = matched_host[plan.back_non_out_step[idx]]
-            _find_nbr_entry(host.out_nbr_offsets, host.out_nbrs, hw, h) == 0 || return false
+            find_neighbor_entry(host.out_nbr_offsets, host.out_nbrs, hw, h) == 0 ||
+                return false
         end
         if D
             @inbounds for idx in
                           plan.back_non_in_off[step]:(plan.back_non_in_off[step + 1] - 1)
 
                 hw = matched_host[plan.back_non_in_step[idx]]
-                _find_nbr_entry(host.in_nbr_offsets, host.in_nbrs, hw, h) == 0 ||
+                find_neighbor_entry(host.in_nbr_offsets, host.in_nbrs, hw, h) == 0 ||
                     return false
             end
         end
@@ -702,9 +704,9 @@ function _general_candidate_ok(
     return true
 end
 
-function _general_dfs!(
-    counter::_BigCounter,
-    plan::_GeneralPlan,
+function general_dfs!(
+    counter::BigCounter,
+    plan::GeneralPlan,
     matched_host::Vector{Int},
     used::Vector{Bool},
     step::Int,
@@ -755,7 +757,7 @@ function _general_dfs!(
     end
 
     best_len <= 0 && return nothing
-    start_idx = lb > 0 ? _first_gt_index(cand_vec, cand_lo, cand_hi, lb) : cand_lo
+    start_idx = lb > 0 ? first_greater_index(cand_vec, cand_lo, cand_hi, lb) : cand_lo
     in_dom = plan.in_domain
     is_leaf = (step == plan.k)
 
@@ -764,25 +766,25 @@ function _general_dfs!(
         h > max_h && break
         used[h] && continue
         in_dom[h, step] || continue
-        _general_candidate_ok(plan, matched_host, step, h, Val(D), Val(Induced)) || continue
+        general_candidate_ok(plan, matched_host, step, h, Val(D), Val(Induced)) || continue
         if is_leaf
-            _add_count!(counter, 1)
+            add_count!(counter, 1)
         else
             used[h] = true
             matched_host[step] = h
-            _general_dfs!(counter, plan, matched_host, used, step + 1, Val(D), Val(Induced))
+            general_dfs!(counter, plan, matched_host, used, step + 1, Val(D), Val(Induced))
             used[h] = false
         end
     end
     return nothing
 end
 
-function _count_embeddings_general(
-    pat_csr::_EmbGraphCSR,
-    host_csr::_EmbGraphCSR,
+function count_embeddings_general(
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
     domain_lists_by_pat::Vector{Vector{Int}},
     order::Vector{Int},
-    sym::_SymmetryConstraints,
+    sym::SymmetryConstraints,
     ::Val{D},
     ::Val{Induced},
 )::BigInt where {D,Induced}
@@ -825,7 +827,7 @@ function _count_embeddings_general(
         u = order[step]
         for prev in 1:(step - 1)
             w = order[prev]
-            pidx_out = _find_nbr_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u)
+            pidx_out = find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u)
             if pidx_out != 0
                 push!(back_out_step, prev)
                 push!(back_out_pidx, pidx_out)
@@ -833,7 +835,9 @@ function _count_embeddings_general(
                 push!(back_non_out_step, prev)
             end
             if D
-                pidx_in = _find_nbr_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w)
+                pidx_in = find_neighbor_entry(
+                    pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w
+                )
                 if pidx_in != 0
                     push!(back_in_step, prev)
                     push!(back_in_pidx, pidx_in)
@@ -848,7 +852,7 @@ function _count_embeddings_general(
         back_non_in_off[step + 1] = length(back_non_in_step) + 1
     end
 
-    plan = _GeneralPlan(
+    plan = GeneralPlan(
         k,
         n_host,
         pat_csr,
@@ -869,16 +873,16 @@ function _count_embeddings_general(
         back_non_in_off,
         back_non_in_step,
     )
-    counter = _BigCounter()
+    counter = BigCounter()
     matched_host = zeros(Int, k)
     used = fill(false, n_host)
-    _general_dfs!(counter, plan, matched_host, used, 1, Val(D), Val(Induced))
-    return _counter_value(counter)
+    general_dfs!(counter, plan, matched_host, used, 1, Val(D), Val(Induced))
+    return counter_value(counter)
 end
 
 # --- Public count_embeddings ---
 
-function _count_embeddings_impl(
+function count_embeddings_core(
     pattern::ColoredMultigraph{D}, host::ColoredMultigraph{D}, ::Val{Induced}
 )::BigInt where {D,Induced}
     k = num_vertices(pattern)
@@ -887,8 +891,8 @@ function _count_embeddings_impl(
     k > n_host && return BigInt(0)
     num_edges(pattern) > num_edges(host) && return BigInt(0)
 
-    pat_csr = _build_emb_csr(pattern)
-    host_csr = _build_emb_csr(host)
+    pat_csr = build_embedding_csr(pattern)
+    host_csr = build_embedding_csr(host)
 
     # Fast 1-vertex path: check vertex color and self-loop profile only.
     if k == 1
@@ -898,7 +902,7 @@ function _count_embeddings_impl(
         cnt = 0
         for h in 1:n_host
             host_csr.colors[h] == pcol || continue
-            _profile_matches(
+            profile_matches(
                 host_csr.loop_colors,
                 host_csr.loop_mults,
                 host_csr.loop_offsets[h],
@@ -914,9 +918,9 @@ function _count_embeddings_impl(
     end
 
     # Per-color incident edge multiplicity tables for domain pruning.
-    need_color_tables = !(_uniform_edge_colors(pattern) && _uniform_edge_colors(host))
+    need_color_tables = !(uniform_edge_colors(pattern) && uniform_edge_colors(host))
     p_out_col_tbl = if need_color_tables
-        _build_color_mult_table(
+        build_color_multiplicity_table(
             k,
             pat_csr.out_nbr_offsets,
             pat_csr.out_edge_offsets,
@@ -927,7 +931,7 @@ function _count_embeddings_impl(
         Dict{Int,Int}[]
     end
     h_out_col_tbl = if need_color_tables
-        _build_color_mult_table(
+        build_color_multiplicity_table(
             n_host,
             host_csr.out_nbr_offsets,
             host_csr.out_edge_offsets,
@@ -938,7 +942,7 @@ function _count_embeddings_impl(
         Dict{Int,Int}[]
     end
     p_in_col_tbl = if (need_color_tables && D)
-        _build_color_mult_table(
+        build_color_multiplicity_table(
             k,
             pat_csr.in_nbr_offsets,
             pat_csr.in_edge_offsets,
@@ -949,7 +953,7 @@ function _count_embeddings_impl(
         Dict{Int,Int}[]
     end
     h_in_col_tbl = if (need_color_tables && D)
-        _build_color_mult_table(
+        build_color_multiplicity_table(
             n_host,
             host_csr.in_nbr_offsets,
             host_csr.in_edge_offsets,
@@ -980,7 +984,7 @@ function _count_embeddings_impl(
                 host_csr.in_deg_distinct[h] >= p_ideg || continue
                 host_csr.in_mult_sum[h] >= p_imult || continue
             end
-            _profile_matches(
+            profile_matches(
                 host_csr.loop_colors,
                 host_csr.loop_mults,
                 host_csr.loop_offsets[h],
@@ -992,9 +996,11 @@ function _count_embeddings_impl(
                 Val(Induced),
             ) || continue
             if need_color_tables
-                _color_mult_compatible(h_out_col_tbl[h], p_out_col_tbl[u]) || continue
+                color_multiplicity_compatible(h_out_col_tbl[h], p_out_col_tbl[u]) ||
+                    continue
                 if D
-                    _color_mult_compatible(h_in_col_tbl[h], p_in_col_tbl[u]) || continue
+                    color_multiplicity_compatible(h_in_col_tbl[h], p_in_col_tbl[u]) ||
+                        continue
                 end
             end
             push!(dom, h)
@@ -1011,18 +1017,18 @@ function _count_embeddings_impl(
         end
     end
 
-    order, pos = _ri_matching_order(pat_csr, Val(D), dom_sizes)
-    sym = _compute_symmetry_constraints(pattern, order, pos)
+    order, pos = ri_matching_order(pat_csr, Val(D), dom_sizes)
+    sym = compute_symmetry_constraints(pattern, order, pos)
 
     use_bitset =
         n_host <= 128 &&
         uniform_colors &&
-        _all_unit_multiplicities(pattern.multiplicities) &&
-        _all_unit_multiplicities(host.multiplicities)
+        all_unit_multiplicities(pattern.multiplicities) &&
+        all_unit_multiplicities(host.multiplicities)
 
     if use_bitset
         if n_host <= 64
-            return _count_embeddings_bitset(
+            return count_embeddings_bitset(
                 UInt64,
                 pattern,
                 host,
@@ -1034,7 +1040,7 @@ function _count_embeddings_impl(
                 Val(Induced),
             )
         else
-            return _count_embeddings_bitset(
+            return count_embeddings_bitset(
                 UInt128,
                 pattern,
                 host,
@@ -1048,7 +1054,7 @@ function _count_embeddings_impl(
         end
     end
 
-    return _count_embeddings_general(
+    return count_embeddings_general(
         pat_csr, host_csr, domain_lists, order, sym, Val(D), Val(Induced)
     )
 end
@@ -1079,8 +1085,8 @@ function count_embeddings(
     pattern::ColoredMultigraph{D}, host::ColoredMultigraph{D}; induced::Bool=true
 )::BigInt where {D}
     return if induced
-        _count_embeddings_impl(pattern, host, Val(true))
+        count_embeddings_core(pattern, host, Val(true))
     else
-        _count_embeddings_impl(pattern, host, Val(false))
+        count_embeddings_core(pattern, host, Val(false))
     end
 end

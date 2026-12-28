@@ -126,7 +126,7 @@ end
 
 # --- Internal O(1) PairSymmetry state and double-coset search context ---
 
-struct _PairState
+struct PairState
     n::Int
     num_pairs::Int
     pair_a::Vector{Int}
@@ -144,7 +144,7 @@ struct _PairState
     pair_fixed::Vector{Bool}
 end
 
-function _PairState(D::PairSymmetry, n::Int)::_PairState
+function PairState(D::PairSymmetry, n::Int)::PairState
     num_pairs = length(D.pairs)
     num_classes = length(D.class_symmetric)
     pair_a = Vector{Int}(undef, num_pairs)
@@ -211,7 +211,7 @@ function _PairState(D::PairSymmetry, n::Int)::_PairState
         sort!(view(class_pairs_s2, lo:hi); by=k -> @inbounds(pair_b[k]))
     end
 
-    return _PairState(
+    return PairState(
         n,
         num_pairs,
         pair_a,
@@ -232,7 +232,7 @@ end
 
 # Returns `(r_min, target_pair)` for point `q` under the current stabilizer `D^(i)`.
 # `target_pair == 0` means `q` is fixed by `D^(i)`.
-@inline function _pair_orbit_min(state::_PairState, q::Int)::Tuple{Int,Int}
+@inline function pair_orbit_min(state::PairState, q::Int)::Tuple{Int,Int}
     @inbounds k = state.pair_of[q]
     (iszero(k) || @inbounds(state.pair_fixed[k])) && return q, 0
     @inbounds c = state.pair_class[k]
@@ -264,8 +264,8 @@ end
 end
 
 # Applies a coset rep `d in D^(i)` mapping `q -> r_min` on the right of `g_vec`, returning `chi_D(d)`.
-function _pair_apply_coset_right!(
-    g_vec::Vector{Int}, state::_PairState, q::Int, r_min::Int, target_pair::Int
+function pair_apply_coset_right!(
+    g_vec::Vector{Int}, state::PairState, q::Int, r_min::Int, target_pair::Int
 )::Int8
     iszero(target_pair) && return Int8(1)
     @inbounds k = state.pair_of[q]
@@ -323,7 +323,7 @@ function _pair_apply_coset_right!(
 end
 
 # Tests whether bijection `d_img` belongs to the current stabilizer `D^(i)` and returns `(in_D, chi_D(d))`.
-function _pair_check_perm(state::_PairState, d_img::Vector{Int})::Tuple{Bool,Int8}
+function pair_check_permutation(state::PairState, d_img::Vector{Int})::Tuple{Bool,Int8}
     n = state.n
     pair_of = state.pair_of
     pair_fixed = state.pair_fixed
@@ -356,9 +356,9 @@ function _pair_check_perm(state::_PairState, d_img::Vector{Int})::Tuple{Bool,Int
     return true, sgn
 end
 
-mutable struct _DoubleCosetCtx
+mutable struct DoubleCosetContext
     S::PermutationBSGS
-    state::_PairState
+    state::PairState
     has_best::Bool
     vanished::Bool
     best::Vector{Int}
@@ -370,9 +370,9 @@ mutable struct _DoubleCosetCtx
     cand_pos::Vector{Int}
 end
 
-function _DoubleCosetCtx(S::PermutationBSGS, state::_PairState)
+function DoubleCosetContext(S::PermutationBSGS, state::PairState)
     n = S.n
-    return _DoubleCosetCtx(
+    return DoubleCosetContext(
         S,
         state,
         false,
@@ -387,7 +387,7 @@ function _DoubleCosetCtx(S::PermutationBSGS, state::_PairState)
     )
 end
 
-@inline function _compare_prefix(a::Vector{Int}, b::Vector{Int}, len::Int)::Int
+@inline function compare_prefix(a::Vector{Int}, b::Vector{Int}, len::Int)::Int
     @inbounds for idx in 1:len
         ai = a[idx]
         bi = b[idx]
@@ -398,7 +398,7 @@ end
 end
 
 # Applies `s_p` (from level `lvl` of `S`, mapping `base[lvl] -> pt`) on the left of `out`.
-function _apply_bsgs_coset_left!(
+function apply_bsgs_coset_left!(
     out::Vector{Int}, tmp::Vector{Int}, S::PermutationBSGS, lvl::Int, pt::Int
 )::Int8
     base_pt = Int(@inbounds S.base[lvl])
@@ -409,9 +409,13 @@ function _apply_bsgs_coset_left!(
     @inbounds while cur != base_pt
         step = Int(S.schreier_gen[off + cur])
         if step > 0
-            _csr_apply_left!(out, tmp, S.gen_offsets, S.gen_domain, S.gen_images, step)
+            sparse_perm_apply_left!(
+                out, tmp, S.gen_offsets, S.gen_domain, S.gen_images, step
+            )
         else
-            _csr_apply_left!(out, tmp, S.inv_offsets, S.inv_domain, S.inv_images, -step)
+            sparse_perm_apply_left!(
+                out, tmp, S.inv_offsets, S.inv_domain, S.inv_images, -step
+            )
         end
         cur = Int(S.schreier_prev[off + cur])
     end
@@ -420,8 +424,8 @@ end
 
 # Prunes equivalent candidates in `cands` using exact stabilizer elements in `S^(lvl) x D^(i)`.
 # Sets `ctx.vanished = true` immediately if any stabilizer element has total sign `-1`.
-function _dc_prune_candidates!(
-    ctx::_DoubleCosetCtx, cands::Vector{Int}, lvl::Int, g_cur::Vector{Int}
+function double_coset_prune_candidates!(
+    ctx::DoubleCosetContext, cands::Vector{Int}, lvl::Int, g_cur::Vector{Int}
 )::Vector{Int}
     nc = length(cands)
     nc <= 1 && return cands
@@ -448,10 +452,10 @@ function _dc_prune_candidates!(
         while !iszero(gen_id) && checked_gens < 64
             checked_gens += 1
             for x in 1:n
-                sx = _csr_eval(goff, gdom, gimg, n, gen_id, x)
+                sx = sparse_perm_eval(goff, gdom, gimg, n, gen_id, x)
                 d_img[g_cur[sx]] = g_cur[x]
             end
-            in_D, d_sgn = _pair_check_perm(state, d_img)
+            in_D, d_sgn = pair_check_permutation(state, d_img)
             if in_D
                 s_sgn = S.has_character ? S.gen_sign[gen_id] : Int8(1)
                 if Int8(s_sgn * d_sgn) == Int8(-1)
@@ -463,11 +467,11 @@ function _dc_prune_candidates!(
                 end
                 for idx in 1:nc
                     p = cands[idx]
-                    sp = _csr_eval(goff, gdom, gimg, n, gen_id, p)
+                    sp = sparse_perm_eval(goff, gdom, gimg, n, gen_id, p)
                     sp_idx = cand_pos[sp]
                     if !iszero(sp_idx)
-                        ra = _find_root(parent, idx)
-                        rb = _find_root(parent, sp_idx)
+                        ra = find_root(parent, idx)
+                        rb = find_root(parent, sp_idx)
                         ra != rb && (parent[max(ra, rb)] = min(ra, rb))
                     end
                 end
@@ -482,7 +486,7 @@ function _dc_prune_candidates!(
 
     reps = Int[]
     @inbounds for idx in 1:nc
-        if _find_root(parent, idx) == idx
+        if find_root(parent, idx) == idx
             push!(reps, cands[idx])
         end
     end
@@ -516,7 +520,7 @@ function _dc_prune_candidates!(
                 if g_cur[p0] == q_partner
                     tau[p0] = p
                     tau[p] = p0
-                    in_S, s_sgn = _sift_membership_sign(tau, S, lvl)
+                    in_S, s_sgn = sift_membership_sign(tau, S, lvl)
                     tau[p0] = p0
                     tau[p] = p
                     if in_S
@@ -545,7 +549,7 @@ function _dc_prune_candidates!(
             tau[p] = p0
             tau[p0_partner] = p_partner
             tau[p_partner] = p0_partner
-            in_S, s_sgn = _sift_membership_sign(tau, S, lvl)
+            in_S, s_sgn = sift_membership_sign(tau, S, lvl)
             tau[p0] = p0
             tau[p] = p
             tau[p0_partner] = p0_partner
@@ -564,8 +568,8 @@ function _dc_prune_candidates!(
     return kept
 end
 
-function _dc_search!(
-    ctx::_DoubleCosetCtx, slot::Int, lvl::Int, g_cur::Vector{Int}, sgn_cur::Int8
+function double_coset_search!(
+    ctx::DoubleCosetContext, slot::Int, lvl::Int, g_cur::Vector{Int}, sgn_cur::Int8
 )::Nothing
     ctx.vanished && return nothing
     S = ctx.S
@@ -577,7 +581,7 @@ function _dc_search!(
             ctx.best_sign = sgn_cur
             ctx.has_best = true
         else
-            cmp = _compare_prefix(g_cur, ctx.best, n)
+            cmp = compare_prefix(g_cur, ctx.best, n)
             if cmp < 0
                 copyto!(ctx.best, g_cur)
                 ctx.best_sign = sgn_cur
@@ -590,7 +594,7 @@ function _dc_search!(
 
     prefix_cmp = 0
     if ctx.has_best && slot > 1
-        prefix_cmp = _compare_prefix(g_cur, ctx.best, slot - 1)
+        prefix_cmp = compare_prefix(g_cur, ctx.best, slot - 1)
         prefix_cmp > 0 && return nothing
     end
 
@@ -601,12 +605,12 @@ function _dc_search!(
     if !active_lvl
         # Slot `slot` is fixed by `S^(lvl)`: only `p = slot` is reachable.
         q = @inbounds g_cur[slot]
-        r_min, target_pair = _pair_orbit_min(state, q)
+        r_min, target_pair = pair_orbit_min(state, q)
         if ctx.has_best && iszero(prefix_cmp) && r_min > @inbounds(ctx.best[slot])
             return nothing
         end
         g_next = copy(g_cur)
-        d_sgn = _pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        d_sgn = pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
         toggled_pair = 0
         @inbounds begin
             rk = state.pair_of[r_min]
@@ -615,7 +619,7 @@ function _dc_search!(
                 toggled_pair = rk
             end
         end
-        _dc_search!(ctx, slot + 1, lvl, g_next, Int8(sgn_cur * d_sgn))
+        double_coset_search!(ctx, slot + 1, lvl, g_next, Int8(sgn_cur * d_sgn))
         if !iszero(toggled_pair)
             @inbounds state.pair_fixed[toggled_pair] = false
         end
@@ -630,7 +634,7 @@ function _dc_search!(
     @inbounds for idx in lo:hi
         pt = Int(S.orbit_pts[idx])
         q = g_cur[pt]
-        cand_r, _ = _pair_orbit_min(state, q)
+        cand_r, _ = pair_orbit_min(state, q)
         if cand_r < r_min
             r_min = cand_r
             empty!(cands)
@@ -644,7 +648,7 @@ function _dc_search!(
         return nothing
     end
 
-    kept = _dc_prune_candidates!(ctx, cands, lvl, g_cur)
+    kept = double_coset_prune_candidates!(ctx, cands, lvl, g_cur)
     ctx.vanished && return nothing
 
     # Fix the pair containing `r_min` (if any) for all child branches at `slot + 1`.
@@ -654,7 +658,7 @@ function _dc_search!(
         ctx.vanished && return nothing
         # Re-check pruning in case an earlier branch tightened `ctx.best`.
         if ctx.has_best && slot > 1
-            cmp_now = _compare_prefix(g_cur, ctx.best, slot - 1)
+            cmp_now = compare_prefix(g_cur, ctx.best, slot - 1)
             cmp_now > 0 && return nothing
             if iszero(cmp_now) && r_min > @inbounds(ctx.best[slot])
                 return nothing
@@ -664,10 +668,10 @@ function _dc_search!(
         end
 
         q = @inbounds g_cur[pt]
-        _, target_pair = _pair_orbit_min(state, q)
+        _, target_pair = pair_orbit_min(state, q)
         copyto!(g_next, g_cur)
-        s_sgn = _apply_bsgs_coset_left!(g_next, ctx.tmp_left, S, lvl, pt)
-        d_sgn = _pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        s_sgn = apply_bsgs_coset_left!(g_next, ctx.tmp_left, S, lvl, pt)
+        d_sgn = pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
 
         toggled_pair = 0
         @inbounds begin
@@ -677,7 +681,7 @@ function _dc_search!(
                 toggled_pair = rk
             end
         end
-        _dc_search!(ctx, slot + 1, lvl + 1, g_next, Int8(sgn_cur * s_sgn * d_sgn))
+        double_coset_search!(ctx, slot + 1, lvl + 1, g_next, Int8(sgn_cur * s_sgn * d_sgn))
         if !iszero(toggled_pair)
             @inbounds state.pair_fixed[toggled_pair] = false
         end
@@ -721,10 +725,10 @@ function double_coset_canonicalize(
     S.vanishes && return g_vec, Int8(0)
     n == 0 && return Int[], Int8(1)
 
-    state = _PairState(D, n)
-    S_inc = _bsgs_rebase_increasing(S)
-    ctx = _DoubleCosetCtx(S_inc, state)
-    _dc_search!(ctx, 1, 1, g_vec, Int8(1))
+    state = PairState(D, n)
+    S_inc = bsgs_rebase_increasing(S)
+    ctx = DoubleCosetContext(S_inc, state)
+    double_coset_search!(ctx, 1, 1, g_vec, Int8(1))
 
     if ctx.vanished
         return (ctx.has_best ? ctx.best : g_vec), Int8(0)

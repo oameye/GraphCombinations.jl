@@ -70,7 +70,7 @@ end
         @test issorted(res_any; by=r -> r.graph)
         @test issorted(res_conn; by=r -> r.graph)
         @test sum(r.weight for r in res_any) == double_factorial_ccp(total_degree(p) - 1)
-        @test res_conn == filter(r -> GC._weakly_connected(r.graph), res_any)
+        @test res_conn == filter(r -> GC.weakly_connected(r.graph), res_any)
         cf = combinatoric_factor(p)
         for r in res_any
             @test symmetry_factor(p, r) * r.weight == cf
@@ -91,7 +91,7 @@ end
         mat = allowed isa AllPairs ? trues(maximum(colors), maximum(colors)) : allowed
         @test sum(r.weight for r in res_any; init=big(0)) ==
             _admissible_matchings_ccp(degrees, colors, mat)
-        @test res_conn == filter(r -> GC._weakly_connected(r.graph), res_any)
+        @test res_conn == filter(r -> GC.weakly_connected(r.graph), res_any)
         @test length(unique(r -> r.graph, res_any)) == length(res_any)
         cf = combinatoric_factor(p)
         for r in res_any
@@ -112,7 +112,7 @@ end
     @test sum(r.weight for r in res9_mixed_any) == double_factorial_ccp(19)
     res9_mixed_conn = generate_graphs(p9_mixed, Connected)
     @test length(res9_mixed_conn) ==
-        count(r -> GC._weakly_connected(r.graph), res9_mixed_any)
+        count(r -> GC.weakly_connected(r.graph), res9_mixed_any)
 
     p10 = DegreeSequence([1, 1, 3, 3, 2, 2, 2, 2, 2, 2], [1, 2, 3, 3, 4, 4, 4, 4, 4, 4])
     res10_conn = generate_graphs(p10, Connected)

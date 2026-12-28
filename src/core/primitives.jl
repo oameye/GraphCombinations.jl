@@ -1,13 +1,13 @@
 # --- Core zero-allocation primitives ---
 
-@inline function _splitmix64(x::UInt64)::UInt64
+@inline function splitmix64(x::UInt64)::UInt64
     z = x + 0x9e3779b97f4a7c15
     z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
     z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
     return z ⊻ (z >> 31)
 end
 
-@inline function _find_root(parent::Vector{Int}, v::Int)::Int
+@inline function find_root(parent::Vector{Int}, v::Int)::Int
     @inbounds while parent[v] != v
         p = parent[v]
         parent[v] = parent[p]
@@ -16,7 +16,7 @@ end
     return v
 end
 
-@inline function _lexless_int_vectors(a::Vector{Int}, b::Vector{Int})::Bool
+@inline function lexless_int_vectors(a::Vector{Int}, b::Vector{Int})::Bool
     @inbounds for i in eachindex(a, b)
         ai = a[i]
         bi = b[i]
@@ -26,7 +26,7 @@ end
     return length(a) < length(b)
 end
 
-function _next_permutation!(p::Vector{Int})::Bool
+function next_permutation!(p::Vector{Int})::Bool
     length(p) < 2 && return false
 
     i = length(p) - 1
@@ -51,7 +51,7 @@ function _next_permutation!(p::Vector{Int})::Bool
     return true
 end
 
-function _write_inverse_permutation!(
+function write_inverse_permutation!(
     inverse_permutation::Vector{Int}, permutation::Vector{Int}, first_internal::Int
 )::Nothing
     @inbounds for index in eachindex(permutation)
@@ -62,27 +62,27 @@ function _write_inverse_permutation!(
 end
 
 # Zero-cost bitstype-element adapters for sorting 2 or 3 parallel vectors with `heapsort_range!`.
-struct _PairedSlice{A,B}
+struct PairedSlice{A,B}
     a::Vector{A}
     b::Vector{B}
 end
-Base.@propagate_inbounds Base.getindex(p::_PairedSlice, i::Int) = (p.a[i], p.b[i])
+Base.@propagate_inbounds Base.getindex(p::PairedSlice, i::Int) = (p.a[i], p.b[i])
 Base.@propagate_inbounds function Base.setindex!(
-    p::_PairedSlice{A,B}, val::Tuple{A,B}, i::Int
+    p::PairedSlice{A,B}, val::Tuple{A,B}, i::Int
 ) where {A,B}
     p.a[i] = val[1]
     p.b[i] = val[2]
     return val
 end
 
-struct _TripleSlice{A,B,C}
+struct TripleSlice{A,B,C}
     a::Vector{A}
     b::Vector{B}
     c::Vector{C}
 end
-Base.@propagate_inbounds Base.getindex(t::_TripleSlice, i::Int) = (t.a[i], t.b[i], t.c[i])
+Base.@propagate_inbounds Base.getindex(t::TripleSlice, i::Int) = (t.a[i], t.b[i], t.c[i])
 Base.@propagate_inbounds function Base.setindex!(
-    t::_TripleSlice{A,B,C}, val::Tuple{A,B,C}, i::Int
+    t::TripleSlice{A,B,C}, val::Tuple{A,B,C}, i::Int
 ) where {A,B,C}
     t.a[i] = val[1]
     t.b[i] = val[2]
@@ -153,10 +153,10 @@ end
     return heapsort_range!(v, lo, hi, <)
 end
 
-@inline function _first_less(x, y)::Bool
+@inline function first_less(x, y)::Bool
     return x[1] < y[1]
 end
 
-@inline function _pair_key_less(x, y)::Bool
+@inline function pair_key_less(x, y)::Bool
     return x[1] < y[1] || (x[1] == y[1] && x[2] < y[2])
 end

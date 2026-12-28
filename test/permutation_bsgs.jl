@@ -43,7 +43,7 @@ function _all_perms(n::Int)::Vector{Vector{Int}}
     res = Vector{Vector{Int}}()
     while true
         push!(res, copy(p))
-        GraphCombinations._next_permutation!(p) || break
+        GraphCombinations.next_permutation!(p) || break
     end
     return res
 end
@@ -521,7 +521,7 @@ end
             for idx in lo:hi
                 pt = Int(B.orbit_pts[idx])
                 sg = Int(B.schreier_gen[off + pt])
-                if sg != Int(GraphCombinations._BSGS_ROOT_SENTINEL)
+                if sg != Int(GraphCombinations.BSGS_ROOT_SENTINEL)
                     @test !iszero(sg)
                     @test abs(sg) in live
                 end
@@ -597,7 +597,7 @@ end
     # Vanishing signed character: _sift_membership_sign returns (true, Int8(0)) for members.
     B_van = bsgs(3, [[2, 3, 1]]; signs=[-1])
     @test B_van.vanishes
-    @test GraphCombinations._sift_membership_sign([2, 3, 1], B_van, 1) == (true, Int8(0))
-    @test GraphCombinations._sift_membership_sign([1, 2, 3], B_van, 1) == (true, Int8(0))
-    @test GraphCombinations._sift_membership_sign([2, 1, 3], B_van, 1) == (false, Int8(0))
+    @test GraphCombinations.sift_membership_sign([2, 3, 1], B_van, 1) == (true, Int8(0))
+    @test GraphCombinations.sift_membership_sign([1, 2, 3], B_van, 1) == (true, Int8(0))
+    @test GraphCombinations.sift_membership_sign([2, 1, 3], B_van, 1) == (false, Int8(0))
 end

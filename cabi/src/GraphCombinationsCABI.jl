@@ -74,23 +74,23 @@ function CWorkspaceHandle(initial_capacity::Int)
     return h
 end
 
-const _ROOT_LOCK = ReentrantLock()
-const _ROOTS = IdDict{Ptr{Cvoid},CWorkspaceHandle}()
-const _MISSING_WORKSPACE = CWorkspaceHandle(0)
+const WORKSPACE_ROOT_LOCK = ReentrantLock()
+const WORKSPACE_ROOTS = IdDict{Ptr{Cvoid},CWorkspaceHandle}()
+const MISSING_WORKSPACE = CWorkspaceHandle(0)
 
-@inline function _lookup_workspace(ptr::Ptr{Cvoid})::Tuple{Bool,CWorkspaceHandle}
-    lock(_ROOT_LOCK)
+@inline function lookup_workspace(ptr::Ptr{Cvoid})::Tuple{Bool,CWorkspaceHandle}
+    lock(WORKSPACE_ROOT_LOCK)
     try
-        h = get(_ROOTS, ptr, _MISSING_WORKSPACE)
-        return (h !== _MISSING_WORKSPACE, h)
+        h = get(WORKSPACE_ROOTS, ptr, MISSING_WORKSPACE)
+        return (h !== MISSING_WORKSPACE, h)
     finally
-        unlock(_ROOT_LOCK)
+        unlock(WORKSPACE_ROOT_LOCK)
     end
 end
 
 # --- Zero-allocation in-place heapsorts ---
 
-@inline function _edge_triple_less(
+@inline function edge_triple_less(
     src::Vector{Int}, dst::Vector{Int}, ec::Vector{Int}, a::Int, b::Int
 )::Bool
     @inbounds begin
@@ -102,7 +102,7 @@ end
     end
 end
 
-function _heapsort_edge_indices!(
+function heapsort_edge_indices!(
     ord::Vector{Int}, src::Vector{Int}, dst::Vector{Int}, ec::Vector{Int}, count::Int
 )::Nothing
     count <= 1 && return nothing
@@ -112,10 +112,10 @@ function _heapsort_edge_indices!(
         while true
             child = root << 1
             child > count && break
-            if child < count && _edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
+            if child < count && edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
                 child += 1
             end
-            if _edge_triple_less(src, dst, ec, val, ord[child])
+            if edge_triple_less(src, dst, ec, val, ord[child])
                 ord[root] = ord[child]
                 root = child
             else
@@ -132,10 +132,10 @@ function _heapsort_edge_indices!(
         while true
             child = root << 1
             child > lim && break
-            if child < lim && _edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
+            if child < lim && edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
                 child += 1
             end
-            if _edge_triple_less(src, dst, ec, val, ord[child])
+            if edge_triple_less(src, dst, ec, val, ord[child])
                 ord[root] = ord[child]
                 root = child
             else
@@ -149,7 +149,7 @@ end
 
 # --- CSR validation and zero-alloc staging into ColoredMultigraph{D} ---
 
-function _stage_csr!(
+function stage_csr!(
     st::CSRStaging,
     ::Val{D},
     n_in::Int32,
@@ -281,7 +281,7 @@ function _stage_csr!(
         end
     end
 
-    _heapsort_edge_indices!(tmp_ord, tmp_src, tmp_dst, tmp_ec, kept)
+    heapsort_edge_indices!(tmp_ord, tmp_src, tmp_dst, tmp_ec, kept)
 
     @inbounds for i in 1:(n + 1)
         offsets[i] = 0
@@ -321,7 +321,7 @@ function _stage_csr!(
     return (GC_OK, total_edges)
 end
 
-@inline function _staged_graph(
+@inline function staged_graph(
     st::CSRStaging, ::Val{D}, total_edges::Int
 )::ColoredMultigraph{D} where {D}
     return ColoredMultigraph{D}(
@@ -331,7 +331,7 @@ end
 
 # --- Order computation without BigInt ---
 
-function _compute_order_stats(
+function compute_order_stats(
     order::Int, factors::AbstractVector{Int}
 )::Tuple{UInt64,Float64,Int}
     if order > 0
@@ -360,7 +360,7 @@ function _compute_order_stats(
     return (u64, lg10, nf)
 end
 
-function _write_factors!(
+function write_factors!(
     factors_out::Ptr{UInt64}, order::Int, factors::AbstractVector{Int}
 )::Nothing
     if order > 1
@@ -379,7 +379,7 @@ end
 
 # --- Monomorphic typed implementations ---
 
-function _canonicalize_typed!(
+function canonicalize_typed!(
     h::CWorkspaceHandle,
     ::Val{D},
     n::Int32,
@@ -401,12 +401,12 @@ function _canonicalize_typed!(
     n_int > 0 && perm_out == C_NULL && return GC_ERR_NULL
     factors_out != C_NULL && factors_cap < Int32(0) && return GC_ERR_INVALID_ARG
 
-    status, total_edges = _stage_csr!(
+    status, total_edges = stage_csr!(
         h.stage1, Val(D), n, offsets, targets, vcolors, ecolors, mults
     )
     status == GC_OK || return status
 
-    g = _staged_graph(h.stage1, Val(D), total_edges)
+    g = staged_graph(h.stage1, Val(D), total_edges)
     c = canonicalize!(h.ws, g)
     perm = canonical_permutation(c)
 
@@ -419,7 +419,7 @@ function _canonicalize_typed!(
         end
     end
 
-    order_u64, order_log10, num_factors = _compute_order_stats(c.order, c.factors)
+    order_u64, order_log10, num_factors = compute_order_stats(c.order, c.factors)
     num_factors > Int(typemax(Int32)) && return GC_ERR_OVERFLOW
     if order_u64_out != C_NULL
         unsafe_store!(order_u64_out, order_u64, 1)
@@ -432,12 +432,12 @@ function _canonicalize_typed!(
     end
     if factors_out != C_NULL
         Int(factors_cap) < num_factors && return GC_ERR_BUFFER_TOO_SMALL
-        _write_factors!(factors_out, c.order, c.factors)
+        write_factors!(factors_out, c.order, c.factors)
     end
     return GC_OK
 end
 
-function _canonical_hash128_typed!(
+function canonical_hash128_typed!(
     h::CWorkspaceHandle,
     ::Val{D},
     n::Int32,
@@ -449,12 +449,12 @@ function _canonical_hash128_typed!(
     hash_lo_out::Ptr{UInt64},
     hash_hi_out::Ptr{UInt64},
 )::Int32 where {D}
-    status, total_edges = _stage_csr!(
+    status, total_edges = stage_csr!(
         h.stage1, Val(D), n, offsets, targets, vcolors, ecolors, mults
     )
     status == GC_OK || return status
 
-    g = _staged_graph(h.stage1, Val(D), total_edges)
+    g = staged_graph(h.stage1, Val(D), total_edges)
     h128 = canonical_hash128!(h.ws, g)
     lo = UInt64(h128 & UInt128(typemax(UInt64)))
     hi = UInt64(h128 >> 64)
@@ -463,7 +463,7 @@ function _canonical_hash128_typed!(
     return GC_OK
 end
 
-function _copy_cached_gens_to_c(
+function copy_cached_generators_to_c(
     h::CWorkspaceHandle,
     gen_offsets_out::Ptr{Int32},
     gen_offsets_cap::Int32,
@@ -496,7 +496,7 @@ function _copy_cached_gens_to_c(
     return GC_OK
 end
 
-function _automorphism_group_typed!(
+function automorphism_group_typed!(
     h::CWorkspaceHandle,
     ::Val{D},
     n::Int32,
@@ -521,12 +521,12 @@ function _automorphism_group_typed!(
             return GC_ERR_INVALID_ARG
     end
 
-    status, total_edges = _stage_csr!(
+    status, total_edges = stage_csr!(
         h.stage1, Val(D), n, offsets, targets, vcolors, ecolors, mults
     )
     status == GC_OK || return status
 
-    g = _staged_graph(h.stage1, Val(D), total_edges)
+    g = staged_graph(h.stage1, Val(D), total_edges)
     G = automorphism_group!(h.ws, g)
 
     n_int = Int(n)
@@ -559,7 +559,7 @@ function _automorphism_group_typed!(
         end
     end
 
-    order_u64, order_log10, _ = _compute_order_stats(G.order, G.factors)
+    order_u64, order_log10, _ = compute_order_stats(G.order, G.factors)
     if order_u64_out != C_NULL
         unsafe_store!(order_u64_out, order_u64, 1)
     end
@@ -576,12 +576,12 @@ function _automorphism_group_typed!(
     if gen_offsets_out == C_NULL
         return GC_OK
     end
-    return _copy_cached_gens_to_c(
+    return copy_cached_generators_to_c(
         h, gen_offsets_out, gen_offsets_cap, gen_domain_out, gen_images_out, gen_support_cap
     )
 end
 
-function _is_isomorphic_typed!(
+function is_isomorphic_typed!(
     h::CWorkspaceHandle,
     ::Val{D},
     n::Int32,
@@ -598,17 +598,17 @@ function _is_isomorphic_typed!(
     isomorphic_out::Ptr{UInt8},
     iso_out::Ptr{Int32},
 )::Int32 where {D}
-    s1, total1 = _stage_csr!(
+    s1, total1 = stage_csr!(
         h.stage1, Val(D), n, offsets1, targets1, vcolors1, ecolors1, mults1
     )
     s1 == GC_OK || return s1
-    s2, total2 = _stage_csr!(
+    s2, total2 = stage_csr!(
         h.stage2, Val(D), n, offsets2, targets2, vcolors2, ecolors2, mults2
     )
     s2 == GC_OK || return s2
 
-    g1 = _staged_graph(h.stage1, Val(D), total1)
-    g2 = _staged_graph(h.stage2, Val(D), total2)
+    g1 = staged_graph(h.stage1, Val(D), total1)
+    g2 = staged_graph(h.stage2, Val(D), total2)
 
     if iso_out == C_NULL
         iso = is_isomorphic!(h.ws, g1, g2)
@@ -636,11 +636,11 @@ Base.@ccallable function gc_workspace_create(initial_capacity::Int32)::Ptr{Cvoid
         initial_capacity < Int32(0) && return C_NULL
         h = CWorkspaceHandle(Int(initial_capacity))
         ptr = pointer_from_objref(h)
-        lock(_ROOT_LOCK)
+        lock(WORKSPACE_ROOT_LOCK)
         try
-            _ROOTS[ptr] = h
+            WORKSPACE_ROOTS[ptr] = h
         finally
-            unlock(_ROOT_LOCK)
+            unlock(WORKSPACE_ROOT_LOCK)
         end
         return ptr
     catch
@@ -651,11 +651,11 @@ end
 Base.@ccallable function gc_workspace_destroy(ws::Ptr{Cvoid})::Cvoid
     ws == C_NULL && return nothing
     try
-        lock(_ROOT_LOCK)
+        lock(WORKSPACE_ROOT_LOCK)
         try
-            delete!(_ROOTS, ws)
+            delete!(WORKSPACE_ROOTS, ws)
         finally
-            unlock(_ROOT_LOCK)
+            unlock(WORKSPACE_ROOT_LOCK)
         end
     catch
     end
@@ -681,10 +681,10 @@ Base.@ccallable function gc_canonicalize_csr(
 )::Int32
     try
         ws == C_NULL && return GC_ERR_NULL
-        found, h = _lookup_workspace(ws)
+        found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
-            return _canonicalize_typed!(
+            return canonicalize_typed!(
                 h,
                 Val(true),
                 n,
@@ -702,7 +702,7 @@ Base.@ccallable function gc_canonicalize_csr(
                 factors_len_out,
             )
         else
-            return _canonicalize_typed!(
+            return canonicalize_typed!(
                 h,
                 Val(false),
                 n,
@@ -740,10 +740,10 @@ Base.@ccallable function gc_canonical_hash128_csr(
     try
         (ws == C_NULL || hash_lo_out == C_NULL || hash_hi_out == C_NULL) &&
             return GC_ERR_NULL
-        found, h = _lookup_workspace(ws)
+        found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
-            return _canonical_hash128_typed!(
+            return canonical_hash128_typed!(
                 h,
                 Val(true),
                 n,
@@ -756,7 +756,7 @@ Base.@ccallable function gc_canonical_hash128_csr(
                 hash_hi_out,
             )
         else
-            return _canonical_hash128_typed!(
+            return canonical_hash128_typed!(
                 h,
                 Val(false),
                 n,
@@ -796,10 +796,10 @@ Base.@ccallable function gc_automorphism_group_csr(
 )::Int32
     try
         ws == C_NULL && return GC_ERR_NULL
-        found, h = _lookup_workspace(ws)
+        found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
-            return _automorphism_group_typed!(
+            return automorphism_group_typed!(
                 h,
                 Val(true),
                 n,
@@ -820,7 +820,7 @@ Base.@ccallable function gc_automorphism_group_csr(
                 gen_support_cap,
             )
         else
-            return _automorphism_group_typed!(
+            return automorphism_group_typed!(
                 h,
                 Val(false),
                 n,
@@ -861,7 +861,7 @@ Base.@ccallable function gc_workspace_copy_last_generators(
         gen_offsets_out == C_NULL && return GC_ERR_NULL
         (gen_offsets_cap < Int32(0) || gen_support_cap < Int32(0)) &&
             return GC_ERR_INVALID_ARG
-        found, h = _lookup_workspace(ws)
+        found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
         h.has_cached_gens || return GC_ERR_INVALID_ARG
 
@@ -872,7 +872,7 @@ Base.@ccallable function gc_workspace_copy_last_generators(
             unsafe_store!(total_support_out, Int32(h.cached_total_support), 1)
         end
 
-        return _copy_cached_gens_to_c(
+        return copy_cached_generators_to_c(
             h,
             gen_offsets_out,
             gen_offsets_cap,
@@ -906,7 +906,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
 )::Int32
     try
         (ws == C_NULL || isomorphic_out == C_NULL) && return GC_ERR_NULL
-        found, h = _lookup_workspace(ws)
+        found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
 
         d1 = directed1 != UInt8(0)
@@ -914,7 +914,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
         if d1 != d2 || n1 != n2
             # Still validate both inputs so malformed calls report errors consistently.
             s1, _ = if d1
-                _stage_csr!(
+                stage_csr!(
                     h.stage1,
                     Val(true),
                     n1,
@@ -925,7 +925,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
                     mults1,
                 )
             else
-                _stage_csr!(
+                stage_csr!(
                     h.stage1,
                     Val(false),
                     n1,
@@ -938,7 +938,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
             end
             s1 == GC_OK || return s1
             s2, _ = if d2
-                _stage_csr!(
+                stage_csr!(
                     h.stage2,
                     Val(true),
                     n2,
@@ -949,7 +949,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
                     mults2,
                 )
             else
-                _stage_csr!(
+                stage_csr!(
                     h.stage2,
                     Val(false),
                     n2,
@@ -966,7 +966,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
         end
 
         if d1
-            return _is_isomorphic_typed!(
+            return is_isomorphic_typed!(
                 h,
                 Val(true),
                 n1,
@@ -984,7 +984,7 @@ Base.@ccallable function gc_is_isomorphic_csr(
                 iso_out,
             )
         else
-            return _is_isomorphic_typed!(
+            return is_isomorphic_typed!(
                 h,
                 Val(false),
                 n1,

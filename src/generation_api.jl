@@ -19,7 +19,7 @@ vertices counts as connected.
 """
 @enum Connectivity Connected AnyConnectivity
 
-function _check_problem_colors(colors::Vector{Int}, n::Int)::Int
+function check_problem_colors(colors::Vector{Int}, n::Int)::Int
     length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
     isempty(colors) && return 0
     num_colors = maximum(colors)
@@ -64,7 +64,7 @@ function DegreeSequence(
     d = collect(Int, degrees)
     any(<(0), d) && throw(ArgumentError("Vertex degrees must be non-negative."))
     c = collect(Int, colors)
-    num_colors = _check_problem_colors(c, length(d))
+    num_colors = check_problem_colors(c, length(d))
     matrix = allowed isa AllPairs ? trues(num_colors, num_colors) : BitMatrix(allowed)
     size(matrix) == (num_colors, num_colors) ||
         throw(ArgumentError("allowed must be a $num_colors × $num_colors color matrix."))
@@ -100,7 +100,7 @@ function DegreeHistogram(counts::AbstractVector{<:Integer})
     return DegreeHistogram(c)
 end
 
-function _sequence(p::DegreeHistogram)::DegreeSequence
+function to_degree_sequence(p::DegreeHistogram)::DegreeSequence
     degrees = Int[k for k in eachindex(p.counts) for _ in 1:p.counts[k]]
     k = isempty(p.counts) ? 0 : p.counts[1]
     colors = Int[v <= k ? v : k + 1 for v in eachindex(degrees)]
@@ -124,13 +124,13 @@ generated graph the edge of port colors `(s, t)` has edge color
 `ArgumentError`.
 """
 struct PortMatching
-    problem::_PortMatchingProblem
+    problem::PortMatchingProblem
     colors::Vector{Int}
     allowed::BitArray{4}
     loops::BitArray{3}
 end
 
-function _prepare_port_matching_allowed(
+function prepare_port_matching_allowed(
     source_ports::AbstractMatrix{<:Integer},
     target_ports::AbstractMatrix{<:Integer},
     colors::AbstractVector{<:Integer},
@@ -140,7 +140,7 @@ function _prepare_port_matching_allowed(
     size(target_ports, 1) == n ||
         throw(ArgumentError("source_ports and target_ports need one row per vertex."))
     c = collect(Int, colors)
-    num_colors = _check_problem_colors(c, n)
+    num_colors = check_problem_colors(c, n)
     s, t = size(source_ports, 2), size(target_ports, 2)
     by_color = if allowed isa AllPairs
         trues(num_colors, s, num_colors, t)
@@ -161,7 +161,7 @@ function _prepare_port_matching_allowed(
     return c, by_color
 end
 
-function _finish_port_matching(
+function finish_port_matching(
     source_ports::AbstractMatrix{<:Integer},
     target_ports::AbstractMatrix{<:Integer},
     c::Vector{Int},
@@ -175,7 +175,7 @@ function _finish_port_matching(
         u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
     )
     # A vertex of a color of its own is fixed by every color-preserving relabeling.
-    problem = _PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
+    problem = PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
     return PortMatching(problem, c, by_color, loops_by_color)
 end
 
@@ -185,14 +185,12 @@ function PortMatching(
     colors::AbstractVector{<:Integer}=ones(Int, size(source_ports, 1)),
     allowed::Union{AllPairs,AbstractArray{Bool}}=AllPairs(),
 )
-    c, by_color = _prepare_port_matching_allowed(
-        source_ports, target_ports, colors, allowed
-    )
+    c, by_color = prepare_port_matching_allowed(source_ports, target_ports, colors, allowed)
     num_colors, s, _, t = size(by_color)
     loops_by_color = BitArray(
         by_color[k, sc, k, tc] for k in 1:num_colors, sc in 1:s, tc in 1:t
     )
-    return _finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
+    return finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
 end
 
 function PortMatching(
@@ -202,9 +200,7 @@ function PortMatching(
     allowed::Union{AllPairs,AbstractArray{Bool}},
     loops::AbstractArray{Bool},
 )
-    c, by_color = _prepare_port_matching_allowed(
-        source_ports, target_ports, colors, allowed
-    )
+    c, by_color = prepare_port_matching_allowed(source_ports, target_ports, colors, allowed)
     num_colors, s, _, t = size(by_color)
     loops_by_color = if ndims(loops) == 2
         size(loops) == (s, t) ||
@@ -218,7 +214,7 @@ function PortMatching(
     else
         throw(ArgumentError("loops must be a matrix or a rank-3 array."))
     end
-    return _finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
+    return finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
 end
 
 # --- Accessors ---
@@ -229,7 +225,7 @@ end
 Return the color of each vertex of the generation problem `p`.
 """
 vertex_colors(p::DegreeSequence)::Vector{Int} = copy(p.colors)
-vertex_colors(p::DegreeHistogram)::Vector{Int} = _sequence(p).colors
+vertex_colors(p::DegreeHistogram)::Vector{Int} = to_degree_sequence(p).colors
 vertex_colors(p::PortMatching)::Vector{Int} = copy(p.colors)
 
 """
@@ -238,7 +234,7 @@ vertex_colors(p::PortMatching)::Vector{Int} = copy(p.colors)
 Return the degree of each vertex of the undirected generation problem `p`.
 """
 vertex_degrees(p::DegreeSequence)::Vector{Int} = copy(p.degrees)
-vertex_degrees(p::DegreeHistogram)::Vector{Int} = _sequence(p).degrees
+vertex_degrees(p::DegreeHistogram)::Vector{Int} = to_degree_sequence(p).degrees
 
 """
     total_degree(p)
@@ -248,7 +244,7 @@ Return the sum of the vertex degrees of the undirected generation problem `p`.
 It is twice the number of edges of every graph of `p`, so an odd total gives no graphs.
 """
 total_degree(p::DegreeSequence)::Int = sum(p.degrees; init=0)
-total_degree(p::DegreeHistogram)::Int = total_degree(_sequence(p))
+total_degree(p::DegreeHistogram)::Int = total_degree(to_degree_sequence(p))
 
 """
     allowed_pairs(p)
@@ -261,7 +257,7 @@ It is a `C × C` matrix for an undirected problem and an array
 the ports of one vertex.
 """
 allowed_pairs(p::DegreeSequence)::BitMatrix = copy(p.allowed)
-allowed_pairs(p::DegreeHistogram)::BitMatrix = _sequence(p).allowed
+allowed_pairs(p::DegreeHistogram)::BitMatrix = to_degree_sequence(p).allowed
 allowed_pairs(p::PortMatching)::BitArray{4} = copy(p.allowed)
 
 """
@@ -318,7 +314,7 @@ function combinatoric_factor(p::DegreeSequence)::BigInt
     end
     return factor
 end
-combinatoric_factor(p::DegreeHistogram)::BigInt = combinatoric_factor(_sequence(p))
+combinatoric_factor(p::DegreeHistogram)::BigInt = combinatoric_factor(to_degree_sequence(p))
 
 function combinatoric_factor(p::PortMatching)::BigInt
     sources = p.problem.source_ports
@@ -348,7 +344,7 @@ end
 
 # --- Graphs of a problem ---
 
-function _check_degrees(p::DegreeSequence, g::ColoredGraph)
+function check_degrees(p::DegreeSequence, g::ColoredGraph)
     degrees = zeros(Int, num_vertices(g))
     for e in edge_entries(g)
         degrees[e.src] += e.multiplicity
@@ -365,11 +361,13 @@ function _check_degrees(p::DegreeSequence, g::ColoredGraph)
 end
 
 function ColoredGraph(p::DegreeSequence, edges::AbstractVector)
-    return _check_degrees(p, ColoredGraph(p.colors, edges))
+    return check_degrees(p, ColoredGraph(p.colors, edges))
 end
-ColoredGraph(p::DegreeHistogram, edges::AbstractVector) = ColoredGraph(_sequence(p), edges)
+function ColoredGraph(p::DegreeHistogram, edges::AbstractVector)
+    return ColoredGraph(to_degree_sequence(p), edges)
+end
 
-function _port_graph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
+function port_graph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     sources, targets = p.problem.source_ports, p.problem.target_ports
     colors = LinearIndices((size(sources, 2), size(targets, 2)))
     return ColoredDiGraph(
@@ -397,7 +395,7 @@ function ColoredDiGraph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     end
     sources == p.problem.source_ports && targets == p.problem.target_ports ||
         throw(ArgumentError("The edges do not use every port exactly once."))
-    return _port_graph(p, edges)
+    return port_graph(p, edges)
 end
 
 # --- Results ---
@@ -483,7 +481,7 @@ function symmetry_factor(::PortMatching, r::GeneratedGraph)::BigInt
     return symmetry_factor(r.graph)
 end
 
-function _weakly_connected(g::ColoredMultigraph)::Bool
+function weakly_connected(g::ColoredMultigraph)::Bool
     n = num_vertices(g)
     n <= 1 && return true
     parent = collect(1:n)
@@ -517,7 +515,7 @@ states whose sum is zero. Fixed-width integer weights accumulate with overflow c
 """
 abstract type AbstractTransport{W} end
 
-_port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
+port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
 
 """
     Multiplicities()
@@ -594,10 +592,10 @@ kept extension. Rejected states are not canonicalized.
 keep(::AbstractTransport, state, added_edge) = true
 keep(t::PrunedMultiplicities, state, added_edge) = keep(t.rule, state, added_edge)
 
-@inline function _initial_port_weight(
+@inline function initial_port_weight(
     transport::AbstractTransport{W},
-    raw::_PortMatchingState,
-    canonical::_PortMatchingState,
+    raw::PortMatchingState,
+    canonical::PortMatchingState,
     mapping::Vector{Int},
     inverse::Vector{Int},
 )::W where {W}
@@ -605,16 +603,16 @@ keep(t::PrunedMultiplicities, state, added_edge) = keep(t.rule, state, added_edg
         transport,
         ColoredPortState(raw),
         ColoredPortState(canonical),
-        _port_relabeling_view(mapping, inverse),
+        port_relabeling_view(mapping, inverse),
     )
 end
 
-@inline function _transport_port_weight(
+@inline function transport_port_weight(
     transport::AbstractTransport{W},
     parent_weight::W,
     multiplicity::Int,
-    raw_child::_PortMatchingState,
-    canonical_child::_PortMatchingState,
+    raw_child::PortMatchingState,
+    canonical_child::PortMatchingState,
     mapping::Vector{Int},
     inverse::Vector{Int},
 )::W where {W}
@@ -625,15 +623,15 @@ end
         last(raw_child.edges),
         ColoredPortState(raw_child),
         ColoredPortState(canonical_child),
-        _port_relabeling_view(mapping, inverse),
+        port_relabeling_view(mapping, inverse),
     )
 end
 
-struct _TransportKeep{T<:AbstractTransport}
+struct TransportKeep{T<:AbstractTransport}
     transport::T
 end
 
-@inline function (k::_TransportKeep)(state::_PortMatchingState)::Bool
+@inline function (k::TransportKeep)(state::PortMatchingState)::Bool
     return keep(k.transport, ColoredPortState(state), last(state.edges))
 end
 
@@ -653,11 +651,11 @@ It inverts `canonical_rank(witness, v)` and allocates nothing.
 """
 canonical_permutation(w::PortRelabeling) = w.inverse
 
-function _port_matchings(p::PortMatching, t::AbstractTransport)
-    return _weighted_port_matchings_pruned_with_stats(p.problem, _TransportKeep(t), t)
+function port_matchings(p::PortMatching, t::AbstractTransport)
+    return weighted_port_matchings_pruned_with_stats(p.problem, TransportKeep(t), t)
 end
 
-function _port_results(
+function port_results(
     p::PortMatching,
     connectivity::Connectivity,
     raw::Vector{Tuple{Vector{ColoredPortEdge},W}},
@@ -666,8 +664,8 @@ function _port_results(
     ws = CanonicalizationWorkspace()
     for (edges, weight) in raw
         iszero(weight) && continue
-        g = _port_graph(p, edges)
-        connectivity == Connected && !_weakly_connected(g) && continue
+        g = port_graph(p, edges)
+        connectivity == Connected && !weakly_connected(g) && continue
         push!(
             results, GeneratedGraph(canonical_form(g, canonicalize!(ws, g)), weight, edges)
         )
@@ -686,6 +684,6 @@ function generation_statistics(
     connectivity::Connectivity,
     transport::AbstractTransport=Multiplicities(),
 )
-    raw, stats = _port_matchings(p, transport)
-    return _port_results(p, connectivity, raw), PortGenerationStats(stats)
+    raw, stats = port_matchings(p, transport)
+    return port_results(p, connectivity, raw), PortGenerationStats(stats)
 end

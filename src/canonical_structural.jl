@@ -90,7 +90,7 @@ function StructuralScratch()
 end
 
 # Stable bottom-up merge sort of `ord[1:n]` by `colors[v]` ascending, using `tmp[1:n]`.
-function _stable_sort_by_color!(
+function stable_sort_by_color!(
     ord::Vector{Int}, tmp::Vector{Int}, colors::AbstractVector{Int}, n::Int
 )::Nothing
     resize!(tmp, n)
@@ -149,7 +149,7 @@ function _stable_sort_by_color!(
 end
 
 # Booth's O(n) lexicographically minimal rotation of `seq[1:n]`, returning 1-based start.
-function _booth_min_rotation(
+function booth_min_rotation(
     seq::Vector{Int}, seq2::Vector{Int}, fail::Vector{Int}, n::Int
 )::Int
     two_n = 2 * n
@@ -186,7 +186,7 @@ function _booth_min_rotation(
 end
 
 # KMP O(n) minimal exact period of `seq[1:n]`.
-function _kmp_period(seq::Vector{Int}, pi::Vector{Int}, n::Int)::Int
+function kmp_period(seq::Vector{Int}, pi::Vector{Int}, n::Int)::Int
     resize!(pi, n)
     @inbounds pi[1] = 0
     k = 0
@@ -205,7 +205,7 @@ end
 # Canonicalizes a cycle whose vertices in cyclic order are in `ss.cyc[1:n]`.
 # Writes `ord[1:n]` (grouped by increasing `colors`) when `need_canon=true`, saves cycle
 # symmetry metadata when `save_aut=true`, fills `ss.factors`, and returns `order`.
-function _canonicalize_cycle_order!(
+function canonicalize_cycle_order!(
     ss::StructuralScratch,
     colors::AbstractVector{Int},
     n::Int,
@@ -241,17 +241,17 @@ function _canonicalize_cycle_order!(
         push!(ss.factors, order)
         return order
     end
-    period = _kmp_period(seq, ss.fail, n)
+    period = kmp_period(seq, ss.fail, n)
     rot_order = div(n, period)
     if !undirected
         if need_canon
-            r_fwd = _booth_min_rotation(seq, ss.seq2, ss.fail, n)
+            r_fwd = booth_min_rotation(seq, ss.seq2, ss.fail, n)
             @inbounds for k in 1:n
                 idx = r_fwd + k - 1
                 idx > n && (idx -= n)
                 ord[k] = cyc[idx]
             end
-            _stable_sort_by_color!(ord, ss.tmp, colors, n)
+            stable_sort_by_color!(ord, ss.tmp, colors, n)
         end
         if save_aut
             ss.last_kind = 3
@@ -265,14 +265,14 @@ function _canonicalize_cycle_order!(
         push!(ss.factors, rot_order)
         return rot_order
     end
-    r_fwd = _booth_min_rotation(seq, ss.seq2, ss.fail, n)
+    r_fwd = booth_min_rotation(seq, ss.seq2, ss.fail, n)
     # Reverse color sequence into `ss.queue` (reused as reversed color buffer)
     rev = ss.queue
     resize!(rev, n)
     @inbounds for k in 1:n
         rev[k] = seq[n - k + 1]
     end
-    r_rev = _booth_min_rotation(rev, ss.seq2, ss.fail, n)
+    r_rev = booth_min_rotation(rev, ss.seq2, ss.fail, n)
     cmp = 0
     @inbounds for k in 0:(n - 1)
         ifwd = r_fwd + k
@@ -301,7 +301,7 @@ function _canonicalize_cycle_order!(
                 ord[k] = cyc[idx]
             end
         end
-        _stable_sort_by_color!(ord, ss.tmp, colors, n)
+        stable_sort_by_color!(ord, ss.tmp, colors, n)
     end
     if save_aut
         ss.last_kind = 2
@@ -318,7 +318,7 @@ function _canonicalize_cycle_order!(
 end
 
 # Signature comparison for AHU tree level sorting.
-@inline function _tree_sig_less(
+@inline function tree_signature_less(
     sig_offsets::Vector{Int}, sig_data::Vector{Int}, a::Int, b::Int
 )::Bool
     oa = @inbounds sig_offsets[a]
@@ -338,7 +338,7 @@ end
     return false
 end
 
-@inline function _tree_sig_equal(
+@inline function tree_signature_equal(
     sig_offsets::Vector{Int}, sig_data::Vector{Int}, a::Int, b::Int
 )::Bool
     oa = @inbounds sig_offsets[a]
@@ -352,36 +352,36 @@ end
     return true
 end
 
-struct _TreeSigLess
+struct TreeSignatureLess
     sig_offsets::Vector{Int}
     sig_data::Vector{Int}
 end
-@inline function (lt::_TreeSigLess)(a::Int, b::Int)::Bool
-    return _tree_sig_less(lt.sig_offsets, lt.sig_data, a, b)
+@inline function (lt::TreeSignatureLess)(a::Int, b::Int)::Bool
+    return tree_signature_less(lt.sig_offsets, lt.sig_data, a, b)
 end
 
-struct _NodeIdLess
+struct NodeIdLess
     node_id::Vector{Int}
 end
-@inline (lt::_NodeIdLess)(a::Int, b::Int)::Bool = @inbounds lt.node_id[a] < lt.node_id[b]
+@inline (lt::NodeIdLess)(a::Int, b::Int)::Bool = @inbounds lt.node_id[a] < lt.node_id[b]
 
-@inline function _sort_tree_nodes!(
+@inline function sort_tree_nodes!(
     nodes::Vector{Int}, lo::Int, hi::Int, sig_offsets::Vector{Int}, sig_data::Vector{Int}
 )::Nothing
-    return heapsort_range!(nodes, lo, hi, _TreeSigLess(sig_offsets, sig_data))
+    return heapsort_range!(nodes, lo, hi, TreeSignatureLess(sig_offsets, sig_data))
 end
 
-@inline function _sort_children_by_id!(
+@inline function sort_children_by_id!(
     children::Vector{Int}, lo::Int, hi::Int, node_id::Vector{Int}
 )::Nothing
-    return heapsort_range!(children, lo, hi, _NodeIdLess(node_id))
+    return heapsort_range!(children, lo, hi, NodeIdLess(node_id))
 end
 
 # Canonicalizes a connected simple undirected tree on 1:n whose symmetric adjacency is
 # already in `ss.adj_offsets[1:(n+1)]` and `ss.adj_targets[1:(2n-2)]`, and degrees in
 # `ss.deg[1:n]`. Writes `ss.ord[1:n]` (grouped by `colors`) when `need_canon=true`, saves
 # subtree sizes and DFS preorder when `save_aut=true`, fills `ss.factors`, returns `order`.
-function _canonicalize_tree_adj!(
+function canonicalize_tree_adjacency!(
     ss::StructuralScratch,
     colors::AbstractVector{Int},
     n::Int;
@@ -532,7 +532,7 @@ function _canonicalize_tree_adj!(
             c_hi = child_off[u + 1] - 1
             k = c_hi - c_lo + 1
             if k > 1
-                _sort_children_by_id!(children, c_lo, c_hi, node_id)
+                sort_children_by_id!(children, c_lo, c_hi, node_id)
                 run = 1
                 prev = node_id[children[c_lo]]
                 for j in (c_lo + 1):c_hi
@@ -554,14 +554,14 @@ function _canonicalize_tree_adj!(
             end
         end
         if hi > lo
-            _sort_tree_nodes!(queue, lo, hi, sig_off, sig_data)
+            sort_tree_nodes!(queue, lo, hi, sig_off, sig_data)
         end
         next_id = 1
         node_id[queue[lo]] = 1
         for idx in (lo + 1):hi
             u = queue[idx]
             prev = queue[idx - 1]
-            if !_tree_sig_equal(sig_off, sig_data, prev, u)
+            if !tree_signature_equal(sig_off, sig_data, prev, u)
                 next_id += 1
             end
             node_id[u] = next_id
@@ -644,7 +644,7 @@ function _canonicalize_tree_adj!(
                 break
             end
         end
-        uniform || _stable_sort_by_color!(ord, ss.tmp, colors, n)
+        uniform || stable_sort_by_color!(ord, ss.tmp, colors, n)
     end
 
     order = 1
@@ -658,22 +658,22 @@ function _canonicalize_tree_adj!(
     return order
 end
 
-struct _IdentityVertexMap end
-@inline _map_vertex(::_IdentityVertexMap, v::Int)::Int = v
-@inline _local_vertex(::_IdentityVertexMap, v::Int)::Int = v
+struct IdentityVertexMap end
+@inline map_vertex(::IdentityVertexMap, v::Int)::Int = v
+@inline local_vertex(::IdentityVertexMap, v::Int)::Int = v
 
-struct _ComponentVertexMap
+struct ComponentVertexMap
     verts::Vector{Int}
     first_v::Int
     local_index::Vector{Int}
 end
-@inline _map_vertex(m::_ComponentVertexMap, v::Int)::Int =
+@inline map_vertex(m::ComponentVertexMap, v::Int)::Int =
     @inbounds m.verts[m.first_v + v - 1]
-@inline _local_vertex(m::_ComponentVertexMap, v::Int)::Int = @inbounds m.local_index[v]
+@inline local_vertex(m::ComponentVertexMap, v::Int)::Int = @inbounds m.local_index[v]
 
-# Unified O(n) tree/cycle detector for both connected graphs (`_IdentityVertexMap`) and
-# weak components (`_ComponentVertexMap`).
-function _try_canonicalize_structural_core!(
+# Unified O(n) tree/cycle detector for both connected graphs (`IdentityVertexMap`) and
+# weak components (`ComponentVertexMap`).
+function try_canonicalize_structural_core!(
     ss::StructuralScratch,
     g::ColoredMultigraph{D},
     colors::AbstractVector{Int},
@@ -699,10 +699,10 @@ function _try_canonicalize_structural_core!(
     end
     if !D
         @inbounds for i in 1:sz
-            u = _map_vertex(vmap, i)
+            u = map_vertex(vmap, i)
             for idx in offsets[u]:(offsets[u + 1] - 1)
                 mults[idx] == 1 || return -1
-                lv = _local_vertex(vmap, targets[idx])
+                lv = local_vertex(vmap, targets[idx])
                 i == lv && return -1
                 deg[i] += 1
                 deg[lv] += 1
@@ -718,9 +718,9 @@ function _try_canonicalize_structural_core!(
                 deg[i] = 0
             end
             @inbounds for i in 1:sz
-                u = _map_vertex(vmap, i)
+                u = map_vertex(vmap, i)
                 for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = _local_vertex(vmap, targets[idx])
+                    lv = local_vertex(vmap, targets[idx])
                     di = deg[i] + 1
                     deg[i] = di
                     adj_tgt[2 * (i - 1) + di] = lv
@@ -742,7 +742,7 @@ function _try_canonicalize_structural_core!(
                 prev = cur
                 cur = nxt
             end
-            return _canonicalize_cycle_order!(
+            return canonicalize_cycle_order!(
                 ss, colors, sz, true; need_canon=need_canon, save_aut=save_aut
             )
         else
@@ -760,9 +760,9 @@ function _try_canonicalize_structural_core!(
                 cursor[i] = adj_off[i]
             end
             @inbounds for i in 1:sz
-                u = _map_vertex(vmap, i)
+                u = map_vertex(vmap, i)
                 for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = _local_vertex(vmap, targets[idx])
+                    lv = local_vertex(vmap, targets[idx])
                     su = cursor[i]
                     adj_tgt[su] = lv
                     cursor[i] = su + 1
@@ -771,7 +771,7 @@ function _try_canonicalize_structural_core!(
                     cursor[lv] = sv + 1
                 end
             end
-            return _canonicalize_tree_adj!(
+            return canonicalize_tree_adjacency!(
                 ss, colors, sz; need_canon=need_canon, save_aut=save_aut
             )
         end
@@ -779,11 +779,11 @@ function _try_canonicalize_structural_core!(
         adj_tgt = ss.adj_targets
         resize!(adj_tgt, sz)
         @inbounds for i in 1:sz
-            u = _map_vertex(vmap, i)
+            u = map_vertex(vmap, i)
             offsets[u + 1] - offsets[u] == 1 || return -1
             idx = offsets[u]
             mults[idx] == 1 || return -1
-            lv = _local_vertex(vmap, targets[idx])
+            lv = local_vertex(vmap, targets[idx])
             i == lv && return -1
             deg[lv] += 1
             adj_tgt[i] = lv
@@ -799,7 +799,7 @@ function _try_canonicalize_structural_core!(
             cyc[i] = cur
             cur = adj_tgt[cur]
         end
-        return _canonicalize_cycle_order!(
+        return canonicalize_cycle_order!(
             ss, colors, sz, false; need_canon=need_canon, save_aut=save_aut
         )
     end
@@ -810,7 +810,7 @@ end
 # a simple cycle; otherwise writes `ss.ord[1:n]`, `ss.rank[1:n]` (when `need_canon=true`),
 # saves symmetry state (when `save_aut=true`), writes `ss.factors`, and returns `order`
 # (`>= 0`, where `0` means `> typemax(Int)` with exact `ss.factors`).
-function _try_canonicalize_structural_connected!(
+function try_canonicalize_structural_connected!(
     ss::StructuralScratch,
     g::ColoredMultigraph{D},
     n::Int;
@@ -818,13 +818,13 @@ function _try_canonicalize_structural_connected!(
     save_aut::Bool=false,
 )::Int where {D}
     m = @inbounds g.offsets[n + 1] - 1
-    order = _try_canonicalize_structural_core!(
+    order = try_canonicalize_structural_core!(
         ss,
         g,
         g.colors,
         n,
         m,
-        _IdentityVertexMap();
+        IdentityVertexMap();
         need_canon=need_canon,
         save_aut=save_aut,
         check_single_cycle=true,
@@ -842,7 +842,7 @@ function _try_canonicalize_structural_connected!(
 end
 
 # Same O(n) tree/cycle detector for one weak component of a single-edge-color graph.
-function _try_canonicalize_structural_component!(
+function try_canonicalize_structural_component!(
     ss::StructuralScratch,
     buffer::DirectedCanonicalizationBuffer,
     order_factors::Vector{Int},
@@ -862,8 +862,8 @@ function _try_canonicalize_structural_component!(
         m += offsets[u + 1] - offsets[u]
         m > sz && return -1
     end
-    vmap = _ComponentVertexMap(comp_vertices, first_v, local_index)
-    order = _try_canonicalize_structural_core!(
+    vmap = ComponentVertexMap(comp_vertices, first_v, local_index)
+    order = try_canonicalize_structural_core!(
         ss, g, comp_colors, sz, m, vmap; need_canon=need_canon, save_aut=save_aut
     )
     order < 0 && return -1
@@ -890,7 +890,7 @@ end
 
 # --- Zero-allocation sparse-support generator emission for trees and cycles ---
 
-function _emit_tree_wreath_gens!(
+function emit_tree_wreath_generators!(
     aut::AutomorphismScratch,
     stack::Vector{Int},
     wtop::Int,
@@ -927,9 +927,9 @@ function _emit_tree_wreath_gens!(
                 p1 = pre_pos[v1]
                 p2 = pre_pos[v2]
                 if s == 1
-                    a = _map_vertex(vmap, pre_ord[p1])
-                    b = _map_vertex(vmap, pre_ord[p2])
-                    _aut_push_transposition!(aut, a, b)
+                    a = map_vertex(vmap, pre_ord[p1])
+                    b = map_vertex(vmap, pre_ord[p2])
+                    automorphism_push_transposition!(aut, a, b)
                 else
                     need = 2 * s
                     if length(tmp_dom) < need
@@ -938,8 +938,8 @@ function _emit_tree_wreath_gens!(
                     end
                     pos = 0
                     for r in 0:(s - 1)
-                        a = Int32(_map_vertex(vmap, pre_ord[p1 + r]))
-                        b = Int32(_map_vertex(vmap, pre_ord[p2 + r]))
+                        a = Int32(map_vertex(vmap, pre_ord[p1 + r]))
+                        b = Int32(map_vertex(vmap, pre_ord[p2 + r]))
                         pos += 1
                         tmp_dom[pos] = a
                         tmp_img[pos] = b
@@ -947,7 +947,7 @@ function _emit_tree_wreath_gens!(
                         tmp_dom[pos] = b
                         tmp_img[pos] = a
                     end
-                    _aut_push_unsorted_gen!(aut, need)
+                    automorphism_push_unsorted_generator!(aut, need)
                 end
                 if k >= 3
                     need = k * s
@@ -963,11 +963,11 @@ function _emit_tree_wreath_gens!(
                         pb = pre_pos[vb]
                         for r in 0:(s - 1)
                             pos += 1
-                            tmp_dom[pos] = Int32(_map_vertex(vmap, pre_ord[pa + r]))
-                            tmp_img[pos] = Int32(_map_vertex(vmap, pre_ord[pb + r]))
+                            tmp_dom[pos] = Int32(map_vertex(vmap, pre_ord[pa + r]))
+                            tmp_img[pos] = Int32(map_vertex(vmap, pre_ord[pb + r]))
                         end
                     end
-                    _aut_push_unsorted_gen!(aut, need)
+                    automorphism_push_unsorted_generator!(aut, need)
                 end
             end
             j1 = j2 + 1
@@ -978,7 +978,7 @@ end
 
 # Emits minimal sparse-support wreath/cycle generators from the saved state in `ss` directly
 # into `aut` without allocating on warmed calls.
-function _emit_structural_aut!(
+function emit_structural_automorphisms!(
     ss::StructuralScratch, aut::AutomorphismScratch, vmap::M
 )::Nothing where {M}
     kind = ss.last_kind
@@ -995,20 +995,20 @@ function _emit_structural_aut!(
         if ss.cyc_uniform
             @inbounds for i in 1:n
                 nxt = i == n ? 1 : i + 1
-                tmp_dom[i] = Int32(_map_vertex(vmap, cyc[i]))
-                tmp_img[i] = Int32(_map_vertex(vmap, cyc[nxt]))
+                tmp_dom[i] = Int32(map_vertex(vmap, cyc[i]))
+                tmp_img[i] = Int32(map_vertex(vmap, cyc[nxt]))
             end
-            _aut_push_unsorted_gen!(aut, n)
+            automorphism_push_unsorted_generator!(aut, n)
             if undirected && n >= 3
                 s = 0
                 @inbounds for i in 1:n
                     j = n + 1 - i
                     i == j && continue
                     s += 1
-                    tmp_dom[s] = Int32(_map_vertex(vmap, cyc[i]))
-                    tmp_img[s] = Int32(_map_vertex(vmap, cyc[j]))
+                    tmp_dom[s] = Int32(map_vertex(vmap, cyc[i]))
+                    tmp_img[s] = Int32(map_vertex(vmap, cyc[j]))
                 end
-                s > 0 && _aut_push_unsorted_gen!(aut, s)
+                s > 0 && automorphism_push_unsorted_generator!(aut, s)
             end
         else
             period = ss.cyc_period
@@ -1016,10 +1016,10 @@ function _emit_structural_aut!(
                 @inbounds for i in 1:n
                     nxt = i + period
                     nxt > n && (nxt -= n)
-                    tmp_dom[i] = Int32(_map_vertex(vmap, cyc[i]))
-                    tmp_img[i] = Int32(_map_vertex(vmap, cyc[nxt]))
+                    tmp_dom[i] = Int32(map_vertex(vmap, cyc[i]))
+                    tmp_img[i] = Int32(map_vertex(vmap, cyc[nxt]))
                 end
-                _aut_push_unsorted_gen!(aut, n)
+                automorphism_push_unsorted_generator!(aut, n)
             end
             if undirected && ss.cyc_palindromic
                 r_fwd = ss.cyc_r_fwd
@@ -1032,10 +1032,10 @@ function _emit_structural_aut!(
                     ibwd <= 0 && (ibwd += n)
                     ifwd == ibwd && continue
                     s += 1
-                    tmp_dom[s] = Int32(_map_vertex(vmap, cyc[ifwd]))
-                    tmp_img[s] = Int32(_map_vertex(vmap, cyc[ibwd]))
+                    tmp_dom[s] = Int32(map_vertex(vmap, cyc[ifwd]))
+                    tmp_img[s] = Int32(map_vertex(vmap, cyc[ibwd]))
                 end
-                s > 0 && _aut_push_unsorted_gen!(aut, s)
+                s > 0 && automorphism_push_unsorted_generator!(aut, s)
             end
         end
         return nothing
@@ -1059,9 +1059,9 @@ function _emit_structural_aut!(
             p1 = @inbounds pre_pos[c1]
             p2 = @inbounds pre_pos[c2]
             if s == 1
-                a = _map_vertex(vmap, @inbounds pre_ord[p1])
-                b = _map_vertex(vmap, @inbounds pre_ord[p2])
-                _aut_push_transposition!(aut, a, b)
+                a = map_vertex(vmap, @inbounds pre_ord[p1])
+                b = map_vertex(vmap, @inbounds pre_ord[p2])
+                automorphism_push_transposition!(aut, a, b)
             else
                 need = 2 * s
                 if length(tmp_dom) < need
@@ -1070,8 +1070,8 @@ function _emit_structural_aut!(
                 end
                 pos = 0
                 @inbounds for r in 0:(s - 1)
-                    a = Int32(_map_vertex(vmap, pre_ord[p1 + r]))
-                    b = Int32(_map_vertex(vmap, pre_ord[p2 + r]))
+                    a = Int32(map_vertex(vmap, pre_ord[p1 + r]))
+                    b = Int32(map_vertex(vmap, pre_ord[p2 + r]))
                     pos += 1
                     tmp_dom[pos] = a
                     tmp_img[pos] = b
@@ -1079,7 +1079,7 @@ function _emit_structural_aut!(
                     tmp_dom[pos] = b
                     tmp_img[pos] = a
                 end
-                _aut_push_unsorted_gen!(aut, need)
+                automorphism_push_unsorted_generator!(aut, need)
             end
             wtop = 1
             @inbounds queue[1] = c1
@@ -1092,23 +1092,25 @@ function _emit_structural_aut!(
             end
         end
 
-        _emit_tree_wreath_gens!(
+        emit_tree_wreath_generators!(
             aut, queue, wtop, node_id, sub_size, pre_ord, pre_pos, child_off, children, vmap
         )
     end
     return nothing
 end
 
-@inline function _emit_structural_aut!(
+@inline function emit_structural_automorphisms!(
     ss::StructuralScratch, aut::AutomorphismScratch
 )::Nothing
-    return _emit_structural_aut!(ss, aut, _IdentityVertexMap())
+    return emit_structural_automorphisms!(ss, aut, IdentityVertexMap())
 end
 
-@inline function _emit_structural_component_aut!(
+@inline function emit_structural_component_automorphisms!(
     ss::StructuralScratch, aut::AutomorphismScratch, verts::Vector{Int}, first_v::Int
 )::Nothing
-    return _emit_structural_aut!(ss, aut, _ComponentVertexMap(verts, first_v, ss.tmp))
+    return emit_structural_automorphisms!(
+        ss, aut, ComponentVertexMap(verts, first_v, ss.tmp)
+    )
 end
 
 # --- Exact O(n + m) 2-core degree-1 tree appendage peeling ---
@@ -1203,7 +1205,7 @@ end
 # graph `g` with `m >= n`. Returns `0` immediately if `n < 19`, `g` has a self-loop, no
 # degree-1 vertex exists, or the canonical threshold `n - |K| >= max(16, n >> 4)` is not met.
 # Otherwise populates `tc` with the 2-core CSR `K` and AHU tree metadata and returns `|K|`.
-function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::Int)::Int
+function try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::Int)::Int
     (n >= 19 && g.num_edges >= n) || return 0
     offsets = g.offsets
     targets = g.targets
@@ -1374,7 +1376,7 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
             c_hi = child_off[u + 1] - 1
             k = c_hi - c_lo + 1
             if k > 1
-                _sort_children_by_id!(children, c_lo, c_hi, node_id)
+                sort_children_by_id!(children, c_lo, c_hi, node_id)
                 run = 1
                 prev = node_id[children[c_lo]]
                 for j in (c_lo + 1):c_hi
@@ -1395,13 +1397,13 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
                 push!(sig_data, node_id[children[j]])
             end
         end
-        hi > lo && _sort_tree_nodes!(level_nodes, lo, hi, sig_off, sig_data)
+        hi > lo && sort_tree_nodes!(level_nodes, lo, hi, sig_off, sig_data)
         next_id += 1
         node_id[level_nodes[lo]] = next_id
         for idx in (lo + 1):hi
             u = level_nodes[idx]
             prev = level_nodes[idx - 1]
-            if !_tree_sig_equal(sig_off, sig_data, prev, u)
+            if !tree_signature_equal(sig_off, sig_data, prev, u)
                 next_id += 1
             end
             node_id[u] = next_id
@@ -1427,7 +1429,7 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
             c_hi = child_off[v + 1] - 1
             k = c_hi - c_lo + 1
             if k > 1
-                _sort_children_by_id!(children, c_lo, c_hi, node_id)
+                sort_children_by_id!(children, c_lo, c_hi, node_id)
                 run = 1
                 prev = node_id[children[c_lo]]
                 for j in (c_lo + 1):c_hi
@@ -1451,7 +1453,7 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
             core_idx[v] = 0
         end
     end
-    n_core > 1 && _sort_tree_nodes!(core_order, 1, n_core, sig_off, sig_data)
+    n_core > 1 && sort_tree_nodes!(core_order, 1, n_core, sig_off, sig_data)
 
     k_colors = tc.k_colors
     resize!(k_colors, n_core)
@@ -1461,7 +1463,7 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
         k_colors[core_idx[prev]] = 1
         for i in 2:n_core
             cur = core_order[i]
-            if !_tree_sig_equal(sig_off, sig_data, prev, cur)
+            if !tree_signature_equal(sig_off, sig_data, prev, cur)
                 rank += 1
             end
             k_colors[core_idx[cur]] = rank
@@ -1534,7 +1536,7 @@ function _try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::
     return n_core
 end
 
-@inline function _twocore_graph(tc::TwoCoreScratch)::ColoredMultigraph{false}
+@inline function twocore_graph(tc::TwoCoreScratch)::ColoredMultigraph{false}
     return ColoredMultigraph{false}(
         tc.k_colors,
         tc.k_offsets,
@@ -1546,7 +1548,7 @@ end
 end
 
 # Lifts canonical permutation and order from 2-core K back to the full graph G.
-function _twocore_lift_canon!(
+function twocore_lift_canonicalization!(
     tc::TwoCoreScratch,
     colors::AbstractVector{Int},
     n::Int,
@@ -1583,7 +1585,7 @@ function _twocore_lift_canon!(
             break
         end
     end
-    uniform || _stable_sort_by_color!(perm, tc.tmp, colors, n)
+    uniform || stable_sort_by_color!(perm, tc.tmp, colors, n)
     @inbounds for p in 1:n
         rank[perm[p]] = p
     end
@@ -1612,7 +1614,7 @@ end
 
 # Lifts AutomorphismGroup of 2-core K currently in `ws.aut` back to the full graph G,
 # writing lifted CSR generators, exact orbits, and exact order factors into `ws.aut`.
-function _twocore_lift_aut!(
+function twocore_lift_automorphisms!(
     tc::TwoCoreScratch, aut::AutomorphismScratch, n::Int, n_core::Int, GK_order::Int
 )::Int
     # Snapshot K's CSR generators, orbits, and overflow factors.
@@ -1630,7 +1632,7 @@ function _twocore_lift_aut!(
     resize!(tc.k_factors, nkf)
     nkf > 0 && copyto!(tc.k_factors, 1, aut.factors, 1, nkf)
 
-    _aut_reset!(aut, n)
+    automorphism_reset!(aut, n)
     core_verts = tc.core_verts
     pre_ord = tc.pre_ord
     pre_pos = tc.pre_pos
@@ -1666,7 +1668,7 @@ function _twocore_lift_aut!(
                 aut.tmp_img[pos] = Int32(pre_ord[p2 + t])
             end
         end
-        _aut_push_unsorted_gen!(aut, total_s)
+        automorphism_push_unsorted_generator!(aut, total_s)
     end
 
     # 2. Emit internal tree wreath generators once per Aut(K)-orbit of core vertices.
@@ -1679,7 +1681,7 @@ function _twocore_lift_aut!(
         r = core_verts[i]
         sub_size[r] > 1 || continue
         stack[1] = r
-        _emit_tree_wreath_gens!(
+        emit_tree_wreath_generators!(
             aut,
             stack,
             1,
@@ -1689,11 +1691,11 @@ function _twocore_lift_aut!(
             pre_pos,
             child_off,
             children,
-            _IdentityVertexMap(),
+            IdentityVertexMap(),
         )
     end
 
-    _aut_compute_orbits!(aut, n)
+    automorphism_compute_orbits!(aut, n)
 
     order = GK_order
     if iszero(order)

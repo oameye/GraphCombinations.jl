@@ -1,11 +1,11 @@
 # --- McKay (1998) Edge-Augmentation Canonical Construction Path ---
 
-const _EMPTY_INT_MATRIX = Matrix{Int}(undef, 0, 0)
-const _EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
-const _EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
-const _EMPTY_BIT_ARRAY3 = BitArray{3}(undef, 0, 0, 0)
+const EMPTY_INT_MATRIX = Matrix{Int}(undef, 0, 0)
+const EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
+const EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
+const EMPTY_BIT_ARRAY3 = BitArray{3}(undef, 0, 0, 0)
 
-function _parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
+function parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
     res = Int(shard[1])
     mod_val = Int(shard[2])
     mod_val >= 1 || throw(ArgumentError("shard modulus must be >= 1; got $mod_val."))
@@ -15,7 +15,7 @@ function _parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
     return mod_val == 1 ? (0, 0) : (res, mod_val)
 end
 
-function _resolve_constraints(
+function resolve_constraints(
     connectivity::Connectivity,
     constraints::GraphConstraints,
     max_multiplicity::Integer,
@@ -57,7 +57,7 @@ end
 
 struct AutoBoundary end
 
-function _resolve_boundary_vertices(
+function resolve_boundary_vertices(
     colors::Vector{Int}, target_deg::Vector{Int}, ::Vector{Int}, ::Int, ::AutoBoundary
 )::Vector{Int}
     n = length(colors)
@@ -74,7 +74,7 @@ function _resolve_boundary_vertices(
     return bnd
 end
 
-function _resolve_boundary_vertices(
+function resolve_boundary_vertices(
     colors::Vector{Int},
     ::Vector{Int},
     kappa::Vector{Int},
@@ -112,7 +112,7 @@ function _resolve_boundary_vertices(
     return bnd
 end
 
-function _group_kappa_classes(
+function group_kappa_classes(
     kappa::Vector{Int}, num_kappa::Int
 )::Tuple{Vector{Int},Vector{Int}}
     n = length(kappa)
@@ -135,7 +135,7 @@ function _group_kappa_classes(
     return offsets, members
 end
 
-function _select_root_vertex(
+function select_root_vertex(
     connectivity::Connectivity,
     kappa_offsets::Vector{Int},
     kappa_members::Vector{Int},
@@ -160,7 +160,7 @@ function _select_root_vertex(
 end
 
 # Immutable problem specification for McKay edge-augmentation CCP.
-struct _EdgeProblemSpec{D}
+struct EdgeProblemSpec{D}
     n::Int
     total_edges::Int
     num_edge_colors::Int
@@ -188,9 +188,9 @@ struct _EdgeProblemSpec{D}
     combinatoric::BigInt
 end
 
-function _build_undirected_spec(
+function build_undirected_spec(
     p::DegreeSequence, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
-)::_EdgeProblemSpec{false} where {B}
+)::EdgeProblemSpec{false} where {B}
     n = length(p.degrees)
     total_deg = sum(p.degrees; init=0)
     total_edges = isodd(total_deg) ? -1 : (total_deg >> 1)
@@ -209,17 +209,17 @@ function _build_undirected_spec(
         end
         kappa[v] = k
     end
-    kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    bnd = _resolve_boundary_vertices(
+    kappa_offsets, kappa_members = group_kappa_classes(kappa, num_kappa)
+    bnd = resolve_boundary_vertices(
         p.colors, p.degrees, kappa, num_kappa, boundary_vertices
     )
-    root_v = _select_root_vertex(
+    root_v = select_root_vertex(
         c.connectivity, kappa_offsets, kappa_members, p.degrees, num_kappa
     )
     eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
-    return _EdgeProblemSpec{false}(
+    return EdgeProblemSpec{false}(
         n,
         total_edges,
         1,
@@ -231,11 +231,11 @@ function _build_undirected_spec(
         kappa_offsets,
         kappa_members,
         p.degrees,
-        _EMPTY_INT_MATRIX,
-        _EMPTY_INT_MATRIX,
+        EMPTY_INT_MATRIX,
+        EMPTY_INT_MATRIX,
         p.allowed,
-        _EMPTY_BIT_ARRAY4,
-        _EMPTY_BIT_ARRAY3,
+        EMPTY_BIT_ARRAY4,
+        EMPTY_BIT_ARRAY3,
         c.connectivity,
         root_v,
         c,
@@ -248,9 +248,9 @@ function _build_undirected_spec(
     )
 end
 
-function _build_directed_spec(
+function build_directed_spec(
     p::PortMatching, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
-)::_EdgeProblemSpec{true} where {B}
+)::EdgeProblemSpec{true} where {B}
     sources = p.problem.source_ports
     targets = p.problem.target_ports
     n = length(p.colors)
@@ -278,17 +278,17 @@ function _build_directed_spec(
         end
         kappa[v] = k
     end
-    kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    bnd = _resolve_boundary_vertices(
+    kappa_offsets, kappa_members = group_kappa_classes(kappa, num_kappa)
+    bnd = resolve_boundary_vertices(
         p.colors, target_deg, kappa, num_kappa, boundary_vertices
     )
-    root_v = _select_root_vertex(
+    root_v = select_root_vertex(
         c.connectivity, kappa_offsets, kappa_members, target_deg, num_kappa
     )
     eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
-    return _EdgeProblemSpec{true}(
+    return EdgeProblemSpec{true}(
         n,
         total_edges,
         num_edge_colors,
@@ -302,7 +302,7 @@ function _build_directed_spec(
         target_deg,
         sources,
         targets,
-        _EMPTY_BIT_MATRIX,
+        EMPTY_BIT_MATRIX,
         p.allowed,
         p.loops,
         c.connectivity,
@@ -319,29 +319,29 @@ end
 
 # --- Concrete emitters for static dispatch at accepted leaves ---
 
-struct _UndirectedEmitter end
-struct _PortMultEmitter end
+struct UndirectedEmitter end
+struct PortMultiplicityEmitter end
 
-struct _MatchingSignsEmitter
+struct MatchingSignsEmitter
     src_slot::Matrix{Int}
     tgt_slot::Matrix{Int}
 end
 
-struct _PrunedPortEmitter{R}
+struct PrunedPortEmitter{R}
     rule::R
 end
 
-@inline _has_edge_keep(::Any)::Bool = false
-@inline _has_edge_keep(::_PrunedPortEmitter)::Bool = true
+@inline has_edge_keep(::Any)::Bool = false
+@inline has_edge_keep(::PrunedPortEmitter)::Bool = true
 
-@inline _result_type(::_UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt}
-@inline _result_type(::_PortMultEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
-@inline _result_type(::_MatchingSignsEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
-@inline _result_type(::_PrunedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline result_type(::UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt}
+@inline result_type(::PortMultiplicityEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline result_type(::MatchingSignsEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline result_type(::PrunedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
 
 # --- Reusable task-local workspace for McKay edge-augmentation CCP ---
 
-mutable struct _AugmentationWorkspace{D}
+mutable struct AugmentationWorkspace{D}
     # Dynamic edge entries (1:num_dist); for undirected always e_src[i] <= e_dst[i].
     e_src::Vector{Int}
     e_dst::Vector{Int}
@@ -427,7 +427,7 @@ mutable struct _AugmentationWorkspace{D}
     pruning_scratch::PruningScratch
 end
 
-function _AugmentationWorkspace(spec::_EdgeProblemSpec{D}) where {D}
+function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
     n = spec.n
     total_e = max(spec.total_edges, 0)
     ce = max(spec.num_edge_colors, 1)
@@ -439,8 +439,8 @@ function _AugmentationWorkspace(spec::_EdgeProblemSpec{D}) where {D}
     out_deg = zeros(Int, n)
     in_deg = zeros(Int, n)
     rem_deg = copy(spec.target_deg)
-    rem_src = D ? copy(spec.target_src) : _EMPTY_INT_MATRIX
-    rem_tgt = D ? copy(spec.target_tgt) : _EMPTY_INT_MATRIX
+    rem_src = D ? copy(spec.target_src) : EMPTY_INT_MATRIX
+    rem_tgt = D ? copy(spec.target_tgt) : EMPTY_INT_MATRIX
     active = fill(false, n)
     active_list = Int[]
     sizehint!(active_list, n)
@@ -454,7 +454,7 @@ function _AugmentationWorkspace(spec::_EdgeProblemSpec{D}) where {D}
         active_rem_deg = rem_deg[rv]
     end
 
-    ws = _AugmentationWorkspace{D}(
+    ws = AugmentationWorkspace{D}(
         Vector{Int}(undef, total_e),
         Vector{Int}(undef, total_e),
         Vector{Int}(undef, total_e),
@@ -523,9 +523,7 @@ function _AugmentationWorkspace(spec::_EdgeProblemSpec{D}) where {D}
     return ws
 end
 
-function _reset_workspace!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
-) where {D}
+function reset_workspace!(ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}) where {D}
     if ws.use_lookup
         @inbounds for i in 1:ws.num_dist
             key =
@@ -567,8 +565,8 @@ end
 
 # --- O(1) Edge lookup, push, and undo ---
 
-@inline function _lookup_edge(
-    ws::_AugmentationWorkspace{D}, u::Int, v::Int, gamma::Int
+@inline function lookup_edge(
+    ws::AugmentationWorkspace{D}, u::Int, v::Int, gamma::Int
 )::Int where {D}
     src, dst = (!D && u > v) ? (v, u) : (u, v)
     if ws.use_lookup
@@ -586,8 +584,8 @@ end
     return 0
 end
 
-@inline function _has_any_pair_edge(
-    ws::_AugmentationWorkspace{D}, u::Int, v::Int
+@inline function has_any_pair_edge(
+    ws::AugmentationWorkspace{D}, u::Int, v::Int
 )::Bool where {D}
     e_src = ws.e_src
     e_dst = ws.e_dst
@@ -601,11 +599,11 @@ end
     return false
 end
 
-@inline function _push_aug_edge!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, u::Int, v::Int, gamma::Int
+@inline function push_augmentation_edge!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, u::Int, v::Int, gamma::Int
 )::Tuple{Int,Bool,Bool,Bool} where {D}
     src, dst = (!D && u > v) ? (v, u) : (u, v)
-    idx = _lookup_edge(ws, src, dst, gamma)
+    idx = lookup_edge(ws, src, dst, gamma)
     is_new = idx == 0
     @inbounds if is_new
         idx = ws.num_dist + 1
@@ -657,9 +655,9 @@ end
     return (idx, is_new, pushed_u, pushed_v)
 end
 
-@inline function _pop_aug_edge!(
-    ws::_AugmentationWorkspace{D},
-    spec::_EdgeProblemSpec{D},
+@inline function pop_augmentation_edge!(
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
     u::Int,
     v::Int,
     gamma::Int,
@@ -712,8 +710,8 @@ end
 
 # --- Exact Removable Edge Set R(Y) via iterative Tarjan bridge detection ---
 
-function _compute_removable_edges!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
+function compute_removable_edges!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
 )::Nothing where {D}
     num_dist = ws.num_dist
     removable = ws.removable
@@ -926,8 +924,8 @@ end
 
 # --- Tier 0 & Tier 1 Local Invariant Fast-Accept / Fast-Reject Cascade ---
 
-@inline function _inv1_undirected(
-    ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, idx::Int
+@inline function tier1_invariant_undirected(
+    ws::AugmentationWorkspace, spec::EdgeProblemSpec, idx::Int
 )::NTuple{8,Int}
     @inbounds begin
         u = ws.e_src[idx]
@@ -951,8 +949,8 @@ end
     end
 end
 
-@inline function _inv1_directed(
-    ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, idx::Int
+@inline function tier1_invariant_directed(
+    ws::AugmentationWorkspace, spec::EdgeProblemSpec, idx::Int
 )::NTuple{10,Int}
     @inbounds begin
         u = ws.e_src[idx]
@@ -978,35 +976,35 @@ end
     end
 end
 
-@inline function _inv1(
-    ::Val{false}, ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, idx::Int
+@inline function tier1_invariant(
+    ::Val{false}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, idx::Int
 )
-    return _inv1_undirected(ws, spec, idx)
+    return tier1_invariant_undirected(ws, spec, idx)
 end
 
-@inline function _inv1(
-    ::Val{true}, ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, idx::Int
+@inline function tier1_invariant(
+    ::Val{true}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, idx::Int
 )
-    return _inv1_directed(ws, spec, idx)
+    return tier1_invariant_directed(ws, spec, idx)
 end
 
-@inline function _mix_edge_sig(a::Int, b::Int, c::Int, d::Int, e::Int)::UInt64
+@inline function mix_edge_signature(a::Int, b::Int, c::Int, d::Int, e::Int)::UInt64
     h = UInt64(0x9e3779b97f4a7c15)
-    h = _splitmix64(h ⊻ UInt64(a + 1))
-    h = _splitmix64(h ⊻ (UInt64(b + 1) * 0x517cc1b727220a95))
-    h = _splitmix64(h ⊻ (UInt64(c + 1) * 0x94d049bb133111eb))
-    h = _splitmix64(h ⊻ (UInt64(d + 1) * 0xbf58476d1ce4e5b9))
-    return _splitmix64(h ⊻ UInt64(e + 1))
+    h = splitmix64(h ⊻ UInt64(a + 1))
+    h = splitmix64(h ⊻ (UInt64(b + 1) * 0x517cc1b727220a95))
+    h = splitmix64(h ⊻ (UInt64(c + 1) * 0x94d049bb133111eb))
+    h = splitmix64(h ⊻ (UInt64(d + 1) * 0xbf58476d1ce4e5b9))
+    return splitmix64(h ⊻ UInt64(e + 1))
 end
 
 # Returns:
 #   0  -> FAST REJECT (Tier 0 or Tier 1)
 #   1  -> FAST ACCEPT (unique strict maximizer at Tier 0 or Tier 1)
 #  -1  -> UNRESOLVED TIE (ws.tied_edges contains all tied removable edge indices, including new_idx)
-function _fast_tier01_test!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, new_idx::Int
+function fast_tier01_test!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, new_idx::Int
 )::Int where {D}
-    _compute_removable_edges!(ws, spec)
+    compute_removable_edges!(ws, spec)
 
     num_dist = ws.num_dist
     removable = ws.removable
@@ -1014,11 +1012,11 @@ function _fast_tier01_test!(
     empty!(tied)
 
     # Tier 0: O(E) local endpoint + multiplicity + color invariant.
-    v_new = _inv1(Val(D), ws, spec, new_idx)
+    v_new = tier1_invariant(Val(D), ws, spec, new_idx)
     @inbounds for idx in 1:num_dist
         removable[idx] || continue
         idx == new_idx && continue
-        v_cur = _inv1(Val(D), ws, spec, idx)
+        v_cur = tier1_invariant(Val(D), ws, spec, idx)
         if v_cur > v_new
             return 0
         elseif v_cur == v_new
@@ -1047,9 +1045,9 @@ function _fast_tier01_test!(
             c = e_col[i]
             m = e_mult[i]
             lp = u == v ? 1 : 0
-            nb_sig[u] += _mix_edge_sig(deg[v], kappa[v], c, m, lp)
+            nb_sig[u] += mix_edge_signature(deg[v], kappa[v], c, m, lp)
             if u != v
-                nb_sig[v] += _mix_edge_sig(deg[u], kappa[u], c, m, 0)
+                nb_sig[v] += mix_edge_signature(deg[u], kappa[u], c, m, 0)
             end
         end
     else
@@ -1061,8 +1059,12 @@ function _fast_tier01_test!(
             c = e_col[i]
             m = e_mult[i]
             lp = u == v ? 1 : 0
-            hu = _mix_edge_sig(out_deg[v] * 1024 + in_deg[v], kappa[v], c, m, lp * 2 + 1)
-            hv = _mix_edge_sig(out_deg[u] * 1024 + in_deg[u], kappa[u], c, m, lp * 2 + 2)
+            hu = mix_edge_signature(
+                out_deg[v] * 1024 + in_deg[v], kappa[v], c, m, lp * 2 + 1
+            )
+            hv = mix_edge_signature(
+                out_deg[u] * 1024 + in_deg[u], kappa[u], c, m, lp * 2 + 2
+            )
             nb_sig[u] += hu
             nb_sig[v] += hv
         end
@@ -1094,7 +1096,7 @@ end
 
 # --- Zero-allocation CSR builders for active subgraph and full graph ---
 
-function _sort_csr_rows!(
+function sort_csr_rows!(
     offsets::Vector{Int}, targets::Vector{Int}, ec::Vector{Int}, mult::Vector{Int}, n::Int
 )::Nothing
     @inbounds for u in 1:n
@@ -1119,8 +1121,8 @@ function _sort_csr_rows!(
     return nothing
 end
 
-function _build_active_graph!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
+function build_active_graph!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
 )::ColoredMultigraph{D} where {D}
     active_list = ws.active_list
     active_pos = ws.active_pos
@@ -1172,14 +1174,14 @@ function _build_active_graph!(
         act_mult[p] = e_mult[i]
         act_cursor[src] = p + 1
     end
-    _sort_csr_rows!(act_offsets, act_targets, act_ec, act_mult, na)
+    sort_csr_rows!(act_offsets, act_targets, act_ec, act_mult, na)
     return ColoredMultigraph{D}(
         act_colors, act_offsets, act_targets, act_ec, act_mult, ws.num_edges
     )
 end
 
-function _build_full_graph!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}; sorted::Bool=false
+function build_full_graph!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}; sorted::Bool=false
 )::ColoredMultigraph{D} where {D}
     n = spec.n
     num_dist = ws.num_dist
@@ -1214,7 +1216,7 @@ function _build_full_graph!(
         full_mult[p] = e_mult[i]
         full_cursor[u] = p + 1
     end
-    sorted && _sort_csr_rows!(full_offsets, full_targets, full_ec, full_mult, n)
+    sorted && sort_csr_rows!(full_offsets, full_targets, full_ec, full_mult, n)
     return ColoredMultigraph{D}(
         spec.problem_colors, full_offsets, full_targets, full_ec, full_mult, ws.num_edges
     )
@@ -1223,10 +1225,10 @@ end
 # --- Tier 2: Exact canonicalization + AutomorphismGroup orbit test ---
 
 # Returns `(accepted::Bool, G_Y)` where `G_Y` views `ws.canon_ws.aut`.
-function _tier2_canonical_test!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, new_idx::Int
+function tier2_canonical_test!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, new_idx::Int
 ) where {D}
-    y_active = _build_active_graph!(ws, spec)
+    y_active = build_active_graph!(ws, spec)
     c_y, G_y = canonicalize_with_group!(ws.canon_ws, y_active)
 
     tied = ws.tied_edges
@@ -1302,7 +1304,7 @@ function _tier2_canonical_test!(
             av2 = gen[av]
             u2 = active_list[au2]
             v2 = active_list[av2]
-            nxt_idx = _lookup_edge(ws, u2, v2, gamma)
+            nxt_idx = lookup_edge(ws, u2, v2, gamma)
             if nxt_idx == new_idx
                 return (true, G_y)
             elseif nxt_idx > 0 && orb_seen[nxt_idx] != stamp
@@ -1319,7 +1321,7 @@ end
 # Sound partial bridge-free check when boundary_vertices is non-empty:
 # fuses all boundary-attached and open interior vertices into supervertex 1; any bridge
 # isolating a closed unattached interior subtree is permanently unrepairable.
-function _prune_partial_bridge_free(
+function prune_partial_bridge_free(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     remaining_degrees::Vector{Int},
@@ -1327,18 +1329,18 @@ function _prune_partial_bridge_free(
 )::Bool
     n = num_vertices(g)
     n <= 1 && return false
-    m, _ = _prepare_partial_interior!(scratch, g, remaining_degrees, boundary_vertices)
+    m, _ = prepare_partial_interior!(scratch, g, remaining_degrees, boundary_vertices)
     m <= 1 && return false
-    has_super, m_super = _contract_supervertex!(
+    has_super, m_super = contract_supervertex!(
         Val(:attached_or_open), scratch, n, remaining_degrees
     )
     (has_super && m_super > 1) || return false
-    _build_mapped_undirected_csr!(scratch, g, m_super)
-    return !_dfs_is_bridgeless!(scratch, m_super)
+    build_mapped_undirected_csr!(scratch, g, m_super)
+    return !dfs_is_bridgeless!(scratch, m_super)
 end
 
-function _in_flight_prune!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
+function in_flight_prune!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
 )::Bool where {D}
     c = spec.constraints
     min_ec = c.min_edge_connectivity
@@ -1354,30 +1356,30 @@ function _in_flight_prune!(
     need_girth = c.min_girth >= 4
     (need_2ec || need_3ec || need_bridge_free || need_girth) || return false
 
-    g_full = _build_full_graph!(ws, spec; sorted=false)
+    g_full = build_full_graph!(ws, spec; sorted=false)
     scratch = ws.pruning_scratch
     if need_3ec
-        _prune_partial_3edge_connected(
+        prune_partial_3edge_connected(
             scratch, g_full, ws.rem_deg; boundary_vertices=spec.boundary_vertices
         ) && return true
     elseif need_2ec
-        _prune_partial_2edge_connected(
+        prune_partial_2edge_connected(
             scratch, g_full, ws.rem_deg; boundary_vertices=spec.boundary_vertices
         ) && return true
     elseif need_bridge_free
-        _prune_partial_bridge_free(scratch, g_full, ws.rem_deg, spec.boundary_vertices) &&
+        prune_partial_bridge_free(scratch, g_full, ws.rem_deg, spec.boundary_vertices) &&
             return true
     end
     if need_girth
-        _undirected_girth!(scratch, g_full) < c.min_girth && return true
+        undirected_girth!(scratch, g_full) < c.min_girth && return true
     end
     return false
 end
 
 # --- Orbit-pruned candidate edge generation at parent X ---
 
-@inline function _emit_admissible_edges!(
-    ::Val{false}, ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, u::Int, v::Int
+@inline function emit_admissible_edges!(
+    ::Val{false}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, u::Int, v::Int
 )::Nothing
     if u == v
         spec.eff_allow_loops || return nothing
@@ -1389,7 +1391,7 @@ end
         return nothing
     src, dst = u <= v ? (u, v) : (v, u)
     if spec.eff_max_mult < typemax(Int)
-        idx = _lookup_edge(ws, src, dst, 1)
+        idx = lookup_edge(ws, src, dst, 1)
         idx > 0 && @inbounds(ws.e_mult[idx] >= spec.eff_max_mult) && return nothing
     end
     push!(ws.cand_u, src)
@@ -1398,15 +1400,15 @@ end
     return nothing
 end
 
-@inline function _emit_admissible_edges!(
-    ::Val{true}, ws::_AugmentationWorkspace, spec::_EdgeProblemSpec, u::Int, v::Int
+@inline function emit_admissible_edges!(
+    ::Val{true}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, u::Int, v::Int
 )::Nothing
     if u == v
         spec.eff_allow_loops || return nothing
         @inbounds ws.rem_deg[u] >= 2 || return nothing
     else
         @inbounds (ws.rem_deg[u] >= 1 && ws.rem_deg[v] >= 1) || return nothing
-        if spec.forbid_parallel_pairs && _has_any_pair_edge(ws, u, v)
+        if spec.forbid_parallel_pairs && has_any_pair_edge(ws, u, v)
             return nothing
         end
     end
@@ -1429,7 +1431,7 @@ end
             ok || continue
             gamma = sc + (tc - 1) * ns
             if spec.eff_max_mult < typemax(Int)
-                idx = _lookup_edge(ws, u, v, gamma)
+                idx = lookup_edge(ws, u, v, gamma)
                 idx > 0 && ws.e_mult[idx] >= spec.eff_max_mult && continue
             end
             push!(ws.cand_u, u)
@@ -1440,8 +1442,8 @@ end
     return nothing
 end
 
-function _compute_untouched_reps!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}
+function compute_untouched_representatives!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
 )::Nothing where {D}
     first_u = ws.first_untouched
     second_u = ws.second_untouched
@@ -1467,8 +1469,8 @@ function _compute_untouched_reps!(
     return nothing
 end
 
-function _generate_candidates!(
-    ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, G_x::AutomorphismGroup
+function generate_candidates!(
+    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, G_x::AutomorphismGroup
 )::Nothing where {D}
     active_list = ws.active_list
     na = length(active_list)
@@ -1485,7 +1487,7 @@ function _generate_candidates!(
                 for av in av_start:na
                     v = active_list[av]
                     ws.rem_deg[v] > 0 || continue
-                    _emit_admissible_edges!(Val(D), ws, spec, u, v)
+                    emit_admissible_edges!(Val(D), ws, spec, u, v)
                 end
             end
         else
@@ -1542,14 +1544,14 @@ function _generate_candidates!(
                             end
                         end
                     end
-                    _emit_admissible_edges!(Val(D), ws, spec, u, v)
+                    emit_admissible_edges!(Val(D), ws, spec, u, v)
                 end
             end
         end
     end
 
     # Compute first/second untouched vertex per kappa-class.
-    _compute_untouched_reps!(ws, spec)
+    compute_untouched_representatives!(ws, spec)
     first_u = ws.first_untouched
     second_u = ws.second_untouched
 
@@ -1563,9 +1565,9 @@ function _generate_candidates!(
                 v = first_u[k]
                 v == 0 && continue
                 ws.rem_deg[v] > 0 || continue
-                _emit_admissible_edges!(Val(D), ws, spec, u, v)
+                emit_admissible_edges!(Val(D), ws, spec, u, v)
                 if D
-                    _emit_admissible_edges!(Val(D), ws, spec, v, u)
+                    emit_admissible_edges!(Val(D), ws, spec, v, u)
                 end
             end
         end
@@ -1578,11 +1580,11 @@ function _generate_candidates!(
             u1 == 0 && continue
             ws.rem_deg[u1] > 0 || continue
             # Self-loop on u1.
-            _emit_admissible_edges!(Val(D), ws, spec, u1, u1)
+            emit_admissible_edges!(Val(D), ws, spec, u1, u1)
             # Same-class pair (u1, u2).
             u2 = second_u[k1]
             if u2 != 0 && ws.rem_deg[u2] > 0
-                _emit_admissible_edges!(Val(D), ws, spec, u1, u2)
+                emit_admissible_edges!(Val(D), ws, spec, u1, u2)
             end
             # Cross-class pair (u1, v1).
             k2_start = D ? 1 : (k1 + 1)
@@ -1591,7 +1593,7 @@ function _generate_candidates!(
                 v1 = first_u[k2]
                 v1 == 0 && continue
                 ws.rem_deg[v1] > 0 || continue
-                _emit_admissible_edges!(Val(D), ws, spec, u1, v1)
+                emit_admissible_edges!(Val(D), ws, spec, u1, v1)
             end
         end
     end
@@ -1600,7 +1602,7 @@ end
 
 # --- Exact Leaf Weight Computation and Emission ---
 
-function _symmetry_factor_from_canon(
+function symmetry_factor_from_canonicalization(
     g::ColoredMultigraph{D}, c::Canonicalization
 )::BigInt where {D}
     factor = group_order(c)
@@ -1619,8 +1621,8 @@ function _symmetry_factor_from_canon(
     return factor
 end
 
-function _materialize_port_edges(
-    ws::_AugmentationWorkspace{true}, spec::_EdgeProblemSpec{true}
+function materialize_port_edges(
+    ws::AugmentationWorkspace{true}, spec::EdgeProblemSpec{true}
 )::Vector{ColoredPortEdge}
     pedges = Vector{ColoredPortEdge}(undef, spec.total_edges)
     pos = 0
@@ -1644,10 +1646,10 @@ function _materialize_port_edges(
     return pedges
 end
 
-function _matching_sign_at_leaf(
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
-    emitter::_MatchingSignsEmitter,
+function matching_sign_at_leaf(
+    ws::AugmentationWorkspace{true},
+    spec::EdgeProblemSpec{true},
+    emitter::MatchingSignsEmitter,
 )::Int
     total_e = spec.total_edges
     total_e == 0 && return 1
@@ -1681,45 +1683,45 @@ function _matching_sign_at_leaf(
     return iseven(total_e - cycles) ? 1 : -1
 end
 
-@inline function _build_leaf_result(
-    ::_UndirectedEmitter,
-    ::_AugmentationWorkspace{false},
-    ::_EdgeProblemSpec{false},
+@inline function build_leaf_result(
+    ::UndirectedEmitter,
+    ::AugmentationWorkspace{false},
+    ::EdgeProblemSpec{false},
     canon_g::ColoredGraph,
     mult::BigInt,
 )
     return GeneratedGraph{ColoredGraph,BigInt}(canon_g, mult, ColoredPortEdge[])
 end
 
-@inline function _build_leaf_result(
-    ::Union{_PortMultEmitter,_PrunedPortEmitter},
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
+@inline function build_leaf_result(
+    ::Union{PortMultiplicityEmitter,PrunedPortEmitter},
+    ws::AugmentationWorkspace{true},
+    spec::EdgeProblemSpec{true},
     canon_g::ColoredDiGraph,
     mult::BigInt,
 )
     return GeneratedGraph{ColoredDiGraph,BigInt}(
-        canon_g, mult, _materialize_port_edges(ws, spec)
+        canon_g, mult, materialize_port_edges(ws, spec)
     )
 end
 
-@inline function _build_leaf_result(
-    emitter::_MatchingSignsEmitter,
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
+@inline function build_leaf_result(
+    emitter::MatchingSignsEmitter,
+    ws::AugmentationWorkspace{true},
+    spec::EdgeProblemSpec{true},
     canon_g::ColoredDiGraph,
     mult::BigInt,
 )
-    sgn = _matching_sign_at_leaf(ws, spec, emitter)
+    sgn = matching_sign_at_leaf(ws, spec, emitter)
     return GeneratedGraph{ColoredDiGraph,BigInt}(
-        canon_g, sgn < 0 ? -mult : mult, _materialize_port_edges(ws, spec)
+        canon_g, sgn < 0 ? -mult : mult, materialize_port_edges(ws, spec)
     )
 end
 
-function _emit_leaf!(
-    sink::F, ws::_AugmentationWorkspace{D}, spec::_EdgeProblemSpec{D}, emitter::E
+function emit_leaf!(
+    sink::F, ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, emitter::E
 )::Nothing where {F,D,E}
-    g_leaf = _build_full_graph!(ws, spec; sorted=true)
+    g_leaf = build_full_graph!(ws, spec; sorted=true)
     if spec.has_constraints
         satisfies_constraints(
             ws.pruning_scratch,
@@ -1730,19 +1732,19 @@ function _emit_leaf!(
     end
     c_leaf = canonicalize!(ws.canon_ws, g_leaf)
     canon_g = canonical_form(g_leaf, c_leaf)
-    sym_f = _symmetry_factor_from_canon(g_leaf, c_leaf)
+    sym_f = symmetry_factor_from_canonicalization(g_leaf, c_leaf)
     mult, remainder = divrem(spec.combinatoric, sym_f)
     iszero(remainder) ||
         error("Internal error: symmetry factor does not divide combinatoric factor.")
-    sink(_build_leaf_result(emitter, ws, spec, canon_g, mult))
+    sink(build_leaf_result(emitter, ws, spec, canon_g, mult))
     return nothing
 end
 
 # --- Recursive McKay Edge-Augmentation DFS ---
 
-@inline function _check_pruned_keep(
-    ws::_AugmentationWorkspace{D},
-    spec::_EdgeProblemSpec{D},
+@inline function check_pruned_keep(
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
     emitter,
     u::Int,
     v::Int,
@@ -1751,10 +1753,10 @@ end
     return true
 end
 
-@inline function _check_pruned_keep(
-    ws::_AugmentationWorkspace{true},
-    spec::_EdgeProblemSpec{true},
-    emitter::_PrunedPortEmitter,
+@inline function check_pruned_keep(
+    ws::AugmentationWorkspace{true},
+    spec::EdgeProblemSpec{true},
+    emitter::PrunedPortEmitter,
     u::Int,
     v::Int,
     gamma::Int,
@@ -1763,30 +1765,30 @@ end
     tc = div(gamma - 1, spec.ns) + 1
     edge = ColoredPortEdge(u, v, sc, tc)
     push!(ws.port_edges_buf, edge)
-    state = ColoredPortState(_PortMatchingState(ws.port_edges_buf, ws.rem_src, ws.rem_tgt))
+    state = ColoredPortState(PortMatchingState(ws.port_edges_buf, ws.rem_src, ws.rem_tgt))
     return keep(emitter.rule, state, edge)
 end
 
-@inline function _undo_pruned_keep!(ws::_AugmentationWorkspace, emitter)::Nothing
+@inline function undo_pruned_keep!(ws::AugmentationWorkspace, emitter)::Nothing
     return nothing
 end
 
-@inline function _undo_pruned_keep!(
-    ws::_AugmentationWorkspace{true}, ::_PrunedPortEmitter
+@inline function undo_pruned_keep!(
+    ws::AugmentationWorkspace{true}, ::PrunedPortEmitter
 )::Nothing
     pop!(ws.port_edges_buf)
     return nothing
 end
 
-function _ccp_expand!(
+function augmentation_expand!(
     sink::F,
-    ws::_AugmentationWorkspace{D},
-    spec::_EdgeProblemSpec{D},
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
     emitter::E,
     G_parent::AutomorphismGroup,
 )::Nothing where {F,D,E}
     cand_start = length(ws.cand_u) + 1
-    _generate_candidates!(ws, spec, G_parent)
+    generate_candidates!(ws, spec, G_parent)
     cand_end = length(ws.cand_u)
 
     total_edges = spec.total_edges
@@ -1797,9 +1799,9 @@ function _ccp_expand!(
         u = ws.cand_u[ci]
         v = ws.cand_v[ci]
         gamma = ws.cand_c[ci]
-        idx, is_new, pushed_u, pushed_v = _push_aug_edge!(ws, spec, u, v, gamma)
+        idx, is_new, pushed_u, pushed_v = push_augmentation_edge!(ws, spec, u, v, gamma)
 
-        keep_ok = _check_pruned_keep(ws, spec, emitter, u, v, gamma)
+        keep_ok = check_pruned_keep(ws, spec, emitter, u, v, gamma)
         if keep_ok
             # O(1) active-subgraph connectivity feasibility bound.
             feasible = true
@@ -1812,26 +1814,26 @@ function _ccp_expand!(
             end
 
             if feasible
-                t01 = _fast_tier01_test!(ws, spec, idx)
+                t01 = fast_tier01_test!(ws, spec, idx)
                 if t01 != 0
                     if ws.num_edges == total_edges
                         if t01 == 1
-                            _emit_leaf!(sink, ws, spec, emitter)
+                            emit_leaf!(sink, ws, spec, emitter)
                         else
-                            accepted, _ = _tier2_canonical_test!(ws, spec, idx)
-                            accepted && _emit_leaf!(sink, ws, spec, emitter)
+                            accepted, _ = tier2_canonical_test!(ws, spec, idx)
+                            accepted && emit_leaf!(sink, ws, spec, emitter)
                         end
                     else
-                        if !_in_flight_prune!(ws, spec)
+                        if !in_flight_prune!(ws, spec)
                             if t01 == -1
-                                accepted, G_child = _tier2_canonical_test!(ws, spec, idx)
+                                accepted, G_child = tier2_canonical_test!(ws, spec, idx)
                                 if accepted
-                                    _ccp_expand!(sink, ws, spec, emitter, G_child)
+                                    augmentation_expand!(sink, ws, spec, emitter, G_child)
                                 end
                             else
-                                y_active = _build_active_graph!(ws, spec)
+                                y_active = build_active_graph!(ws, spec)
                                 G_child = automorphism_group!(ws.canon_ws, y_active)
-                                _ccp_expand!(sink, ws, spec, emitter, G_child)
+                                augmentation_expand!(sink, ws, spec, emitter, G_child)
                             end
                         end
                     end
@@ -1839,8 +1841,8 @@ function _ccp_expand!(
             end
         end
 
-        _undo_pruned_keep!(ws, emitter)
-        _pop_aug_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
+        undo_pruned_keep!(ws, emitter)
+        pop_augmentation_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
     end
 
     resize!(ws.cand_u, cand_start - 1)
@@ -1851,21 +1853,21 @@ end
 
 # --- Deterministic Depth-k Frontier Snapshots for Sharding & Threading ---
 
-struct _FrontierNode
+struct FrontierNode
     edges::Vector{NTuple{3,Int}}
 end
 
-function _collect_frontier_expand!(
-    frontier::Vector{_FrontierNode},
+function collect_frontier_expand!(
+    frontier::Vector{FrontierNode},
     path::Vector{NTuple{3,Int}},
     split_depth::Int,
-    ws::_AugmentationWorkspace{D},
-    spec::_EdgeProblemSpec{D},
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
     emitter::E,
     G_parent::AutomorphismGroup,
 )::Nothing where {D,E}
     cand_start = length(ws.cand_u) + 1
-    _generate_candidates!(ws, spec, G_parent)
+    generate_candidates!(ws, spec, G_parent)
     cand_end = length(ws.cand_u)
 
     total_edges = spec.total_edges
@@ -1876,9 +1878,9 @@ function _collect_frontier_expand!(
         u = ws.cand_u[ci]
         v = ws.cand_v[ci]
         gamma = ws.cand_c[ci]
-        idx, is_new, pushed_u, pushed_v = _push_aug_edge!(ws, spec, u, v, gamma)
+        idx, is_new, pushed_u, pushed_v = push_augmentation_edge!(ws, spec, u, v, gamma)
 
-        keep_ok = _check_pruned_keep(ws, spec, emitter, u, v, gamma)
+        keep_ok = check_pruned_keep(ws, spec, emitter, u, v, gamma)
         if keep_ok
             feasible = true
             if is_conn
@@ -1890,26 +1892,26 @@ function _collect_frontier_expand!(
             end
 
             if feasible
-                t01 = _fast_tier01_test!(ws, spec, idx)
+                t01 = fast_tier01_test!(ws, spec, idx)
                 if t01 != 0
                     if ws.num_edges == split_depth
                         accepted = true
                         if t01 == -1
-                            accepted, _ = _tier2_canonical_test!(ws, spec, idx)
+                            accepted, _ = tier2_canonical_test!(ws, spec, idx)
                         end
                         if accepted &&
-                            (ws.num_edges == total_edges || !_in_flight_prune!(ws, spec))
+                            (ws.num_edges == total_edges || !in_flight_prune!(ws, spec))
                             push!(path, (u, v, gamma))
-                            push!(frontier, _FrontierNode(copy(path)))
+                            push!(frontier, FrontierNode(copy(path)))
                             pop!(path)
                         end
                     else
-                        if !_in_flight_prune!(ws, spec)
+                        if !in_flight_prune!(ws, spec)
                             if t01 == -1
-                                accepted, G_child = _tier2_canonical_test!(ws, spec, idx)
+                                accepted, G_child = tier2_canonical_test!(ws, spec, idx)
                                 if accepted
                                     push!(path, (u, v, gamma))
-                                    _collect_frontier_expand!(
+                                    collect_frontier_expand!(
                                         frontier,
                                         path,
                                         split_depth,
@@ -1921,10 +1923,10 @@ function _collect_frontier_expand!(
                                     pop!(path)
                                 end
                             else
-                                y_active = _build_active_graph!(ws, spec)
+                                y_active = build_active_graph!(ws, spec)
                                 G_child = automorphism_group!(ws.canon_ws, y_active)
                                 push!(path, (u, v, gamma))
-                                _collect_frontier_expand!(
+                                collect_frontier_expand!(
                                     frontier, path, split_depth, ws, spec, emitter, G_child
                                 )
                                 pop!(path)
@@ -1935,8 +1937,8 @@ function _collect_frontier_expand!(
             end
         end
 
-        _undo_pruned_keep!(ws, emitter)
-        _pop_aug_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
+        undo_pruned_keep!(ws, emitter)
+        pop_augmentation_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
     end
 
     resize!(ws.cand_u, cand_start - 1)
@@ -1945,100 +1947,95 @@ function _collect_frontier_expand!(
     return nothing
 end
 
-function _replay_and_expand!(
+function replay_and_expand!(
     sink::F,
-    node::_FrontierNode,
-    ws::_AugmentationWorkspace{D},
-    spec::_EdgeProblemSpec{D},
+    node::FrontierNode,
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
     emitter::E,
 )::Nothing where {F,D,E}
-    _reset_workspace!(ws, spec)
+    reset_workspace!(ws, spec)
     edges = node.edges
     @inbounds for k in eachindex(edges)
         u, v, gamma = edges[k]
-        _push_aug_edge!(ws, spec, u, v, gamma)
-        if _has_edge_keep(emitter)
+        push_augmentation_edge!(ws, spec, u, v, gamma)
+        if has_edge_keep(emitter)
             sc = mod1(gamma, spec.ns)
             tc = div(gamma - 1, spec.ns) + 1
             push!(ws.port_edges_buf, ColoredPortEdge(u, v, sc, tc))
         end
     end
     if ws.num_edges == spec.total_edges
-        _emit_leaf!(sink, ws, spec, emitter)
+        emit_leaf!(sink, ws, spec, emitter)
     else
-        y_active = _build_active_graph!(ws, spec)
+        y_active = build_active_graph!(ws, spec)
         G_node = automorphism_group!(ws.canon_ws, y_active)
-        _ccp_expand!(sink, ws, spec, emitter, G_node)
+        augmentation_expand!(sink, ws, spec, emitter, G_node)
     end
     return nothing
 end
 
-function _ccp_edge_choose_split_depth(total_edges::Int)::Int
+function augmentation_edge_choose_split_depth(total_edges::Int)::Int
     total_edges <= 2 && return total_edges
     return min(max(2, div(total_edges, 3)), min(total_edges - 1, 4))
 end
 
-function _collect_frontier(
-    spec::_EdgeProblemSpec{D}, emitter::E
-)::Vector{_FrontierNode} where {D,E}
-    ws = _AugmentationWorkspace(spec)
-    frontier = _FrontierNode[]
+function collect_frontier(
+    spec::EdgeProblemSpec{D}, emitter::E
+)::Vector{FrontierNode} where {D,E}
+    ws = AugmentationWorkspace(spec)
+    frontier = FrontierNode[]
     path = NTuple{3,Int}[]
-    split_depth = _ccp_edge_choose_split_depth(spec.total_edges)
-    y_active = _build_active_graph!(ws, spec)
+    split_depth = augmentation_edge_choose_split_depth(spec.total_edges)
+    y_active = build_active_graph!(ws, spec)
     G_root = automorphism_group!(ws.canon_ws, y_active)
-    _collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_root)
+    collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_root)
     return frontier
 end
 
 # --- Serial vs Threaded Dispatch (--trim=safe clean) ---
 
-function _run_ccp_worker(
+function run_augmentation_worker(
     ::Type{R},
-    frontier::Vector{_FrontierNode},
+    frontier::Vector{FrontierNode},
     indices::Vector{Int},
     worker_id::Int,
     num_workers::Int,
-    spec::_EdgeProblemSpec{D},
+    spec::EdgeProblemSpec{D},
     emitter::E,
 )::Vector{R} where {R,D,E}
-    ws = _AugmentationWorkspace(spec)
+    ws = AugmentationWorkspace(spec)
     local_out = R[]
     sink = Base.Fix1(push!, local_out)
     for pos in worker_id:num_workers:length(indices)
-        _replay_and_expand!(sink, frontier[indices[pos]], ws, spec, emitter)
+        replay_and_expand!(sink, frontier[indices[pos]], ws, spec, emitter)
     end
     return local_out
 end
 
-function _run_ccp_serial!(
-    sink::F, spec::_EdgeProblemSpec{D}, emitter::E, shard_res::Int, shard_mod::Int
+function run_augmentation_serial!(
+    sink::F, spec::EdgeProblemSpec{D}, emitter::E, shard_res::Int, shard_mod::Int
 )::Nothing where {F,D,E}
     if shard_mod == 0
-        ws = _AugmentationWorkspace(spec)
-        y_active = _build_active_graph!(ws, spec)
+        ws = AugmentationWorkspace(spec)
+        y_active = build_active_graph!(ws, spec)
         G_root = automorphism_group!(ws.canon_ws, y_active)
-        _ccp_expand!(sink, ws, spec, emitter, G_root)
+        augmentation_expand!(sink, ws, spec, emitter, G_root)
     else
-        frontier = _collect_frontier(spec, emitter)
-        ws = _AugmentationWorkspace(spec)
+        frontier = collect_frontier(spec, emitter)
+        ws = AugmentationWorkspace(spec)
         for idx in eachindex(frontier)
             mod(idx - 1, shard_mod) == shard_res || continue
-            _replay_and_expand!(sink, frontier[idx], ws, spec, emitter)
+            replay_and_expand!(sink, frontier[idx], ws, spec, emitter)
         end
     end
     return nothing
 end
 
-function _run_ccp_threaded!(
-    sink::F,
-    ::Type{R},
-    spec::_EdgeProblemSpec{D},
-    emitter::E,
-    shard_res::Int,
-    shard_mod::Int,
+function run_augmentation_threaded!(
+    sink::F, ::Type{R}, spec::EdgeProblemSpec{D}, emitter::E, shard_res::Int, shard_mod::Int
 )::Nothing where {F,R,D,E}
-    frontier = _collect_frontier(spec, emitter)
+    frontier = collect_frontier(spec, emitter)
     indices = if shard_mod == 0
         collect(1:length(frontier))
     else
@@ -2048,16 +2045,16 @@ function _run_ccp_threaded!(
 
     num_workers = min(Threads.nthreads(), length(indices))
     if num_workers <= 1
-        ws = _AugmentationWorkspace(spec)
+        ws = AugmentationWorkspace(spec)
         for idx in indices
-            _replay_and_expand!(sink, frontier[idx], ws, spec, emitter)
+            replay_and_expand!(sink, frontier[idx], ws, spec, emitter)
         end
         return nothing
     end
 
     tasks = Vector{Task}(undef, num_workers)
     for wid in 1:num_workers
-        tasks[wid] = Threads.@spawn _run_ccp_worker(
+        tasks[wid] = Threads.@spawn run_augmentation_worker(
             R, frontier, indices, wid, num_workers, spec, emitter
         )
     end
@@ -2073,7 +2070,7 @@ function _run_ccp_threaded!(
     return nothing
 end
 
-function _check_problem_feasible(spec::_EdgeProblemSpec)::Bool
+function check_problem_feasible(spec::EdgeProblemSpec)::Bool
     spec.total_edges < 0 && return false
     if spec.constraints.max_degree < typemax(Int)
         @inbounds for d in spec.target_deg
@@ -2089,55 +2086,55 @@ function _check_problem_feasible(spec::_EdgeProblemSpec)::Bool
     return true
 end
 
-function _emit_edgeless_ccp!(
-    sink::F, spec::_EdgeProblemSpec{D}, emitter::E, shard_res::Int, shard_mod::Int
+function emit_edgeless_augmentation!(
+    sink::F, spec::EdgeProblemSpec{D}, emitter::E, shard_res::Int, shard_mod::Int
 )::Nothing where {F,D,E}
     shard_mod > 0 && shard_res != 0 && return nothing
     spec.connectivity == Connected && spec.n > 1 && return nothing
-    ws = _AugmentationWorkspace(spec)
-    _emit_leaf!(sink, ws, spec, emitter)
+    ws = AugmentationWorkspace(spec)
+    emit_leaf!(sink, ws, spec, emitter)
     return nothing
 end
 
-Base.@constprop :aggressive function _run_ccp!(
+Base.@constprop :aggressive function run_augmentation!(
     sink::F,
-    spec::_EdgeProblemSpec{D},
+    spec::EdgeProblemSpec{D},
     emitter::E,
     threads::Bool,
     shard_res::Int,
     shard_mod::Int,
 )::Nothing where {F,D,E}
-    _check_problem_feasible(spec) || return nothing
+    check_problem_feasible(spec) || return nothing
     if spec.total_edges == 0
-        _emit_edgeless_ccp!(sink, spec, emitter, shard_res, shard_mod)
+        emit_edgeless_augmentation!(sink, spec, emitter, shard_res, shard_mod)
         return nothing
     end
-    R = _result_type(emitter)
+    R = result_type(emitter)
     if threads && Threads.nthreads() > 1 && spec.total_edges >= 2
-        _run_ccp_threaded!(sink, R, spec, emitter, shard_res, shard_mod)
+        run_augmentation_threaded!(sink, R, spec, emitter, shard_res, shard_mod)
     else
-        _run_ccp_serial!(sink, spec, emitter, shard_res, shard_mod)
+        run_augmentation_serial!(sink, spec, emitter, shard_res, shard_mod)
     end
     return nothing
 end
 
 # --- MatchingSigns algebraic character fast path ---
 
-# Validates `t` against `p`. Returns `(nonzero::Bool, emitter::_MatchingSignsEmitter)`.
+# Validates `t` against `p`. Returns `(nonzero::Bool, emitter::MatchingSignsEmitter)`.
 # If any vertex has >1 port of the same color, or any interchangeable vertex class of size >= 2
 # has odd total port count, the character on H_prob is non-trivial and every class cancels to 0.
-function _prepare_matching_signs(
-    p::PortMatching, t::MatchingSigns, spec::_EdgeProblemSpec{true}
-)::Tuple{Bool,_MatchingSignsEmitter}
+function prepare_matching_signs(
+    p::PortMatching, t::MatchingSigns, spec::EdgeProblemSpec{true}
+)::Tuple{Bool,MatchingSignsEmitter}
     sources = p.problem.source_ports
     targets = p.problem.target_ports
-    _check_port_cells(t.sources, sources, "sources")
-    _check_port_cells(t.targets, targets, "targets")
+    check_port_cells(t.sources, sources, "sources")
+    check_port_cells(t.targets, targets, "targets")
 
     n = spec.n
     ns = spec.ns
     nt = spec.nt
-    empty_emitter = _MatchingSignsEmitter(_EMPTY_INT_MATRIX, _EMPTY_INT_MATRIX)
+    empty_emitter = MatchingSignsEmitter(EMPTY_INT_MATRIX, EMPTY_INT_MATRIX)
 
     # Criterion 1: any vertex with >= 2 identical source or target ports cancels every matching.
     @inbounds for v in 1:n
@@ -2169,7 +2166,7 @@ function _prepare_matching_signs(
     @inbounds for (slot, (v, tc)) in enumerate(t.targets)
         tgt_slot[v, tc] = slot
     end
-    return (true, _MatchingSignsEmitter(src_slot, tgt_slot))
+    return (true, MatchingSignsEmitter(src_slot, tgt_slot))
 end
 
 # --- Public API: foreach_graph and generate_graphs ---
@@ -2189,8 +2186,8 @@ Base.@constprop :aggressive function foreach_graph(
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
+    shard_res, shard_mod = parse_shard(shard)
+    resolved_c, has_c = resolve_constraints(
         connectivity,
         constraints,
         max_multiplicity,
@@ -2200,8 +2197,8 @@ Base.@constprop :aggressive function foreach_graph(
         min_girth,
         max_degree,
     )
-    spec = _build_undirected_spec(p, resolved_c, has_c, boundary_vertices)
-    _run_ccp!(f, spec, _UndirectedEmitter(), threads, shard_res, shard_mod)
+    spec = build_undirected_spec(p, resolved_c, has_c, boundary_vertices)
+    run_augmentation!(f, spec, UndirectedEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
 
@@ -2222,7 +2219,7 @@ Base.@constprop :aggressive function foreach_graph(
 )::Nothing where {F}
     return foreach_graph(
         f,
-        _sequence(p),
+        to_degree_sequence(p),
         connectivity;
         constraints,
         max_multiplicity,
@@ -2237,10 +2234,10 @@ Base.@constprop :aggressive function foreach_graph(
     )
 end
 
-Base.@constprop :aggressive function _run_port_transport!(
+Base.@constprop :aggressive function run_port_transport!(
     f::F,
     ::PortMatching,
-    spec::_EdgeProblemSpec{true},
+    spec::EdgeProblemSpec{true},
     ::GraphConstraints,
     ::Bool,
     ::Multiplicities,
@@ -2248,14 +2245,14 @@ Base.@constprop :aggressive function _run_port_transport!(
     shard_res::Int,
     shard_mod::Int,
 )::Nothing where {F}
-    _run_ccp!(f, spec, _PortMultEmitter(), threads, shard_res, shard_mod)
+    run_augmentation!(f, spec, PortMultiplicityEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
 
-Base.@constprop :aggressive function _run_port_transport!(
+Base.@constprop :aggressive function run_port_transport!(
     f::F,
     ::PortMatching,
-    spec::_EdgeProblemSpec{true},
+    spec::EdgeProblemSpec{true},
     ::GraphConstraints,
     ::Bool,
     transport::PrunedMultiplicities,
@@ -2263,14 +2260,16 @@ Base.@constprop :aggressive function _run_port_transport!(
     shard_res::Int,
     shard_mod::Int,
 )::Nothing where {F}
-    _run_ccp!(f, spec, _PrunedPortEmitter(transport.rule), threads, shard_res, shard_mod)
+    run_augmentation!(
+        f, spec, PrunedPortEmitter(transport.rule), threads, shard_res, shard_mod
+    )
     return nothing
 end
 
-Base.@constprop :aggressive function _run_port_transport!(
+Base.@constprop :aggressive function run_port_transport!(
     f::F,
     p::PortMatching,
-    spec::_EdgeProblemSpec{true},
+    spec::EdgeProblemSpec{true},
     ::GraphConstraints,
     ::Bool,
     transport::MatchingSigns,
@@ -2278,17 +2277,17 @@ Base.@constprop :aggressive function _run_port_transport!(
     shard_res::Int,
     shard_mod::Int,
 )::Nothing where {F}
-    nonzero, emitter = _prepare_matching_signs(p, transport, spec)
+    nonzero, emitter = prepare_matching_signs(p, transport, spec)
     nonzero || return nothing
-    _run_ccp!(f, spec, emitter, threads, shard_res, shard_mod)
+    run_augmentation!(f, spec, emitter, threads, shard_res, shard_mod)
     return nothing
 end
 
 # Arbitrary custom AbstractTransport{W}: retain frontier-DAG backend unchanged.
-function _run_port_transport!(
+function run_port_transport!(
     f::F,
     p::PortMatching,
-    spec::_EdgeProblemSpec{true},
+    spec::EdgeProblemSpec{true},
     resolved_c::GraphConstraints,
     has_c::Bool,
     transport::AbstractTransport,
@@ -2296,13 +2295,13 @@ function _run_port_transport!(
     shard_res::Int,
     shard_mod::Int,
 )::Nothing where {F}
-    raw, _ = _port_matchings(p, transport)
-    results = _port_results(p, resolved_c.connectivity, raw)
+    raw, _ = port_matchings(p, transport)
+    results = port_results(p, resolved_c.connectivity, raw)
     if has_c
         scratch = PruningScratch()
         filtered = similar(results, 0)
         for r in results
-            g_orig = _port_graph(p, r.port_edges)
+            g_orig = port_graph(p, r.port_edges)
             if satisfies_constraints(
                 scratch, g_orig, resolved_c; boundary_vertices=spec.boundary_vertices
             )
@@ -2335,8 +2334,8 @@ Base.@constprop :aggressive function foreach_graph(
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
-    shard_res, shard_mod = _parse_shard(shard)
-    resolved_c, has_c = _resolve_constraints(
+    shard_res, shard_mod = parse_shard(shard)
+    resolved_c, has_c = resolve_constraints(
         connectivity,
         constraints,
         max_multiplicity,
@@ -2346,8 +2345,8 @@ Base.@constprop :aggressive function foreach_graph(
         min_girth,
         max_degree,
     )
-    spec = _build_directed_spec(p, resolved_c, has_c, boundary_vertices)
-    _run_port_transport!(
+    spec = build_directed_spec(p, resolved_c, has_c, boundary_vertices)
+    run_port_transport!(
         f, p, spec, resolved_c, has_c, transport, threads, shard_res, shard_mod
     )
     return nothing
@@ -2438,7 +2437,7 @@ Base.@constprop :aggressive function generate_graphs(
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Vector{GeneratedGraph{ColoredGraph,BigInt}}
     return generate_graphs(
-        _sequence(p),
+        to_degree_sequence(p),
         connectivity;
         constraints,
         max_multiplicity,

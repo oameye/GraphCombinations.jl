@@ -20,18 +20,18 @@ end
 
 function MatchingSigns(p::PortMatching)
     return MatchingSigns(
-        _port_cells(p.problem.source_ports), _port_cells(p.problem.target_ports)
+        port_cells(p.problem.source_ports), port_cells(p.problem.target_ports)
     )
 end
 
-function _port_cells(counts::AbstractMatrix{<:Integer})
+function port_cells(counts::AbstractMatrix{<:Integer})
     return NTuple{2,Int}[
         (v, c) for v in axes(counts, 1) for c in axes(counts, 2) for _ in 1:counts[v, c]
     ]
 end
 
 # Parity of sorting `cells` by canonical vertex rank, then port color.
-function _port_order_sign(cells::Vector{NTuple{2,Int}}, witness::PortRelabeling)::Int
+function port_order_sign(cells::Vector{NTuple{2,Int}}, witness::PortRelabeling)::Int
     sign = 1
     @inbounds for i in eachindex(cells), j in (i + 1):lastindex(cells)
         a = (canonical_rank(witness, cells[i][1]), cells[i][2])
@@ -41,7 +41,7 @@ function _port_order_sign(cells::Vector{NTuple{2,Int}}, witness::PortRelabeling)
     return sign
 end
 
-function _check_port_cells(
+function check_port_cells(
     cells::Vector{NTuple{2,Int}}, counts::AbstractMatrix{<:Integer}, name::String
 )
     listed = zeros(Int, size(counts))
@@ -61,14 +61,14 @@ end
 function initial_weight(
     t::MatchingSigns, raw::ColoredPortState, ::ColoredPortState, witness::PortRelabeling
 )::BigInt
-    _check_port_cells(t.sources, source_port_counts(raw), "sources")
-    _check_port_cells(t.targets, target_port_counts(raw), "targets")
-    return big(_port_order_sign(t.sources, witness) * _port_order_sign(t.targets, witness))
+    check_port_cells(t.sources, source_port_counts(raw), "sources")
+    check_port_cells(t.targets, target_port_counts(raw), "targets")
+    return big(port_order_sign(t.sources, witness) * port_order_sign(t.targets, witness))
 end
 
 # Parity of sorting the free ports, listed by vertex then port color, by canonical vertex rank.
 # Ports of one vertex keep their order, so only pairs of vertices whose ranks are exchanged count.
-function _relabeling_sign(counts::AbstractMatrix{<:Integer}, witness::PortRelabeling)::Int
+function relabeling_sign(counts::AbstractMatrix{<:Integer}, witness::PortRelabeling)::Int
     odd = false
     @inbounds for u in axes(counts, 1)
         isodd(sum(view(counts, u, :))) || continue
@@ -81,7 +81,7 @@ function _relabeling_sign(counts::AbstractMatrix{<:Integer}, witness::PortRelabe
 end
 
 # Number of free ports listed before the port `(vertex, color)`.
-function _ports_before(counts::AbstractMatrix{<:Integer}, vertex::Int, color::Int)::Int
+function ports_before(counts::AbstractMatrix{<:Integer}, vertex::Int, color::Int)::Int
     before = 0
     @inbounds for v in 1:(vertex - 1)
         before += sum(view(counts, v, :))
@@ -109,11 +109,11 @@ function transport_weight(
     sources = source_port_counts(raw_child)
     targets = target_port_counts(raw_child)
     slots =
-        _ports_before(sources, edge.source, edge.source_port_color) +
-        _ports_before(targets, edge.target, edge.target_port_color)
+        ports_before(sources, edge.source, edge.source_port_color) +
+        ports_before(targets, edge.target, edge.target_port_color)
     sign =
         (isodd(slots) ? -1 : 1) *
-        _relabeling_sign(sources, witness) *
-        _relabeling_sign(targets, witness)
+        relabeling_sign(sources, witness) *
+        relabeling_sign(targets, witness)
     return sign * parent_weight
 end

@@ -256,7 +256,7 @@ function AutomorphismScratch()
     )
 end
 
-function _aut_reset!(aut::AutomorphismScratch, n::Int)::Nothing
+function automorphism_reset!(aut::AutomorphismScratch, n::Int)::Nothing
     empty!(aut.factors)
     resize!(aut.orbits, n)
     empty!(aut.gen_offsets)
@@ -279,7 +279,7 @@ function _aut_reset!(aut::AutomorphismScratch, n::Int)::Nothing
     return nothing
 end
 
-@inline function _sparse_perm_hash(
+@inline function sparse_perm_hash(
     dom::AbstractVector{Int32}, img::AbstractVector{Int32}, lo::Int, hi::Int
 )::UInt64
     h = UInt64(0xcbf29ce484222325) ⊻ UInt64(hi - lo + 1)
@@ -287,17 +287,17 @@ end
         pair = (UInt64(UInt32(dom[k])) << 32) | UInt64(UInt32(img[k]))
         h = (h ⊻ pair) * UInt64(0x100000001b3)
     end
-    return _splitmix64(h)
+    return splitmix64(h)
 end
 
 # Zero-allocation in-place sort on `dom[lo:hi]` ascending (carrying `img[lo:hi]`).
-@inline function _sort_sparse_pairs!(
+@inline function sort_sparse_pairs!(
     dom::Vector{Int32}, img::Vector{Int32}, lo::Int, hi::Int
 )::Nothing
-    return heapsort_range!(_PairedSlice(dom, img), lo, hi, _first_less)
+    return heapsort_range!(PairedSlice(dom, img), lo, hi, first_less)
 end
 
-function _aut_rehash!(aut::AutomorphismScratch)::Nothing
+function automorphism_rehash!(aut::AutomorphismScratch)::Nothing
     new_cap = max(2 * length(aut.dedup_slots), 64)
     mask = UInt64(new_cap - 1)
     resize!(aut.dedup_hashes, new_cap)
@@ -315,7 +315,7 @@ function _aut_rehash!(aut::AutomorphismScratch)::Nothing
     @inbounds for gid in 1:ng
         lo = offsets[gid]
         hi = offsets[gid + 1] - 1
-        h = _sparse_perm_hash(dom, img, lo, hi)
+        h = sparse_perm_hash(dom, img, lo, hi)
         slot = Int(h & mask) + 1
         while !iszero(slots[slot])
             slot = (slot & Int(mask)) + 1
@@ -330,11 +330,11 @@ end
 
 # Deduplicates and appends the sparse generator in `aut.tmp_dom[1:s]`, `aut.tmp_img[1:s]`
 # (which must already be sorted by `tmp_dom` ascending with no fixed points).
-function _aut_push_sorted_gen!(aut::AutomorphismScratch, s::Int)::Bool
+function automorphism_push_sorted_generator!(aut::AutomorphismScratch, s::Int)::Bool
     s <= 0 && return false
     tmp_dom = aut.tmp_dom
     tmp_img = aut.tmp_img
-    h = _sparse_perm_hash(tmp_dom, tmp_img, 1, s)
+    h = sparse_perm_hash(tmp_dom, tmp_img, 1, s)
     mask = aut.dedup_mask
     slots = aut.dedup_slots
     hashes = aut.dedup_hashes
@@ -375,12 +375,12 @@ function _aut_push_sorted_gen!(aut::AutomorphismScratch, s::Int)::Bool
     push!(aut.dedup_used, slot)
     aut.dedup_count += 1
     if 2 * aut.dedup_count >= length(slots)
-        _aut_rehash!(aut)
+        automorphism_rehash!(aut)
     end
     return true
 end
 
-function _aut_push_unsorted_gen!(aut::AutomorphismScratch, s::Int)::Bool
+function automorphism_push_unsorted_generator!(aut::AutomorphismScratch, s::Int)::Bool
     s <= 0 && return false
     tmp_dom = aut.tmp_dom
     sorted = true
@@ -390,11 +390,13 @@ function _aut_push_unsorted_gen!(aut::AutomorphismScratch, s::Int)::Bool
             break
         end
     end
-    sorted || _sort_sparse_pairs!(tmp_dom, aut.tmp_img, 1, s)
-    return _aut_push_sorted_gen!(aut, s)
+    sorted || sort_sparse_pairs!(tmp_dom, aut.tmp_img, 1, s)
+    return automorphism_push_sorted_generator!(aut, s)
 end
 
-@inline function _aut_push_transposition!(aut::AutomorphismScratch, a::Int, b::Int)::Bool
+@inline function automorphism_push_transposition!(
+    aut::AutomorphismScratch, a::Int, b::Int
+)::Bool
     a == b && return false
     length(aut.tmp_dom) < 2 && (resize!(aut.tmp_dom, 2); resize!(aut.tmp_img, 2))
     lo, hi = a < b ? (a, b) : (b, a)
@@ -404,10 +406,10 @@ end
         aut.tmp_dom[2] = Int32(hi)
         aut.tmp_img[2] = Int32(lo)
     end
-    return _aut_push_sorted_gen!(aut, 2)
+    return automorphism_push_sorted_generator!(aut, 2)
 end
 
-function _aut_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
+function automorphism_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     orbs = aut.orbits
     resize!(orbs, n)
     @inbounds for v in 1:n
@@ -418,8 +420,8 @@ function _aut_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     @inbounds for k in eachindex(dom)
         u = Int(dom[k])
         v = Int(img[k])
-        a = _find_root(orbs, u)
-        b = _find_root(orbs, v)
+        a = find_root(orbs, u)
+        b = find_root(orbs, v)
         if a < b
             orbs[b] = a
         elseif b < a
@@ -432,7 +434,7 @@ function _aut_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     return nothing
 end
 
-@inline function _aut_view(aut::AutomorphismScratch, n::Int, order::Int)
+@inline function automorphism_view(aut::AutomorphismScratch, n::Int, order::Int)
     return AutomorphismGroup(
         n,
         order,
@@ -446,10 +448,10 @@ end
 
 # Populates `aut` from `general.recorded_*` (filtering to original vertices `1:n` when
 # `total > n`) and copies exact order factors. Returns the reported `Int` order (0 on overflow).
-function _aut_from_general!(
+function automorphism_from_general!(
     aut::AutomorphismScratch, general::DirectedCanonicalizationWorkspace, n::Int, total::Int
 )::Int
-    _aut_reset!(aut, n)
+    automorphism_reset!(aut, n)
     rec_off = general.recorded_offsets
     rec_dom = general.recorded_domain
     rec_img = general.recorded_images
@@ -469,7 +471,7 @@ function _aut_from_general!(
                 tmp_dom[j] = rec_dom[lo + j - 1]
                 tmp_img[j] = rec_img[lo + j - 1]
             end
-            _aut_push_unsorted_gen!(aut, s)
+            automorphism_push_unsorted_generator!(aut, s)
         end
     else
         limit = Int32(n)
@@ -490,11 +492,11 @@ function _aut_from_general!(
                     tmp_img[s] = rec_img[j]
                 end
             end
-            s > 0 && _aut_push_unsorted_gen!(aut, s)
+            s > 0 && automorphism_push_unsorted_generator!(aut, s)
         end
     end
-    _aut_compute_orbits!(aut, n)
-    order = _directed_reported_order(general)
+    automorphism_compute_orbits!(aut, n)
+    order = directed_reported_order(general)
     if iszero(order)
         ofac = general.order_factors
         @inbounds for i in 1:(total + 1)
@@ -507,7 +509,7 @@ end
 
 # Lifts sparsely recorded component generators on `1:local_limit` via `verts[first_v + r - 1]`
 # into `aut`, ignoring auxiliary vertices `> local_limit` (such as bit-layer copies).
-function _aut_push_lifted_recorded!(
+function automorphism_push_lifted_recorded!(
     aut::AutomorphismScratch,
     general::DirectedCanonicalizationWorkspace,
     verts::Vector{Int},
@@ -540,7 +542,7 @@ function _aut_push_lifted_recorded!(
                 tmp_img[s] = Int32(v)
             end
         end
-        s > 0 && _aut_push_unsorted_gen!(aut, s)
+        s > 0 && automorphism_push_unsorted_generator!(aut, s)
     end
     return nothing
 end
@@ -596,7 +598,7 @@ function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
     return result
 end
 
-@inline function _find_edge_entry_index(
+@inline function find_edge_entry_index(
     g::ColoredMultigraph, src::Int, dst::Int, ec::Int
 )::Int
     lo = @inbounds g.offsets[src]
@@ -724,7 +726,7 @@ function edge_orbits(
                 u2 = p[u]
                 v2 = p[v]
                 src2, dst2 = (!D && u2 > v2) ? (v2, u2) : (u2, v2)
-                nxt = _find_edge_entry_index(g, src2, dst2, ec)
+                nxt = find_edge_entry_index(g, src2, dst2, ec)
                 iszero(nxt) && throw(ArgumentError("G does not preserve the edges of g."))
                 if !visited[nxt]
                     visited[nxt] = true
@@ -738,7 +740,7 @@ function edge_orbits(
                     u2 = p[u]
                     v2 = p[v]
                     src2, dst2 = (!D && u2 > v2) ? (v2, u2) : (u2, v2)
-                    nxt = _find_edge_entry_index(g, src2, dst2, ec)
+                    nxt = find_edge_entry_index(g, src2, dst2, ec)
                     iszero(nxt) &&
                         throw(ArgumentError("G does not preserve the edges of g."))
                     if !visited[nxt]
@@ -765,7 +767,7 @@ end
 
 # Exact order of a single sparse permutation (lcm of disjoint cycle lengths), returning
 # `order` (or 0 on Int overflow, with exact prime-power factors in `factors`).
-function _cyclic_sparse_order!(
+function cyclic_sparse_order!(
     factors::Vector{Int}, dom::Vector{Int32}, img::Vector{Int32}, lo::Int, hi::Int
 )::Int
     s = hi - lo + 1
@@ -851,7 +853,7 @@ end
 # Exact Schreier-Sims group order on the active moved points of a CSR generator list,
 # delegating to `bsgs` in `permutation_bsgs.jl`. Populates `factors` (when overflowed) and
 # returns the `Int` order (0 on overflow).
-function _sparse_schreier_sims_order!(
+function sparse_schreier_sims_order!(
     factors::Vector{Int},
     m::Int,
     gen_offsets::Vector{Int},
@@ -949,7 +951,7 @@ function restrict_to(
     end
 
     aut = AutomorphismScratch()
-    _aut_reset!(aut, m)
+    automorphism_reset!(aut, m)
     gen_off = G.gen_offsets
     gen_dom = G.gen_domain
     gen_img = G.gen_images
@@ -982,10 +984,10 @@ function restrict_to(
                 end
             end
         end
-        s > 0 && _aut_push_unsorted_gen!(aut, s)
+        s > 0 && automorphism_push_unsorted_generator!(aut, s)
     end
 
-    _aut_compute_orbits!(aut, m)
+    automorphism_compute_orbits!(aut, m)
     num_proj = length(aut.gen_offsets) - 1
     if !has_outside_motion
         order = G.order
@@ -995,12 +997,12 @@ function restrict_to(
         factors = Int[]
     elseif num_proj == 1
         factors = Int[]
-        order = _cyclic_sparse_order!(
+        order = cyclic_sparse_order!(
             factors, aut.gen_domain, aut.gen_images, 1, length(aut.gen_domain)
         )
     else
         factors = Int[]
-        order = _sparse_schreier_sims_order!(
+        order = sparse_schreier_sims_order!(
             factors, m, aut.gen_offsets, aut.gen_domain, aut.gen_images
         )
     end

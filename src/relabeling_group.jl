@@ -1,8 +1,6 @@
 # --- Generic problem-preserving vertex relabelings ---
 
-function _vertex_color_cells(
-    vertex_colors::Vector{Int}, num_fixed::Int
-)::Vector{Vector{Int}}
+function vertex_color_cells(vertex_colors::Vector{Int}, num_fixed::Int)::Vector{Vector{Int}}
     first_internal = num_fixed + 1
     first_internal > length(vertex_colors) && return Vector{Vector{Int}}()
 
@@ -19,7 +17,7 @@ function _vertex_color_cells(
     return cells
 end
 
-function _collect_problem_relabelings!(
+function collect_problem_relabelings!(
     relabelings::Vector{Vector{Int}},
     preserves::F,
     cells::Vector{Vector{Int}},
@@ -37,15 +35,13 @@ function _collect_problem_relabelings!(
         @inbounds for i in eachindex(cell)
             mapping[cell[i]] = permutation[i]
         end
-        _collect_problem_relabelings!(
-            relabelings, preserves, cells, mapping, cell_index + 1
-        )
-        _next_permutation!(permutation) || break
+        collect_problem_relabelings!(relabelings, preserves, cells, mapping, cell_index + 1)
+        next_permutation!(permutation) || break
     end
     return nothing
 end
 
-function _problem_relabelings(
+function problem_relabelings(
     vertex_colors::Vector{Int}, num_fixed::Int, preserves::F
 )::Vector{Vector{Int}} where {F}
     0 <= num_fixed <= length(vertex_colors) ||
@@ -53,8 +49,8 @@ function _problem_relabelings(
 
     mapping = collect(eachindex(vertex_colors))
     relabelings = Vector{Vector{Int}}()
-    _collect_problem_relabelings!(
-        relabelings, preserves, _vertex_color_cells(vertex_colors, num_fixed), mapping, 1
+    collect_problem_relabelings!(
+        relabelings, preserves, vertex_color_cells(vertex_colors, num_fixed), mapping, 1
     )
     isempty(relabelings) &&
         error("Internal error: problem-preserving relabeling group is empty.")

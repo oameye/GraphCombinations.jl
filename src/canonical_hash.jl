@@ -1,30 +1,30 @@
 # --- Zero-allocation 128-bit canonical hashing and 5-stage isomorphism testing ---
 
-@inline function _hash_fold(h1::UInt64, h2::UInt64, x::UInt64)::Tuple{UInt64,UInt64}
-    h1 = _splitmix64((h1 * 0x9e3779b97f4a7c15) ⊻ x)
-    h2 = _splitmix64((h2 * 0xbf58476d1ce4e5b9) ⊻ (x + 0x94d049bb133111eb))
+@inline function hash_fold(h1::UInt64, h2::UInt64, x::UInt64)::Tuple{UInt64,UInt64}
+    h1 = splitmix64((h1 * 0x9e3779b97f4a7c15) ⊻ x)
+    h2 = splitmix64((h2 * 0xbf58476d1ce4e5b9) ⊻ (x + 0x94d049bb133111eb))
     return (h1, h2)
 end
 
-@inline function _hash_finalize(h1::UInt64, h2::UInt64)::UInt128
-    f1 = _splitmix64(h1 ⊻ bitrotate(h2, 27) ⊻ 0x9e3779b97f4a7c15)
-    f2 = _splitmix64(h2 ⊻ bitrotate(f1, 31) ⊻ 0xbf58476d1ce4e5b9)
+@inline function hash_finalize(h1::UInt64, h2::UInt64)::UInt128
+    f1 = splitmix64(h1 ⊻ bitrotate(h2, 27) ⊻ 0x9e3779b97f4a7c15)
+    f2 = splitmix64(h2 ⊻ bitrotate(f1, 31) ⊻ 0xbf58476d1ce4e5b9)
     return (UInt128(f1) << 64) | UInt128(f2)
 end
 
 # Zero-allocation in-place sort of parallel `(targets, ecolors, mults)` on `lo:hi`
 # ordered by `(target, ecolor)`.
-@inline function _sort_edge_slice!(
+@inline function sort_edge_slice!(
     targets::Vector{Int}, ecolors::Vector{Int}, mults::Vector{Int}, lo::Int, hi::Int
 )::Nothing
-    return heapsort_range!(_TripleSlice(targets, ecolors, mults), lo, hi, _pair_key_less)
+    return heapsort_range!(TripleSlice(targets, ecolors, mults), lo, hi, pair_key_less)
 end
 
-struct _ColorIndexLess
+struct ColorIndexLess
     colors::Vector{Int}
 end
 
-@inline function (lt::_ColorIndexLess)(a::Int, b::Int)::Bool
+@inline function (lt::ColorIndexLess)(a::Int, b::Int)::Bool
     @inbounds return lt.colors[a] < lt.colors[b]
 end
 
@@ -54,17 +54,17 @@ function canonical_hash128!(
 
     h1 = UInt64(0x243f6a8885a308d3)
     h2 = UInt64(0x13198a2e03707344)
-    h1, h2 = _hash_fold(h1, h2, D ? UInt64(1) : UInt64(0))
-    h1, h2 = _hash_fold(h1, h2, UInt64(n))
-    h1, h2 = _hash_fold(h1, h2, UInt64(g.num_edges))
-    h1, h2 = _hash_fold(h1, h2, UInt64(m_distinct))
+    h1, h2 = hash_fold(h1, h2, D ? UInt64(1) : UInt64(0))
+    h1, h2 = hash_fold(h1, h2, UInt64(n))
+    h1, h2 = hash_fold(h1, h2, UInt64(g.num_edges))
+    h1, h2 = hash_fold(h1, h2, UInt64(m_distinct))
 
     gcolors = g.colors
     @inbounds for cu in 1:n
-        h1, h2 = _hash_fold(h1, h2, reinterpret(UInt64, gcolors[perm[cu]]))
+        h1, h2 = hash_fold(h1, h2, reinterpret(UInt64, gcolors[perm[cu]]))
     end
 
-    m_distinct == 0 && return _hash_finalize(h1, h2)
+    m_distinct == 0 && return hash_finalize(h1, h2)
 
     hs = ws.hash
     goff = g.offsets
@@ -81,11 +81,11 @@ function canonical_hash128!(
             lo = goff[u]
             hi = goff[u + 1] - 1
             deg = hi - lo + 1
-            h1, h2 = _hash_fold(h1, h2, UInt64(deg))
+            h1, h2 = hash_fold(h1, h2, UInt64(deg))
             if deg == 1
-                h1, h2 = _hash_fold(h1, h2, UInt64(rank[gtgt[lo]]))
-                h1, h2 = _hash_fold(h1, h2, reinterpret(UInt64, gec[lo]))
-                h1, h2 = _hash_fold(h1, h2, UInt64(gmult[lo]))
+                h1, h2 = hash_fold(h1, h2, UInt64(rank[gtgt[lo]]))
+                h1, h2 = hash_fold(h1, h2, reinterpret(UInt64, gec[lo]))
+                h1, h2 = hash_fold(h1, h2, UInt64(gmult[lo]))
             elseif deg > 1
                 if length(row_t) < deg
                     resize!(row_t, deg)
@@ -98,11 +98,11 @@ function canonical_hash128!(
                     row_ec[k] = gec[idx]
                     row_m[k] = gmult[idx]
                 end
-                _sort_edge_slice!(row_t, row_ec, row_m, 1, deg)
+                sort_edge_slice!(row_t, row_ec, row_m, 1, deg)
                 for k in 1:deg
-                    h1, h2 = _hash_fold(h1, h2, UInt64(row_t[k]))
-                    h1, h2 = _hash_fold(h1, h2, reinterpret(UInt64, row_ec[k]))
-                    h1, h2 = _hash_fold(h1, h2, UInt64(row_m[k]))
+                    h1, h2 = hash_fold(h1, h2, UInt64(row_t[k]))
+                    h1, h2 = hash_fold(h1, h2, reinterpret(UInt64, row_ec[k]))
+                    h1, h2 = hash_fold(h1, h2, UInt64(row_m[k]))
                 end
             end
         end
@@ -161,17 +161,17 @@ function canonical_hash128!(
             lo = row_off[cu]
             hi = row_off[cu + 1] - 1
             deg = hi - lo + 1
-            h1, h2 = _hash_fold(h1, h2, UInt64(deg))
-            deg > 1 && _sort_edge_slice!(row_t, row_ec, row_m, lo, hi)
+            h1, h2 = hash_fold(h1, h2, UInt64(deg))
+            deg > 1 && sort_edge_slice!(row_t, row_ec, row_m, lo, hi)
             for p in lo:hi
-                h1, h2 = _hash_fold(h1, h2, UInt64(row_t[p]))
-                h1, h2 = _hash_fold(h1, h2, reinterpret(UInt64, row_ec[p]))
-                h1, h2 = _hash_fold(h1, h2, UInt64(row_m[p]))
+                h1, h2 = hash_fold(h1, h2, UInt64(row_t[p]))
+                h1, h2 = hash_fold(h1, h2, reinterpret(UInt64, row_ec[p]))
+                h1, h2 = hash_fold(h1, h2, UInt64(row_m[p]))
             end
         end
     end
 
-    return _hash_finalize(h1, h2)
+    return hash_finalize(h1, h2)
 end
 
 function canonical_hash128!(
@@ -186,14 +186,14 @@ function canonical_hash128!(
     b::GraphBuilder{ColoredMultigraph{D}},
     c::Canonicalization,
 )::UInt128 where {D}
-    g_view = _materialize_builder_csr!(ws.builder, b)
+    g_view = materialize_builder_csr!(ws.builder, b)
     return canonical_hash128!(ws, g_view, c)
 end
 
 function canonical_hash128!(
     ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
 )::UInt128 where {D}
-    g_view = _materialize_builder_csr!(ws.builder, b)
+    g_view = materialize_builder_csr!(ws.builder, b)
     return canonical_hash128!(ws, g_view)
 end
 
@@ -223,7 +223,9 @@ end
 
 # --- 5-stage zero-allocation graph isomorphism ---
 
-@inline function _sig_multiset_equal(a::Vector{UInt64}, b::Vector{UInt64}, n::Int)::Bool
+@inline function signature_multiset_equal(
+    a::Vector{UInt64}, b::Vector{UInt64}, n::Int
+)::Bool
     sa = UInt64(0)
     xa = UInt64(0)
     sb = UInt64(0)
@@ -232,14 +234,14 @@ end
         va = a[i]
         vb = b[i]
         sa += va
-        xa ⊻= _splitmix64(va ⊻ 0x9e3779b97f4a7c15)
+        xa ⊻= splitmix64(va ⊻ 0x9e3779b97f4a7c15)
         sb += vb
-        xb ⊻= _splitmix64(vb ⊻ 0x9e3779b97f4a7c15)
+        xb ⊻= splitmix64(vb ⊻ 0x9e3779b97f4a7c15)
     end
     return sa == sb && xa == xb
 end
 
-function _stage1_signatures!(
+function stage1_signatures!(
     sigs::Vector{UInt64},
     out_deg::Vector{Int},
     in_deg::Vector{Int},
@@ -266,21 +268,21 @@ function _stage1_signatures!(
             v = gtgt[idx]
             ec = gec[idx]
             m = gmult[idx]
-            ek = _splitmix64(
-                (reinterpret(UInt64, ec) * 0x9e3779b97f4a7c15) ⊻ _splitmix64(UInt64(m))
+            ek = splitmix64(
+                (reinterpret(UInt64, ec) * 0x9e3779b97f4a7c15) ⊻ splitmix64(UInt64(m))
             )
             esum += ek
-            exor ⊻= _splitmix64(ek ⊻ 0xbf58476d1ce4e5b9)
+            exor ⊻= splitmix64(ek ⊻ 0xbf58476d1ce4e5b9)
             if u == v
                 loop_m[u] += m
                 dist_deg[u] += 1
-                sigs[u] += _splitmix64(ek ⊻ 0x517cc1b727220a95)
+                sigs[u] += splitmix64(ek ⊻ 0x517cc1b727220a95)
             elseif D
                 out_deg[u] += m
                 in_deg[v] += m
                 dist_deg[v] += 1
                 sigs[u] += ek
-                sigs[v] += _splitmix64(ek ⊻ 0x94d049bb133111eb)
+                sigs[v] += splitmix64(ek ⊻ 0x94d049bb133111eb)
             else
                 out_deg[u] += m
                 out_deg[v] += m
@@ -293,19 +295,19 @@ function _stage1_signatures!(
     end
     gcolors = g.colors
     @inbounds for u in 1:n
-        x = _splitmix64(reinterpret(UInt64, gcolors[u]) ⊻ 0x243f6a8885a308d3)
-        x = _splitmix64(x ⊻ (UInt64(loop_m[u]) * 0x9e3779b97f4a7c15))
-        x = _splitmix64(x ⊻ (UInt64(out_deg[u]) * 0xbf58476d1ce4e5b9))
-        x = _splitmix64(x ⊻ (UInt64(in_deg[u]) * 0x94d049bb133111eb))
+        x = splitmix64(reinterpret(UInt64, gcolors[u]) ⊻ 0x243f6a8885a308d3)
+        x = splitmix64(x ⊻ (UInt64(loop_m[u]) * 0x9e3779b97f4a7c15))
+        x = splitmix64(x ⊻ (UInt64(out_deg[u]) * 0xbf58476d1ce4e5b9))
+        x = splitmix64(x ⊻ (UInt64(in_deg[u]) * 0x94d049bb133111eb))
         d_extra = D ? (goff[u + 1] - goff[u]) : dist_deg[u]
-        x = _splitmix64(x ⊻ (UInt64(dist_deg[u]) * 0x517cc1b727220a95))
-        x = _splitmix64(x ⊻ (UInt64(d_extra) * 0x2545f4914f6cdd1d))
-        sigs[u] = _splitmix64(x ⊻ sigs[u])
+        x = splitmix64(x ⊻ (UInt64(dist_deg[u]) * 0x517cc1b727220a95))
+        x = splitmix64(x ⊻ (UInt64(d_extra) * 0x2545f4914f6cdd1d))
+        sigs[u] = splitmix64(x ⊻ sigs[u])
     end
     return (esum, exor)
 end
 
-function _wl_round!(
+function wl_round!(
     sigs::Vector{UInt64}, acc::Vector{UInt64}, g::ColoredMultigraph{D}, n::Int
 )::Nothing where {D}
     @inbounds for u in 1:n
@@ -321,20 +323,20 @@ function _wl_round!(
             v = gtgt[idx]
             ec = gec[idx]
             m = gmult[idx]
-            et = _splitmix64((reinterpret(UInt64, ec) * 0x9e3779b97f4a7c15) ⊻ UInt64(m))
+            et = splitmix64((reinterpret(UInt64, ec) * 0x9e3779b97f4a7c15) ⊻ UInt64(m))
             if u == v
-                acc[u] += _splitmix64(su ⊻ et ⊻ 0x517cc1b727220a95)
+                acc[u] += splitmix64(su ⊻ et ⊻ 0x517cc1b727220a95)
             elseif D
-                acc[u] += _splitmix64(sigs[v] ⊻ et ⊻ 0x9e3779b97f4a7c15)
-                acc[v] += _splitmix64(su ⊻ et ⊻ 0xbf58476d1ce4e5b9)
+                acc[u] += splitmix64(sigs[v] ⊻ et ⊻ 0x9e3779b97f4a7c15)
+                acc[v] += splitmix64(su ⊻ et ⊻ 0xbf58476d1ce4e5b9)
             else
-                acc[u] += _splitmix64(sigs[v] ⊻ et)
-                acc[v] += _splitmix64(su ⊻ et)
+                acc[u] += splitmix64(sigs[v] ⊻ et)
+                acc[v] += splitmix64(su ⊻ et)
             end
         end
     end
     @inbounds for u in 1:n
-        sigs[u] = _splitmix64(sigs[u] ⊻ _splitmix64(acc[u] ⊻ 0x94d049bb133111eb))
+        sigs[u] = splitmix64(sigs[u] ⊻ splitmix64(acc[u] ⊻ 0x94d049bb133111eb))
     end
     return nothing
 end
@@ -342,7 +344,7 @@ end
 # Runs the 5-stage isomorphism pipeline using `ws` with zero warmed allocations.
 # When returning `true` with `need_map = true`, `ws.hash.colors_a[1:n]` holds `phi`
 # where `phi[u]` is the vertex in `h` corresponding to vertex `u` in `g`.
-function _verify_isomorphic!(
+function verify_isomorphic!(
     ws::CanonicalizationWorkspace,
     g::ColoredMultigraph{D},
     h::ColoredMultigraph{D},
@@ -406,8 +408,8 @@ function _verify_isomorphic!(
                 pg[u] = u
                 ph[u] = u
             end
-            heapsort_range!(pg, 1, n, _ColorIndexLess(g.colors))
-            heapsort_range!(ph, 1, n, _ColorIndexLess(h.colors))
+            heapsort_range!(pg, 1, n, ColorIndexLess(g.colors))
+            heapsort_range!(ph, 1, n, ColorIndexLess(h.colors))
             @inbounds for i in 1:n
                 ca[pg[i]] = ph[i]
             end
@@ -424,24 +426,24 @@ function _verify_isomorphic!(
     length(hs.row_mark) < n && resize!(hs.row_mark, n)
     length(hs.row_val) < n && resize!(hs.row_val, n)
 
-    esum_g, exor_g = _stage1_signatures!(
+    esum_g, exor_g = stage1_signatures!(
         da, hs.row_offsets, hs.row_cursor, hs.row_mark, hs.row_val, g, n
     )
-    esum_h, exor_h = _stage1_signatures!(
+    esum_h, exor_h = stage1_signatures!(
         db, hs.row_offsets, hs.row_cursor, hs.row_mark, hs.row_val, h, n
     )
     (esum_g == esum_h && exor_g == exor_h) || return false
-    _sig_multiset_equal(da, db, n) || return false
+    signature_multiset_equal(da, db, n) || return false
 
     # Stage 2: O(n + m) 2-round lightweight 1-WL signature short-circuit.
     length(hs.row_keys) < n && resize!(hs.row_keys, n)
-    _wl_round!(da, hs.row_keys, g, n)
-    _wl_round!(db, hs.row_keys, h, n)
-    _sig_multiset_equal(da, db, n) || return false
+    wl_round!(da, hs.row_keys, g, n)
+    wl_round!(db, hs.row_keys, h, n)
+    signature_multiset_equal(da, db, n) || return false
 
-    _wl_round!(da, hs.row_keys, g, n)
-    _wl_round!(db, hs.row_keys, h, n)
-    _sig_multiset_equal(da, db, n) || return false
+    wl_round!(da, hs.row_keys, g, n)
+    wl_round!(db, hs.row_keys, h, n)
+    signature_multiset_equal(da, db, n) || return false
 
     # Stage 3: Single-workspace canonicalization and group-order match.
     cg = canonicalize!(ws, g)
@@ -538,7 +540,7 @@ See also [`is_isomorphic`](@ref), [`isomorphism!`](@ref), [`CanonicalizationWork
 function is_isomorphic!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
 )::Bool where {D}
-    return _verify_isomorphic!(ws, g, h, false)
+    return verify_isomorphic!(ws, g, h, false)
 end
 
 function is_isomorphic!(
@@ -581,7 +583,7 @@ function isomorphism!(
     g::ColoredMultigraph{D},
     h::ColoredMultigraph{D},
 )::Bool where {D}
-    _verify_isomorphic!(ws, g, h, true) || return false
+    verify_isomorphic!(ws, g, h, true) || return false
     n = num_vertices(g)
     length(out) != n && resize!(out, n)
     phi = ws.hash.colors_a
@@ -600,7 +602,7 @@ end
 function isomorphism!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
 )::Vector{Int} where {D}
-    _verify_isomorphic!(ws, g, h, true) || return Int[]
+    verify_isomorphic!(ws, g, h, true) || return Int[]
     n = num_vertices(g)
     out = Vector{Int}(undef, n)
     phi = ws.hash.colors_a

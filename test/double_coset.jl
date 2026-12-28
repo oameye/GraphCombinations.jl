@@ -354,7 +354,7 @@ end
         push!(
             get!(dc_classes, c, Tuple{ColoredDiGraph,Int8,Int8}[]), (dg, dc_sgn, wick_sgn)
         )
-        GraphCombinations._next_permutation!(sigma) || break
+        GraphCombinations.next_permutation!(sigma) || break
     end
 
     # Every double-coset class matches a unique canonical digraph and its MatchingSigns total!

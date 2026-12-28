@@ -1,13 +1,13 @@
-struct _ReadOnlyArray{T,N,A<:AbstractArray{T,N}} <: AbstractArray{T,N}
-    _parent::A
+struct ReadOnlyArray{T,N,A<:AbstractArray{T,N}} <: AbstractArray{T,N}
+    data::A
 end
 
-Base.size(array::_ReadOnlyArray) = size(array._parent)
-Base.axes(array::_ReadOnlyArray) = axes(array._parent)
-Base.IndexStyle(::Type{<:_ReadOnlyArray{T,N,A}}) where {T,N,A} = Base.IndexStyle(A)
-@inline Base.getindex(array::_ReadOnlyArray, i::Int) = getindex(array._parent, i)
-@inline Base.getindex(array::_ReadOnlyArray, indices::Vararg{Int}) =
-    getindex(array._parent, indices...)
+Base.size(array::ReadOnlyArray) = size(array.data)
+Base.axes(array::ReadOnlyArray) = axes(array.data)
+Base.IndexStyle(::Type{<:ReadOnlyArray{T,N,A}}) where {T,N,A} = Base.IndexStyle(A)
+@inline Base.getindex(array::ReadOnlyArray, i::Int) = getindex(array.data, i)
+@inline Base.getindex(array::ReadOnlyArray, indices::Vararg{Int}) =
+    getindex(array.data, indices...)
 
 """
     ColoredPortState
@@ -18,7 +18,7 @@ Read it with [`port_edges`](@ref), [`source_port_counts`](@ref) and [`target_por
 the views cannot mutate the traversal's arrays.
 """
 struct ColoredPortState
-    _state::_PortMatchingState
+    state::PortMatchingState
 end
 
 function ColoredPortState(
@@ -27,7 +27,7 @@ function ColoredPortState(
     target_ports::AbstractMatrix{<:Integer},
 )::ColoredPortState
     return ColoredPortState(
-        _PortMatchingState(
+        PortMatchingState(
             collect(ColoredPortEdge, edges),
             Matrix{Int}(source_ports),
             Matrix{Int}(target_ports),
@@ -41,7 +41,7 @@ end
 Return a read-only view of the placed [`ColoredPortEdge`](@ref)s of the partial port matching
 `state`.
 """
-port_edges(state::ColoredPortState) = _ReadOnlyArray(state._state.edges)
+port_edges(state::ColoredPortState) = ReadOnlyArray(state.state.edges)
 
 """
     source_port_counts(state)
@@ -49,7 +49,7 @@ port_edges(state::ColoredPortState) = _ReadOnlyArray(state._state.edges)
 Return a read-only view of the free source ports of the partial port matching `state`, one row per
 vertex and one column per source port color.
 """
-source_port_counts(state::ColoredPortState) = _ReadOnlyArray(state._state.source_ports)
+source_port_counts(state::ColoredPortState) = ReadOnlyArray(state.state.source_ports)
 
 """
     target_port_counts(state)
@@ -57,7 +57,7 @@ source_port_counts(state::ColoredPortState) = _ReadOnlyArray(state._state.source
 Return a read-only view of the free target ports of the partial port matching `state`, one row per
 vertex and one column per target port color.
 """
-target_port_counts(state::ColoredPortState) = _ReadOnlyArray(state._state.target_ports)
+target_port_counts(state::ColoredPortState) = ReadOnlyArray(state.state.target_ports)
 
 """
     PortRelabeling
@@ -68,17 +68,17 @@ Read it with [`canonical_rank`](@ref) and [`canonical_permutation`](@ref). Fixed
 themselves.
 """
 struct PortRelabeling
-    vertex_map::_ReadOnlyArray{Int,1,Vector{Int}}
-    inverse::_ReadOnlyArray{Int,1,Vector{Int}}
+    vertex_map::ReadOnlyArray{Int,1,Vector{Int}}
+    inverse::ReadOnlyArray{Int,1,Vector{Int}}
 end
 
 function PortRelabeling(vertex_map::AbstractVector{<:Integer})
     map = collect(Int, vertex_map)
-    return PortRelabeling(_ReadOnlyArray(map), _ReadOnlyArray(invperm(map)))
+    return PortRelabeling(ReadOnlyArray(map), ReadOnlyArray(invperm(map)))
 end
 
-@inline _port_relabeling_view(vertex_map::Vector{Int}, inverse::Vector{Int}) =
-    PortRelabeling(_ReadOnlyArray(vertex_map), _ReadOnlyArray(inverse))
+@inline port_relabeling_view(vertex_map::Vector{Int}, inverse::Vector{Int}) =
+    PortRelabeling(ReadOnlyArray(vertex_map), ReadOnlyArray(inverse))
 
 """
     PortGenerationStats
@@ -100,7 +100,7 @@ struct PortGenerationStats
     pruned_transitions::Int
 end
 
-function PortGenerationStats(stats::_PrunedPortGenerationStats)
+function PortGenerationStats(stats::PrunedPortGenerationStats)
     return PortGenerationStats(
         stats.automorphisms,
         stats.layer_states,

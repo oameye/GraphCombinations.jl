@@ -56,7 +56,7 @@ mutable struct TwinScratch
     levels::Vector{TwinLevel}
 end
 
-@inline function _ensure_twin_level!(tw::TwinScratch, depth::Int)::TwinLevel
+@inline function ensure_twin_level!(tw::TwinScratch, depth::Int)::TwinLevel
     while length(tw.levels) < depth
         push!(tw.levels, TwinLevel())
     end
@@ -68,7 +68,7 @@ end
 # Twin-rich graphs (wreaths, complete multipartite graphs, Miyazaki gadgets) have 1..3
 # distinct degrees, whereas random sparse graphs have many distinct degrees and skip twin
 # hashing and quotient construction completely.
-function _has_low_degree_diversity!(
+function has_low_degree_diversity!(
     tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
 )::Bool where {D}
     offsets = g.offsets
@@ -149,14 +149,14 @@ function TwinScratch()
     )
 end
 
-struct _TwinClassLess
+struct TwinClassLess
     color::Vector{Int}
     size::Vector{Int}
     kind::Vector{UInt8}
     loop::Vector{UInt8}
 end
 
-@inline function (lt::_TwinClassLess)(a::Int, b::Int)::Bool
+@inline function (lt::TwinClassLess)(a::Int, b::Int)::Bool
     @inbounds begin
         ca, cb = lt.color[a], lt.color[b]
         ca != cb && return ca < cb
@@ -168,7 +168,7 @@ end
     end
 end
 
-@inline function _twin_sig_hash(
+@inline function twin_signature_hash(
     colors::Vector{Int},
     has_loop::Vector{UInt8},
     out_xor::Vector{UInt64},
@@ -180,18 +180,18 @@ end
 )::UInt64 where {IS_TRUE}
     @inbounds begin
         ku = IS_TRUE ? vhash[u] : UInt64(0)
-        h = _splitmix64(
+        h = splitmix64(
             (out_xor[u] ⊻ ku) ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
         )
         if directed
-            h ⊻= _splitmix64((in_xor[u] ⊻ ku) ⊻ 0xbf58476d1ce4e5b9)
+            h ⊻= splitmix64((in_xor[u] ⊻ ku) ⊻ 0xbf58476d1ce4e5b9)
         end
         return h
     end
 end
 
-function _twin_build_full_adj!(
+function twin_build_full_adjacency!(
     tw::TwinScratch, offsets::Vector{Int}, targets::Vector{Int}, n::Int, directed::Bool
 )::Nothing
     out_off = tw.adj_out_offsets
@@ -284,7 +284,7 @@ function _twin_build_full_adj!(
     return nothing
 end
 
-@inline function _twin_next_stamp_block!(tw::TwinScratch, n::Int, count::Int)::Int
+@inline function twin_next_stamp_block!(tw::TwinScratch, n::Int, count::Int)::Int
     s = tw.stamp_val + 1
     if s <= 0 || s > typemax(Int) - count - 8
         fill!(tw.stamp, 0)
@@ -294,11 +294,11 @@ end
     return s
 end
 
-@inline function _twin_next_stamp!(tw::TwinScratch, n::Int)::Int
-    return _twin_next_stamp_block!(tw, n, 1)
+@inline function twin_next_stamp!(tw::TwinScratch, n::Int)::Int
+    return twin_next_stamp_block!(tw, n, 1)
 end
 
-@inline function _twin_verify_adj_list(
+@inline function twin_verify_adjacency_list(
     adj_off::Vector{Int},
     adj_t::Vector{Int},
     stamp::Vector{Int},
@@ -344,7 +344,7 @@ end
     end
 end
 
-@noinline function _verify_twin(
+@noinline function verify_twin(
     tw::TwinScratch,
     u::Int,
     v::Int,
@@ -367,7 +367,7 @@ end
             sv == s_out && return false
         end
     end
-    _twin_verify_adj_list(
+    twin_verify_adjacency_list(
         tw.adj_out_offsets,
         tw.adj_out_targets,
         stamp,
@@ -380,7 +380,7 @@ end
         Val(IS_TRUE),
     ) || return false
     if directed
-        _twin_verify_adj_list(
+        twin_verify_adjacency_list(
             tw.adj_in_offsets,
             tw.adj_in_targets,
             stamp,
@@ -396,7 +396,7 @@ end
     return true
 end
 
-function _detect_twins_pass!(
+function detect_twins_pass!(
     tw::TwinScratch,
     colors::Vector{Int},
     offsets::Vector{Int},
@@ -421,7 +421,7 @@ function _detect_twins_pass!(
     has_cand = false
     @inbounds for u in 1:n
         (IS_TRUE && adj_built && !iszero(v_class[u])) && continue
-        h = _twin_sig_hash(
+        h = twin_signature_hash(
             colors, has_loop, out_xor, in_xor, vhash, u, directed, Val(IS_TRUE)
         )
         slot = Int(h & ht_mask) + 1
@@ -452,7 +452,7 @@ function _detect_twins_pass!(
     has_cand || return (adj_built, q)
 
     if !adj_built
-        _twin_build_full_adj!(tw, offsets, targets, n, directed)
+        twin_build_full_adjacency!(tw, offsets, targets, n, directed)
         adj_built = true
         resize!(v_class, n)
         fill!(view(v_class, 1:n), 0)
@@ -497,7 +497,7 @@ function _detect_twins_pass!(
                     w = ht_next[w]
                 end
                 if any_match
-                    s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
+                    s_out = twin_next_stamp_block!(tw, n, directed ? 3 : 1)
                     lo = out_off[u]
                     hi = out_off[u + 1] - 1
                     deg_u_out = hi - lo + 1
@@ -526,7 +526,7 @@ function _detect_twins_pass!(
                             has_loop[w] == lu &&
                             (out_xor[w] ⊻ kw) == oxu &&
                             (!directed || (in_xor[w] ⊻ kw) == ixu) &&
-                            _verify_twin(
+                            verify_twin(
                                 tw,
                                 u,
                                 w,
@@ -559,13 +559,13 @@ end
 
 # Detects exact true/false twin equivalence classes in O(n + m).
 # Returns `q` (`1 <= q <= n`). When `q == n`, no non-trivial twin classes exist.
-@inline function _detect_twins!(
+@inline function detect_twins!(
     tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
 )::Int where {D}
-    return _detect_twins!(tw, g.colors, g.offsets, g.targets, n, D)
+    return detect_twins!(tw, g.colors, g.offsets, g.targets, n, D)
 end
 
-@noinline function _detect_twins!(
+@noinline function detect_twins!(
     tw::TwinScratch,
     colors::Vector{Int},
     offsets::Vector{Int},
@@ -587,7 +587,7 @@ end
         fill!(view(in_xor, 1:n), UInt64(0))
     end
     @inbounds for u in 1:n
-        vhash[u] = _splitmix64(UInt64(u))
+        vhash[u] = splitmix64(UInt64(u))
     end
 
     if !directed
@@ -631,10 +631,10 @@ end
     resize!(tw.ht_head, ht_size)
     resize!(tw.ht_next, n)
 
-    adj_built, q = _detect_twins_pass!(
+    adj_built, q = detect_twins_pass!(
         tw, colors, offsets, targets, n, directed, ht_size, ht_mask, false, 0, Val(false)
     )
-    adj_built, q = _detect_twins_pass!(
+    adj_built, q = detect_twins_pass!(
         tw, colors, offsets, targets, n, directed, ht_size, ht_mask, adj_built, q, Val(true)
     )
 
@@ -688,7 +688,7 @@ end
     return q
 end
 
-function _build_twin_quotient!(
+function build_twin_quotient!(
     tw::TwinScratch, ::Val{D}, q::Int
 )::ColoredMultigraph{D} where {D}
     order = tw.class_order
@@ -696,7 +696,7 @@ function _build_twin_quotient!(
     @inbounds for c in 1:q
         order[c] = c
     end
-    lt = _TwinClassLess(tw.class_color, tw.class_size, tw.class_type, tw.class_loop)
+    lt = TwinClassLess(tw.class_color, tw.class_size, tw.class_type, tw.class_loop)
     heapsort_range!(order, 1, q, lt)
 
     q_colors = tw.q_colors
@@ -727,7 +727,7 @@ function _build_twin_quotient!(
     @inbounds for c in 1:q
         q_offsets[c] = length(q_targets) + 1
         u = tw.class_rep[c]
-        s = _twin_next_stamp!(tw, q)
+        s = twin_next_stamp!(tw, q)
         stamp[c] = s
         row_start = length(q_targets) + 1
         for idx in out_off[u]:(out_off[u + 1] - 1)

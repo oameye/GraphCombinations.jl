@@ -2,7 +2,7 @@
 
 # Reusable open-addressed table interning contiguous sorted `(edge_color, multiplicity)`
 # runs and ranking all distinct signatures in canonical lexicographic order `1:count`.
-mutable struct _SigTable
+mutable struct SignatureTable
     offsets::Vector{Int}
     colors::Vector{Int}
     mults::Vector{Int}
@@ -16,13 +16,13 @@ mutable struct _SigTable
     raw_to_canon::Vector{Int}
 end
 
-function _SigTable()
-    return _SigTable(
+function SignatureTable()
+    return SignatureTable(
         Int[1], Int[], Int[], Int[], UInt64[], Int[], UInt64(0), false, 0, Int[], Int[]
     )
 end
 
-@inline function _sig_reset!(t::_SigTable)::Nothing
+@inline function signature_reset!(t::SignatureTable)::Nothing
     iszero(t.count) && return nothing
     empty!(t.offsets)
     push!(t.offsets, 1)
@@ -40,16 +40,18 @@ end
     return nothing
 end
 
-@inline function _sig_hash(ec::Vector{Int}, mult::Vector{Int}, lo::Int, hi::Int)::UInt64
+@inline function signature_hash(
+    ec::Vector{Int}, mult::Vector{Int}, lo::Int, hi::Int
+)::UInt64
     h = UInt64(0xcbf29ce484222325) ⊻ UInt64(hi - lo + 1)
     @inbounds for k in lo:hi
         h = (h ⊻ reinterpret(UInt64, ec[k])) * UInt64(0x100000001b3)
         h = (h ⊻ reinterpret(UInt64, mult[k])) * UInt64(0x100000001b3)
     end
-    return _splitmix64(h)
+    return splitmix64(h)
 end
 
-function _sig_rehash!(t::_SigTable)::Nothing
+function signature_rehash!(t::SignatureTable)::Nothing
     new_cap = max(2 * length(t.ht_slots), 64)
     mask = UInt64(new_cap - 1)
     resize!(t.ht_slots, new_cap)
@@ -67,7 +69,7 @@ function _sig_rehash!(t::_SigTable)::Nothing
     @inbounds for id in 1:(t.count)
         lo = offsets[id]
         hi = offsets[id + 1] - 1
-        h = _sig_hash(colors, mults, lo, hi)
+        h = signature_hash(colors, mults, lo, hi)
         slot = Int(h & mask) + 1
         while !iszero(slots[slot])
             slot = (slot & Int(mask)) + 1
@@ -79,7 +81,7 @@ function _sig_rehash!(t::_SigTable)::Nothing
     return nothing
 end
 
-function _sig_activate_ht!(t::_SigTable)::Nothing
+function signature_activate_hash_table!(t::SignatureTable)::Nothing
     if isempty(t.ht_slots)
         resize!(t.ht_slots, 64)
         resize!(t.ht_hashes, 64)
@@ -97,7 +99,7 @@ function _sig_activate_ht!(t::_SigTable)::Nothing
     @inbounds for id in 1:(t.count)
         lo = offsets[id]
         hi = offsets[id + 1] - 1
-        h = _sig_hash(colors, mults, lo, hi)
+        h = signature_hash(colors, mults, lo, hi)
         slot = Int(h & mask) + 1
         while !iszero(slots[slot])
             slot = (slot & Int(mask)) + 1
@@ -109,8 +111,8 @@ function _sig_activate_ht!(t::_SigTable)::Nothing
     return nothing
 end
 
-function _sig_intern!(
-    t::_SigTable, g_ec::Vector{Int}, g_mult::Vector{Int}, lo::Int, hi::Int
+function signature_intern!(
+    t::SignatureTable, g_ec::Vector{Int}, g_mult::Vector{Int}, lo::Int, hi::Int
 )::Int
     len = hi - lo + 1
     offsets = t.offsets
@@ -151,10 +153,10 @@ function _sig_intern!(
         push!(offsets, old_len + len + 1)
         id = cnt + 1
         t.count = id
-        id == 8 && _sig_activate_ht!(t)
+        id == 8 && signature_activate_hash_table!(t)
         return id
     end
-    h = _sig_hash(g_ec, g_mult, lo, hi)
+    h = signature_hash(g_ec, g_mult, lo, hi)
     mask = t.ht_mask
     slots = t.ht_slots
     hashes = t.ht_hashes
@@ -192,18 +194,18 @@ function _sig_intern!(
     @inbounds hashes[slot] = h
     push!(t.ht_used, slot)
     if 2 * id >= length(slots)
-        _sig_rehash!(t)
+        signature_rehash!(t)
     end
     return id
 end
 
-struct _SigLess
+struct SignatureLess
     offsets::Vector{Int}
     colors::Vector{Int}
     mults::Vector{Int}
 end
 
-@inline function (lt::_SigLess)(a::Int, b::Int)::Bool
+@inline function (lt::SignatureLess)(a::Int, b::Int)::Bool
     @inbounds begin
         oa = lt.offsets[a]
         ob = lt.offsets[b]
@@ -222,7 +224,7 @@ end
     end
 end
 
-function _sig_canonicalize!(t::_SigTable)::Int
+function signature_canonicalize!(t::SignatureTable)::Int
     L = t.count
     L == 0 && return 0
     resize!(t.order, L)
@@ -236,7 +238,7 @@ function _sig_canonicalize!(t::_SigTable)::Int
     @inbounds for i in 1:L
         order[i] = i
     end
-    heapsort_range!(order, 1, L, _SigLess(t.offsets, t.colors, t.mults))
+    heapsort_range!(order, 1, L, SignatureLess(t.offsets, t.colors, t.mults))
     raw_to_canon = t.raw_to_canon
     @inbounds for rank in 1:L
         raw_to_canon[order[rank]] = rank
@@ -244,12 +246,12 @@ function _sig_canonicalize!(t::_SigTable)::Int
     return L
 end
 
-struct _VColorLoopLess
+struct VertexColorLoopLess
     vcolors::Vector{Int}
     loops::Vector{Int}
 end
 
-@inline function (lt::_VColorLoopLess)(a::Int, b::Int)::Bool
+@inline function (lt::VertexColorLoopLess)(a::Int, b::Int)::Bool
     @inbounds begin
         ca = lt.vcolors[a]
         cb = lt.vcolors[b]
@@ -264,8 +266,8 @@ end
 # - canonical non-loop edge bundle IDs `edge_id[1:num_edges] in 1:num_bundles`, sorted by
 #   `(edge_src, edge_dst)` with strictly unique pairs (and `edge_src < edge_dst` when `!D`).
 mutable struct EdgeBundleScratch
-    edge_sigs::_SigTable
-    loop_sigs::_SigTable
+    edge_sigs::SignatureTable
+    loop_sigs::SignatureTable
     edge_src::Vector{Int}
     edge_dst::Vector{Int}
     edge_id::Vector{Int}
@@ -282,8 +284,8 @@ end
 
 function EdgeBundleScratch()
     return EdgeBundleScratch(
-        _SigTable(),
-        _SigTable(),
+        SignatureTable(),
+        SignatureTable(),
         Int[],
         Int[],
         Int[],
@@ -299,8 +301,8 @@ function EdgeBundleScratch()
     )
 end
 
-function _bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
-    L = _sig_canonicalize!(eb.edge_sigs)
+function bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
+    L = signature_canonicalize!(eb.edge_sigs)
     ne = length(eb.edge_id)
     if L > 1
         raw_to_canon = eb.edge_sigs.raw_to_canon
@@ -309,7 +311,7 @@ function _bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
             eid[e] = raw_to_canon[eid[e]]
         end
     end
-    L_loop = _sig_canonicalize!(eb.loop_sigs)
+    L_loop = signature_canonicalize!(eb.loop_sigs)
     v_loop = eb.v_loop
     if L_loop > 0
         lmap = eb.loop_sigs.raw_to_canon
@@ -343,7 +345,7 @@ function _bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
         @inbounds for i in 1:n
             v_order[i] = i
         end
-        heapsort_range!(v_order, 1, n, _VColorLoopLess(vcolors, v_loop))
+        heapsort_range!(v_order, 1, n, VertexColorLoopLess(vcolors, v_loop))
         rank = 0
         prev_c = 0
         prev_l = -1
@@ -366,11 +368,11 @@ function _bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
     return nothing
 end
 
-function _bundle_load_graph!(
+function bundle_load_graph!(
     eb::EdgeBundleScratch, g::ColoredMultigraph{D}, n::Int
 )::Nothing where {D}
-    _sig_reset!(eb.edge_sigs)
-    _sig_reset!(eb.loop_sigs)
+    signature_reset!(eb.edge_sigs)
+    signature_reset!(eb.loop_sigs)
     empty!(eb.edge_src)
     empty!(eb.edge_dst)
     empty!(eb.edge_id)
@@ -399,9 +401,9 @@ function _bundle_load_graph!(
                 run_hi += 1
             end
             if v == u
-                v_loop[u] = _sig_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
+                v_loop[u] = signature_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
             else
-                raw_id = _sig_intern!(eb.edge_sigs, ec, mults, idx, run_hi)
+                raw_id = signature_intern!(eb.edge_sigs, ec, mults, idx, run_hi)
                 push!(esrc, u)
                 push!(edst, v)
                 push!(eid, raw_id)
@@ -409,11 +411,11 @@ function _bundle_load_graph!(
             idx = run_hi + 1
         end
     end
-    _bundle_finalize!(eb, n)
+    bundle_finalize!(eb, n)
     return nothing
 end
 
-function _bundle_load_component!(
+function bundle_load_component!(
     eb::EdgeBundleScratch,
     g::ColoredMultigraph{D},
     verts::Vector{Int},
@@ -421,8 +423,8 @@ function _bundle_load_component!(
     sz::Int,
     local_index::Vector{Int},
 )::Nothing where {D}
-    _sig_reset!(eb.edge_sigs)
-    _sig_reset!(eb.loop_sigs)
+    signature_reset!(eb.edge_sigs)
+    signature_reset!(eb.loop_sigs)
     empty!(eb.edge_src)
     empty!(eb.edge_dst)
     empty!(eb.edge_id)
@@ -453,9 +455,9 @@ function _bundle_load_component!(
             end
             lv = local_index[v]
             if lv == i
-                v_loop[i] = _sig_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
+                v_loop[i] = signature_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
             else
-                raw_id = _sig_intern!(eb.edge_sigs, ec, mults, idx, run_hi)
+                raw_id = signature_intern!(eb.edge_sigs, ec, mults, idx, run_hi)
                 push!(esrc, i)
                 push!(edst, lv)
                 push!(eid, raw_id)
@@ -463,19 +465,19 @@ function _bundle_load_component!(
             idx = run_hi + 1
         end
     end
-    _bundle_finalize!(eb, sz)
+    bundle_finalize!(eb, sz)
     return nothing
 end
 
 # Tier 1: Direct McKay-Piperno `b = ceil(log2(L + 1))` bit-layering from `EdgeBundleScratch`
 # into `PackedRefinementScratch{N,W,I}` with 0 B warmed allocations and overflow-safe colors.
-function _pb_load_layered!(
+function packed_load_layered!(
     p::PackedRefinementScratch{N,W,I}, eb::EdgeBundleScratch, directed::Bool, n::Int, b::Int
 )::Nothing where {N,W,I<:Unsigned}
     N_layered = b * n
     out_rows = p.out_rows
     in_rows = p.in_rows
-    z = _pb_zero(W)
+    z = packed_zero(W)
     @inbounds for x in 1:N_layered
         out_rows[x] = z
     end
@@ -484,8 +486,8 @@ function _pb_load_layered!(
             in_rows[x] = z
         end
     end
-    out_v = _pb_word_view(out_rows)
-    in_v = _pb_word_view(in_rows)
+    out_v = packed_word_view(out_rows)
+    in_v = packed_word_view(in_rows)
 
     # Vertical cliques coupling all `b` layer copies of each original vertex `v in 1:n`.
     if b >= 2
@@ -500,11 +502,11 @@ function _pb_load_layered!(
                     u2_0 = u2 - 1
                     u2_w = u2_0 >> 6
                     u2_t = u2_0 & 63
-                    _pb_or_word_bit!(out_v, u1, u2_w, u2_t, Val(N))
-                    _pb_or_word_bit!(out_v, u2, u1_w, u1_t, Val(N))
+                    packed_or_word_bit!(out_v, u1, u2_w, u2_t, Val(N))
+                    packed_or_word_bit!(out_v, u2, u1_w, u1_t, Val(N))
                     if directed
-                        _pb_or_word_bit!(in_v, u1, u2_w, u2_t, Val(N))
-                        _pb_or_word_bit!(in_v, u2, u1_w, u1_t, Val(N))
+                        packed_or_word_bit!(in_v, u1, u2_w, u2_t, Val(N))
+                        packed_or_word_bit!(in_v, u2, u1_w, u1_t, Val(N))
                     end
                 end
             end
@@ -526,12 +528,12 @@ function _pb_load_layered!(
             ju = j * n + u
             jv = j * n + v
             jv0 = jv - 1
-            _pb_or_word_bit!(out_v, ju, jv0 >> 6, jv0 & 63, Val(N))
+            packed_or_word_bit!(out_v, ju, jv0 >> 6, jv0 & 63, Val(N))
             ju0 = ju - 1
             if !directed
-                _pb_or_word_bit!(out_v, jv, ju0 >> 6, ju0 & 63, Val(N))
+                packed_or_word_bit!(out_v, jv, ju0 >> 6, ju0 & 63, Val(N))
             else
-                _pb_or_word_bit!(in_v, jv, ju0 >> 6, ju0 & 63, Val(N))
+                packed_or_word_bit!(in_v, jv, ju0 >> 6, ju0 & 63, Val(N))
             end
         end
     end
@@ -539,7 +541,7 @@ function _pb_load_layered!(
     max_deg = 0
     sym = true
     @inbounds for x in 1:N_layered
-        d = _pb_popcnt(out_rows[x])
+        d = packed_popcount(out_rows[x])
         d > max_deg && (max_deg = d)
         if directed && sym && out_rows[x] != in_rows[x]
             sym = false
@@ -566,7 +568,7 @@ function _pb_load_layered!(
 end
 
 # Tier 2: Loads `DirectedSparseRows` directly from `EdgeBundleScratch` with zero vertex blowup.
-function _directed_rows_from_bundles!(
+function directed_rows_from_bundles!(
     rows::DirectedSparseRows,
     cursor::Vector{Int},
     eb::EdgeBundleScratch,
@@ -607,7 +609,7 @@ function _directed_rows_from_bundles!(
                 out_targets[sv] = u
                 cursor[v] = sv + 1
             end
-            _directed_rows_complete!(
+            directed_rows_complete!(
                 rows, cursor, false, true; copy_in=false, known_simple=true
             )
         else
@@ -626,7 +628,7 @@ function _directed_rows_from_bundles!(
                 out_weights[sv] = w
                 cursor[v] = sv + 1
             end
-            _directed_rows_complete_colored!(rows, cursor, true, L)
+            directed_rows_complete_colored!(rows, cursor, true, L)
         end
     else
         length(rows.out_targets) < ne && resize!(rows.out_targets, ne)
@@ -660,9 +662,9 @@ function _directed_rows_from_bundles!(
             out_offsets[pos_u] = ne + 1
         end
         if L <= 1
-            _directed_rows_complete!(rows, cursor, false, false; known_simple=true)
+            directed_rows_complete!(rows, cursor, false, false; known_simple=true)
         else
-            _directed_rows_complete_colored!(rows, cursor, false, L)
+            directed_rows_complete_colored!(rows, cursor, false, L)
         end
     end
     return nothing
@@ -686,16 +688,16 @@ end
 
 # In-place zero-allocation sort of `(targets[lo:hi], ec[lo:hi])` ascending
 # lexicographically by `(target, edge_color)`.
-@inline function _sort_dst_ec_pairs!(
+@inline function sort_destination_edge_color_pairs!(
     targets::Vector{Int}, ec::Vector{Int}, lo::Int, hi::Int
 )::Nothing
-    return heapsort_range!(_PairedSlice(targets, ec), lo, hi, _pair_key_less)
+    return heapsort_range!(PairedSlice(targets, ec), lo, hi, pair_key_less)
 end
 
 # Materializes `b::GraphBuilder{ColoredMultigraph{D}}` into a canonical CSR view backed by
 # `bs` with 0 B warmed allocations. The returned `ColoredMultigraph{D}` is bit-for-bit
 # identical to `ColoredMultigraph{D}(b)`.
-function _materialize_builder_csr!(
+function materialize_builder_csr!(
     bs::BuilderScratch, b::GraphBuilder{ColoredMultigraph{D}}
 )::ColoredMultigraph{D} where {D}
     n = length(b.colors)
@@ -763,7 +765,7 @@ function _materialize_builder_csr!(
                 tmp_c[lo], tmp_c[hi] = tmp_c[hi], tmp_c[lo]
             end
         elseif hi > lo + 1
-            _sort_dst_ec_pairs!(tmp_t, tmp_c, lo, hi)
+            sort_destination_edge_color_pairs!(tmp_t, tmp_c, lo, hi)
         end
         last_t = tmp_t[lo]
         last_c = tmp_c[lo]
