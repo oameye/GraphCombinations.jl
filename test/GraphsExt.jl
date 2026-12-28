@@ -168,6 +168,57 @@ end
     @test_throws ArgumentError canonicalize(pet, [1, 2])
     @test_throws ArgumentError is_isomorphic(pet, [1, 2], pet, ones(Int, 10))
 
+    # Mixed-directedness SimpleGraph vs SimpleDiGraph returns false / nothing with 0 B warmed.
+    ws_mix = CanonicalizationWorkspace()
+    for (ug, dg) in (
+        (Graphs.SimpleGraph(0), Graphs.SimpleDiGraph(0)),
+        (Graphs.SimpleGraph(1), Graphs.SimpleDiGraph(1)),
+        (Graphs.cycle_graph(4), Graphs.cycle_digraph(4)),
+    )
+        n_mix = Int(Graphs.nv(ug))
+        c_mix = ones(Int, n_mix)
+        out_mix = Vector{Int}(undef, n_mix)
+        @test !is_isomorphic(ug, dg)
+        @test !is_isomorphic(dg, ug)
+        @test !is_isomorphic!(ws_mix, ug, dg)
+        @test !is_isomorphic!(ws_mix, dg, ug)
+        @test !is_isomorphic(ug, c_mix, dg, c_mix)
+        @test !is_isomorphic(dg, c_mix, ug, c_mix)
+        @test !is_isomorphic!(ws_mix, ug, c_mix, dg, c_mix)
+        @test !is_isomorphic!(ws_mix, dg, c_mix, ug, c_mix)
+
+        @test isomorphism(ug, dg) === nothing
+        @test isomorphism(dg, ug) === nothing
+        @test isomorphism!(ws_mix, ug, dg) === nothing
+        @test isomorphism!(ws_mix, dg, ug) === nothing
+        @test !isomorphism!(out_mix, ws_mix, ug, dg)
+        @test !isomorphism!(out_mix, ws_mix, dg, ug)
+        @test isomorphism(ug, c_mix, dg, c_mix) === nothing
+        @test isomorphism(dg, c_mix, ug, c_mix) === nothing
+        @test isomorphism!(ws_mix, ug, c_mix, dg, c_mix) === nothing
+        @test isomorphism!(ws_mix, dg, c_mix, ug, c_mix) === nothing
+        @test !isomorphism!(out_mix, ws_mix, ug, c_mix, dg, c_mix)
+        @test !isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)
+
+        if iszero(Base.JLOptions().code_coverage)
+            @test (@allocated is_isomorphic(ug, dg)) == 0
+            @test (@allocated is_isomorphic(dg, ug)) == 0
+            @test (@allocated is_isomorphic!(ws_mix, ug, dg)) == 0
+            @test (@allocated is_isomorphic!(ws_mix, dg, ug)) == 0
+            @test (@allocated is_isomorphic!(ws_mix, ug, c_mix, dg, c_mix)) == 0
+            @test (@allocated isomorphism(ug, dg)) == 0
+            @test (@allocated isomorphism!(ws_mix, ug, dg)) == 0
+            @test (@allocated isomorphism!(out_mix, ws_mix, ug, dg)) == 0
+            @test (@allocated isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)) == 0
+        end
+    end
+    @test_throws ArgumentError is_isomorphic(
+        Graphs.cycle_graph(4), [1, 2], Graphs.cycle_digraph(4), ones(Int, 4)
+    )
+    @test_throws ArgumentError isomorphism(
+        Graphs.cycle_digraph(4), ones(Int, 4), Graphs.cycle_graph(4), [1, 2]
+    )
+
     ws = CanonicalizationWorkspace()
 
     for sg in (

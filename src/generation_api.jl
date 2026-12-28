@@ -496,9 +496,12 @@ struct Multiplicities <: AbstractTransport{BigInt} end
 The weights of [`Multiplicities`](@ref) with the pruning rule `rule`, on the same faster
 traversal.
 
-The type of `rule` defines [`keep`](@ref)`(rule, state, added_edge)`. The state that `keep` sees is
-reused for the next child, so `keep` must not store it. A transport with other weights subtypes
-[`AbstractTransport`](@ref) instead.
+The type of `rule` defines [`keep`](@ref)`(rule, state, added_edge)`. For sound canonical
+pruning, `keep` must be hereditary (monotone under edge deletion: any rejected partial state
+has no kept extension), insertion-order-independent, and isomorphism-invariant under the
+problem's vertex symmetries. The state that `keep` sees is reused for the next child, so
+`keep` must not store it. A transport with other weights subtypes [`AbstractTransport`](@ref)
+instead.
 """
 struct PrunedMultiplicities{R} <: AbstractTransport{BigInt}
     rule::R

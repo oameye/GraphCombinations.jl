@@ -19,22 +19,11 @@ else
     extra_literate_config = Dict()
 end
 
-function preprocess(content)
-    sub = SubstitutionString("""
-                             """)
-    content = replace(content, r"^# # [^\n]*"m => sub; count=1)
-
-    # remove VSCode `##` block delimiter lines
-    content = replace(content, r"^##$."ms => "")
-    return content
-end
-
 for example in examples
     Literate.markdown(
         example,
         OUTPUT_MD_DIR;
         flavor=Literate.DocumenterFlavor(),
         config=extra_literate_config,
-        # preprocess=preprocess,
     )
 end

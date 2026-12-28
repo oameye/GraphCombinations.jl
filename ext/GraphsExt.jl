@@ -547,6 +547,81 @@ function GC.isomorphism(
     return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
 end
 
+@inline function _check_simple_pair_colors(
+    g::Graphs.AbstractSimpleGraph,
+    cg::AbstractVector{<:Integer},
+    h::Graphs.AbstractSimpleGraph,
+    ch::AbstractVector{<:Integer},
+)::Nothing
+    length(cg) == Int(Graphs.nv(g)) ||
+        throw(ArgumentError("There must be one color per vertex."))
+    length(ch) == Int(Graphs.nv(h)) ||
+        throw(ArgumentError("There must be one color per vertex."))
+    return nothing
+end
+
+for (G1, G2) in
+    ((Graphs.SimpleGraph, Graphs.SimpleDiGraph), (Graphs.SimpleDiGraph, Graphs.SimpleGraph))
+    @eval begin
+        function GC.is_isomorphic!(::GC.CanonicalizationWorkspace, ::$G1, ::$G2)::Bool
+            return false
+        end
+        function GC.is_isomorphic!(
+            ::GC.CanonicalizationWorkspace,
+            g::$G1,
+            cg::AbstractVector{<:Integer},
+            h::$G2,
+            ch::AbstractVector{<:Integer},
+        )::Bool
+            _check_simple_pair_colors(g, cg, h, ch)
+            return false
+        end
+        GC.is_isomorphic(::$G1, ::$G2)::Bool = false
+        function GC.is_isomorphic(
+            g::$G1, cg::AbstractVector{<:Integer}, h::$G2, ch::AbstractVector{<:Integer}
+        )::Bool
+            _check_simple_pair_colors(g, cg, h, ch)
+            return false
+        end
+        function GC.isomorphism!(
+            ::Vector{Int}, ::GC.CanonicalizationWorkspace, ::$G1, ::$G2
+        )::Bool
+            return false
+        end
+        function GC.isomorphism!(
+            ::Vector{Int},
+            ::GC.CanonicalizationWorkspace,
+            g::$G1,
+            cg::AbstractVector{<:Integer},
+            h::$G2,
+            ch::AbstractVector{<:Integer},
+        )::Bool
+            _check_simple_pair_colors(g, cg, h, ch)
+            return false
+        end
+        function GC.isomorphism!(::GC.CanonicalizationWorkspace, ::$G1, ::$G2)::Nothing
+            return nothing
+        end
+        function GC.isomorphism!(
+            ::GC.CanonicalizationWorkspace,
+            g::$G1,
+            cg::AbstractVector{<:Integer},
+            h::$G2,
+            ch::AbstractVector{<:Integer},
+        )::Nothing
+            _check_simple_pair_colors(g, cg, h, ch)
+            return nothing
+        end
+        GC.isomorphism(::$G1, ::$G2)::Nothing = nothing
+        function GC.isomorphism(
+            g::$G1, cg::AbstractVector{<:Integer}, h::$G2, ch::AbstractVector{<:Integer}
+        )::Nothing
+            _check_simple_pair_colors(g, cg, h, ch)
+            return nothing
+        end
+    end
+end
+
 function GC.automorphism_group!(ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph)
     return GC._automorphism_group_simple_adjlist!(
         ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(false)

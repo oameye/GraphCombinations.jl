@@ -129,7 +129,6 @@ end
 struct _PairState
     n::Int
     num_pairs::Int
-    num_classes::Int
     pair_a::Vector{Int}
     pair_b::Vector{Int}
     pair_class::Vector{Int}
@@ -215,7 +214,6 @@ function _PairState(D::PairSymmetry, n::Int)::_PairState
     return _PairState(
         n,
         num_pairs,
-        num_classes,
         pair_a,
         pair_b,
         pair_class,

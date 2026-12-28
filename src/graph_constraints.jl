@@ -94,7 +94,6 @@ nothing. A `PruningScratch` belongs to one task.
 mutable struct PruningScratch
     is_bnd::Vector{Bool}
     is_attached::Vector{Bool}
-    is_open::Vector{Bool}
     vmap::Vector{Int}
     deg::Vector{Int}
     nonloop_deg::Vector{Int}
@@ -124,7 +123,6 @@ end
 
 function PruningScratch()
     return PruningScratch(
-        Bool[],
         Bool[],
         Bool[],
         Int[],

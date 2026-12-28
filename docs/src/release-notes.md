@@ -46,6 +46,12 @@
   #310):** added `PermGroup(G)`, `Perm(c)`, and `relabel(g, p::AbstractPermutation)` for
   `PermutationGroups.jl`, uniform group sampling `rand`/`rand!` on `PermutationBSGS` for
   `Random`, and `@non_differentiable` rules for discrete queries in `ChainRulesCore.jl`.
+- **Machine-checked Lean `4.37.1` formal verification suite (`verification/lean/`):** added a
+  zero-dependency Lean 4 proof suite formalizing 57 audited theorems (`0 sorry`) across
+  canonicalization, 1-WL singleton stripping, 2-core leaf peeling, twin-module quotienting,
+  monotone constraint pruning, BSGS sifting, Butler-Portugal double-coset canonicalization,
+  McKay CCP enumeration, and dynamic symmetry-factor identities, verified in CI via
+  `.github/workflows/Lean.yml`.
 - **Standalone `--trim=safe` C-ABI library in `cabi/` (#311):** added `make cabi` to compile a
   standalone `libgraphcombinations.so` bundle with 0-based CSR entrypoints and per-thread
   workspaces for C, C++, Python, and Rust callers.
@@ -65,6 +71,11 @@
   signatures), root 1-WL singleton-cell stripping, and recursive dynamic component
   decomposition inside the 2-queue sparse solver (delivering `0.67x` geomean vs the fastest
   canonicalizer on `mz-aug-20/30/50` with `0 B` warmed allocations).
+- **Audit correctness, C-ABI, coverage, and API hardening:** hardened core correctness,
+  C-ABI, and test coverage, added `0 B` mixed-directedness `is_isomorphic`/`isomorphism`
+  fallbacks on `ColoredMultigraph` and `GraphsExt`, wired `CheckConcreteStructs` concrete-field
+  verification into `test/runtests.jl`, removed unused internal struct fields and legacy files,
+  and documented `PrunedMultiplicities` hereditary/invariance preconditions.
 - **Package-wide audit fixes across core kernels, C-ABI, extensions, and benchmarks (#319,
   #320):** gated sparse queue `bestcell` selection away from weighted multigraphs, enforced
   pairwise girth checks on mandatory neighbors in `SimpleGraphs` (`n > 64`), fixed directed

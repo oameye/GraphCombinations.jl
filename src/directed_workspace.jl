@@ -9,14 +9,12 @@ const _BFS_MAX_DEPTH = 3
 const _BFS_MAX_WIDTH = 64
 
 mutable struct DirectedSchreierSimsScratch
-    stride::Int
     num_perms::Int
     perm_cap::Int
     perms::Vector{Int32}
     inv_perms::Vector{Int32}
     perm_next::Vector{Int32}
     level_head::Vector{Int32}
-    level_depth::Int
     schreier_gen::Vector{Int32}
     schreier_prev::Vector{Int32}
     orbit_pts::Vector{Int32}
@@ -48,12 +46,10 @@ function DirectedSchreierSimsScratch()
     return DirectedSchreierSimsScratch(
         0,
         0,
-        0,
         Int32[],
         Int32[],
         Int32[],
         Int32[],
-        0,
         Int32[],
         Int32[],
         Int32[],

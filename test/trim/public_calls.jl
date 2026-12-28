@@ -63,6 +63,17 @@ for graphs in (undirected, directed), g in graphs
     end
 end
 
+let gu = first(undirected),
+    gd = first(directed),
+    out_mix = Vector{Int}(undef, num_vertices(gu))
+
+    is_isomorphic(gu, gd), is_isomorphic(gd, gu)
+    is_isomorphic!(ws, gu, gd), is_isomorphic!(ws, gd, gu)
+    isomorphism(gu, gd), isomorphism(gd, gu)
+    isomorphism!(ws, gu, gd), isomorphism!(ws, gd, gu)
+    isomorphism!(out_mix, ws, gu, gd), isomorphism!(out_mix, ws, gd, gu)
+end
+
 for G in (ColoredGraph, ColoredDiGraph)
     b = GraphBuilder{G}()
     push_vertex!(b), push_vertex!(b, 2)
