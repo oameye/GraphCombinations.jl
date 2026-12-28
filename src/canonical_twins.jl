@@ -838,7 +838,7 @@ function _build_twin_quotient!(
         order[c] = c
     end
     lt = _TwinClassLess(tw.class_color, tw.class_size, tw.class_type, tw.class_loop)
-    _heapsort!(order, q, lt)
+    heapsort_range!(order, 1, q, lt)
 
     q_colors = tw.q_colors
     resize!(q_colors, q)
@@ -879,7 +879,7 @@ function _build_twin_quotient!(
             push!(q_targets, c2)
         end
         row_end = length(q_targets)
-        row_end > row_start && _heapsort_range!(q_targets, row_start, row_end)
+        row_end > row_start && heapsort_range!(q_targets, row_start, row_end)
     end
     q_m = length(q_targets)
     @inbounds q_offsets[q + 1] = q_m + 1

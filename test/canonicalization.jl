@@ -347,15 +347,8 @@ end
 
 @testset "automorphism generators on hard corpus and KC fixture" begin
     isdefined(@__MODULE__, :hard_corpus) || include("hard_corpus_fixtures.jl")
-    for (_, graph, colors, _) in hard_corpus()
-        n = graph.num_vertices
-        edges = Pair{Int,Int}[]
-        for s in 1:n, t in 1:n
-            for _ in 1:graph.multiplicities[(s - 1) * n + t]
-                push!(edges, s => t)
-            end
-        end
-        _check_group(ColoredDiGraph(colors, edges))
+    for (_, digraph, _) in hard_corpus()
+        _check_group(digraph)
     end
     # Larger >64-vertex graphs from the general-graph benchmark suite.
     rook9_v(a, b) = (a - 1) * 9 + b
@@ -1522,4 +1515,48 @@ end
             @test (@allocated canonicalize_with_group!(ws, g)) == 0
         end
     end
+end
+
+@testset "public workspace and builder survive changing active sizes" begin
+    ws = CanonicalizationWorkspace()
+    builder = GraphBuilder{ColoredDiGraph}()
+
+    fixtures = (
+        ([1 => 2, 2 => 3, 3 => 1], 3, 3),
+        ([1 => 2, 2 => 1, 3 => 4, 4 => 3, 5 => 6, 6 => 5], 6, 48),
+        ([1 => 2, 2 => 3, 3 => 4, 4 => 1], 4, 4),
+        (
+            [
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 5,
+                5 => 1,
+                1 => 3,
+                2 => 4,
+                3 => 5,
+                4 => 1,
+                5 => 2,
+            ],
+            5,
+            5,
+        ),
+    )
+
+    for (edges, n, expected_order) in fixtures
+        g = ColoredDiGraph(n, edges)
+        empty!(builder)
+        foreach(_ -> push_vertex!(builder), 1:n)
+        foreach(e -> push!(builder, e), edges)
+        c = canonicalize!(ws, builder)
+        @test group_order(c) == expected_order
+        @test canonical_form(builder, c) == canonical_form(g)
+        @test relabel(g, canonical_permutation(c)) == canonical_form(g, c)
+        @test group_order(automorphism_group(g)) == expected_order
+    end
+
+    # Warmed repeated calls on the builder are allocation-free.
+    canonicalize!(ws, builder)
+    allocated = @allocated canonicalize!(ws, builder)
+    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
 end

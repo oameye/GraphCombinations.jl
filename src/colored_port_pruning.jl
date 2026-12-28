@@ -22,14 +22,6 @@ canonicalization.
 GraphCombinations backend does not assign any domain-specific meaning to the predicate.
 """
 function _weighted_port_matchings_pruned_with_stats(
-    problem::_PortMatchingProblem, keep_child::F
-)::Tuple{Vector{Tuple{Vector{ColoredPortEdge},BigInt}},_PrunedPortGenerationStats} where {F}
-    return _weighted_port_matchings_pruned_with_stats(
-        problem, keep_child, _MultiplicityPortTransport()
-    )
-end
-
-function _weighted_port_matchings_pruned_with_stats(
     problem::_PortMatchingProblem, keep_child::F, transport::T
 )::Tuple{
     Vector{Tuple{Vector{ColoredPortEdge},_port_weight_type(T)}},_PrunedPortGenerationStats

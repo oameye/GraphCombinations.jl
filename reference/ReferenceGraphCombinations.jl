@@ -4,11 +4,40 @@ using Combinatorics: permutations
 using Memoization
 import GraphCombinations as GC
 
-const Edge = GC.Edge
-const GraphRep = GC.GraphRep
+const Edge = Pair{Int,Int}
+const GraphRep = Vector{Edge}
 
-# Memoized Wick oracle retained outside the production module. Keep the original Dict-backed
-# semantics so reference benchmarks remain directly comparable to their historical baselines.
+function _sort_graph_edges(graph::GraphRep)::GraphRep
+    return sort([Edge(minmax(p.first, p.second)...) for p in graph])
+end
+
+function _is_connected_graph_rep(graph::GraphRep, num_vertices::Int)::Bool
+    num_vertices > 0 || return false
+    num_vertices == 1 && return true
+    seen = falses(num_vertices)
+    stack = Int[1]
+    seen[1] = true
+    reached = 1
+    while !isempty(stack)
+        v = pop!(stack)
+        for edge in graph
+            nb = if edge.first == v
+                edge.second
+            elseif edge.second == v
+                edge.first
+            else
+                continue
+            end
+            seen[nb] && continue
+            seen[nb] = true
+            reached += 1
+            push!(stack, nb)
+        end
+    end
+    return reached == num_vertices
+end
+
+# Memoized Wick oracle retained outside the production module.
 @memoize Dict function _corr_memo(points::Vector{Int})
     n = length(points)
     if n == 0
@@ -62,8 +91,8 @@ end
 function filter_graphs(all_pairings, num_total_vertices)::Vector{GraphRep}
     connected_graphs = Vector{GraphRep}()
     for graph_rep in all_pairings
-        if GC._is_connected_graph_rep(graph_rep, num_total_vertices)
-            push!(connected_graphs, GC.sort_graph_edges(graph_rep))
+        if _is_connected_graph_rep(graph_rep, num_total_vertices)
+            push!(connected_graphs, _sort_graph_edges(graph_rep))
         end
     end
     return connected_graphs
@@ -86,11 +115,11 @@ function canonical_form_reference(
     graph::GraphRep, internal_indices::UnitRange{Int}
 )::GraphRep
     if length(internal_indices) < 2
-        return GC.sort_graph_edges(graph)
+        return _sort_graph_edges(graph)
     end
 
     internal_vec = collect(internal_indices)
-    current_canonical = GC.sort_graph_edges(graph)
+    current_canonical = _sort_graph_edges(graph)
     for p in permutations(internal_vec)
         perm_map = Dict(zip(internal_vec, p))
         permuted_graph = apply_permutation(graph, perm_map, internal_indices)
@@ -99,51 +128,18 @@ function canonical_form_reference(
     return current_canonical
 end
 
-function canonical_form_scratch(graph::GraphRep, internal_indices::UnitRange{Int})::GraphRep
-    if length(internal_indices) < 2
-        return GC.sort_graph_edges(graph)
-    end
-
-    internal_vec = collect(internal_indices)
-    first_internal = first(internal_indices)
-    last_internal = last(internal_indices)
-    current_canonical = GC.sort_graph_edges(graph)
-    candidate = similar(graph)
-
-    for permutation in permutations(internal_vec)
-        @inbounds for i in eachindex(graph)
-            prop = graph[i]
-            u, v = prop.first, prop.second
-            u_new = if first_internal <= u <= last_internal
-                permutation[u - first_internal + 1]
-            else
-                u
-            end
-            v_new = if first_internal <= v <= last_internal
-                permutation[v - first_internal + 1]
-            else
-                v
-            end
-            candidate[i] = Edge(minmax(u_new, v_new)...)
-        end
-        sort!(candidate)
-        candidate < current_canonical && copyto!(current_canonical, candidate)
-    end
-    return current_canonical
-end
-
 function reduce_isomorphic_graphs(
     graphs::Vector{GraphRep}, internal_indices::UnitRange{Int}
 )
     if length(graphs) == 1
-        return [GC.canonical_form(graphs[1], internal_indices) => 1]
+        return [canonical_form_reference(graphs[1], internal_indices) => 1]
     elseif isempty(graphs)
         return Vector{Pair{GraphRep,Int}}()
     end
 
     counts = Dict{GraphRep,Int}()
     for graph in graphs
-        canon_g = GC.canonical_form(graph, internal_indices)
+        canon_g = canonical_form_reference(graph, internal_indices)
         counts[canon_g] = get(counts, canon_g, 0) + 1
     end
     return collect(pairs(counts))
@@ -156,7 +152,7 @@ function allgraphs_wick_reference(n::Vector{Int}; connected=true)
     connected_graphs = if connected
         filter_graphs(all_pairings, num_total_vertices)
     else
-        GC.sort_graph_edges.(all_pairings)
+        _sort_graph_edges.(all_pairings)
     end
     if isempty(connected_graphs)
         return Vector{Tuple{GraphRep,BigInt}}()
@@ -167,7 +163,7 @@ function allgraphs_wick_reference(n::Vector{Int}; connected=true)
     reduced_graphs_with_counts = reduce_isomorphic_graphs(
         connected_graphs, internal_indices
     )
-    normalization = GC.combinatoric_factor(n)
+    normalization = GC.combinatoric_factor(GC.DegreeHistogram(n))
 
     final_results = Vector{Tuple{GraphRep,BigInt}}()
     for (canonical_graph, count) in reduced_graphs_with_counts

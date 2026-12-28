@@ -1,6 +1,5 @@
 using BenchmarkTools
 using GraphCombinations
-using GraphCombinations: allgraphs
 
 const SUITE = BenchmarkGroup()
 

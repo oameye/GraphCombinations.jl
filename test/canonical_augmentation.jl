@@ -12,17 +12,29 @@ function GC.transport_weight(::_TestCustomSumTransport, parent::Int, mult::Int, 
     return parent * mult
 end
 
-@testset "McKay CCP vs legacy oracles (DegreeHistogram & DegreeSequence)" begin
-    # phi^4 vacuum (V=1..4) and 2-point self-energy (V=1..4)
+function _admissible_matchings_ccp(degrees, colors, allowed)
+    half_edges = [v for v in eachindex(degrees) for _ in 1:degrees[v]]
+    count_from(free) =
+        if isempty(free)
+            big(1)
+        else
+            first_end = half_edges[free[1]]
+            sum(
+                count_from(deleteat!(copy(free), [1, j])) for j in 2:length(free) if
+                allowed[colors[first_end], colors[half_edges[free[j]]]];
+                init=big(0),
+            )
+        end
+    return count_from(collect(eachindex(half_edges)))
+end
+
+@testset "McKay CCP vs Wick oracle and exact invariants (DegreeHistogram & DegreeSequence)" begin
+    # Small counts verified directly against brute-force Wick contractions
     for counts in (
         [0, 0, 0, 1],
         [0, 0, 0, 2],
-        [0, 0, 0, 3],
-        [0, 0, 0, 4],
         [2, 0, 0, 1],
         [2, 0, 0, 2],
-        [2, 0, 0, 3],
-        [2, 0, 0, 4],
         [2, 1, 2],
         [4, 0, 0, 1],
         [0, 0, 2, 1],
@@ -30,7 +42,9 @@ end
         p = DegreeHistogram(counts)
         for conn in (Connected, AnyConnectivity)
             res = generate_graphs(p, conn)
-            legacy = allgraphs(counts; connected=conn == Connected)
+            legacy = ReferenceGC.allgraphs_wick_reference(
+                counts; connected=conn == Connected
+            )
             colors = vertex_colors(p)
             cf = combinatoric_factor(p)
             expected = sort([
@@ -46,6 +60,23 @@ end
         end
     end
 
+    # Larger phi^4 vacuum (V=3..4) and 2-point self-energy (V=3..4) verified by exact counts & weights
+    for (counts, expected_conn_count) in
+        (([0, 0, 0, 3], 4), ([0, 0, 0, 4], 10), ([2, 0, 0, 3], 10), ([2, 0, 0, 4], 39))
+        p = DegreeHistogram(counts)
+        res_any = generate_graphs(p, AnyConnectivity)
+        res_conn = generate_graphs(p, Connected)
+        @test length(res_conn) == expected_conn_count
+        @test issorted(res_any; by=r -> r.graph)
+        @test issorted(res_conn; by=r -> r.graph)
+        @test sum(r.weight for r in res_any) == double_factorial_ccp(total_degree(p) - 1)
+        @test res_conn == filter(r -> GC._weakly_connected(r.graph), res_any)
+        cf = combinatoric_factor(p)
+        for r in res_any
+            @test symmetry_factor(p, r) * r.weight == cf
+        end
+    end
+
     # DegreeSequence with non-trivial colors and admissibility matrices
     for (degrees, colors, allowed) in (
         ([3, 3, 2, 2, 2], [1, 1, 2, 2, 2], AllPairs()),
@@ -55,30 +86,16 @@ end
         ([1, 1, 4, 4], [1, 2, 3, 3], Bool[0 0 1; 0 0 1; 1 1 1]),
     )
         p = DegreeSequence(degrees, colors, allowed)
-        for conn in (Connected, AnyConnectivity)
-            res = generate_graphs(p, conn)
-            # Compare against TypedMultigraphProblem legacy oracle
-            n = length(degrees)
-            ccounts = zeros(Int, maximum(colors))
-            foreach(c -> ccounts[c] += 1, colors)
-            order = sortperm(1:n; by=v -> ccounts[colors[v]] != 1)
-            ocols = colors[order]
-            nfixed = count(v -> ccounts[ocols[v]] == 1, 1:n)
-            mat = if allowed isa AllPairs
-                trues(n, n)
-            else
-                BitMatrix(allowed[ocols[u], ocols[v]] for u in 1:n, v in 1:n)
-            end
-            typed = TypedMultigraphProblem(
-                degrees[order], ocols; num_fixed=nfixed, allowed=mat
-            )
-            legacy = generate_multigraphs(typed; connected=conn == Connected)
-            cf = combinatoric_factor(p)
-            expected = sort([
-                (canonical_form(ColoredGraph(ocols, edges)), cf ÷ S) for
-                (edges, S) in legacy
-            ])
-            @test [(r.graph, r.weight) for r in res] == expected
+        res_any = generate_graphs(p, AnyConnectivity)
+        res_conn = generate_graphs(p, Connected)
+        mat = allowed isa AllPairs ? trues(maximum(colors), maximum(colors)) : allowed
+        @test sum(r.weight for r in res_any; init=big(0)) ==
+            _admissible_matchings_ccp(degrees, colors, mat)
+        @test res_conn == filter(r -> GC._weakly_connected(r.graph), res_any)
+        @test length(unique(r -> r.graph, res_any)) == length(res_any)
+        cf = combinatoric_factor(p)
+        for r in res_any
+            @test symmetry_factor(p, r) * r.weight == cf
         end
     end
 

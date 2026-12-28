@@ -12,157 +12,12 @@ end
     return (UInt128(f1) << 64) | UInt128(f2)
 end
 
-@inline function _edge_key_less(t1::Int, c1::Int, t2::Int, c2::Int)::Bool
-    return t1 < t2 || (t1 == t2 && c1 < c2)
-end
-
-# Zero-allocation in-place sort of `v[lo:hi]` (insertion sort for <= 16, heapsort otherwise).
-function _sort_slice_ints!(v::Vector{Int}, lo::Int, hi::Int)::Nothing
-    len = hi - lo + 1
-    len <= 1 && return nothing
-    if len <= 16
-        @inbounds for i in (lo + 1):hi
-            key = v[i]
-            j = i - 1
-            while j >= lo && v[j] > key
-                v[j + 1] = v[j]
-                j -= 1
-            end
-            v[j + 1] = key
-        end
-        return nothing
-    end
-    base = lo - 1
-    @inbounds for start in (len >> 1):-1:1
-        root = start
-        val = v[base + root]
-        while true
-            child = root << 1
-            child > len && break
-            if child < len && v[base + child] < v[base + child + 1]
-                child += 1
-            end
-            if val < v[base + child]
-                v[base + root] = v[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        v[base + root] = val
-    end
-    @inbounds for last in len:-1:2
-        val = v[base + last]
-        v[base + last] = v[base + 1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && v[base + child] < v[base + child + 1]
-                child += 1
-            end
-            if val < v[base + child]
-                v[base + root] = v[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        v[base + root] = val
-    end
-    return nothing
-end
-
 # Zero-allocation in-place sort of parallel `(targets, ecolors, mults)` on `lo:hi`
 # ordered by `(target, ecolor)`.
-function _sort_edge_slice!(
+@inline function _sort_edge_slice!(
     targets::Vector{Int}, ecolors::Vector{Int}, mults::Vector{Int}, lo::Int, hi::Int
 )::Nothing
-    len = hi - lo + 1
-    len <= 1 && return nothing
-    if len <= 16
-        @inbounds for i in (lo + 1):hi
-            kt = targets[i]
-            kc = ecolors[i]
-            km = mults[i]
-            j = i - 1
-            while j >= lo && _edge_key_less(kt, kc, targets[j], ecolors[j])
-                targets[j + 1] = targets[j]
-                ecolors[j + 1] = ecolors[j]
-                mults[j + 1] = mults[j]
-                j -= 1
-            end
-            targets[j + 1] = kt
-            ecolors[j + 1] = kc
-            mults[j + 1] = km
-        end
-        return nothing
-    end
-    base = lo - 1
-    @inbounds for start in (len >> 1):-1:1
-        root = start
-        vt = targets[base + root]
-        vc = ecolors[base + root]
-        vm = mults[base + root]
-        while true
-            child = root << 1
-            child > len && break
-            if child < len && _edge_key_less(
-                targets[base + child],
-                ecolors[base + child],
-                targets[base + child + 1],
-                ecolors[base + child + 1],
-            )
-                child += 1
-            end
-            if _edge_key_less(vt, vc, targets[base + child], ecolors[base + child])
-                targets[base + root] = targets[base + child]
-                ecolors[base + root] = ecolors[base + child]
-                mults[base + root] = mults[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        targets[base + root] = vt
-        ecolors[base + root] = vc
-        mults[base + root] = vm
-    end
-    @inbounds for last in len:-1:2
-        vt = targets[base + last]
-        vc = ecolors[base + last]
-        vm = mults[base + last]
-        targets[base + last] = targets[base + 1]
-        ecolors[base + last] = ecolors[base + 1]
-        mults[base + last] = mults[base + 1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && _edge_key_less(
-                targets[base + child],
-                ecolors[base + child],
-                targets[base + child + 1],
-                ecolors[base + child + 1],
-            )
-                child += 1
-            end
-            if _edge_key_less(vt, vc, targets[base + child], ecolors[base + child])
-                targets[base + root] = targets[base + child]
-                ecolors[base + root] = ecolors[base + child]
-                mults[base + root] = mults[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        targets[base + root] = vt
-        ecolors[base + root] = vc
-        mults[base + root] = vm
-    end
-    return nothing
+    return heapsort_range!(_TripleSlice(targets, ecolors, mults), lo, hi, _pair_key_less)
 end
 
 struct _ColorIndexLess
@@ -535,8 +390,8 @@ function _verify_isomorphic!(
         ca[u] = g.colors[u]
         cb[u] = h.colors[u]
     end
-    _sort_slice_ints!(ca, 1, n)
-    _sort_slice_ints!(cb, 1, n)
+    heapsort_range!(ca, 1, n)
+    heapsort_range!(cb, 1, n)
     @inbounds for u in 1:n
         ca[u] == cb[u] || return false
     end
@@ -551,8 +406,8 @@ function _verify_isomorphic!(
                 pg[u] = u
                 ph[u] = u
             end
-            _heapsort!(pg, n, _ColorIndexLess(g.colors))
-            _heapsort!(ph, n, _ColorIndexLess(h.colors))
+            heapsort_range!(pg, 1, n, _ColorIndexLess(g.colors))
+            heapsort_range!(ph, 1, n, _ColorIndexLess(h.colors))
             @inbounds for i in 1:n
                 ca[pg[i]] = ph[i]
             end

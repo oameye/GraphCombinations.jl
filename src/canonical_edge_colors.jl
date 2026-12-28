@@ -1,95 +1,5 @@
 # --- Native multi-edge-color bundle compression and zero-alloc GraphBuilder CSR ---
 
-# In-place O(n log n) worst-case, zero-allocation heapsort for a slice `v[lo:hi]`.
-function _heapsort_range!(v::Vector{Int}, lo::Int, hi::Int)::Nothing
-    n = hi - lo + 1
-    n <= 1 && return nothing
-    base = lo - 1
-    @inbounds for start in (n >> 1):-1:1
-        root = start
-        val = v[base + root]
-        while true
-            child = root << 1
-            child > n && break
-            if child < n && v[base + child] < v[base + child + 1]
-                child += 1
-            end
-            if val < v[base + child]
-                v[base + root] = v[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        v[base + root] = val
-    end
-    @inbounds for last in n:-1:2
-        val = v[base + last]
-        v[base + last] = v[base + 1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && v[base + child] < v[base + child + 1]
-                child += 1
-            end
-            if val < v[base + child]
-                v[base + root] = v[base + child]
-                root = child
-            else
-                break
-            end
-        end
-        v[base + root] = val
-    end
-    return nothing
-end
-
-# In-place O(n log n) worst-case, zero-allocation heapsort for permutation indices.
-function _heapsort!(v::Vector{T}, n::Int, lt::F)::Nothing where {T,F}
-    n <= 1 && return nothing
-    @inbounds for start in (n >> 1):-1:1
-        root = start
-        val = v[root]
-        while true
-            child = root << 1
-            child > n && break
-            if child < n && lt(v[child], v[child + 1])
-                child += 1
-            end
-            if lt(val, v[child])
-                v[root] = v[child]
-                root = child
-            else
-                break
-            end
-        end
-        v[root] = val
-    end
-    @inbounds for last in n:-1:2
-        val = v[last]
-        v[last] = v[1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && lt(v[child], v[child + 1])
-                child += 1
-            end
-            if lt(val, v[child])
-                v[root] = v[child]
-                root = child
-            else
-                break
-            end
-        end
-        v[root] = val
-    end
-    return nothing
-end
-
 # Reusable open-addressed table interning contiguous sorted `(edge_color, multiplicity)`
 # runs and ranking all distinct signatures in canonical lexicographic order `1:count`.
 mutable struct _SigTable
@@ -326,7 +236,7 @@ function _sig_canonicalize!(t::_SigTable)::Int
     @inbounds for i in 1:L
         order[i] = i
     end
-    _heapsort!(order, L, _SigLess(t.offsets, t.colors, t.mults))
+    heapsort_range!(order, 1, L, _SigLess(t.offsets, t.colors, t.mults))
     raw_to_canon = t.raw_to_canon
     @inbounds for rank in 1:L
         raw_to_canon[order[rank]] = rank
@@ -433,7 +343,7 @@ function _bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
         @inbounds for i in 1:n
             v_order[i] = i
         end
-        _heapsort!(v_order, n, _VColorLoopLess(vcolors, v_loop))
+        heapsort_range!(v_order, 1, n, _VColorLoopLess(vcolors, v_loop))
         rank = 0
         prev_c = 0
         prev_l = -1
@@ -774,64 +684,12 @@ function BuilderScratch()
     return BuilderScratch(Int[], Int[], Int[], Int[], Int[], Int[], Int[])
 end
 
-# In-place zero-allocation paired introsort of `(targets[lo:hi], ec[lo:hi])` ascending
+# In-place zero-allocation sort of `(targets[lo:hi], ec[lo:hi])` ascending
 # lexicographically by `(target, edge_color)`.
-function _sort_dst_ec_pairs!(
+@inline function _sort_dst_ec_pairs!(
     targets::Vector{Int}, ec::Vector{Int}, lo::Int, hi::Int
 )::Nothing
-    @inbounds while hi - lo > 16
-        mid = lo + ((hi - lo) >> 1)
-        if targets[mid] < targets[lo] || (targets[mid] == targets[lo] && ec[mid] < ec[lo])
-            targets[lo], targets[mid] = targets[mid], targets[lo]
-            ec[lo], ec[mid] = ec[mid], ec[lo]
-        end
-        if targets[hi] < targets[lo] || (targets[hi] == targets[lo] && ec[hi] < ec[lo])
-            targets[lo], targets[hi] = targets[hi], targets[lo]
-            ec[lo], ec[hi] = ec[hi], ec[lo]
-        end
-        if targets[hi] < targets[mid] || (targets[hi] == targets[mid] && ec[hi] < ec[mid])
-            targets[mid], targets[hi] = targets[hi], targets[mid]
-            ec[mid], ec[hi] = ec[hi], ec[mid]
-        end
-        pt = targets[mid]
-        pc = ec[mid]
-        i = lo
-        j = hi
-        while i <= j
-            while targets[i] < pt || (targets[i] == pt && ec[i] < pc)
-                i += 1
-            end
-            while targets[j] > pt || (targets[j] == pt && ec[j] > pc)
-                j -= 1
-            end
-            if i <= j
-                targets[i], targets[j] = targets[j], targets[i]
-                ec[i], ec[j] = ec[j], ec[i]
-                i += 1
-                j -= 1
-            end
-        end
-        if j - lo < hi - i
-            lo < j && _sort_dst_ec_pairs!(targets, ec, lo, j)
-            lo = i
-        else
-            i < hi && _sort_dst_ec_pairs!(targets, ec, i, hi)
-            hi = j
-        end
-    end
-    @inbounds for i in (lo + 1):hi
-        dt = targets[i]
-        dc = ec[i]
-        j = i - 1
-        while j >= lo && (targets[j] > dt || (targets[j] == dt && ec[j] > dc))
-            targets[j + 1] = targets[j]
-            ec[j + 1] = ec[j]
-            j -= 1
-        end
-        targets[j + 1] = dt
-        ec[j + 1] = dc
-    end
-    return nothing
+    return heapsort_range!(_PairedSlice(targets, ec), lo, hi, _pair_key_less)
 end
 
 # Materializes `b::GraphBuilder{ColoredMultigraph{D}}` into a canonical CSR view backed by

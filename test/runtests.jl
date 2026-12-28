@@ -36,44 +36,8 @@ end
     include("native_edge_colors.jl")
 end
 
-@testset "native connectivity" begin
-    include("native_connectivity.jl")
-end
-
 @testset "wick_contractions" begin
     include("wick_contractions.jl")
-end
-
-@testset "reduction" begin
-    include("reduction.jl")
-end
-
-@testset "graph_generation" begin
-    include("generation.jl")
-end
-
-@testset "degree-sequence problem" begin
-    include("degree_sequence_problem.jl")
-end
-
-@testset "typed multigraph problem" begin
-    include("typed_multigraph_problem.jl")
-end
-
-@testset "typed metadata normalization" begin
-    include("typed_metadata_normalization.jl")
-end
-
-@testset "typed matrix canonicalization" begin
-    include("typed_matrix_canonicalization.jl")
-end
-
-@testset "typed row-state reduction" begin
-    include("typed_row_state_reduction.jl")
-end
-
-@testset "typed native multiplicity reduction" begin
-    include("typed_native_multiplicity_reduction.jl")
 end
 
 @testset "problem relabeling group" begin
@@ -82,18 +46,6 @@ end
 
 @testset "canonical actions" begin
     include("canonical_actions.jl")
-end
-
-@testset "directed canonicalization" begin
-    include("directed_canonicalization.jl")
-end
-
-@testset "directed reusable workspace" begin
-    include("directed_workspace.jl")
-end
-
-@testset "directed witness-only result" begin
-    include("directed_witness_buffer.jl")
 end
 
 @testset "directed hard corpus" begin
@@ -108,18 +60,6 @@ end
     include("directed_general_route.jl")
 end
 
-@testset "Wick reference oracle" begin
-    include("reference_oracle.jl")
-end
-
-@testset "direct generation" begin
-    include("direct_generation.jl")
-end
-
-@testset "row-state reduction" begin
-    include("row_state_reduction.jl")
-end
-
 @testset "colored port generation" begin
     include("colored_port_generation.jl")
 end
@@ -128,16 +68,8 @@ end
     include("colored_port_canonical_actions.jl")
 end
 
-@testset "colored port compact traversal" begin
-    include("colored_port_compact.jl")
-end
-
 @testset "colored port pruning" begin
     include("colored_port_pruning.jl")
-end
-
-@testset "colored port public API" begin
-    include("colored_port_api.jl")
 end
 
 @testset "generation API" begin

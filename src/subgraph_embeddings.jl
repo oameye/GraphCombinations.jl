@@ -20,7 +20,7 @@ end
     return iszero(counter.hi) ? BigInt(counter.lo) : counter.hi + BigInt(counter.lo)
 end
 
-# --- Exact deterministic Schreier-Sims BSGS for Grochow-Kellis symmetry-breaking ---
+# --- Grochow-Kellis BSGS symmetry-breaking via `PermutationBSGS` ---
 
 struct _SymmetryConstraints
     lb_offsets::Vector{Int}
@@ -28,247 +28,29 @@ struct _SymmetryConstraints
     ub_margin::Vector{Int}
 end
 
-function _bsgs_current_order(orbits::Vector{Vector{Int}})::BigInt
-    acc = BigInt(1)
-    for orb in orbits
-        acc *= length(orb)
-    end
-    return acc
-end
-
-function _bsgs_propagate!(
-    orbits::Vector{Vector{Int}},
-    parent_pt::Vector{Vector{Int}},
-    parent_gen::Vector{Vector{Int}},
-    level_gens::Vector{Vector{Int}},
-    perms::Vector{Vector{Int}},
-    inv_perms::Vector{Vector{Int}},
-    level_limit::Int,
-    new_id::Int,
-)::Nothing
-    num_levels = length(orbits)
-    g_fwd = perms[new_id]
-    g_inv = inv_perms[new_id]
-    @inbounds for j in 1:level_limit
-        orb = orbits[j]
-        ppt = parent_pt[j]
-        pgen = parent_gen[j]
-        old_len = length(orb)
-        for idx in 1:old_len
-            u = orb[idx]
-            v1 = g_fwd[u]
-            if ppt[v1] == 0
-                ppt[v1] = u
-                pgen[v1] = new_id
-                push!(orb, v1)
-            end
-            v2 = g_inv[u]
-            if ppt[v2] == 0
-                ppt[v2] = u
-                pgen[v2] = -new_id
-                push!(orb, v2)
-            end
-        end
-        q = old_len + 1
-        while q <= length(orb)
-            u = orb[q]
-            q += 1
-            for lv in j:num_levels
-                for gid in level_gens[lv]
-                    v1 = perms[gid][u]
-                    if ppt[v1] == 0
-                        ppt[v1] = u
-                        pgen[v1] = gid
-                        push!(orb, v1)
-                    end
-                    v2 = inv_perms[gid][u]
-                    if ppt[v2] == 0
-                        ppt[v2] = u
-                        pgen[v2] = -gid
-                        push!(orb, v2)
-                    end
-                end
-            end
-        end
-    end
-    return nothing
-end
-
-function _bsgs_sift_and_add!(
-    h::Vector{Int},
-    start_level::Int,
-    base::Vector{Int},
-    orbits::Vector{Vector{Int}},
-    parent_pt::Vector{Vector{Int}},
-    parent_gen::Vector{Vector{Int}},
-    level_gens::Vector{Vector{Int}},
-    perms::Vector{Vector{Int}},
-    inv_perms::Vector{Vector{Int}},
-    k::Int,
-)::Int
-    num_levels = length(base)
-    @inbounds for i in start_level:num_levels
-        b = base[i]
-        w = h[b]
-        w == b && continue
-        ppt = parent_pt[i]
-        if ppt[w] == 0
-            push!(perms, copy(h))
-            push!(inv_perms, invperm(h))
-            new_id = length(perms)
-            push!(level_gens[i], new_id)
-            _bsgs_propagate!(
-                orbits, parent_pt, parent_gen, level_gens, perms, inv_perms, i, new_id
-            )
-            return i
-        else
-            pgen = parent_gen[i]
-            cur = w
-            while cur != b
-                gid = pgen[cur]
-                g_inv = gid > 0 ? inv_perms[gid] : perms[-gid]
-                for v in 1:k
-                    h[v] = g_inv[h[v]]
-                end
-                cur = ppt[cur]
-            end
-        end
-    end
-    return 0
-end
-
-function _bsgs_coset_rep!(
-    u_buf::Vector{Int},
-    path_buf::Vector{Int},
-    ppt::Vector{Int},
-    pgen::Vector{Int},
-    perms::Vector{Vector{Int}},
-    inv_perms::Vector{Vector{Int}},
-    b::Int,
-    x::Int,
-    k::Int,
-)::Nothing
-    empty!(path_buf)
-    cur = x
-    @inbounds while cur != b
-        push!(path_buf, pgen[cur])
-        cur = ppt[cur]
-    end
-    @inbounds for v in 1:k
-        u_buf[v] = v
-    end
-    @inbounds for idx in length(path_buf):-1:1
-        gid = path_buf[idx]
-        g = gid > 0 ? perms[gid] : inv_perms[-gid]
-        for v in 1:k
-            u_buf[v] = g[u_buf[v]]
-        end
-    end
-    return nothing
-end
-
 function _compute_symmetry_constraints(
     pattern::ColoredMultigraph{D}, order::Vector{Int}, pos::Vector{Int}
 )::_SymmetryConstraints where {D}
     k = num_vertices(pattern)
     aut = automorphism_group(pattern)
-    expected_order = group_order(aut)
-    if isone(expected_order)
+    if has_trivial_automorphisms(aut)
         return _SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
     end
 
-    gens = generators(aut)
-    base = Int[]
-    for v in order
-        moved = false
-        for g in gens
-            if g[v] != v
-                moved = true
-                break
-            end
-        end
-        moved && push!(base, v)
-    end
-    num_levels = length(base)
-    if num_levels == 0
-        return _SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
-    end
-
-    perms = Vector{Vector{Int}}()
-    inv_perms = Vector{Vector{Int}}()
-    level_gens = [Int[] for _ in 1:num_levels]
-    orbits = [Int[base[i]] for i in 1:num_levels]
-    parent_pt = [zeros(Int, k) for _ in 1:num_levels]
-    parent_gen = [zeros(Int, k) for _ in 1:num_levels]
-    for i in 1:num_levels
-        parent_pt[i][base[i]] = base[i]
-    end
-
-    tmp = Vector{Int}(undef, k)
-    for g in gens
-        copyto!(tmp, g)
-        _bsgs_sift_and_add!(
-            tmp, 1, base, orbits, parent_pt, parent_gen, level_gens, perms, inv_perms, k
-        )
-    end
-
-    u_buf = Vector{Int}(undef, k)
-    path_buf = Int[]
-    cur_level = num_levels
-    while cur_level >= 1
-        _bsgs_current_order(orbits) == expected_order && break
-        restarted = false
-        orb = orbits[cur_level]
-        b = base[cur_level]
-        ppt = parent_pt[cur_level]
-        pgen = parent_gen[cur_level]
-        o_idx = 1
-        while o_idx <= length(orb) && !restarted
-            x = orb[o_idx]
-            _bsgs_coset_rep!(u_buf, path_buf, ppt, pgen, perms, inv_perms, b, x, k)
-            for lv in cur_level:num_levels
-                for gid in level_gens[lv]
-                    s = perms[gid]
-                    @inbounds for v in 1:k
-                        tmp[v] = s[u_buf[v]]
-                    end
-                    added = _bsgs_sift_and_add!(
-                        tmp,
-                        cur_level,
-                        base,
-                        orbits,
-                        parent_pt,
-                        parent_gen,
-                        level_gens,
-                        perms,
-                        inv_perms,
-                        k,
-                    )
-                    if added > 0
-                        cur_level = added
-                        restarted = true
-                        break
-                    end
-                end
-                restarted && break
-            end
-            o_idx += 1
-        end
-        restarted || (cur_level -= 1)
-    end
-
+    G = bsgs(aut)
     lb_lists = [Int[] for _ in 1:k]
     ub_margin = zeros(Int, k)
-    for i in 1:num_levels
-        orb = orbits[i]
+    for b in order
+        has_trivial_automorphisms(G) && break
+        orb = orbit(G, b)
         length(orb) > 1 || continue
-        b = base[i]
         b_step = pos[b]
         ub_margin[b_step] = length(orb) - 1
         for w in orb
             w == b && continue
             push!(lb_lists[pos[w]], b_step)
         end
+        G = stabilizer(G, b)
     end
 
     lb_offsets = Vector{Int}(undef, k + 1)

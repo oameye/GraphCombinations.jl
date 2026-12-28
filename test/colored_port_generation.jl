@@ -61,7 +61,10 @@ end
 
 function _generated_port_matchings(problem)
     weights = Dict{GC._PortStateKey,BigInt}()
-    for (edges, weight) in @inferred GC._weighted_port_matchings(problem)
+    raw, _ = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        problem, _ -> true, GC.Multiplicities()
+    )
+    for (edges, weight) in raw
         key = _completed_port_key(problem, edges)
         weights[key] = get(weights, key, big(0)) + weight
     end
@@ -186,7 +189,9 @@ end
         [1, 1], ones(Int, 2, 1), ones(Int, 2, 1), trues(1, 1)
     )
     @test _generated_port_matchings(symmetric) == _brute_port_matchings(symmetric)
-    symmetric_results = @inferred GC._weighted_port_matchings(symmetric)
+    symmetric_results, _ = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        symmetric, _ -> true, GC.Multiplicities()
+    )
     @test length(symmetric_results) == 2
     @test sort(last.(symmetric_results)) == [big(1), big(1)]
 
@@ -194,7 +199,9 @@ end
         [1, 2], reshape([2, 0], 2, 1), reshape([0, 2], 2, 1), trues(1, 1), 2
     )
     @test _generated_port_matchings(repeated) == _brute_port_matchings(repeated)
-    repeated_results = @inferred GC._weighted_port_matchings(repeated)
+    repeated_results, _ = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        repeated, _ -> true, GC.Multiplicities()
+    )
     @test length(repeated_results) == 1
     @test only(repeated_results)[2] == 2
 
@@ -215,12 +222,18 @@ end
         [1, 2], [1 0; 0 1], [1 0; 0 1], Bool[1 0; 0 1], 2
     )
     @test _generated_port_matchings(diagonal) == _brute_port_matchings(diagonal)
-    @test length(@inferred GC._weighted_port_matchings(diagonal)) == 1
+    diag_results, _ = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        diagonal, _ -> true, GC.Multiplicities()
+    )
+    @test length(diag_results) == 1
 
     impossible = @inferred GC._PortMatchingProblem(
         [1, 2], ones(Int, 2, 1), ones(Int, 2, 1), falses(1, 1), 2
     )
-    @test isempty(@inferred GC._weighted_port_matchings(impossible))
+    imp_results, _ = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        impossible, _ -> true, GC.Multiplicities()
+    )
+    @test isempty(imp_results)
     @test isempty(_brute_port_matchings(impossible))
 end
 
@@ -228,12 +241,15 @@ end
     problem = @inferred GC._PortMatchingProblem(
         fill(1, 3), ones(Int, 3, 1), ones(Int, 3, 1), trues(1, 1)
     )
-    results, stats = @inferred GC._weighted_port_matchings_with_stats(problem)
+    results, stats = @inferred GC._weighted_port_matchings_pruned_with_stats(
+        problem, _ -> true, GC.Multiplicities()
+    )
     @test _generated_port_matchings(problem) == _brute_port_matchings(problem)
     @test sum(last, results) == factorial(big(3))
     @test stats.automorphisms == factorial(3)
     @test stats.canonicalization_calls == stats.transitions + 1
     @test stats.merged_transitions > 0
+    @test stats.pruned_transitions == 0
     @test first(stats.layer_states) == 1
     @test last(stats.layer_states) == length(results)
 end

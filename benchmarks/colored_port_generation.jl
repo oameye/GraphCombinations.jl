@@ -1,6 +1,6 @@
 import GraphCombinations as GC
 
-function colored_port_data(order::Int)
+function colored_port_matching(order::Int)
     num_vertices = order + 2
     vertex_colors = vcat([1, 2], fill(3, order))
     source_ports = zeros(Int, num_vertices, 1)
@@ -12,34 +12,20 @@ function colored_port_data(order::Int)
         target_ports[vertex, 1] = 2
     end
 
-    compatibility = trues(num_vertices, 1, num_vertices, 1)
-    compatibility[1, 1, 2, 1] = false
-    return vertex_colors, source_ports, target_ports, compatibility
-end
-
-function colored_port_problem(order::Int)
-    vertex_colors, source_ports, target_ports, compatibility = colored_port_data(order)
-    return GC._PortMatchingProblem(
-        vertex_colors, source_ports, target_ports, compatibility, 2
-    )
-end
-
-function public_colored_port_problem(order::Int)
-    vertex_colors, source_ports, target_ports, compatibility = colored_port_data(order)
-    return GC.ColoredPortProblem(
-        vertex_colors, source_ports, target_ports, compatibility, 2
-    )
+    allowed = trues(3, 1, 3, 1)
+    allowed[1, 1, 2, 1] = false
+    return GC.PortMatching(source_ports, target_ports, vertex_colors, allowed)
 end
 
 function colored_port_generation!(SUITE)
-    public_order4 = public_colored_port_problem(4)
-    order5 = colored_port_problem(5)
+    order4 = colored_port_matching(4)
+    order5 = colored_port_matching(5)
 
-    SUITE["Colored port generation"]["order 4"]["production"] = @benchmarkable GC.generate_weighted(
-        $public_order4
+    SUITE["Colored port generation"]["order 4"]["production"] = @benchmarkable GC.generate_graphs(
+        $order4, GC.AnyConnectivity
     ) seconds = 1.0 samples = 50
-    SUITE["Colored port generation"]["order 5"]["compact"] = @benchmarkable GC._weighted_port_matchings_compact_with_stats(
-        $order5
+    SUITE["Colored port generation"]["order 5"]["production"] = @benchmarkable GC.generate_graphs(
+        $order5, GC.AnyConnectivity
     ) seconds = 1.5 samples = 20 evals = 1
 
     return nothing

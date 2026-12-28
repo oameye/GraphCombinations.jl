@@ -352,116 +352,29 @@ end
     return true
 end
 
-# Zero-allocation in-place introsort (insertion + heapsort/quicksort) for AHU tree nodes.
-function _sort_tree_nodes!(
-    nodes::Vector{Int}, lo::Int, hi::Int, sig_offsets::Vector{Int}, sig_data::Vector{Int}
-)::Nothing
-    @inbounds while hi - lo > 16
-        mid = lo + ((hi - lo) >> 1)
-        # Median-of-three pivot
-        if _tree_sig_less(sig_offsets, sig_data, nodes[mid], nodes[lo])
-            nodes[lo], nodes[mid] = nodes[mid], nodes[lo]
-        end
-        if _tree_sig_less(sig_offsets, sig_data, nodes[hi], nodes[lo])
-            nodes[lo], nodes[hi] = nodes[hi], nodes[lo]
-        end
-        if _tree_sig_less(sig_offsets, sig_data, nodes[hi], nodes[mid])
-            nodes[mid], nodes[hi] = nodes[hi], nodes[mid]
-        end
-        pivot = nodes[mid]
-        # Three-way partition stays O(n) on identical subtrees (e.g. binary trees).
-        lt = lo
-        gt = hi
-        i = lo
-        while i <= gt
-            ni = nodes[i]
-            if _tree_sig_less(sig_offsets, sig_data, ni, pivot)
-                nodes[lt], nodes[i] = ni, nodes[lt]
-                lt += 1
-                i += 1
-            elseif _tree_sig_less(sig_offsets, sig_data, pivot, ni)
-                nodes[i], nodes[gt] = nodes[gt], ni
-                gt -= 1
-            else
-                i += 1
-            end
-        end
-        if lt - lo < hi - gt
-            lt - 1 > lo && _sort_tree_nodes!(nodes, lo, lt - 1, sig_offsets, sig_data)
-            lo = gt + 1
-        else
-            hi > gt + 1 && _sort_tree_nodes!(nodes, gt + 1, hi, sig_offsets, sig_data)
-            hi = lt - 1
-        end
-    end
-    @inbounds for i in (lo + 1):hi
-        v = nodes[i]
-        j = i - 1
-        while j >= lo && _tree_sig_less(sig_offsets, sig_data, v, nodes[j])
-            nodes[j + 1] = nodes[j]
-            j -= 1
-        end
-        nodes[j + 1] = v
-    end
-    return nothing
+struct _TreeSigLess
+    sig_offsets::Vector{Int}
+    sig_data::Vector{Int}
+end
+@inline function (lt::_TreeSigLess)(a::Int, b::Int)::Bool
+    return _tree_sig_less(lt.sig_offsets, lt.sig_data, a, b)
 end
 
-# Zero-allocation sort of a vertex's children by `node_id[c]` ascending.
-function _sort_children_by_id!(
+struct _NodeIdLess
+    node_id::Vector{Int}
+end
+@inline (lt::_NodeIdLess)(a::Int, b::Int)::Bool = @inbounds lt.node_id[a] < lt.node_id[b]
+
+@inline function _sort_tree_nodes!(
+    nodes::Vector{Int}, lo::Int, hi::Int, sig_offsets::Vector{Int}, sig_data::Vector{Int}
+)::Nothing
+    return heapsort_range!(nodes, lo, hi, _TreeSigLess(sig_offsets, sig_data))
+end
+
+@inline function _sort_children_by_id!(
     children::Vector{Int}, lo::Int, hi::Int, node_id::Vector{Int}
 )::Nothing
-    @inbounds while hi - lo > 16
-        mid = lo + ((hi - lo) >> 1)
-        a, b, c = node_id[children[lo]], node_id[children[mid]], node_id[children[hi]]
-        if b < a
-            children[lo], children[mid] = children[mid], children[lo]
-            a, b = b, a
-        end
-        if c < a
-            children[lo], children[hi] = children[hi], children[lo]
-            a, c = c, a
-        end
-        if c < b
-            children[mid], children[hi] = children[hi], children[mid]
-            b = c
-        end
-        pivot = b
-        lt = lo
-        gt = hi
-        i = lo
-        while i <= gt
-            ci = children[i]
-            vi = node_id[ci]
-            if vi < pivot
-                children[lt], children[i] = ci, children[lt]
-                lt += 1
-                i += 1
-            elseif vi > pivot
-                children[i], children[gt] = children[gt], ci
-                gt -= 1
-            else
-                i += 1
-            end
-        end
-        if lt - lo < hi - gt
-            lt - 1 > lo && _sort_children_by_id!(children, lo, lt - 1, node_id)
-            lo = gt + 1
-        else
-            hi > gt + 1 && _sort_children_by_id!(children, gt + 1, hi, node_id)
-            hi = lt - 1
-        end
-    end
-    @inbounds for i in (lo + 1):hi
-        v = children[i]
-        iv = node_id[v]
-        j = i - 1
-        while j >= lo && node_id[children[j]] > iv
-            children[j + 1] = children[j]
-            j -= 1
-        end
-        children[j + 1] = v
-    end
-    return nothing
+    return heapsort_range!(children, lo, hi, _NodeIdLess(node_id))
 end
 
 # Canonicalizes a connected simple undirected tree on 1:n whose symmetric adjacency is

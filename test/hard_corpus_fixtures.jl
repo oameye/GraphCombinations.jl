@@ -1,16 +1,16 @@
 # Hard canonicalization corpus (provenance: #197, #203). Each fixture is
-# `(name, graph, colors, order)`, where `order` is the closed-form automorphism group order or
-# `nothing` when no closed form is used.
+# `(name, graph::ColoredDiGraph, order)`, where `order` is the closed-form automorphism
+# group order or `nothing` when no closed form is used.
 
-using GraphCombinations: DirectedGCGraph
+using GraphCombinations: ColoredDiGraph
 
-function _hard_bidirected(n::Int, edges::Vector{Pair{Int,Int}})::DirectedGCGraph
+function _hard_bidirected(n::Int, edges::Vector{Pair{Int,Int}})::ColoredDiGraph
     directed = Pair{Int,Int}[]
     for (source, target) in edges
         push!(directed, source => target)
         source == target || push!(directed, target => source)
     end
-    return DirectedGCGraph(directed, n)
+    return ColoredDiGraph(n, directed)
 end
 
 function _hard_complete(n::Int)
@@ -95,7 +95,7 @@ function _hard_repeated_directed_cycles(count::Int, size::Int)
         (offset + vertex) => (offset + mod1(vertex + 1, size)) for
         offset in 0:size:((count - 1) * size) for vertex in 1:size
     ]
-    return DirectedGCGraph(edges, count * size), size^count * factorial(count)
+    return ColoredDiGraph(count * size, edges), size^count * factorial(count)
 end
 
 function _hard_asymmetric(n::Int)
@@ -103,13 +103,13 @@ function _hard_asymmetric(n::Int)
         source => target for source in 1:n for target in 1:n if source != target &&
             mod(37source + 53target + 7source * target + 11source^2 + 3target^2, 97) < 18
     ]
-    return DirectedGCGraph(edges, n), nothing
+    return ColoredDiGraph(n, edges), nothing
 end
 
 function hard_corpus()
     fixtures = (
         ("complete-9", _hard_complete(9)...),
-        ("empty-9", DirectedGCGraph(Pair{Int,Int}[], 9), factorial(9)),
+        ("empty-9", ColoredDiGraph(9, Pair{Int,Int}[]), factorial(9)),
         ("k6-6", _hard_complete_bipartite(6, 6)...),
         ("cycle-31", _hard_cycle(31)...),
         ("petersen", _hard_petersen()...),
@@ -121,8 +121,5 @@ function hard_corpus()
         ("directed-c7x4", _hard_repeated_directed_cycles(4, 7)...),
         ("asymmetric-24", _hard_asymmetric(24)...),
     )
-    return [
-        (name, graph, ones(Int, graph.num_vertices), order) for
-        (name, graph, order) in fixtures
-    ]
+    return [(name, graph, order) for (name, graph, order) in fixtures]
 end

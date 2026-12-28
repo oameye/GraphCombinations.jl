@@ -455,10 +455,7 @@ function _reserve!(ws::CanonicalizationWorkspace, n::Int)
         empty!(ws.kernels)
         empty!(ws.buffers)
         push!(ws.kernels, DirectedSimpleCanonicalizationWorkspace(capacity))
-        push!(
-            ws.buffers,
-            DirectedCanonicalizationBuffer(capacity; materialize_canonical=false),
-        )
+        push!(ws.buffers, DirectedCanonicalizationBuffer(capacity))
         ws.capacity = capacity
     end
     return nothing
@@ -616,7 +613,6 @@ function _solve_bundles!(
         general = kernel.general
         queue = _ensure_queue!(kernel)
         _directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
-        sparse = DirectedSparseGCGraph(n, queue.rows)
         if record
             general.recording = true
             general.find_canonical = find_canonical
@@ -625,12 +621,7 @@ function _solve_bundles!(
         general.known_twin_free = twin_free
         try
             _canonicalize_directed_queue!(
-                buffer,
-                kernel,
-                queue.rows,
-                sparse,
-                eb.eff_colors;
-                compute_inverse=find_canonical,
+                buffer, kernel, queue.rows, eb.eff_colors; compute_inverse=find_canonical
             )
         finally
             if record
@@ -644,14 +635,6 @@ function _solve_bundles!(
 end
 
 # --- Disconnected graphs ---
-
-function _find_root(parent::Vector{Int}, v::Int)
-    @inbounds while parent[v] != v
-        parent[v] = parent[parent[v]]
-        v = parent[v]
-    end
-    return v
-end
 
 # Groups `items` by the component `key(item)` into `flat`, with the items of component `c`
 # at `flat[offsets[c]:(offsets[c + 1] - 1)]` in increasing order.
@@ -840,7 +823,7 @@ end
     @inbounds for c in 1:count
         cs.order[c] = c
     end
-    _heapsort!(cs.order, count, _CertOrderLess(cs))
+    heapsort_range!(cs.order, 1, count, _CertOrderLess(cs))
 
     if compute_aut
         ord = cs.order
@@ -961,7 +944,7 @@ end
                     cs.position[v] = k
                 end
             end
-            _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
+            heapsort_range!(cs.permutation, 1, n, _ColorPosLess(gcolors, cs.position))
             @inbounds for i in 1:n
                 cs.rank[cs.permutation[i]] = i
             end
@@ -1041,7 +1024,7 @@ end
                     end
                 end
                 @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
-                _heapsort_range!(certificates, first_edge, length(certificates))
+                heapsort_range!(certificates, first_edge, length(certificates))
             end
         else
             if sz == 1
@@ -1088,7 +1071,7 @@ end
                 @inbounds for k in 1:ne
                     cidx[k] = k
                 end
-                _heapsort!(cidx, ne, _CertEdgeLess(ccodes, cec))
+                heapsort_range!(cidx, 1, ne, _CertEdgeLess(ccodes, cec))
                 push!(certificates, ne)
                 @inbounds for k in 1:ne
                     j = cidx[k]
@@ -1269,14 +1252,8 @@ function _components_core!(
                             _directed_rows_from_component!(
                                 queue.rows, queue.cursor, g, verts, first_v, sz, lidx
                             )
-                            sparse = DirectedSparseGCGraph(sz, queue.rows)
                             _canonicalize_directed_queue!(
-                                buffer,
-                                kernel,
-                                queue.rows,
-                                sparse,
-                                cs.colors;
-                                compute_inverse=false,
+                                buffer, kernel, queue.rows, cs.colors; compute_inverse=false
                             )
                         end
                     finally
@@ -1477,7 +1454,6 @@ end
         end
         root_ready = true
     end
-    sparse = DirectedSparseGCGraph(n, queue.rows)
     if record
         general.recording = true
         general.find_canonical = find_canonical
@@ -1497,7 +1473,6 @@ end
             buffer,
             kernel,
             queue.rows,
-            sparse,
             g.colors;
             compute_inverse=find_canonical,
             root_ready=root_ready,
@@ -2809,7 +2784,7 @@ function _load_simple_adjlist!(
                 prev_v = v
             end
         end
-        unsorted && _sort_slice_ints!(targets, row_start, pos)
+        unsorted && heapsort_range!(targets, row_start, pos)
     end
     @inbounds offsets[n + 1] = pos + 1
     length(targets) != pos && resize!(targets, pos)
