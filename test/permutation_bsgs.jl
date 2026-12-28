@@ -503,6 +503,32 @@ end
 end
 
 @testset "Deterministic BSGS wreath-product scaling and vanishing sign guard" begin
+    function check_schreier_refs(B::PermutationBSGS)
+        L = length(B.base)
+        n = B.n
+        for lvl in 1:L
+            live = Set{Int}()
+            for k in lvl:L
+                g = Int(B.level_head[k])
+                while !iszero(g)
+                    push!(live, g)
+                    g = Int(B.gen_next[g])
+                end
+            end
+            off = (lvl - 1) * n
+            lo = B.orbit_offsets[lvl]
+            hi = B.orbit_offsets[lvl + 1] - 1
+            for idx in lo:hi
+                pt = Int(B.orbit_pts[idx])
+                sg = Int(B.schreier_gen[off + pt])
+                if sg != Int(GraphCombinations._BSGS_ROOT_SENTINEL)
+                    @test !iszero(sg)
+                    @test abs(sg) in live
+                end
+            end
+        end
+    end
+
     for k in (12, 20)
         n = 5 * k
         p1 = collect(1:n)
@@ -524,10 +550,48 @@ end
         B = bsgs(n, [p1, p2, q1, q2])
         @test group_order(B) == BigInt(120)^k * factorial(big(k))
         @test length(base_points(B)) == 4 * k
+        check_schreier_refs(B)
         rng = Random.Xoshiro(100 + k)
         for _ in 1:8
             @test rand(rng, B) in B
         end
+        H = stabilizer(B, 1)
+        @test group_order(H) == group_order(B) ÷ n
+        check_schreier_refs(H)
+        for _ in 1:8
+            @test rand(rng, H) in H
+        end
+    end
+
+    # Regression: pruning during base swaps must preserve upper-level Schreier edges
+    # so `stabilizer` and `setwise_pair_stabilizer` never leave dangling `schreier_gen` ids.
+    s4_1 = [2, 1, 3, 4]
+    s4_2 = [2, 3, 4, 1]
+    s4_wr_gens = vcat(
+        [
+            begin
+                p = collect(1:16)
+                p[1:4] .= g
+                p
+            end for g in (s4_1, s4_2)
+        ],
+        [[(og[b] - 1) * 4 + i for b in 1:4 for i in 1:4] for og in (s4_1, s4_2)],
+    )
+    G_w4 = bsgs(16, s4_wr_gens)
+    @test group_order(G_w4) == BigInt(24)^4 * factorial(big(4))
+    check_schreier_refs(G_w4)
+    H_w4 = stabilizer(G_w4, 1)
+    @test group_order(H_w4) == group_order(G_w4) ÷ 16
+    check_schreier_refs(H_w4)
+    rng_w4 = Random.MersenneTwister(42)
+    for _ in 1:20
+        @test rand(rng_w4, H_w4) in H_w4
+    end
+    P_w4 = setwise_pair_stabilizer(H_w4, 5, 6)
+    check_schreier_refs(P_w4)
+    @test group_order(P_w4) == BigInt(6) * BigInt(2) * BigInt(2) * BigInt(24)^2 * BigInt(2)
+    for _ in 1:20
+        @test rand(rng_w4, P_w4) in P_w4
     end
 
     # Vanishing signed character: _sift_membership_sign returns (true, Int8(0)) for members.
