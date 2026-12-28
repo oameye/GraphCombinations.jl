@@ -66,7 +66,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -116,7 +116,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -141,11 +141,11 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 h.fadjlist,
                 Int(Graphs.nv(h)),
                 Int(Graphs.ne(h)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -187,11 +187,11 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 h.fadjlist,
                 Int(Graphs.nv(h)),
                 Int(Graphs.ne(h)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -220,7 +220,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
 
         function GC.isomorphism!(
             ws::GC.CanonicalizationWorkspace, g::$G, h::$G
-        )::Union{Nothing,Vector{Int}}
+        )::Vector{Int}
             n = Int(Graphs.nv(g))
             GC._run_pair_simple_adjlist!(
                 _VerifyNeedMapVerb(),
@@ -228,13 +228,13 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 n,
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 h.fadjlist,
                 Int(Graphs.nv(h)),
                 Int(Graphs.ne(h)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
-            ) || return nothing
+            ) || return Int[]
             return GC._extract_isomorphism(ws, n)
         end
         function GC.isomorphism!(
@@ -243,7 +243,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
             cg::AbstractVector{<:Integer},
             h::$G,
             ch::AbstractVector{<:Integer},
-        )::Union{Nothing,Vector{Int}}
+        )::Vector{Int}
             n = Int(Graphs.nv(g))
             GC._run_pair_simple_adjlist!(
                 _VerifyNeedMapVerb(),
@@ -257,15 +257,15 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 Int(Graphs.ne(h)),
                 ch,
                 Val($D),
-            ) || return nothing
+            ) || return Int[]
             return GC._extract_isomorphism(ws, n)
         end
-        function GC.isomorphism(g::$G, h::$G)::Union{Nothing,Vector{Int}}
+        function GC.isomorphism(g::$G, h::$G)::Vector{Int}
             return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, h)
         end
         function GC.isomorphism(
             g::$G, cg::AbstractVector{<:Integer}, h::$G, ch::AbstractVector{<:Integer}
-        )::Union{Nothing,Vector{Int}}
+        )::Vector{Int}
             return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
         end
 
@@ -276,7 +276,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -301,7 +301,7 @@ for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
                 g.fadjlist,
                 Int(Graphs.nv(g)),
                 Int(Graphs.ne(g)),
-                nothing,
+                GC.UniformColors(),
                 Val($D),
             )
         end
@@ -413,8 +413,8 @@ for (G1, G2) in
             _check_simple_pair_colors(g, cg, h, ch)
             return false
         end
-        function GC.isomorphism!(::GC.CanonicalizationWorkspace, ::$G1, ::$G2)::Nothing
-            return nothing
+        function GC.isomorphism!(::GC.CanonicalizationWorkspace, ::$G1, ::$G2)::Vector{Int}
+            return Int[]
         end
         function GC.isomorphism!(
             ::GC.CanonicalizationWorkspace,
@@ -422,16 +422,16 @@ for (G1, G2) in
             cg::AbstractVector{<:Integer},
             h::$G2,
             ch::AbstractVector{<:Integer},
-        )::Nothing
+        )::Vector{Int}
             _check_simple_pair_colors(g, cg, h, ch)
-            return nothing
+            return Int[]
         end
-        GC.isomorphism(::$G1, ::$G2)::Nothing = nothing
+        GC.isomorphism(::$G1, ::$G2)::Vector{Int} = Int[]
         function GC.isomorphism(
             g::$G1, cg::AbstractVector{<:Integer}, h::$G2, ch::AbstractVector{<:Integer}
-        )::Nothing
+        )::Vector{Int}
             _check_simple_pair_colors(g, cg, h, ch)
-            return nothing
+            return Int[]
         end
     end
 end

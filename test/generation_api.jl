@@ -36,7 +36,7 @@ end
             ])
             @test [(r.graph, r.weight) for r in results] == expected
             @test issorted(results; by=r -> r.graph)
-            @test all(r -> r.port_edges === nothing, results)
+            @test all(r -> isempty(r.port_edges), results)
             @test [symmetry_factor(p, r) for r in results] == [combinatoric_factor(p) ÷ r.weight for r in results]
         end
     end

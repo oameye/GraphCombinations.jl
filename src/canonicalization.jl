@@ -1567,16 +1567,13 @@ end
                 rw = out_rows[w]
                 if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
                     (IS_TRUE ? _pb_or(rw, bit_w) : _pb_andnot(rw, bit_w)) == ou &&
-                    (
-                        !DIR ||
-                        (
-                            if IS_TRUE
-                                _pb_or(in_rows[w], bit_w)
-                            else
-                                _pb_andnot(in_rows[w], bit_w)
-                            end
-                        ) == iu
-                    )
+                    (!DIR || (
+                        if IS_TRUE
+                            _pb_or(in_rows[w], bit_w)
+                        else
+                            _pb_andnot(in_rows[w], bit_w)
+                        end
+                    ) == iu)
                     return true
                 end
             end
@@ -2520,26 +2517,41 @@ end
 
 # --- Zero-allocation simple adjacency-list hooks (used by GraphsExt) ---
 
+struct UniformColors end
+
+@inline function _fill_simple_colors!(
+    scolors::Vector{Int}, n::Int, ::UniformColors
+)::Nothing
+    length(scolors) != n && resize!(scolors, n)
+    fill!(scolors, 1)
+    return nothing
+end
+
+@inline function _fill_simple_colors!(
+    scolors::Vector{Int}, n::Int, colors::AbstractVector{<:Integer}
+)::Nothing
+    length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
+    length(scolors) != n && resize!(scolors, n)
+    @inbounds for i in 1:n
+        scolors[i] = Int(colors[i])
+    end
+    return nothing
+end
+
+@inline _check_simple_color_length(::UniformColors, ::Int)::Nothing = nothing
+
+@inline function _check_simple_color_length(
+    colors::AbstractVector{<:Integer}, n::Int
+)::Nothing
+    length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
+    return nothing
+end
+
 function _load_simple_adjlist!(
     sa::SimpleAdjScratch, fadjlist::F, n::Int, num_edges::Int, colors::C, ::Val{D}
-)::ColoredMultigraph{
-    D
-} where {
-    F<:AbstractVector{<:AbstractVector{<:Integer}},
-    C<:Union{Nothing,AbstractVector{<:Integer}},
-    D,
-}
+)::ColoredMultigraph{D} where {F<:AbstractVector{<:AbstractVector{<:Integer}},C,D}
     scolors = sa.colors
-    if colors === nothing
-        length(scolors) != n && resize!(scolors, n)
-        fill!(scolors, 1)
-    else
-        length(colors) == n || throw(ArgumentError("There must be one color per vertex."))
-        length(scolors) != n && resize!(scolors, n)
-        @inbounds for i in 1:n
-            scolors[i] = Int(colors[i])
-        end
-    end
+    _fill_simple_colors!(scolors, n, colors)
 
     offsets = sa.offsets
     length(offsets) != n + 1 && resize!(offsets, n + 1)
@@ -2597,12 +2609,7 @@ end
     num_edges::Int,
     colors::C,
     directed::Val{D},
-) where {
-    V,
-    F<:AbstractVector{<:AbstractVector{<:Integer}},
-    C<:Union{Nothing,AbstractVector{<:Integer}},
-    D,
-}
+) where {V,F<:AbstractVector{<:AbstractVector{<:Integer}},C,D}
     g_view = _load_simple_adjlist!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
     return verb(ws, g_view)
 end
@@ -2622,17 +2629,13 @@ end
 )::Bool where {
     V,
     F1<:AbstractVector{<:AbstractVector{<:Integer}},
-    C1<:Union{Nothing,AbstractVector{<:Integer}},
+    C1,
     F2<:AbstractVector{<:AbstractVector{<:Integer}},
-    C2<:Union{Nothing,AbstractVector{<:Integer}},
+    C2,
     D,
 }
-    if c1 !== nothing && length(c1) != n1
-        throw(ArgumentError("There must be one color per vertex."))
-    end
-    if c2 !== nothing && length(c2) != n2
-        throw(ArgumentError("There must be one color per vertex."))
-    end
+    _check_simple_color_length(c1, n1)
+    _check_simple_color_length(c2, n2)
     (n1 == n2 && m1 == m2) || return false
     g_view = _load_simple_adjlist!(ws.adj_a, fadj1, n1, m1, c1, directed)
     h_view = _load_simple_adjlist!(ws.adj_b, fadj2, n2, m2, c2, directed)
