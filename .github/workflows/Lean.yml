@@ -1,0 +1,110 @@
+name: Lean Formal Verification
+
+on:
+  push:
+    branches:
+      - 'main'
+    paths:
+      - '.github/workflows/Lean.yml'
+      - 'verification/lean/**'
+      - 'src/**'
+  pull_request:
+    paths:
+      - '.github/workflows/Lean.yml'
+      - 'verification/lean/**'
+      - 'src/**'
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+jobs:
+  verify:
+    name: Build and audit Lean 4 proofs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: verification/lean
+          use-mathlib-cache: false
+          leanchecker: true
+
+      - name: Reject sorry, admit, and custom axioms in proof sources
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def strip_lean_comments(src: str) -> str:
+              out = []
+              i = 0
+              n = len(src)
+              depth = 0
+              while i < n:
+                  if depth == 0 and src[i:i+2] == "--":
+                      while i < n and src[i] != "\n":
+                          i += 1
+                  elif src[i:i+2] == "/-":
+                      depth += 1
+                      i += 2
+                  elif depth > 0 and src[i:i+2] == "-/":
+                      depth -= 1
+                      i += 2
+                  elif depth == 0:
+                      out.append(src[i])
+                      i += 1
+                  else:
+                      i += 1
+              return "".join(out)
+
+          root = pathlib.Path("verification/lean/GraphCombinationsProofs")
+          forbidden = re.compile(r"\b(sorry|admit|axiom)\b")
+          bad = []
+          for p in sorted(root.rglob("*.lean")):
+              code = strip_lean_comments(p.read_text())
+              for m in forbidden.finditer(code):
+                  bad.append((str(p), m.group(0)))
+          if bad:
+              print("Forbidden proof tokens found:", bad, file=sys.stderr)
+              sys.exit(1)
+          print("Zero sorry/admit/axiom declarations in proof sources.")
+          PY
+
+      - name: Verify CheckAxioms.lean uses only standard Lean core axioms
+        working-directory: verification/lean
+        run: |
+          lake env lean CheckAxioms.lean > /tmp/check_axioms.out
+          cat /tmp/check_axioms.out
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          text = pathlib.Path("/tmp/check_axioms.out").read_text()
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          entries = re.findall(
+              r"'([^']+)' (does not depend on any axioms|depends on axioms: \[([^\]]*)\])",
+              text,
+              flags=re.DOTALL,
+          )
+          if len(entries) != 57:
+              print(f"Expected 57 audited theorems, found {len(entries)}", file=sys.stderr)
+              sys.exit(1)
+          for name, kind, ax_list in entries:
+              if kind == "does not depend on any axioms":
+                  continue
+              axioms = {a.strip() for a in ax_list.split(",") if a.strip()}
+              extra = axioms - allowed
+              if extra:
+                  print(f"Disallowed axioms for {name}: {sorted(extra)}", file=sys.stderr)
+                  sys.exit(1)
+          print(f"Verified all {len(entries)} theorems depend only on standard Lean core axioms.")
+          PY

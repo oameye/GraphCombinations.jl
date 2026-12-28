@@ -1,0 +1,9 @@
+name = "GraphCombinationsProofs"
+version = "0.1.0"
+defaultTargets = ["GraphCombinationsProofs"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "GraphCombinationsProofs"
