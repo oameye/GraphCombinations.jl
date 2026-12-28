@@ -46,6 +46,10 @@ else
         include("canonicalization.jl")
     end
 
+    @testset "sparse preprocessing and dynamic component recursion" begin
+        include("sparse_preprocessing.jl")
+    end
+
     @testset "native edge colors and builder" begin
         include("native_edge_colors.jl")
     end

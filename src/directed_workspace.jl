@@ -188,6 +188,11 @@ mutable struct DirectedCanonicalizationWorkspace
     bfs_order::Vector{Int}
     find_canonical::Bool
     known_twin_free::Bool
+    skip_root_refine::Bool
+    first_leaf_depth::Int
+    first_leaf_composite::Bool
+    best_leaf_depth::Int
+    best_leaf_composite::Bool
     automorphism_order::Int
     has_best::Bool
     search_nodes::Int
@@ -267,6 +272,11 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(Int, _BFS_MAX_DEPTH * _BFS_MAX_WIDTH),
         zeros(Int, _BFS_MAX_DEPTH * _BFS_MAX_WIDTH),
         true,
+        false,
+        false,
+        0,
+        false,
+        0,
         false,
         0,
         false,
@@ -858,9 +868,21 @@ end
     return nothing
 end
 
+# Default dynamic component recursion hooks: kernels without component decomposition return
+# `false` so the branch is constant-folded away at compile time.
+@inline _directed_has_decoupled_components(::Any)::Bool = false
+@inline _directed_solve_decoupled_components!(
+    ::Any, ::DirectedCanonicalizationWorkspace, ::G, ::Int, ::Bool
+) where {G} = 0
+
 # Handles the discrete partition at `depth` and returns the depth whose node continues.
 function _record_directed_workspace_leaf!(
-    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+    refine!::R,
+    workspace::DirectedCanonicalizationWorkspace,
+    graph::G,
+    depth::Int;
+    allow_ss::Bool=true,
+    is_composite::Bool=false,
 )::Int where {R,G}
     n = graph.num_vertices
     _directed_leaf_inverse!(refine!, workspace, n, depth)
@@ -890,9 +912,13 @@ function _record_directed_workspace_leaf!(
                 workspace.best_trace[s, level] = v
             end
         end
+        workspace.first_leaf_depth = depth
+        workspace.first_leaf_composite = is_composite
+        workspace.best_leaf_depth = depth
+        workspace.best_leaf_composite = is_composite
         workspace.has_best = true
         L = depth - 1
-        if _directed_supports_walks(refine!) && L >= 3
+        if allow_ss && _directed_supports_walks(refine!) && L >= 3
             total_targets = @inbounds workspace.target_offsets[depth]
             if total_targets - L >= 7
                 return _directed_run_schreier_sims!(refine!, workspace, graph, depth)
@@ -976,6 +1002,8 @@ function _record_directed_workspace_leaf!(
                 workspace.best_trace[s, level] = workspace.cur_trace[s, level]
             end
         end
+        workspace.best_leaf_depth = depth
+        workspace.best_leaf_composite = is_composite
     elseif iszero(comparison)
         resume = _directed_workspace_automorphism!(
             workspace, n, depth, workspace.best_inverse_mapping, workspace.best_path
@@ -1244,6 +1272,7 @@ end
 function _directed_node_invariant!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
 )::Bool where {R,G}
+    is_comp = _directed_has_decoupled_components(refine!)
     if workspace.trace_active
         workspace.trace_aborted && return false
         code = _directed_node_code(refine!, workspace, graph, depth)
@@ -1251,6 +1280,26 @@ function _directed_node_invariant!(
         workspace.has_best || return true
         eq_first = workspace.trace_eq_first
         versus = workspace.trace_vs_best
+        if is_comp
+            if depth != workspace.first_leaf_depth || !workspace.first_leaf_composite
+                eq_first = false
+            end
+            if iszero(versus) &&
+                (depth != workspace.best_leaf_depth || !workspace.best_leaf_composite)
+                versus = -1
+            end
+        else
+            if depth > workspace.first_leaf_depth ||
+                (depth == workspace.first_leaf_depth && workspace.first_leaf_composite)
+                eq_first = false
+            end
+            if iszero(versus) && (
+                depth > workspace.best_leaf_depth ||
+                (depth == workspace.best_leaf_depth && workspace.best_leaf_composite)
+            )
+                versus = 1
+            end
+        end
         @inbounds workspace.equal_first[depth] = eq_first
         @inbounds workspace.versus_best[depth] = versus
         return workspace.find_canonical ? (eq_first || versus <= 0) : eq_first
@@ -1260,15 +1309,42 @@ function _directed_node_invariant!(
     workspace.has_best || return true
     @inbounds begin
         parent_first = depth == 1 || workspace.equal_first[depth - 1]
-        equal_first = parent_first && code == workspace.first_codes[depth]
+        equal_first =
+            parent_first &&
+            depth <= workspace.first_leaf_depth &&
+            code == workspace.first_codes[depth]
+        if equal_first && (
+            if is_comp
+                (depth != workspace.first_leaf_depth || !workspace.first_leaf_composite)
+            else
+                (depth == workspace.first_leaf_depth && workspace.first_leaf_composite)
+            end
+        )
+            equal_first = false
+        end
         workspace.equal_first[depth] = equal_first
         if !workspace.find_canonical
             return equal_first
         end
         versus = depth == 1 ? 0 : workspace.versus_best[depth - 1]
         if iszero(versus)
-            best = workspace.best_codes[depth]
-            versus = code == best ? 0 : (code > best ? -1 : 1)
+            if depth > workspace.best_leaf_depth
+                versus = 1
+            else
+                best = workspace.best_codes[depth]
+                versus = code == best ? 0 : (code > best ? -1 : 1)
+                if iszero(versus)
+                    if is_comp
+                        if depth != workspace.best_leaf_depth ||
+                            !workspace.best_leaf_composite
+                            versus = -1
+                        end
+                    elseif depth == workspace.best_leaf_depth &&
+                        workspace.best_leaf_composite
+                        versus = 1
+                    end
+                end
+            end
         end
         workspace.versus_best[depth] = versus
     end
@@ -1327,13 +1403,31 @@ function _search_directed_partition_workspace!(
     workspace.search_nodes += 1
     workspace.trace_active = false
     workspace.trace_aborted = false
-    refine!(workspace, graph, depth, singleton_color)
+    if depth == 1 && workspace.skip_root_refine
+        workspace.skip_root_refine = false
+    else
+        refine!(workspace, graph, depth, singleton_color)
+    end
     target_color = _directed_target(refine!, workspace, graph, depth)
     _directed_node_codes(refine!) &&
         !_directed_node_invariant!(refine!, workspace, graph, depth) &&
         return depth - 1
     iszero(target_color) &&
         return _record_directed_workspace_leaf!(refine!, workspace, graph, depth)
+    if _directed_has_decoupled_components(refine!)
+        n = graph.num_vertices
+        if depth == 1 && !workspace.recording
+            @inbounds for level in 1:(n + 1)
+                workspace.order_factors[level] = 1
+            end
+            @inbounds for vertex in 1:n
+                workspace.orbit_parent[vertex] = vertex
+            end
+        end
+        return _directed_solve_decoupled_components!(
+            refine!, workspace, graph, depth, on_first_path
+        )
+    end
 
     n = graph.num_vertices
     if depth == 1 && !workspace.recording
@@ -1584,6 +1678,11 @@ function _reset_directed_workspace_search!(
     workspace.ss_unwind_to = 0
     workspace.trace_active = false
     workspace.trace_aborted = false
+    workspace.skip_root_refine = false
+    workspace.first_leaf_depth = 0
+    workspace.first_leaf_composite = false
+    workspace.best_leaf_depth = 0
+    workspace.best_leaf_composite = false
     @inbounds for d in 1:_TRACE_MAX_DEPTH
         workspace.first_trace_len[d] = 0
         workspace.cur_trace_len[d] = 0
