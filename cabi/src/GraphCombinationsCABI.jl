@@ -596,7 +596,9 @@ end
 
 # --- C-callable exported entrypoints ---
 
-@inline function dispatch_directed(f::F, first_arg, directed::Bool, args...) where {F}
+@inline function dispatch_directed(
+    f::F, first_arg, directed::Bool, args::Vararg{Any,N}
+) where {F,N}
     return directed ? f(first_arg, Val(true), args...) : f(first_arg, Val(false), args...)
 end
 

@@ -204,14 +204,14 @@ end
 @inline function compare_port_edges(
     a::Vector{ColoredPortEdge}, b::Vector{ColoredPortEdge}
 )::Int
-    @inbounds for i in eachindex(a, b)
+    la = length(a)
+    lb = length(b)
+    @inbounds for i in 1:min(la, lb)
         ai = a[i]
         bi = b[i]
         isequal(ai, bi) && continue
         return isless(ai, bi) ? -1 : 1
     end
-    la = length(a)
-    lb = length(b)
     return la < lb ? -1 : (la > lb ? 1 : 0)
 end
 
@@ -222,14 +222,14 @@ end
 end
 
 @inline function compare_int_vectors(a::Vector{Int}, b::Vector{Int})::Int
-    @inbounds for i in eachindex(a, b)
+    la = length(a)
+    lb = length(b)
+    @inbounds for i in 1:min(la, lb)
         ai = a[i]
         bi = b[i]
         ai == bi && continue
         return ai < bi ? -1 : 1
     end
-    la = length(a)
-    lb = length(b)
     return la < lb ? -1 : (la > lb ? 1 : 0)
 end
 
@@ -543,15 +543,13 @@ function weighted_port_matchings_pruned_with_stats(
                         merged_transitions += 1
                     elseif !iszero(child_weight)
                         owned_edges = copy(workspace.best_edges)
+                        owned_sources = copy(workspace.canon_sources)
+                        owned_targets = copy(workspace.canon_targets)
                         owned_key = PortStateKey(
-                            owned_edges,
-                            copy(workspace.best_sources),
-                            copy(workspace.best_targets),
+                            owned_edges, vec(owned_sources), vec(owned_targets)
                         )
                         owned_state = PortMatchingState(
-                            owned_edges,
-                            copy(workspace.canon_sources),
-                            copy(workspace.canon_targets),
+                            owned_edges, owned_sources, owned_targets
                         )
                         next_states[owned_key] = WeightedPortState{W}(
                             owned_state, child_weight

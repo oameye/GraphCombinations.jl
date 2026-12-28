@@ -600,7 +600,7 @@ function test_and_recurse64!(
                     ws.adj,
                     ws.deg,
                     k,
-                    view(colors, 1:k);
+                    colors;
                     find_canonical=true,
                     record_gens=true,
                 )
@@ -650,7 +650,7 @@ function test_and_recurse64!(
                         ws.adj,
                         ws.deg,
                         k,
-                        view(colors, 1:k);
+                        colors;
                         find_canonical=false,
                         record_gens=true,
                     )
@@ -673,7 +673,7 @@ function test_and_recurse64!(
                         ws.adj,
                         ws.deg,
                         k,
-                        view(colors, 1:k);
+                        colors;
                         find_canonical=false,
                         record_gens=true,
                     )

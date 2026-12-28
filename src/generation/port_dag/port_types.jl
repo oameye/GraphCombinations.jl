@@ -35,6 +35,9 @@ Return the weight that one transition contributes to `canonical_child` for the t
 ports it could have used. `raw_child` and `canonical_child` are [`ColoredPortState`](@ref)s, and
 the [`PortRelabeling`](@ref) `witness` maps the first to the second. The result must be additive
 in `parent_weight`.
+
+The traversal reuses the storage backing `raw_child` and `canonical_child` across transitions;
+copy any data that must outlive the call.
 """
 function transport_weight end
 
@@ -46,7 +49,8 @@ Return whether the transport `t` keeps the raw child `state`, reached by adding 
 default.
 
 The rule must be invariant under the problem's relabelings and monotone: a rejected state has no
-kept extension. Rejected states are not canonicalized.
+kept extension. Rejected states are not canonicalized. The traversal reuses the storage backing
+`state` across transitions; copy any data that must outlive the call.
 """
 keep(::AbstractTransport, state, added_edge) = true
 
@@ -184,7 +188,9 @@ end
 Read-only view of a partial port matching, as a transport sees it.
 
 Read it with [`port_edges`](@ref), [`source_port_counts`](@ref) and [`target_port_counts`](@ref);
-the views cannot mutate the traversal's arrays.
+the views cannot mutate the traversal's arrays. States passed to [`keep`](@ref) and
+[`transport_weight`](@ref) are backed by scratch storage reused across transitions and must be
+copied if retained beyond the callback.
 """
 struct ColoredPortState
     state::PortMatchingState

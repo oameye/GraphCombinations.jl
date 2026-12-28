@@ -469,7 +469,7 @@ function (cb::MultigraphLeafCallback64)(
             ws.adj,
             ws.deg,
             n,
-            view(plan.colors, 1:n);
+            plan.colors;
             find_canonical=false,
             record_gens=true,
         )

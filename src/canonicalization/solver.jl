@@ -1,41 +1,28 @@
 # --- Kernel search-flag helper and packed64 symmetric solver seam ---
 
-@inline function with_kernel_search_flags!(
-    f::F,
+@inline function enter_kernel_search_flags!(
     general::DirectedCanonicalizationWorkspace,
     record::Bool,
     find_canonical::Bool,
     known_twin_free::Bool,
-    args...,
-) where {F}
+)::Nothing
+    general.find_canonical = find_canonical
     if record
         general.recording = true
-        general.find_canonical = find_canonical
         clear_recorded!(general)
     end
     general.known_twin_free = known_twin_free
-    try
-        return f(args...)
-    finally
-        if record
-            general.recording = false
-            general.find_canonical = true
-        end
-        general.known_twin_free = false
-    end
+    return nothing
 end
 
-@inline function run_directed_queue!(
-    buffer::DirectedCanonicalizationBuffer,
-    kernel::DirectedSimpleCanonicalizationWorkspace,
-    rows::DirectedSparseRows,
-    colors::AbstractVector{Int},
-    compute_inverse::Bool,
-    root_ready::Bool,
+@inline function exit_kernel_search_flags!(
+    general::DirectedCanonicalizationWorkspace, record::Bool
 )::Nothing
-    canonicalize_directed_queue!(
-        buffer, kernel, rows, colors; compute_inverse=compute_inverse, root_ready=root_ready
-    )
+    if record
+        general.recording = false
+    end
+    general.find_canonical = true
+    general.known_twin_free = false
     return nothing
 end
 
@@ -120,7 +107,7 @@ function solve_packed64_symmetric!(
     find_canonical::Bool=true,
     record_gens::Bool=true,
 )::Int
-    reserve!(ws, k)
+    k > ws.capacity && reserve!(ws, k)
     kernel = ws.kernels[1]
     buffer = ws.buffers[1]
     general = kernel.general
@@ -136,18 +123,12 @@ function solve_packed64_symmetric!(
     p64.max_out_degree = max_deg
     p64.n = k
 
-    with_kernel_search_flags!(
-        canonicalize_directed_packed!,
-        general,
-        record_gens,
-        find_canonical,
-        false,
-        buffer,
-        general,
-        p64,
-        k,
-        colors,
-    )
+    enter_kernel_search_flags!(general, record_gens, find_canonical, false)
+    try
+        canonicalize_directed_packed!(buffer, general, p64, k, colors)
+    finally
+        exit_kernel_search_flags!(general, record_gens)
+    end
     return buffer.automorphism_order
 end
 
@@ -215,21 +196,12 @@ function solve_bundles!(
         kernel = ws.kernels[1]
         buffer = ws.buffers[1]
         general = kernel.general
-        with_kernel_search_flags!(
-            solve_bundles_packed!,
-            general,
-            record,
-            find_canonical,
-            false,
-            buffer,
-            kernel,
-            general,
-            eb,
-            directed,
-            n,
-            b,
-            N_layered,
-        )
+        enter_kernel_search_flags!(general, record, find_canonical, false)
+        try
+            solve_bundles_packed!(buffer, kernel, general, eb, directed, n, b, N_layered)
+        finally
+            exit_kernel_search_flags!(general, record)
+        end
         return N_layered
     else
         reserve!(ws, n)
@@ -238,19 +210,19 @@ function solve_bundles!(
         general = kernel.general
         queue = ensure_queue!(kernel)
         directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
-        with_kernel_search_flags!(
-            run_directed_queue!,
-            general,
-            record,
-            find_canonical,
-            false,
-            buffer,
-            kernel,
-            queue.rows,
-            eb.eff_colors,
-            find_canonical,
-            false,
-        )
+        enter_kernel_search_flags!(general, record, find_canonical, false)
+        try
+            canonicalize_directed_queue!(
+                buffer,
+                kernel,
+                queue.rows,
+                eb.eff_colors;
+                compute_inverse=find_canonical,
+                root_ready=false,
+            )
+        finally
+            exit_kernel_search_flags!(general, record)
+        end
         return n
     end
 end
@@ -511,24 +483,26 @@ function components_core!(
                 if struct_order >= 0
                     was_structural = true
                 else
-                    with_kernel_search_flags!(
-                        solve_component_simple_kernel!,
-                        general,
-                        compute_aut,
-                        need_comp_canon,
-                        twin_free,
-                        buffer,
-                        kernel,
-                        general,
-                        g,
-                        verts,
-                        first_v,
-                        sz,
-                        lidx,
-                        cs.colors,
-                        comp_edges,
-                        Val(D),
+                    enter_kernel_search_flags!(
+                        general, compute_aut, need_comp_canon, twin_free
                     )
+                    try
+                        solve_component_simple_kernel!(
+                            buffer,
+                            kernel,
+                            general,
+                            g,
+                            verts,
+                            first_v,
+                            sz,
+                            lidx,
+                            cs.colors,
+                            comp_edges,
+                            Val(D),
+                        )
+                    finally
+                        exit_kernel_search_flags!(general, compute_aut)
+                    end
                 end
             else
                 bundle_load_component!(ws.bundles, g, verts, first_v, sz, lidx)
@@ -755,19 +729,21 @@ end
             general.orbit_parent[vertex] = vertex
         end
     end
-    with_kernel_search_flags!(
-        run_directed_queue!,
-        general,
-        NEED_AUT,
-        NEED_CANON,
-        !iszero(flags & FLAG_TWIN_FREE),
-        buffer,
-        kernel,
-        queue.rows,
-        g.colors,
-        NEED_CANON,
-        root_ready,
+    enter_kernel_search_flags!(
+        general, NEED_AUT, NEED_CANON, !iszero(flags & FLAG_TWIN_FREE)
     )
+    try
+        canonicalize_directed_queue!(
+            buffer,
+            kernel,
+            queue.rows,
+            g.colors;
+            compute_inverse=NEED_CANON,
+            root_ready=root_ready,
+        )
+    finally
+        exit_kernel_search_flags!(general, NEED_AUT)
+    end
     finish_kernel_result!(ws, n, n, NEED_AUT, NEED_CANON)
     return nothing
 end
@@ -812,18 +788,14 @@ end
     end
     general = ws.kernels[1].general
     buffer = ws.buffers[1]
-    with_kernel_search_flags!(
-        canonicalize_directed_packed!,
-        general,
-        record,
-        find_canonical,
-        !iszero(flags & FLAG_TWIN_FREE),
-        buffer,
-        general,
-        p,
-        n,
-        frame.colors,
+    enter_kernel_search_flags!(
+        general, record, find_canonical, !iszero(flags & FLAG_TWIN_FREE)
     )
+    try
+        canonicalize_directed_packed!(buffer, general, p, n, frame.colors)
+    finally
+        exit_kernel_search_flags!(general, record)
+    end
     finish_kernel_result!(ws, n, n, record, find_canonical)
     return nothing
 end

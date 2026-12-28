@@ -24,8 +24,8 @@ const GCPortActions = GraphCombinations
     )
 
     keys = [@inferred GCPortActions.mapped_port_key(state, action) for action in actions]
-    @test action_key == minimum(k -> (k.edges, k.source_ports, k.target_ports), keys) ||
-        any(k -> k == action_key, keys)
+    @test (action_key.edges, action_key.source_ports, action_key.target_ports) ==
+        minimum(k -> (k.edges, k.source_ports, k.target_ports), keys)
     @test action_state.edges == action_key.edges
     @test vec(action_state.source_ports) == action_key.source_ports
     @test vec(action_state.target_ports) == action_key.target_ports
