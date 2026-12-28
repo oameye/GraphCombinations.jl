@@ -330,7 +330,7 @@ Fields:
 - `hits::Int`: number of cache hits.
 - `misses::Int`: number of cache misses.
 - `wl1_shortcuts::Int`: operations resolved by Tier-1 1-WL hashing without canonicalization.
-- `full_canon_calls::Int`: total exact canonicalizations performed by the cache.
+- `full_canon_calls::Int`: total exact canonicalization calls performed by the cache.
 """
 struct CacheStats
     hits::Int
