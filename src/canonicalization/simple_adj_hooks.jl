@@ -82,17 +82,67 @@ function load_simple_adjacency_list!(
     return ColoredMultigraph{D}(scolors, offsets, targets, ec, mults, pos)
 end
 
+"""
+    run_simple_adjacency_list!(verb, ws, fadjlist, n, num_edges, directed::Val{D})
+    run_simple_adjacency_list!(verb, ws, fadjlist, n, num_edges, colors, directed::Val{D})
+
+Extension hook that stages a simple adjacency list into `ws` without allocating after warmup
+and invokes `verb(ws, g_view)`.
+"""
 @inline function run_simple_adjacency_list!(
     verb::V,
     ws::CanonicalizationWorkspace,
     fadjlist::F,
     n::Int,
     num_edges::Int,
-    colors::C,
     directed::Val{D},
-) where {V,F<:AbstractVector{<:AbstractVector{<:Integer}},C,D}
+) where {V,F<:AbstractVector{<:AbstractVector{<:Integer}},D}
+    g_view = load_simple_adjacency_list!(
+        ws.adj_a, fadjlist, n, num_edges, UniformColors(), directed
+    )
+    return verb(ws, g_view)
+end
+
+@inline function run_simple_adjacency_list!(
+    verb::V,
+    ws::CanonicalizationWorkspace,
+    fadjlist::F,
+    n::Int,
+    num_edges::Int,
+    colors::AbstractVector{<:Integer},
+    directed::Val{D},
+) where {V,F<:AbstractVector{<:AbstractVector{<:Integer}},D}
     g_view = load_simple_adjacency_list!(ws.adj_a, fadjlist, n, num_edges, colors, directed)
     return verb(ws, g_view)
+end
+
+"""
+    run_pair_simple_adjacency_list!(verb, ws, fadj1, n1, m1, fadj2, n2, m2, directed::Val{D}) -> Bool
+    run_pair_simple_adjacency_list!(verb, ws, fadj1, n1, m1, c1, fadj2, n2, m2, c2, directed::Val{D}) -> Bool
+
+Extension hook that stages a pair of simple adjacency lists into `ws` without allocating after
+warmup and invokes `verb(ws, g_view, h_view)`.
+"""
+@inline function run_pair_simple_adjacency_list!(
+    verb::V,
+    ws::CanonicalizationWorkspace,
+    fadj1::F1,
+    n1::Int,
+    m1::Int,
+    fadj2::F2,
+    n2::Int,
+    m2::Int,
+    directed::Val{D},
+)::Bool where {
+    V,
+    F1<:AbstractVector{<:AbstractVector{<:Integer}},
+    F2<:AbstractVector{<:AbstractVector{<:Integer}},
+    D,
+}
+    (n1 == n2 && m1 == m2) || return false
+    g_view = load_simple_adjacency_list!(ws.adj_a, fadj1, n1, m1, UniformColors(), directed)
+    h_view = load_simple_adjacency_list!(ws.adj_b, fadj2, n2, m2, UniformColors(), directed)
+    return verb(ws, g_view, h_view)
 end
 
 @inline function run_pair_simple_adjacency_list!(
@@ -101,18 +151,16 @@ end
     fadj1::F1,
     n1::Int,
     m1::Int,
-    c1::C1,
+    c1::AbstractVector{<:Integer},
     fadj2::F2,
     n2::Int,
     m2::Int,
-    c2::C2,
+    c2::AbstractVector{<:Integer},
     directed::Val{D},
 )::Bool where {
     V,
     F1<:AbstractVector{<:AbstractVector{<:Integer}},
-    C1,
     F2<:AbstractVector{<:AbstractVector{<:Integer}},
-    C2,
     D,
 }
     check_simple_color_length(c1, n1)

@@ -1,54 +1,50 @@
 # --- Butler-Portugal Signed Double-Coset Canonicalization ---
 
 """
-    PairSymmetry(pairs, pair_classes, class_symmetric, class_antisymmetric)
-    PairSymmetry(pairs; symmetric=true, antisymmetric=false)
+    PairFlip
+
+Pair-endpoint swap symmetry for a class of pairs in [`PairSymmetry`](@ref):
+
+- `SymmetricPair` (`+1`): swapping `(a, b) -> (b, a)` is allowed with sign `+1`.
+- `AntisymmetricPair` (`-1`): swapping `(a, b) -> (b, a)` is allowed with sign `-1`.
+- `OrientedPair` (`0`): swapping `(a, b) -> (b, a)` is disallowed.
+"""
+@enum PairFlip::Int8 SymmetricPair = 1 AntisymmetricPair = -1 OrientedPair = 0
+
+"""
     PairSymmetry()
+    PairSymmetry(pairs, flip::PairFlip=SymmetricPair)
+    PairSymmetry(pairs, pair_classes, class_flips)
 
 Analytic paired-slot symmetry group `D` acting on `1:n` as a direct product of wreath products
 `C_2 wr S_m` (with `+1` or `-1` pair-flip character) and symmetric groups `S_m`.
 
 Each entry `(a, b)` in `pairs` is a disjoint ordered pair belonging to class
 `c = pair_classes[k]`. Pairs within the same class `c` can be arbitrarily permuted with sign
-`+1` (`S_m`). Swapping the two endpoints `(a, b) -> (b, a)` of a pair in class `c` is:
-- allowed with sign `+1` when `class_symmetric[c]` is `true` (`C_2 wr S_m` with `+1` pair flip),
-- allowed with sign `-1` when `class_antisymmetric[c]` is `true` (`C_2 wr S_m` with `-1` pair flip),
-- disallowed when both are `false` (oriented pair symmetry, `S_m`).
+`+1` (`S_m`). Swapping the two endpoints `(a, b) -> (b, a)` of a pair in class `c` is governed
+by `class_flips[c]::PairFlip`:
+- `SymmetricPair`: allowed with sign `+1` (`C_2 wr S_m` with `+1` pair flip),
+- `AntisymmetricPair`: allowed with sign `-1` (`C_2 wr S_m` with `-1` pair flip),
+- `OrientedPair`: disallowed (oriented pair symmetry, `S_m`).
 
 Points not appearing in `pairs` are fixed by every element of `D`.
 """
 struct PairSymmetry
     pairs::Vector{Tuple{Int,Int}}
     pair_classes::Vector{Int}
-    class_symmetric::Vector{Bool}
-    class_antisymmetric::Vector{Bool}
+    class_flips::Vector{PairFlip}
 
     function PairSymmetry(
         pairs::Vector{Tuple{Int,Int}},
         pair_classes::Vector{Int},
-        class_symmetric::Vector{Bool},
-        class_antisymmetric::Vector{Bool},
+        class_flips::Vector{PairFlip},
     )
         length(pairs) == length(pair_classes) || throw(
             ArgumentError(
                 "PairSymmetry: pairs length $(length(pairs)) must match pair_classes length $(length(pair_classes))",
             ),
         )
-        length(class_symmetric) == length(class_antisymmetric) || throw(
-            ArgumentError(
-                "PairSymmetry: class_symmetric and class_antisymmetric must have equal length",
-            ),
-        )
-        num_classes = length(class_symmetric)
-        for c in 1:num_classes
-            if class_symmetric[c] && class_antisymmetric[c]
-                throw(
-                    ArgumentError(
-                        "PairSymmetry: class $c cannot be both symmetric and antisymmetric"
-                    ),
-                )
-            end
-        end
+        num_classes = length(class_flips)
         max_idx = 0
         for (idx, (a, b)) in enumerate(pairs)
             (a >= 1 && b >= 1) || throw(
@@ -78,48 +74,34 @@ struct PairSymmetry
             seen[a] = true
             seen[b] = true
         end
-        return new(pairs, pair_classes, class_symmetric, class_antisymmetric)
+        return new(pairs, pair_classes, class_flips)
     end
 end
 
 function PairSymmetry(
     pairs::AbstractVector{Tuple{Int,Int}},
     pair_classes::AbstractVector{<:Integer},
-    class_symmetric::AbstractVector{Bool},
-    class_antisymmetric::AbstractVector{Bool},
+    class_flips::AbstractVector{PairFlip},
 )
     return PairSymmetry(
         collect(Tuple{Int,Int}, pairs),
         Int[Int(c) for c in pair_classes],
-        collect(Bool, class_symmetric),
-        collect(Bool, class_antisymmetric),
+        collect(PairFlip, class_flips),
     )
 end
 
-function PairSymmetry(
-    pairs::AbstractVector{Tuple{Int,Int}};
-    antisymmetric::Bool=false,
-    symmetric::Bool=!antisymmetric,
-)
-    isempty(pairs) && return PairSymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
+function PairSymmetry(pairs::AbstractVector{Tuple{Int,Int}}, flip::PairFlip=SymmetricPair)
+    isempty(pairs) && return PairSymmetry(Tuple{Int,Int}[], Int[], PairFlip[])
     return PairSymmetry(
-        collect(Tuple{Int,Int}, pairs),
-        fill(1, length(pairs)),
-        Bool[symmetric],
-        Bool[antisymmetric],
+        collect(Tuple{Int,Int}, pairs), fill(1, length(pairs)), PairFlip[flip]
     )
 end
 
-PairSymmetry() = PairSymmetry(Tuple{Int,Int}[], Int[], Bool[], Bool[])
+PairSymmetry() = PairSymmetry(Tuple{Int,Int}[], Int[], PairFlip[])
 
 function Base.show(io::IO, D::PairSymmetry)
     print(
-        io,
-        "PairSymmetry(pairs=",
-        length(D.pairs),
-        ", classes=",
-        length(D.class_symmetric),
-        ")",
+        io, "PairSymmetry(pairs=", length(D.pairs), ", classes=", length(D.class_flips), ")"
     )
     return nothing
 end
@@ -146,7 +128,7 @@ end
 
 function PairState(D::PairSymmetry, n::Int)::PairState
     num_pairs = length(D.pairs)
-    num_classes = length(D.class_symmetric)
+    num_classes = length(D.class_flips)
     pair_a = Vector{Int}(undef, num_pairs)
     pair_b = Vector{Int}(undef, num_pairs)
     pair_class = copy(D.pair_classes)
@@ -172,8 +154,9 @@ function PairState(D::PairSymmetry, n::Int)::PairState
     class_can_flip = Vector{Bool}(undef, num_classes)
     class_flip_sign = Vector{Int8}(undef, num_classes)
     @inbounds for c in 1:num_classes
-        class_can_flip[c] = D.class_symmetric[c] || D.class_antisymmetric[c]
-        class_flip_sign[c] = D.class_antisymmetric[c] ? Int8(-1) : Int8(1)
+        flip = D.class_flips[c]
+        class_can_flip[c] = flip != OrientedPair
+        class_flip_sign[c] = flip == AntisymmetricPair ? Int8(-1) : Int8(1)
     end
 
     # Group pairs by class and pre-sort each class by min(a, b), by a, and by b.
@@ -707,7 +690,7 @@ double coset `S * g * D`, where `(s * g * d)[i] = d[g[s[i]]]` (left symmetry `s 
 the left, paired-slot symmetry `d in D` acts on the right).
 
 Returns `(canonical_g, Int8(0))` if and only if the signed double coset vanishes identically, i.e.,
-`S.vanishes` is `true` or there exist `s in S` and `d in D` with `s * g * d == g` and
+[`is_vanishing`](@ref)`(S)` is `true` or there exist `s in S` and `d in D` with `s * g * d == g` and
 `chi_S(s) * chi_D(d) == -1`.
 """
 function double_coset_canonicalize(

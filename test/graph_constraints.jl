@@ -140,7 +140,7 @@ end
         DegreeSequence([2, 2, 2, 2], [1, 1, 2, 2], Bool[0 1; 1 0]),
     )
         for conn in (Connected, AnyConnectivity)
-            for r in generate_graphs(p, conn)
+            for r in generate_graphs(p; connectivity=conn)
                 @test symmetry_factor(r.graph) == symmetry_factor(p, r)
                 @test symmetry_factor(p, r) * r.weight == combinatoric_factor(p)
             end
@@ -162,7 +162,7 @@ end
     for p in port_problems
         cf = combinatoric_factor(p)
         for conn in (Connected, AnyConnectivity)
-            for r in generate_graphs(p, conn)
+            for r in generate_graphs(p; connectivity=conn)
                 @test symmetry_factor(p, r) == symmetry_factor(r.graph)
                 @test symmetry_factor(p, r) * r.weight == cf
             end
@@ -177,7 +177,7 @@ end
     scratch = PruningScratch()
     for V in 1:4
         p = DegreeHistogram([0, 0, 0, V])
-        results = generate_graphs(p, Connected)
+        results = generate_graphs(p; connectivity=Connected)
         n_2ec = 0
         n_3ec = 0
         for r in results
@@ -199,7 +199,7 @@ end
     expected_se_3ec = Dict(1 => 1, 2 => 1, 3 => 1, 4 => 3)
     for V in 1:4
         p = DegreeHistogram([2, 0, 0, V])
-        results = generate_graphs(p, Connected)
+        results = generate_graphs(p; connectivity=Connected)
         n_2ec = 0
         n_3ec = 0
         for r in results
@@ -309,8 +309,15 @@ end
     @test satisfies_constraints(
         disc, GraphConstraints(; connectivity=AnyConnectivity, min_edge_connectivity=0)
     )
-    @test !satisfies_constraints(
-        disc, GraphConstraints(; connectivity=AnyConnectivity, min_edge_connectivity=1)
+    @test !satisfies_constraints(disc, GraphConstraints(; min_edge_connectivity=1))
+    @test GraphConstraints(; min_edge_connectivity=1).connectivity == Connected
+    @test GraphConstraints(; min_edge_connectivity=2).connectivity == Connected
+    @test GraphConstraints(; min_edge_connectivity=0).connectivity == AnyConnectivity
+    @test GraphConstraints(Connected; allow_loops=false) ==
+        GraphConstraints(; connectivity=Connected, allow_loops=false)
+    @test occursin(
+        "GraphConstraints(connectivity=Connected, min_edge_connectivity=2)",
+        sprint(show, GraphConstraints(; min_edge_connectivity=2)),
     )
     @test !satisfies_constraints(fig8, GraphConstraints(; allow_loops=false))
     @test !satisfies_constraints(fig8, GraphConstraints(; max_multiplicity=1))
@@ -320,6 +327,10 @@ end
     @test_throws ArgumentError GraphConstraints(; max_multiplicity=-1)
     @test_throws ArgumentError GraphConstraints(; min_edge_connectivity=-1)
     @test_throws ArgumentError GraphConstraints(; min_edge_connectivity=4)
+    @test_throws ArgumentError GraphConstraints(;
+        connectivity=AnyConnectivity, min_edge_connectivity=1
+    )
+    @test_throws ArgumentError GraphConstraints(AnyConnectivity; min_edge_connectivity=2)
     @test_throws ArgumentError GraphConstraints(; min_girth=-1)
     @test_throws ArgumentError GraphConstraints(; max_degree=-1)
 
@@ -362,7 +373,7 @@ end
     for V in 1:3
         for p in (DegreeHistogram([0, 0, 0, V]), DegreeHistogram([2, 0, 0, V]))
             bnd = p == DegreeHistogram([2, 0, 0, V]) ? [1, 2] : Int[]
-            for r in generate_graphs(p, AnyConnectivity)
+            for r in generate_graphs(p; connectivity=AnyConnectivity)
                 g = r.graph
                 zeros_rem = zeros(Int, num_vertices(g))
                 @test GC.prune_partial_connectivity(scratch, g, zeros_rem) ==
@@ -383,7 +394,7 @@ end
         (DegreeHistogram([2, 0, 0, 2]), [1, 2]),
         (DegreeHistogram([2, 0, 0, 3]), [1, 2]),
     )
-        for r in generate_graphs(p, Connected)
+        for r in generate_graphs(p; connectivity=Connected)
             g = r.graph
             g_2ec = is_2edge_connected(g; boundary_vertices=bnd)
             g_3ec = is_3edge_connected(g; boundary_vertices=bnd)

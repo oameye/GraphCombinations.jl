@@ -10,19 +10,19 @@ function typed_multigraph_generation!(SUITE)
     colored6 = GC.DegreeSequence(fill(2, 6), [1, 1, 1, 2, 2, 2])
 
     SUITE["Typed multigraph generation"]["Generate: loopless n5"]["production"] = @benchmarkable GC.generate_graphs(
-        $problem5, GC.Connected; allow_loops=false
+        $problem5; connectivity=GC.Connected, allow_loops=false
     ) seconds = 1.0 samples = 50
     SUITE["Typed multigraph generation"]["Generate: identity group n6"]["production"] = @benchmarkable GC.generate_graphs(
-        $identity_group6, GC.Connected; allow_loops=false
+        $identity_group6; connectivity=GC.Connected, allow_loops=false
     ) seconds = 1.0 samples = 50
     SUITE["Typed multigraph generation"]["Generate: bipartite n8"]["production"] = @benchmarkable GC.generate_graphs(
-        $bipartite8, GC.Connected
+        $bipartite8; connectivity=GC.Connected
     ) seconds = 1.0 samples = 50
     SUITE["Typed multigraph generation"]["Generate: fixed species n6"]["production"] = @benchmarkable GC.generate_graphs(
-        $fixed_species6, GC.Connected; allow_loops=false
+        $fixed_species6; connectivity=GC.Connected, allow_loops=false
     ) seconds = 1.0 samples = 50
     SUITE["Typed multigraph generation"]["Generate: colored n6"]["production"] = @benchmarkable GC.generate_graphs(
-        $colored6, GC.Connected
+        $colored6; connectivity=GC.Connected
     ) seconds = 1.0 samples = 50
 
     return nothing

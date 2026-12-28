@@ -52,7 +52,7 @@ function alkane_isomers(k::Int)
     k == 1 && return [ColoredGraph(1, Pair{Int,Int}[])]
     isomers = ColoredGraph[]
     for d in degree_partitions(k, 2 * (k - 1), 4)
-        for r in generate_graphs(DegreeSequence(d), Connected)
+        for r in generate_graphs(DegreeSequence(d))
             is_simple(r.graph) && push!(isomers, r.graph)
         end
     end
@@ -77,7 +77,7 @@ c4h10o_isomers = NamedTuple[]
 for dO in 1:2
     for dC in degree_partitions(4, 8 - dO, 4)
         p = DegreeSequence(vcat(dC, [dO]), [1, 1, 1, 1, 2])
-        for r in generate_graphs(p, Connected)
+        for r in generate_graphs(p)
             is_simple(r.graph) || continue
             kind = dO == 1 ? :alcohol : :ether
             push!(c4h10o_isomers, (; kind, graph=r.graph))
@@ -107,7 +107,7 @@ $\mathrm{C}_4\mathrm{H}_6$.
 ````@example molecular_isomers_symmetry
 c4h6_isomers = NamedTuple[]
 for dC in degree_partitions(4, 10, 4)
-    for r in generate_graphs(DegreeSequence(dC), Connected)
+    for r in generate_graphs(DegreeSequence(dC))
         entries = edge_entries(r.graph)
         any(e -> e.src == e.dst || e.multiplicity > 3, entries) && continue
         n_double = count(e -> e.multiplicity == 2, entries)

@@ -76,7 +76,7 @@ function _multigraphs_via_degree_sequences(
     for e in edge_range
         for degs in _degree_sequences_for_sum(n, 2 * e, max_degree)
             all(>=(min_degree), degs) || continue
-            for r in generate_graphs(DegreeSequence(degs), conn)
+            for r in generate_graphs(DegreeSequence(degs); connectivity=conn)
                 g = r.graph
                 ok = true
                 for entry in edge_entries(g)
@@ -321,7 +321,7 @@ end
             for d3 in 1:4, d4 in d3:4
                 d3 + d4 == e || continue
                 ds = DegreeSequence([d1, d2, d3, d4], [1, 1, 2, 2], Bool[0 1; 1 0])
-                for r in generate_graphs(ds, Connected)
+                for r in generate_graphs(ds; connectivity=Connected)
                     all(entry -> entry.multiplicity <= 2, edge_entries(r.graph)) &&
                         push!(ref_col, r.graph)
                 end
@@ -384,21 +384,24 @@ end
 @testset "foreach_graph across all problem types and n > 64 fallback" begin
     h = DegreeHistogram([2, 0, 0, 2])
     got_h = GeneratedGraph[]
-    foreach_graph(r -> push!(got_h, r), h, Connected)
+    foreach_graph(r -> push!(got_h, r), h; connectivity=Connected)
     sort!(got_h; by=r -> r.graph)
-    @test [(r.graph, r.weight) for r in got_h] == [(r.graph, r.weight) for r in generate_graphs(h, Connected)]
+    @test [(r.graph, r.weight) for r in got_h] == [(r.graph, r.weight) for r in generate_graphs(h; connectivity=Connected)]
 
     ds = DegreeSequence([2, 2, 2, 2])
     got_ds = GeneratedGraph[]
-    foreach_graph(r -> push!(got_ds, r), ds, AnyConnectivity)
+    foreach_graph(r -> push!(got_ds, r), ds; connectivity=AnyConnectivity)
     sort!(got_ds; by=r -> r.graph)
-    @test [(r.graph, r.weight) for r in got_ds] == [(r.graph, r.weight) for r in generate_graphs(ds, AnyConnectivity)]
+    @test [(r.graph, r.weight) for r in got_ds] == [(r.graph, r.weight) for r in generate_graphs(ds; connectivity=AnyConnectivity)]
 
     pm = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
     got_pm = GeneratedGraph[]
-    foreach_graph(r -> push!(got_pm, r), pm, AnyConnectivity)
+    foreach_graph(r -> push!(got_pm, r), pm; connectivity=AnyConnectivity)
     sort!(got_pm; by=r -> r.graph)
-    @test [(r.graph, r.weight, r.port_edges) for r in got_pm] == [(r.graph, r.weight, r.port_edges) for r in generate_graphs(pm, AnyConnectivity)]
+    @test [(r.graph, r.weight, r.port_edges) for r in got_pm] == [
+        (r.graph, r.weight, r.port_edges) for
+        r in generate_graphs(pm; connectivity=AnyConnectivity)
+    ]
 
     # General n > 64 fallback path.
     p70 = SimpleGraphs(70; edges=0:2, connectivity=AnyConnectivity)

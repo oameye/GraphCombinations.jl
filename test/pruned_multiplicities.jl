@@ -38,10 +38,10 @@ GC.keep(::GeneralSimple, state, edge) = simple_child(state, edge)
         problem = PortMatching(sources, targets, colors, allowed)
         for connectivity in (AnyConnectivity, Connected)
             fast, fast_stats = GC.generation_statistics(
-                problem, connectivity, GC.PrunedMultiplicities(Simple())
+                problem; connectivity, transport=GC.PrunedMultiplicities(Simple())
             )
             general, general_stats = GC.generation_statistics(
-                problem, connectivity, GeneralSimple()
+                problem; connectivity, transport=GeneralSimple()
             )
             @test [(r.graph, r.weight, r.port_edges) for r in fast] == [(r.graph, r.weight, r.port_edges) for r in general]
             @test fast_stats.layer_states == general_stats.layer_states
@@ -54,6 +54,10 @@ GC.keep(::GeneralSimple, state, edge) = simple_child(state, edge)
     @test pruned > 0
     problem = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
     @test only(
-        generate_graphs(problem, AnyConnectivity, GC.PrunedMultiplicities(Simple()))
+        generate_graphs(
+            problem;
+            connectivity=AnyConnectivity,
+            transport=GC.PrunedMultiplicities(Simple()),
+        ),
     ).weight == 2
 end

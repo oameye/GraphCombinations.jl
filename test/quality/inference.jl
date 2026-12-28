@@ -52,6 +52,9 @@ using Random: Xoshiro, rand!
 
     # BSGS, DynamicCanonicalState, CanonicalCache, Constraints
     B = @inferred bsgs(6, [[2, 1, 3, 4, 5, 6], [2, 3, 4, 5, 6, 1]])
+    @test (@inferred group_degree(B)) === 6
+    @test (@inferred has_character(B)) === false
+    @test (@inferred is_vanishing(B)) === false
     @test (@inferred group_order(B)) == BigInt(720)
     @test (@inferred ([2, 1, 3, 4, 5, 6] in B)) === true
     buf = zeros(Int, 6)
@@ -59,14 +62,22 @@ using Random: Xoshiro, rand!
 
     st = @inferred DynamicCanonicalState(g)
     @test (@inferred canonicalize!(st)) !== nothing
+    @test (@inferred canonicalize(st)) !== nothing
+    @test (@inferred automorphism_group!(st)) !== nothing
+    @test (@inferred automorphism_group(st)) !== nothing
+    @test (@inferred canonicalize_with_group!(st)) isa Tuple
+    @test (@inferred canonicalize_with_group(st)) isa Tuple
     @test (@inferred current_graph(st)) isa ColoredGraph
 
     cache = @inferred CanonicalCache{false,Int}()
     cache[g] = 1
     @test (@inferred haskey(cache, g)) === true
     @test (@inferred get(cache, g, 0)) === 1
+    @test (@inferred cache_stats(cache)) isa GraphCombinations.CacheStats
 
     @test (@inferred is_bridge_free(g)) === true
     @test (@inferred is_2edge_connected(g)) === true
     @test (@inferred is_3edge_connected(g)) === false
+    @test (@inferred isomorphism(g, g)) isa Tuple{Bool,Vector{Int}}
+    @test (@inferred isomorphism(g, d)) == (false, Int[])
 end

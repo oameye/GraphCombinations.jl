@@ -22,10 +22,10 @@ function colored_port_generation!(SUITE)
     order5 = colored_port_matching(5)
 
     SUITE["Colored port generation"]["order 4"]["production"] = @benchmarkable GC.generate_graphs(
-        $order4, GC.AnyConnectivity
+        $order4; connectivity=GC.AnyConnectivity
     ) seconds = 1.0 samples = 50
     SUITE["Colored port generation"]["order 5"]["production"] = @benchmarkable GC.generate_graphs(
-        $order5, GC.AnyConnectivity
+        $order5; connectivity=GC.AnyConnectivity
     ) seconds = 1.5 samples = 20 evals = 1
 
     return nothing

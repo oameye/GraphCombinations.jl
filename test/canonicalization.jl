@@ -22,8 +22,8 @@ function _check_canonical(rng, g)
         ch = canonicalize(h)
         @test canonical_form(h, ch) == form
         @test group_order(ch) == group_order(c)
-        q = isomorphism(g, h)
-        @test !isempty(q) && relabel(g, q) == h
+        ok, q = isomorphism(g, h)
+        @test ok && relabel(g, q) == h
         @test is_isomorphic(g, h)
     end
     return c
@@ -83,7 +83,7 @@ end
     c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
     two_triangles = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 1, 4 => 5, 5 => 6, 6 => 4])
     @test !is_isomorphic(c6, two_triangles)
-    @test isempty(isomorphism(c6, two_triangles))
+    @test isomorphism(c6, two_triangles) == (false, Int[])
     @test canonical_form(c6) != canonical_form(two_triangles)
     # Swapping edge colors, or vertex colors, gives a different class.
     @test !is_isomorphic(
@@ -275,6 +275,7 @@ end
 function _check_group(g)
     G = automorphism_group(g)
     n = num_vertices(g)
+    @test group_degree(G) == n
     @test group_order(G) == group_order(canonicalize(g))
     for p in generators(G)
         @test relabel(g, p) == g
@@ -1078,7 +1079,7 @@ end
 
     @test canonical_hash128(rook4) != canonical_hash128(shrikhande)
     @test !is_isomorphic(rook4, shrikhande)
-    @test isempty(isomorphism(rook4, shrikhande))
+    @test isomorphism(rook4, shrikhande) == (false, Int[])
 
     # Relabeling invariance and witness correctness on Rook(4) and Shrikhande.
     ws = CanonicalizationWorkspace()
@@ -1093,8 +1094,8 @@ end
             c = canonicalize!(ws, gp)
             @test canonical_hash128!(ws, gp, c) == h_ref
             @test is_isomorphic!(ws, g, gp)
-            q = isomorphism!(ws, g, gp)
-            @test !isempty(q) && relabel(g, q) == gp
+            ok_iso, q = isomorphism(g, gp)
+            @test ok_iso && relabel(g, q) == gp
             @test isomorphism!(out16, ws, g, gp)
             @test relabel(g, out16) == gp
         end
@@ -1131,7 +1132,7 @@ end
     noniso_a = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 3, 2 => 5])
     noniso_b = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 4, 2 => 4])
     @test !is_isomorphic!(ws, noniso_a, noniso_b)
-    @test isempty(isomorphism!(ws, noniso_a, noniso_b))
+    @test isomorphism(noniso_a, noniso_b) == (false, Int[])
 
     # Broad corpus for relabeling invariance + zero-allocation verification:
     # undirected, directed, colored, multi-edge, disconnected, n = 16, 100, 200.

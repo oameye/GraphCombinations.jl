@@ -65,6 +65,11 @@ For membership testing, point and pair stabilizers, uniform group sampling, and 
 ```@docs
 PermutationBSGS
 bsgs
+NoKnownOrder
+NoSigns
+group_degree
+has_character
+is_vanishing
 base_points
 orbit
 stabilizer
@@ -77,6 +82,7 @@ project_invariant
 Signed double-coset representatives `S * g * D` under a left permutation group with ``\mathbb{Z}_2`` character ([`PermutationBSGS`](@ref)) and a right paired-slot symmetry group ([`PairSymmetry`](@ref)) are computed via Butler-Portugal double-coset search:
 
 ```@docs
+PairFlip
 PairSymmetry
 double_coset_canonicalize
 ```

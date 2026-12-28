@@ -638,7 +638,20 @@ function validate_and_convert_permutation(
     return out
 end
 
+"""
+    NoKnownOrder()
+
+Sentinel default for the `known_order` keyword of [`bsgs`](@ref) indicating that no group
+order certificate is supplied in advance.
+"""
 struct NoKnownOrder end
+
+"""
+    NoSigns()
+
+Sentinel default for the `signs` keyword of [`bsgs`](@ref) indicating an unsigned permutation
+group without a `Z_2` character.
+"""
 struct NoSigns end
 
 @inline validate_known_order(::NoKnownOrder)::Nothing = nothing
@@ -754,8 +767,8 @@ proper subgroup whose order equals `known_order`. Omit `known_order` when the ex
 is not known in advance.
 
 When `signs` (a vector of `+1`/`-1` values matching `gens`) is supplied, tracks the `Z_2`
-character on the group and sets `G.vanishes = true` if any word in the generators sifts to the
-identity with sign `-1`.
+character on the group (`has_character(G) == true`) and marks [`is_vanishing`](@ref)`(G)` as
+`true` if any word in the generators sifts to the identity with sign `-1`.
 """
 function bsgs(G::AutomorphismGroup)::PermutationBSGS
     n = length(orbits(G))

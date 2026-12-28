@@ -66,17 +66,28 @@ end
     @test _check_zero_alloc(() -> isomorphism!(out16, ws, sg, sg)) == 0
     @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sdg)) == 0
 
-    # DynamicCanonicalState dirty canonicalize!
+    # DynamicCanonicalState dirty canonicalize!, automorphism_group!, canonicalize_with_group!
     g_dyn = ColoredGraph(ones(Int, 16), [i => mod1(i + 1, 16) for i in 1:16])
     st = DynamicCanonicalState(g_dyn)
     for _ in 1:3
         insert_edge!(st, 1, 5)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
         remove_edge!(st, 1, 5)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
     end
     insert_edge!(st, 1, 5)
     @test (@allocated canonicalize!(st)) == 0
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    remove_edge!(st, 1, 5)
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    insert_edge!(st, 1, 5)
+    @test (@allocated canonicalize_with_group!(st)) == 0
     remove_edge!(st, 1, 5)
     @test (@allocated canonicalize!(st)) == 0
 

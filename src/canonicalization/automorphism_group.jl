@@ -47,6 +47,14 @@ end
 has_trivial_automorphisms(G::AutomorphismGroup)::Bool = isone(G.order)
 
 """
+    group_degree(G) -> Int
+
+Return the degree (number of acted-on points / vertices) of the [`AutomorphismGroup`](@ref) or
+[`PermutationBSGS`](@ref) `G`.
+"""
+@inline group_degree(G::AutomorphismGroup)::Int = G.num_vertices
+
+"""
     orbits(G)
 
 Return, for each vertex, the smallest vertex of its orbit under the automorphism group `G`.

@@ -72,15 +72,25 @@
   directed graph stacks, eliminated all `Union{Nothing, ...}` patterns and leading-underscore
   internal definitions/fields across `src/`, `ext/`, and `cabi/`, and added a permanent
   `hygiene` quality gate in `test/quality/hygiene.jl`.
-- **Concrete API seams in `v0.8.0`:** `isomorphism` and `isomorphism!` now return `Int[]`
-  when two graphs are not isomorphic; `GeneratedGraph.port_edges` is always a concrete
-  `Vector{ColoredPortEdge}` (`ColoredPortEdge[]` for non-port problems); `shard` defaults to
-  `(0, 1)`, `GraphConstraints` uses concrete chained defaults, and `PortMatching` provides
-  separate 4- and 5-argument constructors; `PermutationBSGS` now implements `generators`,
-  `sparse_generators`, `num_generators`, `generator`, and `vertex_orbits` matching
-  `AutomorphismGroup` (with `PermutationGroupsExt` using only public APIs); `GraphBuilder`
-  and `DynamicCanonicalState` now expose `num_vertices`, `num_edges`, `vertex_colors`, and
-  `vertex_color`.
+- **Concrete API seams and sealed extensions in `v0.8.0`:** `isomorphism(g, h)` returns
+  `(true, p)` on match (including `(true, Int[])` on isomorphic 0-vertex graphs) and
+  `(false, Int[])` on mismatch, while `isomorphism!(out, ws, g, h)` is the single `0 B`
+  workspace-reusing form (allocating 3-arg/5-arg `isomorphism!` methods removed);
+  `generate_graphs` and `foreach_graph` use disjoint keyword-only vs positional
+  `GraphConstraints` forms (`connectivity` and `transport` are keywords, `AbstractDegreeProblem`
+  unifies `DegreeSequence` and `DegreeHistogram`, `GraphConstraints` forbids contradictory
+  `min_edge_connectivity >= 1` with `AnyConnectivity`, and `generation_statistics` takes
+  `connectivity` and `transport` as keywords); `PairSymmetry` uses the `PairFlip` enum
+  (`SymmetricPair`, `AntisymmetricPair`, `OrientedPair`); `cache_stats` returns a concrete
+  `CacheStats` struct; `DynamicCanonicalState` exposes full symmetric `!` vs detached non-`!`
+  methods (`canonicalize`, `canonicalize!`, `automorphism_group`, `automorphism_group!`,
+  `canonicalize_with_group`, `canonicalize_with_group!`, with detached `vertex_colors(st)`);
+  `PermutationBSGS` and `AutomorphismGroup` expose `group_degree`, `has_character`, and
+  `is_vanishing` alongside `generators`, `sparse_generators`, `num_generators`, `generator`,
+  and `vertex_orbits`; `GeneratedGraph.port_edges` is always a concrete
+  `Vector{ColoredPortEdge}`; `shard` defaults to `(0, 1)`; `GraphsExt` adds `AbstractGraph`
+  fallbacks on non-`!` verbs; and all package extensions (`ext/*.jl`) use only exported or
+  `public` symbols (enforced by `test/quality/hygiene.jl`).
 - **Canonical-safe sparse preprocessing and dynamic component recursion (#321):** added
   allocation-free iterative 2-core degree-1 tree appendage peeling (via exact AHU subtree
   signatures), root 1-WL singleton-cell stripping, and recursive dynamic component

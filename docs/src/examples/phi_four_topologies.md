@@ -126,7 +126,7 @@ with Wick weight $w_1 = 12$ and symmetry factor $S_1 = \mathrm{combinatoric\_fac
 
 ````@example phi_four_topologies
 p1 = DegreeHistogram([2, 0, 0, 1])
-topologies_order1 = generate_graphs(p1, Connected)
+topologies_order1 = generate_graphs(p1)
 r1 = only(topologies_order1)
 s1 = symmetry_factor(p1, r1)
 @assert s1 == 2
@@ -143,7 +143,7 @@ topologies: the double tadpole, the cactus, and the sunset diagram.
 
 ````@example phi_four_topologies
 p2 = DegreeHistogram([2, 0, 0, 2])
-topologies_order2 = generate_graphs(p2, Connected)
+topologies_order2 = generate_graphs(p2)
 @assert length(topologies_order2) == 3
 
 fig2 = Figure(; size=(780, 270))
@@ -168,7 +168,7 @@ diagram enumeration in $\phi^4$ perturbation theory quickly becomes error-prone 
 
 ````@example phi_four_topologies
 p3 = DegreeHistogram([2, 0, 0, 3])
-topologies_order3 = generate_graphs(p3, Connected)
+topologies_order3 = generate_graphs(p3)
 @assert length(topologies_order3) == 10
 
 fig3 = Figure(; size=(940, 420))
@@ -201,8 +201,8 @@ double_factorial(n::Int) = prod(big(1):2:big(n))
 summary_rows = NamedTuple[]
 for order in 1:4
     p = DegreeHistogram([2, 0, 0, order])
-    conn = generate_graphs(p, Connected)
-    all_topos = generate_graphs(p, AnyConnectivity)
+    conn = generate_graphs(p)
+    all_topos = generate_graphs(p; connectivity=AnyConnectivity)
     cf = combinatoric_factor(p)
     wick_total = double_factorial(4 * order + 1)
     weight_sum_ok = sum(r.weight for r in all_topos) == wick_total

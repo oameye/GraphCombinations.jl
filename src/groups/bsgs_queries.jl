@@ -1,5 +1,23 @@
 # --- Core queries ---
 
+@inline group_degree(G::PermutationBSGS)::Int = G.n
+
+"""
+    has_character(G::PermutationBSGS) -> Bool
+
+Return whether `G` carries a tracked `Z_2` sign character (supplied via `signs` to
+[`bsgs`](@ref)).
+"""
+@inline has_character(G::PermutationBSGS)::Bool = G.has_character
+
+"""
+    is_vanishing(G::PermutationBSGS) -> Bool
+
+Return whether the `Z_2` sign character on `G` is inconsistent (some word in the generators
+sifts to the identity with sign `-1`), causing signed canonicalization to vanish identically.
+"""
+@inline is_vanishing(G::PermutationBSGS)::Bool = G.vanishes
+
 group_order(G::PermutationBSGS)::BigInt = G.order
 function group_order(::Type{Int}, G::PermutationBSGS)::Int
     G.order > typemax(Int) && throw(OverflowError("the group order does not fit in an Int"))

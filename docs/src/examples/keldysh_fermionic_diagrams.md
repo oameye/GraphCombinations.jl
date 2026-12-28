@@ -79,10 +79,10 @@ phi_terms_to_5loop = Tuple{ColoredGraph,Rational{BigInt}}[]
 
 for k in 1:6
     p = DegreeHistogram([0, 0, 0, k])
-    all_vac = generate_graphs(p, AnyConnectivity)
-    conn = generate_graphs(p, Connected)
-    one_pi = generate_graphs(p, Connected; min_edge_connectivity=2)
-    two_pi = generate_graphs(p, Connected; min_edge_connectivity=3)
+    all_vac = generate_graphs(p; connectivity=AnyConnectivity)
+    conn = generate_graphs(p; connectivity=Connected)
+    one_pi = generate_graphs(p; min_edge_connectivity=2)
+    two_pi = generate_graphs(p; min_edge_connectivity=3)
 
     # Every connected 4-regular multigraph has even degree at every vertex, so by Euler's
     # handshaking lemma it cannot contain a bridge: connected and 1PI counts coincide.
@@ -537,8 +537,10 @@ all three topologies:
 ````@example keldysh_fermionic_diagrams
 p_loops = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 nf = BigInt(2)
-loop_plain = generate_graphs(p_loops, AnyConnectivity)
-loop_weighted = generate_graphs(p_loops, AnyConnectivity, FermionLoopTransport(nf))
+loop_plain = generate_graphs(p_loops; connectivity=AnyConnectivity)
+loop_weighted = generate_graphs(
+    p_loops; connectivity=AnyConnectivity, transport=FermionLoopTransport(nf)
+)
 
 plain_by_graph = Dict(r.graph => r.weight for r in loop_plain)
 loop_rows = NamedTuple[]
@@ -593,8 +595,8 @@ tgt_pauli = [0 0; 0 1; 1 1; 1 1]
 allowed_spinless = Bool[true true; true false]
 p_pauli = PortMatching(src_pauli, tgt_pauli, [1, 2, 3, 4], allowed_spinless)
 
-pauli_bosonic = generate_graphs(p_pauli, Connected)
-pauli_fermionic = generate_graphs(p_pauli, Connected, GC.MatchingSigns(p_pauli))
+pauli_bosonic = generate_graphs(p_pauli)
+pauli_fermionic = generate_graphs(p_pauli; transport=GC.MatchingSigns(p_pauli))
 @assert length(pauli_bosonic) == 15
 @assert isempty(pauli_fermionic)
 (;
@@ -703,10 +705,12 @@ the exact 12 physical causal diagrams and their signed fermionic weights.
 
 ````@example keldysh_fermionic_diagrams
 unpruned, stats_unpruned = GC.generation_statistics(
-    p_hubbard, Connected, GC.MatchingSigns(p_hubbard)
+    p_hubbard; connectivity=Connected, transport=GC.MatchingSigns(p_hubbard)
 )
 causal, stats_causal = GC.generation_statistics(
-    p_hubbard, Connected, CausalFermionTransport(GC.MatchingSigns(p_hubbard))
+    p_hubbard;
+    connectivity=Connected,
+    transport=CausalFermionTransport(GC.MatchingSigns(p_hubbard)),
 )
 
 function is_causally_acyclic(edges, n::Int)

@@ -75,25 +75,25 @@ $\chi_S(s)\,\chi_D(d) = -1$, the tensor vanishes identically and the routine ret
 
 ````@example butler_portugal_tensors
 # 1) R_{aabc} = 0 (symmetric metric contraction across an antisymmetric pair)
-D_aabc = PairSymmetry([(1, 2)]; symmetric=true)
+D_aabc = PairSymmetry([(1, 2)], SymmetricPair)
 _, sgn_R_aabc = double_coset_canonicalize(S_riemann, D_aabc, [1, 2, 3, 4])
 @assert sgn_R_aabc == 0
 
 # 2) Symplectic contraction eps^{ab} S_{ab} = 0 (antisymmetric metric on symmetric 2-tensor)
 S_sym2 = bsgs(2, [[2, 1]]; signs=[1])
-D_symplectic = PairSymmetry([(1, 2)]; antisymmetric=true)
+D_symplectic = PairSymmetry([(1, 2)], AntisymmetricPair)
 _, sgn_eps_S = double_coset_canonicalize(S_sym2, D_symplectic, [1, 2])
 @assert sgn_eps_S == 0
 
 # 3) F^{ab} S_{ab} = 0 (antisymmetric 2-tensor contracted with symmetric 2-tensor)
 S_FS = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, 1])
-D_FS = PairSymmetry([(1, 3), (2, 4)]; symmetric=true)
+D_FS = PairSymmetry([(1, 3), (2, 4)], SymmetricPair)
 _, sgn_FS = double_coset_canonicalize(S_FS, D_FS, [1, 2, 3, 4])
 @assert sgn_FS == 0
 
 # 4) Directed non-metric contraction T^a{}_b U^b{}_a (permute dummy pairs without flipping)
 S_triv4 = bsgs(4, Vector{Int}[]; signs=Int[])
-D_directed = PairSymmetry([(1, 4), (2, 3)]; symmetric=false, antisymmetric=false)
+D_directed = PairSymmetry([(1, 4), (2, 3)], OrientedPair)
 c_dir1, s_dir1 = double_coset_canonicalize(S_triv4, D_directed, [1, 2, 3, 4])
 c_dir2, s_dir2 = double_coset_canonicalize(S_triv4, D_directed, [2, 1, 4, 3])
 @assert c_dir1 == c_dir2 && s_dir1 == 1 && s_dir2 == 1
@@ -129,7 +129,7 @@ end
 
 S_R2 = riemann_product_bsgs(2)
 @assert group_order(S_R2) == 128
-D_R2 = PairSymmetry([(1, 5), (2, 6), (3, 7), (4, 8)]; symmetric=true)
+D_R2 = PairSymmetry([(1, 5), (2, 6), (3, 7), (4, 8)], SymmetricPair)
 
 c_R2_plus, s_R2_plus = double_coset_canonicalize(S_R2, D_R2, [1, 2, 3, 4, 5, 6, 7, 8])
 c_R2_minus, s_R2_minus = double_coset_canonicalize(S_R2, D_R2, [1, 2, 3, 4, 5, 6, 8, 7])
@@ -168,7 +168,7 @@ S_sym12 = bsgs(
 S_asym12 = bsgs(
     n_block, adj_swaps; known_order=factorial(big(n_block)), signs=fill(-1, n_block - 1)
 )
-D_6pairs = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
+D_6pairs = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6], SymmetricPair)
 
 g_scrambled = [11, 4, 9, 2, 7, 12, 1, 6, 3, 10, 5, 8]
 t0 = time_ns()
@@ -210,7 +210,7 @@ cubic_expressions = [
 # Method A: Native Butler-Portugal double-coset canonicalization on 12 slots
 S_R3 = riemann_product_bsgs(3)
 @assert group_order(S_R3) == 3072
-D_R3 = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6]; symmetric=true)
+D_R3 = PairSymmetry([(2 * i - 1, 2 * i) for i in 1:6], SymmetricPair)
 
 function indices_to_perm(syms::Vector{Symbol})
     next_id = Dict{Symbol,Int}()
@@ -306,7 +306,8 @@ for (label, syms) in cubic_expressions
         push!(gadget_signs, 1)
     else
         _, rep_term = gadget_reps[canon]
-        w = isomorphism(term.graph, rep_term.graph)
+        ok, w = isomorphism(term.graph, rep_term.graph)
+        @assert ok
         push!(gadget_signs, parity_character(term, rep_term, w))
     end
 end

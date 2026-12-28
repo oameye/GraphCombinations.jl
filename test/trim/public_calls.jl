@@ -41,11 +41,11 @@ for graphs in (undirected, directed), g in graphs
     group_order(c), group_order(Int, c)
     copy(canonicalize!(ws, g))
     is_isomorphic(g, h), is_isomorphic!(ws, g, h)
-    isomorphism(g, h), isomorphism!(ws, g, h)
+    isomorphism(g, h)
     out_iso = Vector{Int}(undef, num_vertices(g))
     isomorphism!(out_iso, ws, g, h)
     G = automorphism_group(g)
-    group_order(G), group_order(Int, G), orbits(G), generators(G)
+    group_degree(G), group_order(G), group_order(Int, G), orbits(G), generators(G)
     sparse_generators(G), num_generators(G)
     if num_generators(G) > 0
         p = generator(G, 1)
@@ -70,7 +70,6 @@ let gu = first(undirected),
     is_isomorphic(gu, gd), is_isomorphic(gd, gu)
     is_isomorphic!(ws, gu, gd), is_isomorphic!(ws, gd, gu)
     isomorphism(gu, gd), isomorphism(gd, gu)
-    isomorphism!(ws, gu, gd), isomorphism!(ws, gd, gu)
     isomorphism!(out_mix, ws, gu, gd), isomorphism!(out_mix, ws, gd, gu)
 end
 
@@ -97,7 +96,7 @@ sequences = (
     DegreeSequence([1, 1, 3, 3], [1, 2, 3, 3], AllPairs()),
 )
 for p in (histogram, sequences...), connectivity in (Connected, AnyConnectivity)
-    for r in generate_graphs(p, connectivity)
+    for r in generate_graphs(p; connectivity)
         graph, weight = r
         symmetry_factor(p, r)
     end
@@ -114,14 +113,14 @@ matchings = (
     PortMatching([2 0; 0 2; 1 1], [1 1; 1 1; 1 1], [1, 2, 2], trues(2, 2, 2, 2)),
 )
 for p in matchings, connectivity in (Connected, AnyConnectivity)
-    for r in generate_graphs(p, connectivity)
+    for r in generate_graphs(p; connectivity)
         ColoredDiGraph(p, r.port_edges)
         symmetry_factor(p, r)
     end
     combinatoric_factor(p)
-    generate_graphs(p, connectivity, GC.Multiplicities())
-    GC.generation_statistics(p, connectivity)
-    GC.generation_statistics(p, connectivity, GC.Multiplicities())
+    generate_graphs(p; connectivity, transport=GC.Multiplicities())
+    GC.generation_statistics(p; connectivity)
+    GC.generation_statistics(p; connectivity, transport=GC.Multiplicities())
     vertex_colors(p), allowed_pairs(p), source_ports(p), target_ports(p)
 end
 
@@ -159,18 +158,20 @@ end
 signed = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
 looped = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1), [1, 1], AllPairs(), falses(1, 1))
 for connectivity in (Connected, AnyConnectivity)
-    generate_graphs(signed, connectivity, GC.MatchingSigns(signed))
+    generate_graphs(signed; connectivity, transport=GC.MatchingSigns(signed))
     GC.generation_statistics(
-        signed,
+        signed;
         connectivity,
-        GC.MatchingSigns(
+        transport=GC.MatchingSigns(
             [(1, 2), (3, 2), (1, 1), (2, 1)], [(3, 2), (1, 1), (3, 1), (2, 2)]
         ),
     )
-    generate_graphs(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
-    GC.generation_statistics(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
-    generate_graphs(signed, connectivity, TrimCustomTransport())
-    foreach_graph(_ -> nothing, signed, connectivity, TrimCustomTransport())
+    generate_graphs(looped; connectivity, transport=GC.PrunedMultiplicities(TrimNoLoops()))
+    GC.generation_statistics(
+        looped; connectivity, transport=GC.PrunedMultiplicities(TrimNoLoops())
+    )
+    generate_graphs(signed; connectivity, transport=TrimCustomTransport())
+    foreach_graph(_ -> nothing, signed; connectivity, transport=TrimCustomTransport())
 end
 allowed_loops(looped), allowed_loops(signed)
 
@@ -201,6 +202,7 @@ g_c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
 G_aut = automorphism_group(g_c6)
 B_aut = bsgs(G_aut)
 show(devnull, B_aut)
+group_degree(B_aut), has_character(B_aut), is_vanishing(B_aut)
 group_order(B_aut), group_order(Int, B_aut), has_trivial_automorphisms(B_aut)
 base_points(B_aut), orbit(B_aut, 1), orbits(B_aut), vertex_orbits(B_aut)
 generators(B_aut), sparse_generators(B_aut), num_generators(B_aut)
@@ -229,8 +231,8 @@ B_riem = bsgs(
 )
 B_unk = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, -1])
 D_sym = PairSymmetry([(1, 2), (3, 4)])
-D_asym = PairSymmetry([(1, 2)]; antisymmetric=true)
-D_dir = PairSymmetry([(1, 2), (3, 4)], [1, 1], [false], [false])
+D_asym = PairSymmetry([(1, 2)], AntisymmetricPair)
+D_dir = PairSymmetry([(1, 2), (3, 4)], [1, 1], [OrientedPair])
 D_empty = PairSymmetry()
 show(devnull, D_sym)
 double_coset_canonicalize(B_riem, D_sym, [1, 3, 2, 4])
@@ -292,10 +294,12 @@ for p in multigraph_problems
     foreach_graph(_ -> nothing, p; shard=(0, 2))
 end
 
-foreach_graph(_ -> nothing, histogram, Connected)
-foreach_graph(_ -> nothing, first(sequences), AnyConnectivity)
-foreach_graph(_ -> nothing, first(matchings), Connected)
-foreach_graph(_ -> nothing, signed, Connected, GC.MatchingSigns(signed))
+foreach_graph(_ -> nothing, histogram; connectivity=Connected)
+foreach_graph(_ -> nothing, first(sequences); connectivity=AnyConnectivity)
+foreach_graph(_ -> nothing, first(matchings); connectivity=Connected)
+foreach_graph(
+    _ -> nothing, signed; connectivity=Connected, transport=GC.MatchingSigns(signed)
+)
 
 # --- Dynamic canonicalization and lazy canonical cache ---
 
@@ -307,9 +311,11 @@ for g_dyn in (
     show(devnull, st)
     num_vertices(st), num_edges(st), vertex_colors(st), vertex_color(st, 1)
     current_graph(st)
-    canonicalize!(st)
+    canonicalize!(st), canonicalize(st)
     canonical_form(st)
+    automorphism_group!(st)
     G_dyn = automorphism_group(st)
+    canonicalize_with_group!(st), canonicalize_with_group(st)
     B_dyn = bsgs(G_dyn)
     edge_stabilizer(B_dyn, 1, 2; directed=g_dyn isa ColoredDiGraph)
     equivalent_edge_orbit(st, 1, 2)
@@ -335,7 +341,8 @@ get(() -> 0.0, cache_u, g_cu2)
 get!(cache_u, g_cu1, 2.0)
 get!(() -> 3.0, cache_u, ColoredGraph(4, [1 => 2, 2 => 3]))
 length(cache_u)
-cache_stats(cache_u)
+cs = cache_stats(cache_u)
+show(devnull, cs)
 show(devnull, cache_u)
 empty!(cache_u)
 
@@ -351,17 +358,19 @@ ccp_hist = DegreeHistogram([2, 0, 0, 2])
 ccp_seq = DegreeSequence([3, 3, 2, 2, 2], [1, 1, 2, 2, 2])
 ccp_port = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 ccp_count = Ref(0)
-foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected)
-foreach_graph(r -> (ccp_count[] += 1), ccp_seq, Connected; min_edge_connectivity=2)
-foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; constraints=constraints)
-foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; threads=true)
-foreach_graph(r -> (ccp_count[] += 1), ccp_hist, Connected; shard=(0, 3))
-foreach_graph(r -> (ccp_count[] += 1), ccp_port, Connected)
-foreach_graph(r -> (ccp_count[] += 1), ccp_port, Connected, GC.MatchingSigns(ccp_port))
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist; connectivity=Connected)
+foreach_graph(r -> (ccp_count[] += 1), ccp_seq; min_edge_connectivity=2)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist, constraints)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist; threads=true)
+foreach_graph(r -> (ccp_count[] += 1), ccp_hist; shard=(0, 3))
+foreach_graph(r -> (ccp_count[] += 1), ccp_port)
+foreach_graph(r -> (ccp_count[] += 1), ccp_port; transport=GC.MatchingSigns(ccp_port))
 foreach_graph(
-    r -> (ccp_count[] += 1), ccp_port, Connected, GC.PrunedMultiplicities(TrimNoLoops())
+    r -> (ccp_count[] += 1), ccp_port; transport=GC.PrunedMultiplicities(TrimNoLoops())
 )
-generate_graphs(ccp_hist, Connected; min_edge_connectivity=3, threads=false)
-generate_graphs(ccp_hist, Connected; min_edge_connectivity=3, threads=true)
-generate_graphs(ccp_hist, Connected; bridge_free=true, shard=(0, 2))
-generate_graphs(ccp_port, Connected; constraints=constraints, threads=true, shard=(0, 2))
+generate_graphs(ccp_hist; min_edge_connectivity=3, threads=false)
+generate_graphs(ccp_hist; min_edge_connectivity=3, threads=true)
+generate_graphs(ccp_hist; bridge_free=true, shard=(0, 2))
+generate_graphs(ccp_port, constraints; threads=true, shard=(0, 2))
+show(devnull, constraints)
+GraphConstraints(Connected; min_edge_connectivity=2)

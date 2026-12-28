@@ -133,6 +133,30 @@ end
     @test st.cache.canon_valid
     set_vertex_color!(st, 2, 9)
     @test vertex_color(st, 2) == 9 && vertex_colors(st) == [1, 9, 2, 2]
+
+    # vertex_colors(st) returns a detached copy; mutating it must not corrupt st.
+    vc = vertex_colors(st)
+    vc[1] = 999
+    @test vertex_color(st, 1) == 1
+    @test vertex_colors(st) == [1, 9, 2, 2]
+
+    # Symmetric ! vs non-! contract: detached canonicalize/automorphism_group/canonicalize_with_group
+    # survive subsequent mutations on st.
+    c_det = canonicalize(st)
+    c_det_perm = copy(canonical_permutation(c_det))
+    c_det_ord = group_order(c_det)
+    c_wg_det, G_wg_det = canonicalize_with_group(st)
+    c_wg_perm = copy(canonical_permutation(c_wg_det))
+    G_wg_orbs = copy(orbits(G_wg_det))
+    G_wg_ord = group_order(G_wg_det)
+    insert_edge!(st, 1, 4)
+    canonicalize!(st)
+    automorphism_group!(st)
+    @test canonical_permutation(c_det) == c_det_perm
+    @test group_order(c_det) == c_det_ord
+    @test canonical_permutation(c_wg_det) == c_wg_perm
+    @test orbits(G_wg_det) == G_wg_orbs
+    @test group_order(G_wg_det) == G_wg_ord
 end
 
 @testset "Checkpoint and O(1) rollback canonical restoration" begin
@@ -466,7 +490,10 @@ end
 
     empty!(cache)
     @test length(cache) == 0
-    @test cache_stats(cache) == (hits=0, misses=0, wl1_shortcuts=0, full_canon_calls=0)
+    cs0 = cache_stats(cache)
+    @test cs0 isa GraphCombinations.CacheStats
+    @test cs0 == GraphCombinations.CacheStats(0, 0, 0, 0)
+    @test occursin("CacheStats(hits=0", sprint(show, cs0))
 
     # 1-WL-blind pair: Rook(4) vs Shrikhande (both 6-regular on 16 vertices).
     rook4 = _dyn_rook4()
@@ -607,17 +634,28 @@ end
 end
 
 @testset "Zero-allocation warmed dynamic canonicalization and promoted cache lookup" begin
-    # DynamicCanonicalState dirty canonicalize! allocates 0 B after warmup.
+    # DynamicCanonicalState dirty canonicalize!, automorphism_group!, canonicalize_with_group! allocate 0 B.
     g_k30 = ColoredGraph(30, [i => j for i in 1:30 for j in (i + 1):30])
     st = DynamicCanonicalState(g_k30)
     for _ in 1:3
         insert_edge!(st, 1, 3, 2)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
         remove_edge!(st, 1, 3, 2)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
     end
     insert_edge!(st, 1, 3, 2)
     @test (@allocated canonicalize!(st)) == 0
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    remove_edge!(st, 1, 3, 2)
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    insert_edge!(st, 1, 3, 2)
+    @test (@allocated canonicalize_with_group!(st)) == 0
     remove_edge!(st, 1, 3, 2)
     @test (@allocated canonicalize!(st)) == 0
 

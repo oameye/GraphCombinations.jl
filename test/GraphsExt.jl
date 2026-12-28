@@ -112,13 +112,27 @@ end
     @test group_order(canonicalize(Graphs.SimpleDiGraph(0))) == 1
     @test group_order(canonicalize(Graphs.SimpleDiGraph(1))) == 1
     @test is_isomorphic(Graphs.SimpleGraph(0), Graphs.SimpleGraph(0))
+    @test is_isomorphic(Graphs.SimpleDiGraph(0), Graphs.SimpleDiGraph(0))
     @test is_isomorphic(Graphs.SimpleDiGraph(1), Graphs.SimpleDiGraph(1))
+    @test isomorphism(Graphs.SimpleGraph(0), Graphs.SimpleGraph(0)) == (true, Int[])
+    @test isomorphism(Graphs.SimpleDiGraph(0), Graphs.SimpleDiGraph(0)) == (true, Int[])
+    @test isomorphism(Graphs.SimpleGraph(0), Int[], Graphs.SimpleGraph(0), Int[]) ==
+        (true, Int[])
+    @test isomorphism(Graphs.SimpleGraph(0), Graphs.SimpleDiGraph(0)) == (false, Int[])
+    @test isomorphism(Graphs.SimpleDiGraph(0), Graphs.SimpleGraph(0)) == (false, Int[])
+    let ws0 = CanonicalizationWorkspace(), out0 = [9, 8]
+        @test isomorphism!(out0, ws0, Graphs.SimpleGraph(0), Graphs.SimpleGraph(0))
+        @test isempty(out0)
+        out_keep = [7, 6]
+        @test !isomorphism!(out_keep, ws0, Graphs.SimpleGraph(0), Graphs.SimpleDiGraph(0))
+        @test out_keep == [7, 6]
+    end
     @test canonical_form(Graphs.SimpleGraph(0)) == Graphs.SimpleGraph(0)
     @test canonical_form(Graphs.SimpleDiGraph(1)) == Graphs.SimpleDiGraph(1)
     @test_throws ArgumentError canonicalize(pet, [1, 2])
     @test_throws ArgumentError is_isomorphic(pet, [1, 2], pet, ones(Int, 10))
 
-    # Mixed-directedness SimpleGraph vs SimpleDiGraph returns false / nothing with 0 B warmed.
+    # Mixed-directedness SimpleGraph vs SimpleDiGraph returns false / (false, Int[]) with 0 B warmed.
     ws_mix = CanonicalizationWorkspace()
     for (ug, dg) in (
         (Graphs.SimpleGraph(0), Graphs.SimpleDiGraph(0)),
@@ -137,16 +151,12 @@ end
         @test !is_isomorphic!(ws_mix, ug, c_mix, dg, c_mix)
         @test !is_isomorphic!(ws_mix, dg, c_mix, ug, c_mix)
 
-        @test isempty(isomorphism(ug, dg))
-        @test isempty(isomorphism(dg, ug))
-        @test isempty(isomorphism!(ws_mix, ug, dg))
-        @test isempty(isomorphism!(ws_mix, dg, ug))
+        @test isomorphism(ug, dg) == (false, Int[])
+        @test isomorphism(dg, ug) == (false, Int[])
         @test !isomorphism!(out_mix, ws_mix, ug, dg)
         @test !isomorphism!(out_mix, ws_mix, dg, ug)
-        @test isempty(isomorphism(ug, c_mix, dg, c_mix))
-        @test isempty(isomorphism(dg, c_mix, ug, c_mix))
-        @test isempty(isomorphism!(ws_mix, ug, c_mix, dg, c_mix))
-        @test isempty(isomorphism!(ws_mix, dg, c_mix, ug, c_mix))
+        @test isomorphism(ug, c_mix, dg, c_mix) == (false, Int[])
+        @test isomorphism(dg, c_mix, ug, c_mix) == (false, Int[])
         @test !isomorphism!(out_mix, ws_mix, ug, c_mix, dg, c_mix)
         @test !isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)
 
@@ -224,10 +234,8 @@ end
         @test orbits(Gw_sg) == orbits(G_ref)
 
         @test is_isomorphic(sg, sg_perm)
-        q = isomorphism(sg, sg_perm)
-        @test !isempty(q) && _relabel_simple(sg, q) == sg_perm
-        q_ws = isomorphism!(ws, sg, sg_perm)
-        @test !isempty(q_ws) && _relabel_simple(sg, q_ws) == sg_perm
+        ok_iso, q = isomorphism(sg, sg_perm)
+        @test ok_iso && _relabel_simple(sg, q) == sg_perm
 
         # Colored correctness.
         c_col = canonicalize(sg, colors)
@@ -244,19 +252,15 @@ end
         @test group_order(Gw_col) == group_order(automorphism_group(cg_col_ref))
         @test orbits(Gw_col) == orbits(automorphism_group(cg_col_ref))
         @test is_isomorphic(sg, colors, sg_perm, colors_perm)
-        q_col = isomorphism(sg, colors, sg_perm, colors_perm)
-        @test !isempty(q_col) && _relabel_simple(sg, q_col) == sg_perm
+        ok_col, q_col = isomorphism(sg, colors, sg_perm, colors_perm)
+        @test ok_col && _relabel_simple(sg, q_col) == sg_perm
         @test colors[q_col] == colors_perm
-        q_col_ws = isomorphism!(ws, sg, colors, sg_perm, colors_perm)
-        @test !isempty(q_col_ws) && _relabel_simple(sg, q_col_ws) == sg_perm
-        @test colors[q_col_ws] == colors_perm
 
         # Negative colored test.
         bad_colors = copy(colors_perm)
         bad_colors[1] += 10
         @test !is_isomorphic(sg, colors, sg_perm, bad_colors)
-        @test isempty(isomorphism(sg, colors, sg_perm, bad_colors))
-        @test isempty(isomorphism!(ws, sg, colors, sg_perm, bad_colors))
+        @test isomorphism(sg, colors, sg_perm, bad_colors) == (false, Int[])
 
         # Zero-allocation verification after warmup on workspace verbs.
         out = Vector{Int}(undef, n)
@@ -303,4 +307,60 @@ end
             @test a_map_c == 0
         end
     end
+end
+
+struct DummySimpleGraph <: Graphs.AbstractSimpleGraph{Int}
+    inner::Graphs.SimpleGraph{Int}
+end
+Graphs.nv(g::DummySimpleGraph) = Graphs.nv(g.inner)
+Graphs.ne(g::DummySimpleGraph) = Graphs.ne(g.inner)
+Graphs.edges(g::DummySimpleGraph) = Graphs.edges(g.inner)
+Graphs.is_directed(::Type{DummySimpleGraph}) = false
+
+struct DummySimpleDiGraph <: Graphs.AbstractSimpleGraph{Int}
+    inner::Graphs.SimpleDiGraph{Int}
+end
+Graphs.nv(g::DummySimpleDiGraph) = Graphs.nv(g.inner)
+Graphs.ne(g::DummySimpleDiGraph) = Graphs.ne(g.inner)
+Graphs.edges(g::DummySimpleDiGraph) = Graphs.edges(g.inner)
+Graphs.is_directed(::Type{DummySimpleDiGraph}) = true
+
+@testset "Custom Graphs.AbstractSimpleGraph fallback verbs" begin
+    sg = Graphs.cycle_graph(5)
+    sg_perm = _relabel_simple(sg, [3, 5, 1, 4, 2])
+    dg = Graphs.cycle_digraph(5)
+    dg_perm = _relabel_simple(dg, [3, 5, 1, 4, 2])
+    cols = [1, 1, 2, 2, 1]
+    cols_perm = cols[[3, 5, 1, 4, 2]]
+
+    for (raw, raw_perm, wrap) in
+        ((sg, sg_perm, DummySimpleGraph), (dg, dg_perm, DummySimpleDiGraph))
+        g = wrap(raw)
+        h = wrap(raw_perm)
+
+        @test canonical_permutation(canonicalize(g)) ==
+            canonical_permutation(canonicalize(raw))
+        @test canonical_permutation(canonicalize(g, cols)) ==
+            canonical_permutation(canonicalize(raw, cols))
+        @test canonical_hash128(g) == canonical_hash128(raw)
+        @test canonical_hash128(g, cols) == canonical_hash128(raw, cols)
+        @test group_order(automorphism_group(g)) == group_order(automorphism_group(raw))
+        @test group_order(automorphism_group(g, cols)) ==
+            group_order(automorphism_group(raw, cols))
+        cw, Gw = canonicalize_with_group(g)
+        @test group_order(cw) == group_order(Gw) == group_order(canonicalize(raw))
+        cw_c, Gw_c = canonicalize_with_group(g, cols)
+        @test group_order(cw_c) == group_order(Gw_c) == group_order(canonicalize(raw, cols))
+
+        @test is_isomorphic(g, h)
+        @test is_isomorphic(g, raw_perm)
+        @test is_isomorphic(g, cols, h, cols_perm)
+        ok, q = isomorphism(g, h)
+        @test ok && _relabel_simple(raw, q) == raw_perm
+        ok_c, q_c = isomorphism(g, cols, h, cols_perm)
+        @test ok_c && _relabel_simple(raw, q_c) == raw_perm && cols[q_c] == cols_perm
+    end
+
+    @test !is_isomorphic(DummySimpleGraph(sg), DummySimpleDiGraph(dg))
+    @test isomorphism(DummySimpleGraph(sg), DummySimpleDiGraph(dg)) == (false, Int[])
 end

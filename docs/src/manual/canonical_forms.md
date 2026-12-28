@@ -81,8 +81,8 @@ isomorphism!
 ```
 
 ```@example canon
-p = isomorphism(cycle, scrambled)
-is_isomorphic(cycle, colored), relabel(cycle, p) == scrambled
+ok, p = isomorphism(cycle, scrambled)
+is_isomorphic(cycle, colored), ok && relabel(cycle, p) == scrambled
 ```
 
 ## Subgraph embeddings
@@ -126,6 +126,7 @@ equivalent_edge_orbit
 
 ```@docs
 CanonicalCache
+CacheStats
 cache_stats
 ```
 

@@ -4,16 +4,46 @@
     foreach_graph(f, problem; threads=false, shard=(0, 1))
     foreach_graph(
         f,
-        problem,
-        connectivity=Connected[,
-        transport=Multiplicities()];
-        constraints=GraphConstraints(; connectivity),
-        max_multiplicity=constraints.max_multiplicity,
-        allow_loops=constraints.allow_loops,
-        bridge_free=constraints.bridge_free,
-        min_edge_connectivity=constraints.min_edge_connectivity,
-        min_girth=constraints.min_girth,
-        max_degree=constraints.max_degree,
+        problem::AbstractDegreeProblem;
+        connectivity=Connected,
+        max_multiplicity=typemax(Int),
+        allow_loops=true,
+        bridge_free=false,
+        min_edge_connectivity=0,
+        min_girth=0,
+        max_degree=typemax(Int),
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    foreach_graph(
+        f,
+        problem::AbstractDegreeProblem,
+        constraints::GraphConstraints;
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    foreach_graph(
+        f,
+        problem::PortMatching;
+        transport=Multiplicities(),
+        connectivity=Connected,
+        max_multiplicity=typemax(Int),
+        allow_loops=true,
+        bridge_free=false,
+        min_edge_connectivity=0,
+        min_girth=0,
+        max_degree=typemax(Int),
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    foreach_graph(
+        f,
+        problem::PortMatching,
+        constraints::GraphConstraints;
+        transport=Multiplicities(),
         boundary_vertices=AutoBoundary(),
         threads=false,
         shard=(0, 1),
@@ -30,13 +60,14 @@ generated graphs.
 - For [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), and [`PortMatching`](@ref), `f` is
   called with each [`GeneratedGraph`](@ref) via McKay edge-augmentation canonical construction
   paths in `O(E)` memory (or the frontier-DAG backend for arbitrary custom
-  [`AbstractTransport`](@ref)s). Optional structural constraints may be passed as a
-  [`GraphConstraints`](@ref) object or via the keyword shortcuts `max_multiplicity`,
-  `allow_loops`, `bridge_free`, `min_edge_connectivity`, `min_girth`, and `max_degree`, and are
-  pruned in-flight during search. By default (`boundary_vertices = AutoBoundary()`), degree-1
-  vertices with a unique vertex color are treated as boundary leaves. Setting `threads = true`
-  distributes deterministic frontier subtrees across worker threads with task-local workspaces
-  and invokes `f` on the main thread in a deterministic order across runs.
+  [`AbstractTransport`](@ref)s). Structural constraints may be passed either as flat keywords
+  (`connectivity`, `max_multiplicity`, `allow_loops`, `bridge_free`, `min_edge_connectivity`,
+  `min_girth`, `max_degree`) OR as a positional [`GraphConstraints`](@ref) bundle (the two forms
+  are disjoint), and are pruned in-flight during search. By default
+  (`boundary_vertices = AutoBoundary()`), degree-1 vertices with a unique vertex color are
+  treated as boundary leaves. Setting `threads = true` distributes deterministic frontier
+  subtrees across worker threads with task-local workspaces and invokes `f` on the main thread
+  in a deterministic order across runs.
 
 In all modes, setting `shard = (res, mod)` with `0 <= res < mod` restricts traversal to a
 deterministic disjoint partition of the search tree whose union over `res = 0:(mod - 1)` covers
