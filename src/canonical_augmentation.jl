@@ -83,9 +83,8 @@ function _resolve_boundary_vertices(
     kappa::Vector{Int},
     num_kappa::Int,
     boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
-)::Tuple{Vector{Int},Vector{Bool}}
+)::Vector{Int}
     n = length(colors)
-    is_bnd = fill(false, n)
     if boundary_vertices === nothing
         color_counts = zeros(Int, isempty(colors) ? 0 : maximum(colors))
         @inbounds for v in 1:n
@@ -94,12 +93,12 @@ function _resolve_boundary_vertices(
         bnd = Int[]
         @inbounds for v in 1:n
             if target_deg[v] == 1 && color_counts[colors[v]] == 1
-                is_bnd[v] = true
                 push!(bnd, v)
             end
         end
-        return bnd, is_bnd
+        return bnd
     end
+    is_bnd = fill(false, n)
     bnd = Int[]
     @inbounds for raw_v in boundary_vertices
         v = Int(raw_v)
@@ -126,7 +125,7 @@ function _resolve_boundary_vertices(
             )
         end
     end
-    return bnd, is_bnd
+    return bnd
 end
 
 function _group_kappa_classes(
@@ -202,7 +201,6 @@ struct _EdgeProblemSpec{D}
     eff_max_mult::Int
     forbid_parallel_pairs::Bool
     boundary_vertices::Vector{Int}
-    is_boundary::Vector{Bool}
     combinatoric::BigInt
 end
 
@@ -231,7 +229,7 @@ function _build_undirected_spec(
         kappa[v] = k
     end
     kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    bnd, is_bnd = _resolve_boundary_vertices(
+    bnd = _resolve_boundary_vertices(
         p.colors, p.degrees, kappa, num_kappa, boundary_vertices
     )
     root_v = _select_root_vertex(
@@ -265,7 +263,6 @@ function _build_undirected_spec(
         eff_max_mult,
         forbid_parallel,
         bnd,
-        is_bnd,
         combinatoric_factor(p),
     )
 end
@@ -304,7 +301,7 @@ function _build_directed_spec(
         kappa[v] = k
     end
     kappa_offsets, kappa_members = _group_kappa_classes(kappa, num_kappa)
-    bnd, is_bnd = _resolve_boundary_vertices(
+    bnd = _resolve_boundary_vertices(
         p.colors, target_deg, kappa, num_kappa, boundary_vertices
     )
     root_v = _select_root_vertex(
@@ -338,7 +335,6 @@ function _build_directed_spec(
         eff_max_mult,
         forbid_parallel,
         bnd,
-        is_bnd,
         combinatoric_factor(p),
     )
 end

@@ -1,8 +1,6 @@
 module GraphCombinationsCABI
 
 using GraphCombinations:
-    AutomorphismGroup,
-    Canonicalization,
     CanonicalizationWorkspace,
     ColoredMultigraph,
     automorphism_group!,

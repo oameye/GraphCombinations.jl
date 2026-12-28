@@ -60,9 +60,7 @@ end
 function _ss_prepare!(
     ss::DirectedSchreierSimsScratch, n::Int, L::Int, total_targets::Int
 )::Nothing
-    ss.stride = n
     ss.num_perms = 0
-    ss.level_depth = L
     ss.unioned_above = L + 1
     ss.walk_leaf_ready = false
     if ss.perm_cap < 32 || length(ss.perms) < 32 * n

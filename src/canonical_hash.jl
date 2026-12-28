@@ -686,6 +686,12 @@ function is_isomorphic!(
     return _verify_isomorphic!(ws, g, h, false)
 end
 
+function is_isomorphic!(
+    ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
+)::Bool
+    return false
+end
+
 """
     is_isomorphic(g, h) -> Bool
 
@@ -698,6 +704,8 @@ See also [`is_isomorphic!`](@ref), [`isomorphism`](@ref).
 function is_isomorphic(g::ColoredMultigraph{D}, h::ColoredMultigraph{D})::Bool where {D}
     return is_isomorphic!(CanonicalizationWorkspace(), g, h)
 end
+
+is_isomorphic(::ColoredMultigraph, ::ColoredMultigraph)::Bool = false
 
 """
     isomorphism!(out::Vector{Int}, ws, g, h) -> Bool
@@ -729,6 +737,12 @@ function isomorphism!(
 end
 
 function isomorphism!(
+    ::Vector{Int}, ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
+)::Bool
+    return false
+end
+
+function isomorphism!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
 )::Union{Nothing,Vector{Int}} where {D}
     _verify_isomorphic!(ws, g, h, true) || return nothing
@@ -739,6 +753,12 @@ function isomorphism!(
         out[phi[u]] = u
     end
     return out
+end
+
+function isomorphism!(
+    ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
+)::Nothing
+    return nothing
 end
 
 """
@@ -767,3 +787,5 @@ function isomorphism(
 )::Union{Nothing,Vector{Int}} where {D}
     return isomorphism!(CanonicalizationWorkspace(), g, h)
 end
+
+isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Nothing = nothing

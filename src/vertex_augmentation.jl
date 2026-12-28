@@ -275,7 +275,6 @@ allowed_pairs(p::Multigraphs{BitMatrix})::BitMatrix = copy(p.allowed)
 struct _SimpleCCPPlan
     n::Int
     colors::Vector{Int}
-    num_colors::Int
     allowed::BitMatrix
     min_edges::Int
     max_edges::Int
@@ -373,7 +372,6 @@ function _build_simple_plan(p::SimpleGraphs)::Tuple{Bool,_SimpleCCPPlan}
     plan = _SimpleCCPPlan(
         n,
         sorted_colors,
-        num_colors,
         allowed,
         eff_min_edges,
         eff_max_edges,

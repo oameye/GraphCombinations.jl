@@ -22,6 +22,16 @@ if STATIC_ANALYSIS
             @test check_no_stale_explicit_imports(ext) === nothing
         end
     end
+
+    @testset "CheckConcreteStructs" begin
+        using CheckConcreteStructs: all_concrete
+        @test all_concrete(GraphCombinations)
+        for ext_name in (:GraphsExt, :PermutationGroupsExt, :RandomExt, :ChainRulesCoreExt)
+            ext = Base.get_extension(GraphCombinations, ext_name)
+            @test ext !== nothing
+            @test all_concrete(ext)
+        end
+    end
 else
     @testset "best practices" begin
         using Aqua
@@ -51,6 +61,10 @@ else
 
     @testset "canonicalization" begin
         include("canonicalization.jl")
+    end
+
+    @testset "canonical hash and mixed-directedness isomorphism" begin
+        include("canonical_hash.jl")
     end
 
     @testset "sparse preprocessing and dynamic component recursion" begin
@@ -211,6 +225,16 @@ else
 
     @testset "dynamic canonicalization and lazy cache" begin
         include("dynamic_canonical.jl")
+    end
+
+    @testset "CheckConcreteStructs" begin
+        using CheckConcreteStructs: all_concrete
+        @test all_concrete(GraphCombinations)
+        for ext_name in (:GraphsExt, :PermutationGroupsExt, :RandomExt, :ChainRulesCoreExt)
+            ext = Base.get_extension(GraphCombinations, ext_name)
+            @test ext !== nothing
+            @test all_concrete(ext)
+        end
     end
 
     @testset "Doctests" begin
