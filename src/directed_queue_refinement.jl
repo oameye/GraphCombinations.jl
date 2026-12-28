@@ -301,6 +301,74 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     )
 end
 
+function _directed_rows_build_in_rows!(
+    rows::DirectedSparseRows, cursor::Vector{Int}, n::Int, count::Int, known_simple::Bool
+)::Bool
+    @inbounds rows.in_offsets[1] = 1
+    @inbounds for vertex in 1:n
+        rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
+        cursor[vertex] = rows.in_offsets[vertex]
+    end
+    out_offsets = rows.out_offsets
+    out_targets = rows.out_targets
+    in_sources = rows.in_sources
+    simple = true
+    if known_simple
+        @inbounds for source in 1:n
+            for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
+                target = out_targets[edge]
+                slot = cursor[target]
+                in_sources[slot] = source
+                cursor[target] = slot + 1
+            end
+        end
+    else
+        out_weights = rows.out_weights
+        in_weights = rows.in_weights
+        @inbounds for source in 1:n
+            for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
+                target = out_targets[edge]
+                slot = cursor[target]
+                weight = out_weights[edge]
+                in_sources[slot] = source
+                in_weights[slot] = weight
+                cursor[target] = slot + 1
+                simple &= weight == 1
+            end
+        end
+    end
+    # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
+    symmetric = true
+    @inbounds for index in 1:(n + 1)
+        if out_offsets[index] != rows.in_offsets[index]
+            symmetric = false
+            break
+        end
+    end
+    if symmetric
+        if simple
+            @inbounds for edge in 1:count
+                if out_targets[edge] != in_sources[edge]
+                    symmetric = false
+                    break
+                end
+            end
+        else
+            out_weights = rows.out_weights
+            in_weights = rows.in_weights
+            @inbounds for edge in 1:count
+                if out_targets[edge] != in_sources[edge] ||
+                    out_weights[edge] != in_weights[edge]
+                    symmetric = false
+                    break
+                end
+            end
+        end
+    end
+    rows.symmetric = symmetric
+    return simple
+end
+
 # The in-rows and the symmetry flag of `rows`, whose out-rows are set and whose
 # `in_offsets[target + 1]` hold the in-degrees.
 function _directed_rows_complete!(
@@ -332,63 +400,7 @@ function _directed_rows_complete!(
         end
         rows.symmetric = true
     else
-        @inbounds rows.in_offsets[1] = 1
-        @inbounds for vertex in 1:n
-            rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
-            cursor[vertex] = rows.in_offsets[vertex]
-        end
-        if known_simple
-            out_offsets = rows.out_offsets
-            out_targets = rows.out_targets
-            in_sources = rows.in_sources
-            @inbounds for source in 1:n
-                for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
-                    target = out_targets[edge]
-                    slot = cursor[target]
-                    in_sources[slot] = source
-                    cursor[target] = slot + 1
-                end
-            end
-        else
-            @inbounds for source in 1:n
-                for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-                    target = rows.out_targets[edge]
-                    slot = cursor[target]
-                    weight = rows.out_weights[edge]
-                    rows.in_sources[slot] = source
-                    rows.in_weights[slot] = weight
-                    cursor[target] = slot + 1
-                    simple &= weight == 1
-                end
-            end
-        end
-        # Both row sets are sorted, so they are equal exactly when the matrix is symmetric.
-        symmetric = true
-        @inbounds for index in 1:(n + 1)
-            if rows.out_offsets[index] != rows.in_offsets[index]
-                symmetric = false
-                break
-            end
-        end
-        if symmetric
-            if simple
-                @inbounds for edge in 1:count
-                    if rows.out_targets[edge] != rows.in_sources[edge]
-                        symmetric = false
-                        break
-                    end
-                end
-            else
-                @inbounds for edge in 1:count
-                    if rows.out_targets[edge] != rows.in_sources[edge] ||
-                        rows.out_weights[edge] != rows.in_weights[edge]
-                        symmetric = false
-                        break
-                    end
-                end
-            end
-        end
-        rows.symmetric = symmetric
+        simple = _directed_rows_build_in_rows!(rows, cursor, n, count, known_simple)
     end
     max_degree = 0
     max_out_degree = 0
@@ -448,54 +460,11 @@ function _directed_rows_complete_colored!(
     if known_symmetric
         rows.symmetric = true
     else
-        @inbounds rows.in_offsets[1] = 1
-        @inbounds for vertex in 1:n
-            rows.in_offsets[vertex + 1] += rows.in_offsets[vertex]
-            cursor[vertex] = rows.in_offsets[vertex]
-        end
-        out_offsets = rows.out_offsets
-        out_targets = rows.out_targets
-        out_weights = rows.out_weights
-        in_sources = rows.in_sources
-        in_weights = rows.in_weights
-        @inbounds for source in 1:n
-            for edge in out_offsets[source]:(out_offsets[source + 1] - 1)
-                target = out_targets[edge]
-                slot = cursor[target]
-                in_sources[slot] = source
-                in_weights[slot] = out_weights[edge]
-                cursor[target] = slot + 1
-            end
-        end
-        symmetric = true
-        @inbounds for index in 1:(n + 1)
-            if out_offsets[index] != rows.in_offsets[index]
-                symmetric = false
-                break
-            end
-        end
-        if symmetric
-            @inbounds for edge in 1:count
-                if out_targets[edge] != in_sources[edge] ||
-                    out_weights[edge] != in_weights[edge]
-                    symmetric = false
-                    break
-                end
-            end
-        end
-        rows.symmetric = symmetric
+        _directed_rows_build_in_rows!(rows, cursor, n, count, false)
     end
-    max_degree = 0
     max_out_degree = 0
     @inbounds for vertex in 1:n
         out_deg = rows.out_offsets[vertex + 1] - rows.out_offsets[vertex]
-        in_deg = if known_symmetric
-            out_deg
-        else
-            rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
-        end
-        degree = out_deg + in_deg
-        degree > max_degree && (max_degree = degree)
         out_deg > max_out_degree && (max_out_degree = out_deg)
     end
     rows.key_scale = 1
@@ -517,6 +486,144 @@ end
     return iszero(acc)
 end
 
+struct _RowsIdentityMap end
+@inline _rows_orig(::_RowsIdentityMap, i::Int)::Int = i
+@inline _rows_local(::_RowsIdentityMap, v::Int)::Int = v
+
+struct _RowsComponentMap
+    verts::Vector{Int}
+    first_v::Int
+    local_index::Vector{Int}
+end
+@inline _rows_orig(m::_RowsComponentMap, i::Int)::Int = @inbounds m.verts[m.first_v + i - 1]
+@inline _rows_local(m::_RowsComponentMap, v::Int)::Int = @inbounds m.local_index[v]
+
+function _directed_rows_expand_undirected!(
+    rows::DirectedSparseRows,
+    cursor::Vector{Int},
+    g::ColoredMultigraph{false},
+    sz::Int,
+    simple::Bool,
+    vmap::M,
+    allow_fuse_bits::Bool,
+)::Nothing where {M}
+    out_offsets = rows.out_offsets
+    @inbounds for v in 1:(sz + 1)
+        out_offsets[v] = 0
+    end
+    g_offsets = g.offsets
+    g_targets = g.targets
+    @inbounds for i in 1:sz
+        u = _rows_orig(vmap, i)
+        lo = g_offsets[u]
+        hi = g_offsets[u + 1] - 1
+        out_offsets[i + 1] += hi - lo + 1
+        for idx in lo:hi
+            lv = _rows_local(vmap, g_targets[idx])
+            i != lv && (out_offsets[lv + 1] += 1)
+        end
+    end
+    @inbounds out_offsets[1] = 1
+    @inbounds for i in 1:sz
+        out_offsets[i + 1] += out_offsets[i]
+        cursor[i] = out_offsets[i]
+    end
+    total = @inbounds out_offsets[sz + 1] - 1
+    length(rows.out_targets) < total && resize!(rows.out_targets, total)
+    out_targets = rows.out_targets
+    fuse_bits = false
+    if simple
+        words = cld(sz, 64)
+        fuse_bits = allow_fuse_bits && sz > 0 && cld(total, sz) >= 2 * words
+        if fuse_bits
+            needed_bits = sz * words
+            length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
+            out_bits = rows.out_bits
+            fill!(view(out_bits, 1:needed_bits), UInt64(0))
+            @inbounds for i in 1:sz
+                u = _rows_orig(vmap, i)
+                lo = g_offsets[u]
+                hi = g_offsets[u + 1] - 1
+                lo > hi && continue
+                u_base = (i - 1) * words
+                u0 = i - 1
+                u_w = (u0 >> 6) + 1
+                u_b = UInt64(1) << (u0 & 63)
+                su = cursor[i]
+                cur_w = 0
+                cur_mask = UInt64(0)
+                for idx in lo:hi
+                    lv = _rows_local(vmap, g_targets[idx])
+                    out_targets[su] = lv
+                    su += 1
+                    v0 = lv - 1
+                    vw = (v0 >> 6) + 1
+                    vb = UInt64(1) << (v0 & 63)
+                    if vw == cur_w
+                        cur_mask |= vb
+                    else
+                        cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
+                        cur_w = vw
+                        cur_mask = vb
+                    end
+                    if i != lv
+                        sv = cursor[lv]
+                        out_targets[sv] = i
+                        cursor[lv] = sv + 1
+                        out_bits[(lv - 1) * words + u_w] |= u_b
+                    end
+                end
+                cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
+                cursor[i] = su
+            end
+        else
+            @inbounds for i in 1:sz
+                u = _rows_orig(vmap, i)
+                lo = g_offsets[u]
+                hi = g_offsets[u + 1] - 1
+                lo > hi && continue
+                su = cursor[i]
+                for idx in lo:hi
+                    lv = _rows_local(vmap, g_targets[idx])
+                    out_targets[su] = lv
+                    su += 1
+                    if i != lv
+                        sv = cursor[lv]
+                        out_targets[sv] = i
+                        cursor[lv] = sv + 1
+                    end
+                end
+                cursor[i] = su
+            end
+        end
+    else
+        length(rows.out_weights) < total && resize!(rows.out_weights, total)
+        out_weights = rows.out_weights
+        g_mults = g.multiplicities
+        @inbounds for i in 1:sz
+            u = _rows_orig(vmap, i)
+            for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
+                lv = _rows_local(vmap, g_targets[idx])
+                w = g_mults[idx]
+                su = cursor[i]
+                out_targets[su] = lv
+                out_weights[su] = w
+                cursor[i] = su + 1
+                if i != lv
+                    sv = cursor[lv]
+                    out_targets[sv] = i
+                    out_weights[sv] = w
+                    cursor[lv] = sv + 1
+                end
+            end
+        end
+    end
+    _directed_rows_complete!(
+        rows, cursor, fuse_bits, true; copy_in=false, known_simple=simple
+    )
+    return nothing
+end
+
 # Direct O(n + m) load from a single-edge-color ColoredMultigraph (distinct and sorted).
 # Undirected graphs are expanded into sorted symmetric out-rows in one pass without sorting.
 function _directed_rows_from_multigraph!(
@@ -526,121 +633,9 @@ function _directed_rows_from_multigraph!(
     rows.num_vertices = n
     simple = _all_unit_multiplicities(g.multiplicities)
     if !D
-        # Count total degree of each vertex (undirected edges stored once with u <= v).
-        out_offsets = rows.out_offsets
-        @inbounds for v in 1:(n + 1)
-            out_offsets[v] = 0
-        end
-        g_offsets = g.offsets
-        g_targets = g.targets
-        @inbounds for u in 1:n
-            lo = g_offsets[u]
-            hi = g_offsets[u + 1] - 1
-            out_offsets[u + 1] += hi - lo + 1
-            for idx in lo:hi
-                v = g_targets[idx]
-                u != v && (out_offsets[v + 1] += 1)
-            end
-        end
-        @inbounds out_offsets[1] = 1
-        @inbounds for v in 1:n
-            out_offsets[v + 1] += out_offsets[v]
-            cursor[v] = out_offsets[v]
-        end
-        total = @inbounds out_offsets[n + 1] - 1
-        length(rows.out_targets) < total && resize!(rows.out_targets, total)
-        out_targets = rows.out_targets
-        # Iterating u = 1..n with sorted targets v >= u appends neighbors of every vertex
-        # in strictly increasing order: all u' < w first, optional loop w, then v' > w.
-        if simple
-            words = cld(n, 64)
-            fuse_bits = cld(total, n) >= 2 * words
-            if fuse_bits
-                needed_bits = n * words
-                length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
-                out_bits = rows.out_bits
-                fill!(view(out_bits, 1:needed_bits), UInt64(0))
-                @inbounds for u in 1:n
-                    lo = g_offsets[u]
-                    hi = g_offsets[u + 1] - 1
-                    lo > hi && continue
-                    u_base = (u - 1) * words
-                    u0 = u - 1
-                    u_w = (u0 >> 6) + 1
-                    u_b = UInt64(1) << (u0 & 63)
-                    su = cursor[u]
-                    cur_w = 0
-                    cur_mask = UInt64(0)
-                    for idx in lo:hi
-                        v = g_targets[idx]
-                        out_targets[su] = v
-                        su += 1
-                        v0 = v - 1
-                        vw = (v0 >> 6) + 1
-                        vb = UInt64(1) << (v0 & 63)
-                        if vw == cur_w
-                            cur_mask |= vb
-                        else
-                            cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
-                            cur_w = vw
-                            cur_mask = vb
-                        end
-                        if u != v
-                            sv = cursor[v]
-                            out_targets[sv] = u
-                            cursor[v] = sv + 1
-                            out_bits[(v - 1) * words + u_w] |= u_b
-                        end
-                    end
-                    cur_w != 0 && (out_bits[u_base + cur_w] |= cur_mask)
-                    cursor[u] = su
-                end
-            else
-                @inbounds for u in 1:n
-                    lo = g_offsets[u]
-                    hi = g_offsets[u + 1] - 1
-                    lo > hi && continue
-                    su = cursor[u]
-                    for idx in lo:hi
-                        v = g_targets[idx]
-                        out_targets[su] = v
-                        su += 1
-                        if u != v
-                            sv = cursor[v]
-                            out_targets[sv] = u
-                            cursor[v] = sv + 1
-                        end
-                    end
-                    cursor[u] = su
-                end
-            end
-            _directed_rows_complete!(
-                rows, cursor, fuse_bits, true; copy_in=false, known_simple=true
-            )
-        else
-            length(rows.out_weights) < total && resize!(rows.out_weights, total)
-            out_weights = rows.out_weights
-            g_mults = g.multiplicities
-            @inbounds for u in 1:n
-                for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
-                    v = g_targets[idx]
-                    w = g_mults[idx]
-                    su = cursor[u]
-                    out_targets[su] = v
-                    out_weights[su] = w
-                    cursor[u] = su + 1
-                    if u != v
-                        sv = cursor[v]
-                        out_targets[sv] = u
-                        out_weights[sv] = w
-                        cursor[v] = sv + 1
-                    end
-                end
-            end
-            _directed_rows_complete!(
-                rows, cursor, false, true; copy_in=false, known_simple=false
-            )
-        end
+        _directed_rows_expand_undirected!(
+            rows, cursor, g, n, simple, _RowsIdentityMap(), true
+        )
     else
         total = @inbounds g.offsets[n + 1] - 1
         length(rows.out_targets) < total && resize!(rows.out_targets, total)
@@ -680,78 +675,21 @@ function _directed_rows_from_component!(
     local_index::Vector{Int},
 )::Nothing where {D}
     rows.num_vertices = sz
-    offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
-    simple = _all_unit_multiplicities(mults)
+    simple = _all_unit_multiplicities(g.multiplicities)
     if !D
-        out_offsets = rows.out_offsets
-        @inbounds for v in 1:(sz + 1)
-            out_offsets[v] = 0
-        end
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            lo = offsets[u]
-            hi = offsets[u + 1] - 1
-            out_offsets[i + 1] += hi - lo + 1
-            for idx in lo:hi
-                lv = local_index[targets[idx]]
-                i != lv && (out_offsets[lv + 1] += 1)
-            end
-        end
-        @inbounds out_offsets[1] = 1
-        @inbounds for i in 1:sz
-            out_offsets[i + 1] += out_offsets[i]
-            cursor[i] = out_offsets[i]
-        end
-        total = @inbounds out_offsets[sz + 1] - 1
-        length(rows.out_targets) < total && resize!(rows.out_targets, total)
-        out_targets = rows.out_targets
-        # `comp_vertices` is sorted in increasing order, so local indices preserve order.
-        if simple
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                lo = offsets[u]
-                hi = offsets[u + 1] - 1
-                lo > hi && continue
-                su = cursor[i]
-                for idx in lo:hi
-                    lv = local_index[targets[idx]]
-                    out_targets[su] = lv
-                    su += 1
-                    if i != lv
-                        sv = cursor[lv]
-                        out_targets[sv] = i
-                        cursor[lv] = sv + 1
-                    end
-                end
-                cursor[i] = su
-            end
-        else
-            length(rows.out_weights) < total && resize!(rows.out_weights, total)
-            out_weights = rows.out_weights
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = local_index[targets[idx]]
-                    w = mults[idx]
-                    su = cursor[i]
-                    out_targets[su] = lv
-                    out_weights[su] = w
-                    cursor[i] = su + 1
-                    if i != lv
-                        sv = cursor[lv]
-                        out_targets[sv] = i
-                        out_weights[sv] = w
-                        cursor[lv] = sv + 1
-                    end
-                end
-            end
-        end
-        _directed_rows_complete!(
-            rows, cursor, false, true; copy_in=false, known_simple=simple
+        _directed_rows_expand_undirected!(
+            rows,
+            cursor,
+            g,
+            sz,
+            simple,
+            _RowsComponentMap(comp_vertices, first_v, local_index),
+            false,
         )
     else
+        offsets = g.offsets
+        targets = g.targets
+        mults = g.multiplicities
         @inbounds rows.out_offsets[1] = 1
         @inbounds for v in 1:(sz + 1)
             rows.in_offsets[v] = 0
@@ -770,28 +708,16 @@ function _directed_rows_from_component!(
         end
         pos = 0
         out_targets = rows.out_targets
+        out_weights = rows.out_weights
         in_offsets = rows.in_offsets
-        if simple
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = local_index[targets[idx]]
-                    pos += 1
-                    out_targets[pos] = lv
-                    in_offsets[lv + 1] += 1
-                end
-            end
-        else
-            out_weights = rows.out_weights
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = local_index[targets[idx]]
-                    pos += 1
-                    out_targets[pos] = lv
-                    out_weights[pos] = mults[idx]
-                    in_offsets[lv + 1] += 1
-                end
+        @inbounds for i in 1:sz
+            u = comp_vertices[first_v + i - 1]
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                lv = local_index[targets[idx]]
+                pos += 1
+                out_targets[pos] = lv
+                simple || (out_weights[pos] = mults[idx])
+                in_offsets[lv + 1] += 1
             end
         end
         _directed_rows_complete!(rows, cursor, false, false; known_simple=simple)
@@ -1021,6 +947,135 @@ const _EC_HASH_MASK = (Int(1) << 42) - 1
 const _EC_COUNT_INC = Int(1) << 42
 const _EC_COUNT_MAX = Int(0x3ffff) << 42
 
+@inline function _ec_hash_update(k::Int, h::Int)::Int
+    hi = k & ~_EC_HASH_MASK
+    new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
+    return new_hi | ((k + h) & _EC_HASH_MASK)
+end
+
+@inline function _dq_accum_edges!(
+    touched::Vector{Int},
+    touched_count::Int,
+    keys::Vector{Int},
+    vstart::Vector{Int},
+    lab::Vector{Int},
+    splitter_start::Int,
+    splitter_end::Int,
+    offsets::Vector{Int},
+    nbrs::Vector{Int},
+    weights::Vector{Int},
+    update_fn::F,
+)::Int where {F}
+    @inbounds for pos in splitter_start:splitter_end
+        member = lab[pos]
+        for edge in offsets[member]:(offsets[member + 1] - 1)
+            u = nbrs[edge]
+            iszero(vstart[u]) && continue
+            k = keys[u]
+            if iszero(k)
+                touched_count += 1
+                touched[touched_count] = u
+            end
+            keys[u] = update_fn(k, weights, edge)
+        end
+    end
+    return touched_count
+end
+
+@inline _dq_popcnt_words_rec(out_bits::Vector{UInt64}, o::Int, idx::Int, s::UInt64)::Int =
+    count_ones(@inbounds(out_bits[o + idx]) & s)
+@inline function _dq_popcnt_words_rec(
+    out_bits::Vector{UInt64}, o::Int, idx::Int, s::UInt64, rest::Vararg{UInt64,M}
+)::Int where {M}
+    return count_ones(@inbounds(out_bits[o + idx]) & s) +
+           _dq_popcnt_words_rec(out_bits, o, idx + 1, rest...)
+end
+
+@inline function _dq_accum_bits_sym!(
+    touched::Vector{Int},
+    keys::Vector{Int},
+    vstart::Vector{Int},
+    out_bits::Vector{UInt64},
+    splitter_bits::Vector{UInt64},
+    n::Int,
+    ::Val{W},
+)::Int where {W}
+    sb = ntuple(i -> @inbounds(splitter_bits[i]), Val(W))
+    touched_count = 0
+    @inbounds for vertex in 1:n
+        iszero(vstart[vertex]) && continue
+        out_key = _dq_popcnt_words_rec(out_bits, (vertex - 1) * W, 1, sb...)
+        iszero(out_key) && continue
+        touched_count += 1
+        touched[touched_count] = vertex
+        keys[vertex] = out_key
+    end
+    return touched_count
+end
+
+struct _DQUpdSetWeight end
+@inline (::_DQUpdSetWeight)(::Int, ws::Vector{Int}, e::Int)::Int = @inbounds ws[e]
+
+struct _DQUpdAddWeight end
+@inline (::_DQUpdAddWeight)(k::Int, ws::Vector{Int}, e::Int)::Int = k + @inbounds ws[e]
+
+struct _DQUpdAddScaledWeight
+    s::Int
+end
+@inline (u::_DQUpdAddScaledWeight)(k::Int, ws::Vector{Int}, e::Int)::Int =
+    k + @inbounds(ws[e]) * u.s
+
+struct _DQUpdAddConst
+    c::Int
+end
+@inline (u::_DQUpdAddConst)(k::Int, ::Vector{Int}, ::Int)::Int = k + u.c
+
+struct _DQUpdBin2
+    c1::Int
+    c2::Int
+end
+@inline (u::_DQUpdBin2)(k::Int, ws::Vector{Int}, e::Int)::Int =
+    k + ifelse(@inbounds(ws[e]) == 1, u.c1, u.c2)
+
+struct _DQUpdBin3
+    b::Int
+    b2::Int
+end
+@inline function (u::_DQUpdBin3)(k::Int, ws::Vector{Int}, e::Int)::Int
+    w = @inbounds ws[e]
+    return k + (w == 1 ? 1 : (w == 2 ? u.b : u.b2))
+end
+
+struct _DQUpdBin4
+    b::Int
+    b2::Int
+    b3::Int
+end
+@inline function (u::_DQUpdBin4)(k::Int, ws::Vector{Int}, e::Int)::Int
+    w = @inbounds ws[e]
+    return k + (w == 1 ? 1 : (w == 2 ? u.b : (w == 3 ? u.b2 : u.b3)))
+end
+
+struct _DQUpdHashOut end
+@inline (::_DQUpdHashOut)(k::Int, ws::Vector{Int}, e::Int)::Int = _ec_hash_update(
+    k,
+    Int(
+        _splitmix64(UInt64(@inbounds(ws[e])) * UInt64(0x9e3779b97f4a7c15)) &
+        UInt64(_EC_HASH_MASK),
+    ),
+)
+
+struct _DQUpdHashIn end
+@inline (::_DQUpdHashIn)(k::Int, ws::Vector{Int}, e::Int)::Int = _ec_hash_update(
+    k,
+    Int(
+        _splitmix64(
+            (UInt64(@inbounds(ws[e])) * UInt64(0xbf58476d1ce4e5b9)) ⊻
+            UInt64(0x517cc1b727220a95),
+        ) & UInt64(_EC_HASH_MASK),
+    ),
+)
+
 # Categorical edge-colored neighbor accumulation for `rows.edge_colored == true`.
 # Every touched vertex receives a strictly positive key in `1:typemax(Int)` that depends only
 # on its multiset of `(direction, bundle_id)` edges to the splitter cell (100% relabeling-
@@ -1040,119 +1095,98 @@ function _directed_queue_accumulate_colored!(
     out_weights = rows.out_weights
     symmetric = rows.symmetric
     L = rows.max_label
-    touched_count = 0
 
-    if splitter_size == 1
-        member = @inbounds lab[splitter_start]
-        if symmetric
-            @inbounds for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                touched_count += 1
-                touched[touched_count] = target
-                keys[target] = out_weights[edge]
-            end
-            return touched_count
-        elseif L <= 1_000_000_000
-            s = L + 1
-            in_offsets = rows.in_offsets
-            in_sources = rows.in_sources
-            in_weights = rows.in_weights
-            @inbounds for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                touched_count += 1
-                touched[touched_count] = target
-                keys[target] = out_weights[edge]
-            end
-            @inbounds for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
-                source = in_sources[edge]
-                iszero(vstart[source]) && continue
-                k = keys[source]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = source
-                end
-                keys[source] = k + in_weights[edge] * s
-            end
-            return touched_count
+    if splitter_size == 1 && (symmetric || L <= 1_000_000_000)
+        tc = _dq_accum_edges!(
+            touched,
+            0,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            out_offsets,
+            out_targets,
+            out_weights,
+            _DQUpdSetWeight(),
+        )
+        if !symmetric
+            tc = _dq_accum_edges!(
+                touched,
+                tc,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                rows.in_offsets,
+                rows.in_sources,
+                rows.in_weights,
+                _DQUpdAddScaledWeight(L + 1),
+            )
         end
+        return tc
     end
 
     B = splitter_size + 1
     if symmetric
         if L == 2 && B <= 2_000_000_000
-            @inbounds for pos in splitter_start:splitter_end
-                member = lab[pos]
-                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                    target = out_targets[edge]
-                    iszero(vstart[target]) && continue
-                    k = keys[target]
-                    if iszero(k)
-                        touched_count += 1
-                        touched[touched_count] = target
-                    end
-                    keys[target] = k + ifelse(out_weights[edge] == 1, 1, B)
-                end
-            end
-            return touched_count
+            return _dq_accum_edges!(
+                touched,
+                0,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                out_offsets,
+                out_targets,
+                out_weights,
+                _DQUpdBin2(1, B),
+            )
         elseif L == 3 && B <= 1_600_000
-            B2 = B * B
-            @inbounds for pos in splitter_start:splitter_end
-                member = lab[pos]
-                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                    target = out_targets[edge]
-                    iszero(vstart[target]) && continue
-                    k = keys[target]
-                    if iszero(k)
-                        touched_count += 1
-                        touched[touched_count] = target
-                    end
-                    w = out_weights[edge]
-                    keys[target] = k + (w == 1 ? 1 : (w == 2 ? B : B2))
-                end
-            end
-            return touched_count
+            return _dq_accum_edges!(
+                touched,
+                0,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                out_offsets,
+                out_targets,
+                out_weights,
+                _DQUpdBin3(B, B * B),
+            )
         elseif L == 4 && B <= 46_000
             B2 = B * B
-            B3 = B2 * B
-            @inbounds for pos in splitter_start:splitter_end
-                member = lab[pos]
-                for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                    target = out_targets[edge]
-                    iszero(vstart[target]) && continue
-                    k = keys[target]
-                    if iszero(k)
-                        touched_count += 1
-                        touched[touched_count] = target
-                    end
-                    w = out_weights[edge]
-                    inc = w == 1 ? 1 : (w == 2 ? B : (w == 3 ? B2 : B3))
-                    keys[target] = k + inc
-                end
-            end
-            return touched_count
+            return _dq_accum_edges!(
+                touched,
+                0,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                out_offsets,
+                out_targets,
+                out_weights,
+                _DQUpdBin4(B, B2, B2 * B),
+            )
         end
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                h = Int(
-                    _splitmix64(UInt64(out_weights[edge]) * UInt64(0x9e3779b97f4a7c15)) &
-                    UInt64(_EC_HASH_MASK),
-                )
-                hi = k & ~_EC_HASH_MASK
-                new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
-                keys[target] = new_hi | ((k + h) & _EC_HASH_MASK)
-            end
-        end
-        return touched_count
+        return _dq_accum_edges!(
+            touched,
+            0,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            out_offsets,
+            out_targets,
+            out_weights,
+            _DQUpdHashOut(),
+        )
     end
 
     in_offsets = rows.in_offsets
@@ -1160,71 +1194,60 @@ function _directed_queue_accumulate_colored!(
     in_weights = rows.in_weights
     if L == 2 && B <= 46_000
         B2 = B * B
-        B3 = B2 * B
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                keys[target] = k + ifelse(out_weights[edge] == 1, 1, B)
-            end
-            for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
-                source = in_sources[edge]
-                iszero(vstart[source]) && continue
-                k = keys[source]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = source
-                end
-                keys[source] = k + ifelse(in_weights[edge] == 1, B2, B3)
-            end
-        end
-        return touched_count
+        tc = _dq_accum_edges!(
+            touched,
+            0,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            out_offsets,
+            out_targets,
+            out_weights,
+            _DQUpdBin2(1, B),
+        )
+        return _dq_accum_edges!(
+            touched,
+            tc,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            in_offsets,
+            in_sources,
+            in_weights,
+            _DQUpdBin2(B2, B2 * B),
+        )
     end
 
-    @inbounds for pos in splitter_start:splitter_end
-        member = lab[pos]
-        for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-            target = out_targets[edge]
-            iszero(vstart[target]) && continue
-            k = keys[target]
-            if iszero(k)
-                touched_count += 1
-                touched[touched_count] = target
-            end
-            h = Int(
-                _splitmix64(UInt64(out_weights[edge]) * UInt64(0x9e3779b97f4a7c15)) &
-                UInt64(_EC_HASH_MASK),
-            )
-            hi = k & ~_EC_HASH_MASK
-            new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
-            keys[target] = new_hi | ((k + h) & _EC_HASH_MASK)
-        end
-        for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
-            source = in_sources[edge]
-            iszero(vstart[source]) && continue
-            k = keys[source]
-            if iszero(k)
-                touched_count += 1
-                touched[touched_count] = source
-            end
-            h = Int(
-                _splitmix64(
-                    (UInt64(in_weights[edge]) * UInt64(0xbf58476d1ce4e5b9)) ⊻
-                    UInt64(0x517cc1b727220a95),
-                ) & UInt64(_EC_HASH_MASK),
-            )
-            hi = k & ~_EC_HASH_MASK
-            new_hi = hi < _EC_COUNT_MAX ? hi + _EC_COUNT_INC : hi
-            keys[source] = new_hi | ((k + h) & _EC_HASH_MASK)
-        end
-    end
-    return touched_count
+    tc = _dq_accum_edges!(
+        touched,
+        0,
+        keys,
+        vstart,
+        lab,
+        splitter_start,
+        splitter_end,
+        out_offsets,
+        out_targets,
+        out_weights,
+        _DQUpdHashOut(),
+    )
+    return _dq_accum_edges!(
+        touched,
+        tc,
+        keys,
+        vstart,
+        lab,
+        splitter_start,
+        splitter_end,
+        in_offsets,
+        in_sources,
+        in_weights,
+        _DQUpdHashIn(),
+    )
 end
 
 # Adds every splitter member's edges to the keys of its neighbors and lists the touched
@@ -1276,105 +1299,42 @@ end
         out_bits = rows.out_bits
         if symmetric
             if words == 5
-                sb1, sb2, sb3, sb4, sb5 = @inbounds (
-                    splitter_bits[1],
-                    splitter_bits[2],
-                    splitter_bits[3],
-                    splitter_bits[4],
-                    splitter_bits[5],
+                return _dq_accum_bits_sym!(
+                    touched, keys, vstart, out_bits, splitter_bits, n, Val(5)
                 )
-                @inbounds for vertex in 1:n
-                    iszero(vstart[vertex]) && continue
-                    o = (vertex - 1) * 5
-                    out_key =
-                        count_ones(out_bits[o + 1] & sb1) +
-                        count_ones(out_bits[o + 2] & sb2) +
-                        count_ones(out_bits[o + 3] & sb3) +
-                        count_ones(out_bits[o + 4] & sb4) +
-                        count_ones(out_bits[o + 5] & sb5)
-                    iszero(out_key) && continue
-                    touched_count += 1
-                    touched[touched_count] = vertex
-                    keys[vertex] = out_key
-                end
             elseif words == 6
-                sb1, sb2, sb3, sb4, sb5, sb6 = @inbounds (
-                    splitter_bits[1],
-                    splitter_bits[2],
-                    splitter_bits[3],
-                    splitter_bits[4],
-                    splitter_bits[5],
-                    splitter_bits[6],
+                return _dq_accum_bits_sym!(
+                    touched, keys, vstart, out_bits, splitter_bits, n, Val(6)
                 )
-                @inbounds for vertex in 1:n
-                    iszero(vstart[vertex]) && continue
-                    o = (vertex - 1) * 6
-                    out_key =
-                        count_ones(out_bits[o + 1] & sb1) +
-                        count_ones(out_bits[o + 2] & sb2) +
-                        count_ones(out_bits[o + 3] & sb3) +
-                        count_ones(out_bits[o + 4] & sb4) +
-                        count_ones(out_bits[o + 5] & sb5) +
-                        count_ones(out_bits[o + 6] & sb6)
-                    iszero(out_key) && continue
-                    touched_count += 1
-                    touched[touched_count] = vertex
-                    keys[vertex] = out_key
-                end
             elseif words == 8
-                sb1, sb2, sb3, sb4, sb5, sb6, sb7, sb8 = @inbounds (
-                    splitter_bits[1],
-                    splitter_bits[2],
-                    splitter_bits[3],
-                    splitter_bits[4],
-                    splitter_bits[5],
-                    splitter_bits[6],
-                    splitter_bits[7],
-                    splitter_bits[8],
+                return _dq_accum_bits_sym!(
+                    touched, keys, vstart, out_bits, splitter_bits, n, Val(8)
                 )
-                @inbounds for vertex in 1:n
-                    iszero(vstart[vertex]) && continue
-                    o = (vertex - 1) * 8
-                    out_key =
-                        count_ones(out_bits[o + 1] & sb1) +
-                        count_ones(out_bits[o + 2] & sb2) +
-                        count_ones(out_bits[o + 3] & sb3) +
-                        count_ones(out_bits[o + 4] & sb4) +
-                        count_ones(out_bits[o + 5] & sb5) +
-                        count_ones(out_bits[o + 6] & sb6) +
-                        count_ones(out_bits[o + 7] & sb7) +
-                        count_ones(out_bits[o + 8] & sb8)
-                    iszero(out_key) && continue
-                    touched_count += 1
-                    touched[touched_count] = vertex
-                    keys[vertex] = out_key
+            end
+            @inbounds for vertex in 1:n
+                iszero(vstart[vertex]) && continue
+                offset = (vertex - 1) * words
+                k1 = 0
+                k2 = 0
+                k3 = 0
+                k4 = 0
+                w = 1
+                while w + 3 <= words
+                    k1 += count_ones(out_bits[offset + w] & splitter_bits[w])
+                    k2 += count_ones(out_bits[offset + w + 1] & splitter_bits[w + 1])
+                    k3 += count_ones(out_bits[offset + w + 2] & splitter_bits[w + 2])
+                    k4 += count_ones(out_bits[offset + w + 3] & splitter_bits[w + 3])
+                    w += 4
                 end
-            else
-                @inbounds for vertex in 1:n
-                    iszero(vstart[vertex]) && continue
-                    offset = (vertex - 1) * words
-                    k1 = 0
-                    k2 = 0
-                    k3 = 0
-                    k4 = 0
-                    w = 1
-                    while w + 3 <= words
-                        k1 += count_ones(out_bits[offset + w] & splitter_bits[w])
-                        k2 += count_ones(out_bits[offset + w + 1] & splitter_bits[w + 1])
-                        k3 += count_ones(out_bits[offset + w + 2] & splitter_bits[w + 2])
-                        k4 += count_ones(out_bits[offset + w + 3] & splitter_bits[w + 3])
-                        w += 4
-                    end
-                    out_key = (k1 + k2) + (k3 + k4)
-                    while w <= words
-                        out_key += count_ones(out_bits[offset + w] & splitter_bits[w])
-                        w += 1
-                    end
-                    iszero(out_key) && continue
-                    touched_count += 1
-                    touched[touched_count] = vertex
-                    keys[vertex] = out_key
+                out_key = (k1 + k2) + (k3 + k4)
+                while w <= words
+                    out_key += count_ones(out_bits[offset + w] & splitter_bits[w])
+                    w += 1
                 end
+                iszero(out_key) && continue
+                touched_count += 1
+                touched[touched_count] = vertex
+                keys[vertex] = out_key
             end
         else
             in_bits = rows.in_bits
@@ -1413,88 +1373,64 @@ end
     # Members of singleton cells (`vstart[u] == 0`) cannot split and are skipped.
     out_offsets = rows.out_offsets
     out_targets = rows.out_targets
-    if symmetric && rows.simple
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                keys[target] = k + 1
-            end
-        end
-    elseif symmetric
-        out_weights = rows.out_weights
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                keys[target] = k + out_weights[edge]
-            end
-        end
-    elseif rows.simple
-        in_offsets = rows.in_offsets
-        in_sources = rows.in_sources
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                keys[target] = k + 1
-            end
-            for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
-                source = in_sources[edge]
-                iszero(vstart[source]) && continue
-                k = keys[source]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = source
-                end
-                keys[source] = k + scale
-            end
+    out_weights = rows.out_weights
+    if rows.simple
+        touched_count = _dq_accum_edges!(
+            touched,
+            0,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            out_offsets,
+            out_targets,
+            out_weights,
+            _DQUpdAddConst(1),
+        )
+        if !symmetric
+            touched_count = _dq_accum_edges!(
+                touched,
+                touched_count,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                rows.in_offsets,
+                rows.in_sources,
+                rows.in_weights,
+                _DQUpdAddConst(scale),
+            )
         end
     else
-        out_weights = rows.out_weights
-        in_offsets = rows.in_offsets
-        in_sources = rows.in_sources
-        in_weights = rows.in_weights
-        @inbounds for pos in splitter_start:splitter_end
-            member = lab[pos]
-            for edge in out_offsets[member]:(out_offsets[member + 1] - 1)
-                target = out_targets[edge]
-                iszero(vstart[target]) && continue
-                k = keys[target]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = target
-                end
-                keys[target] = k + out_weights[edge]
-            end
-            for edge in in_offsets[member]:(in_offsets[member + 1] - 1)
-                source = in_sources[edge]
-                iszero(vstart[source]) && continue
-                k = keys[source]
-                if iszero(k)
-                    touched_count += 1
-                    touched[touched_count] = source
-                end
-                keys[source] = k + in_weights[edge] * scale
-            end
+        touched_count = _dq_accum_edges!(
+            touched,
+            0,
+            keys,
+            vstart,
+            lab,
+            splitter_start,
+            splitter_end,
+            out_offsets,
+            out_targets,
+            out_weights,
+            _DQUpdAddWeight(),
+        )
+        if !symmetric
+            touched_count = _dq_accum_edges!(
+                touched,
+                touched_count,
+                keys,
+                vstart,
+                lab,
+                splitter_start,
+                splitter_end,
+                rows.in_offsets,
+                rows.in_sources,
+                rows.in_weights,
+                _DQUpdAddScaledWeight(scale),
+            )
         end
     end
     return touched_count
@@ -1514,6 +1450,213 @@ end
             (((start % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻ (stop % UInt64))
         ) * 0x100000001b3
     return nothing
+end
+
+@inline function _dq_gather_small_touched!(
+    scratch::DirectedQueueRefinementScratch, touched_count::Int
+)::Nothing
+    lab = scratch.lab
+    pos = scratch.position
+    vstart = scratch.vertex_start
+    cend = scratch.cell_end
+    ctouched = scratch.cell_touched
+    cursor = scratch.cursor
+    touched_arr = scratch.touched
+    @inbounds for i in 1:touched_count
+        u = touched_arr[i]
+        cstart = vstart[u]
+        2 * ctouched[cstart] < cend[cstart] - cstart + 1 || continue
+        back = cursor[cstart]
+        from = pos[u]
+        if from != back
+            other = lab[back]
+            lab[from] = other
+            pos[other] = from
+            lab[back] = u
+            pos[u] = back
+        end
+        cursor[cstart] = back - 1
+    end
+    return nothing
+end
+
+@inline function _dq_partition_untouched_front!(
+    scratch::DirectedQueueRefinementScratch, cstart::Int, cstop::Int, touched_start::Int
+)::Nothing
+    lab = scratch.lab
+    pos = scratch.position
+    keys = scratch.keys
+    front = cstart
+    @inbounds for p in cstart:cstop
+        u = lab[p]
+        if iszero(keys[u])
+            lab[p] = lab[front]
+            lab[front] = u
+            front += 1
+        end
+    end
+    @inbounds for p in cstart:(touched_start - 1)
+        pos[lab[p]] = p
+    end
+    return nothing
+end
+
+@inline function _dq_commit_2way!(
+    scratch::DirectedQueueRefinementScratch,
+    cstart::Int,
+    mid::Int,
+    cstop::Int,
+    is_root::Bool,
+)::Nothing
+    lab = scratch.lab
+    vstart = scratch.vertex_start
+    cend = scratch.cell_end
+    @inbounds begin
+        if mid == cstop
+            vstart[lab[cstop]] = 0
+        else
+            for p in mid:cstop
+                vstart[lab[p]] = mid
+            end
+        end
+        mid - 1 == cstart && (vstart[lab[cstart]] = 0)
+        was_queued = _directed_queue_is_queued(scratch, cstart)
+        cend[cstart] = mid - 1
+        cend[mid] = cstop
+        is_root || _directed_queue_record_split!(scratch, cstart, mid, cstop)
+        _directed_queue_enqueue_2way!(scratch, cstart, mid, cstop, was_queued)
+    end
+    return nothing
+end
+
+@inline function _dq_commit_fragment!(
+    scratch::DirectedQueueRefinementScratch,
+    fs::Int,
+    fe::Int,
+    update_pos::Bool,
+    do_hash::Bool,
+    largest_start::Int,
+    largest_size::Int,
+)::Tuple{Int,Int}
+    lab = scratch.lab
+    pos = scratch.position
+    vstart = scratch.vertex_start
+    @inbounds begin
+        if fs == fe
+            v = lab[fs]
+            update_pos && (pos[v] = fs)
+            vstart[v] = 0
+        else
+            for p in fs:fe
+                v = lab[p]
+                update_pos && (pos[v] = p)
+                vstart[v] = fs
+            end
+        end
+        scratch.cell_end[fs] = fe
+        if do_hash
+            scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
+        end
+        sz = fe - fs + 1
+        if sz > largest_size
+            return (fs, sz)
+        end
+        return (largest_start, largest_size)
+    end
+end
+
+@inline function _dq_commit_sorted_fragments!(
+    scratch::DirectedQueueRefinementScratch,
+    start::Int,
+    stop::Int,
+    scan_start::Int,
+    is_root::Bool,
+    was_queued::Bool,
+    largest_start::Int,
+    largest_size::Int,
+)::Int
+    lab = scratch.lab
+    pos = scratch.position
+    vstart = scratch.vertex_start
+    cend = scratch.cell_end
+    keys = scratch.keys
+    added = 0
+    fragment_start = scan_start
+    @inbounds for position in scan_start:stop
+        vertex = lab[position]
+        pos[vertex] = position
+        if position > scan_start && keys[lab[position - 1]] != keys[vertex]
+            fragment_start = position
+            added += 1
+        end
+        vstart[vertex] = fragment_start
+        if position == stop || keys[vertex] != keys[lab[position + 1]]
+            cend[fragment_start] = position
+            fragment_start == position && (vstart[vertex] = 0)
+            sz = position - fragment_start + 1
+            if !is_root
+                scratch.round_hash[] += _splitmix64(
+                    ((fragment_start % UInt64) << 32) ⊻ (position % UInt64)
+                )
+            end
+            if sz > largest_size
+                largest_start = fragment_start
+                largest_size = sz
+            end
+        end
+    end
+    _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
+    is_root ||
+        _directed_queue_record_split!(scratch, start, @inbounds(cend[start]) + 1, stop)
+    return added
+end
+
+# Fast 2-way split when every touched vertex has key == 1.
+@noinline function _dq_split_all_key1!(
+    scratch::DirectedQueueRefinementScratch,
+    touched_count::Int,
+    cell_count::Int,
+    is_root::Bool,
+)::Int
+    lab = scratch.lab
+    pos = scratch.position
+    vstart = scratch.vertex_start
+    cend = scratch.cell_end
+    ctouched = scratch.cell_touched
+    cursor = scratch.cursor
+    tcells = scratch.touched_cells
+    touched_arr = scratch.touched
+    keys = scratch.keys
+    @inbounds for i in 1:touched_count
+        u = touched_arr[i]
+        keys[u] = 0
+        cstart = vstart[u]
+        cnt = ctouched[cstart]
+        cstop = cend[cstart]
+        cnt == cstop - cstart + 1 && continue
+        back = cursor[cstart]
+        from = pos[u]
+        if from != back
+            other = lab[back]
+            lab[from] = other
+            pos[other] = from
+            lab[back] = u
+            pos[u] = back
+        end
+        cursor[cstart] = back - 1
+    end
+    _directed_sort_tcells!(tcells, cell_count)
+    new_cells = 0
+    @inbounds for ci in 1:cell_count
+        cstart = tcells[ci]
+        cnt = ctouched[cstart]
+        ctouched[cstart] = 0
+        cstop = cend[cstart]
+        cnt == cstop - cstart + 1 && continue
+        _dq_commit_2way!(scratch, cstart, cstop - cnt + 1, cstop, is_root)
+        new_cells += 1
+    end
+    return new_cells
 end
 
 # The split of the touched cells on a graph of low degree.
@@ -1542,21 +1685,7 @@ function _directed_queue_split_touched!(
         end
         ctouched[start] += 1
     end
-    @inbounds for index in 1:touched_count
-        vertex = scratch.touched[index]
-        start = vstart[vertex]
-        2 * ctouched[start] < cend[start] - start + 1 || continue
-        back = cursor[start]
-        from = pos[vertex]
-        if from != back
-            other = lab[back]
-            lab[from] = other
-            pos[other] = from
-            lab[back] = vertex
-            pos[vertex] = back
-        end
-        cursor[start] = back - 1
-    end
+    _dq_gather_small_touched!(scratch, touched_count)
 
     _directed_sort_tcells!(tcells, cell_count)
     @inbounds for cell_index in 1:cell_count
@@ -1613,20 +1742,8 @@ function _directed_queue_split_touched!(
                     pos[lab[position]] = position
                 end
             end
-            if touched_start == stop
-                vstart[lab[stop]] = 0
-            else
-                for position in touched_start:stop
-                    vstart[lab[position]] = touched_start
-                end
-            end
-            touched_start - 1 == start && (vstart[lab[start]] = 0)
-            was_queued = _directed_queue_is_queued(scratch, start)
-            cend[start] = touched_start - 1
-            cend[touched_start] = stop
-            is_root || _directed_queue_record_split!(scratch, start, touched_start, stop)
+            _dq_commit_2way!(scratch, start, touched_start, stop, is_root)
             new_cells += 1
-            _directed_queue_enqueue_2way!(scratch, start, touched_start, stop, was_queued)
             continue
         end
         if max_key == min_key + 1
@@ -1644,7 +1761,7 @@ function _directed_queue_split_touched!(
             end
             was_queued = _directed_queue_is_queued(scratch, start)
             has0 = touched_start > start
-            nfrags = 2 + Int(has0)
+            do_hash = !is_root && has0
             largest_start = start
             largest_size = 0
             if has0
@@ -1652,58 +1769,19 @@ function _directed_queue_split_touched!(
                 cend[start] = fe
                 fe == start && (vstart[lab[start]] = 0)
                 largest_size = touched_start - start
-                if !is_root
+                if do_hash
                     scratch.round_hash[] += _splitmix64(
                         ((start % UInt64) << 32) ⊻ (fe % UInt64)
                     )
                 end
             end
-            fe1 = mid2 - 1
-            if touched_start == fe1
-                v = lab[touched_start]
-                pos[v] = touched_start
-                vstart[v] = 0
-            else
-                for p in touched_start:fe1
-                    v = lab[p]
-                    pos[v] = p
-                    vstart[v] = touched_start
-                end
-            end
-            cend[touched_start] = fe1
-            if !is_root && has0
-                scratch.round_hash[] += _splitmix64(
-                    ((touched_start % UInt64) << 32) ⊻ (fe1 % UInt64)
-                )
-            end
-            f1 = mid2 - touched_start
-            if f1 > largest_size
-                largest_start = touched_start
-                largest_size = f1
-            end
-            if mid2 == stop
-                v = lab[stop]
-                pos[v] = stop
-                vstart[v] = 0
-            else
-                for p in mid2:stop
-                    v = lab[p]
-                    pos[v] = p
-                    vstart[v] = mid2
-                end
-            end
-            cend[mid2] = stop
-            if !is_root && has0
-                scratch.round_hash[] += _splitmix64(
-                    ((mid2 % UInt64) << 32) ⊻ (stop % UInt64)
-                )
-            end
-            f2 = stop - mid2 + 1
-            if f2 > largest_size
-                largest_start = mid2
-                largest_size = f2
-            end
-            new_cells += nfrags - 1
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, touched_start, mid2 - 1, true, do_hash, largest_start, largest_size
+            )
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, mid2, stop, true, do_hash, largest_start, largest_size
+            )
+            new_cells += 1 + Int(has0)
             _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
             is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
             continue
@@ -1714,42 +1792,27 @@ function _directed_queue_split_touched!(
         largest_start = start
         largest_size = 0
         if touched_start > start
-            cend[start] = touched_start - 1
-            touched_start - 1 == start && (vstart[lab[start]] = 0)
+            fe = touched_start - 1
+            cend[start] = fe
+            fe == start && (vstart[lab[start]] = 0)
             largest_size = touched_start - start
             new_cells += 1
             if !is_root
                 scratch.round_hash[] += _splitmix64(
-                    ((start % UInt64) << 32) ⊻ ((touched_start - 1) % UInt64)
+                    ((start % UInt64) << 32) ⊻ (fe % UInt64)
                 )
             end
         end
-        fragment_start = touched_start
-        for position in touched_start:stop
-            vertex = lab[position]
-            pos[vertex] = position
-            if position > touched_start && keys[lab[position - 1]] != keys[vertex]
-                fragment_start = position
-                new_cells += 1
-            end
-            vstart[vertex] = fragment_start
-            if position == stop || keys[vertex] != keys[lab[position + 1]]
-                cend[fragment_start] = position
-                fragment_start == position && (vstart[vertex] = 0)
-                size = position - fragment_start + 1
-                if !is_root
-                    scratch.round_hash[] += _splitmix64(
-                        ((fragment_start % UInt64) << 32) ⊻ (position % UInt64)
-                    )
-                end
-                if size > largest_size
-                    largest_start = fragment_start
-                    largest_size = size
-                end
-            end
-        end
-        _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
-        is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
+        new_cells += _dq_commit_sorted_fragments!(
+            scratch,
+            start,
+            stop,
+            touched_start,
+            is_root,
+            was_queued,
+            largest_start,
+            largest_size,
+        )
     end
     return new_cells
 end
@@ -1800,61 +1863,19 @@ function _directed_queue_split_whole!(
             end
         end
         smallest == largest && touched_start == start && continue
-        was_queued = _directed_queue_is_queued(scratch, start)
         if smallest == largest
-            # Two fragments: the untouched members and the touched ones.
-            is_root || _directed_queue_record_split!(scratch, start, touched_start, stop)
-            for position in start:(touched_start - 1)
+            for position in start:stop
                 pos[lab[position]] = position
             end
-            touched_start - 1 == start && (vstart[lab[start]] = 0)
-            if touched_start == stop
-                v = lab[stop]
-                pos[v] = stop
-                vstart[v] = 0
-            else
-                for position in touched_start:stop
-                    v = lab[position]
-                    pos[v] = position
-                    vstart[v] = touched_start
-                end
-            end
-            cend[start] = touched_start - 1
-            cend[touched_start] = stop
+            _dq_commit_2way!(scratch, start, touched_start, stop, is_root)
             new_cells += 1
-            _directed_queue_enqueue_2way!(scratch, start, touched_start, stop, was_queued)
             continue
         end
         _directed_queue_order_cell!(scratch, touched_start, stop, smallest, largest)
-
-        largest_start = start
-        largest_size = 0
-        fragment_start = start
-        for position in start:stop
-            vertex = lab[position]
-            pos[vertex] = position
-            if position > start && keys[lab[position - 1]] != keys[vertex]
-                fragment_start = position
-                new_cells += 1
-            end
-            vstart[vertex] = fragment_start
-            if position == stop || keys[vertex] != keys[lab[position + 1]]
-                cend[fragment_start] = position
-                fragment_start == position && (vstart[vertex] = 0)
-                size = position - fragment_start + 1
-                if !is_root
-                    scratch.round_hash[] += _splitmix64(
-                        ((fragment_start % UInt64) << 32) ⊻ (position % UInt64)
-                    )
-                end
-                if size > largest_size
-                    largest_start = fragment_start
-                    largest_size = size
-                end
-            end
-        end
-        _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
-        is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
+        was_queued = _directed_queue_is_queued(scratch, start)
+        new_cells += _dq_commit_sorted_fragments!(
+            scratch, start, stop, start, is_root, was_queued, start, 0
+        )
     end
     return new_cells
 end
@@ -1919,66 +1940,9 @@ end
         end
     end
     iszero(cell_count) && return 0
-    if !has_in
-        @inbounds for i in 1:touched_count
-            u = touched[i]
-            keys[u] = 0
-            cstart = vstart[u]
-            cnt = ctouched[cstart]
-            cstop = cend[cstart]
-            cnt == cstop - cstart + 1 && continue
-            back = cursor[cstart]
-            from = pos[u]
-            if from != back
-                other = lab[back]
-                lab[from] = other
-                pos[other] = from
-                lab[back] = u
-                pos[u] = back
-            end
-            cursor[cstart] = back - 1
-        end
-        _directed_sort_tcells!(tcells, cell_count)
-        new_cells = 0
-        @inbounds for ci in 1:cell_count
-            cstart = tcells[ci]
-            cnt = ctouched[cstart]
-            ctouched[cstart] = 0
-            cstop = cend[cstart]
-            cnt == cstop - cstart + 1 && continue
-            mid = cstop - cnt + 1
-            if cnt == 1
-                vstart[lab[cstop]] = 0
-            else
-                for p in mid:cstop
-                    vstart[lab[p]] = mid
-                end
-            end
-            mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-            was_queued = _directed_queue_is_queued(scratch, cstart)
-            cend[cstart] = mid - 1
-            cend[mid] = cstop
-            is_root || _directed_queue_record_split!(scratch, cstart, mid, cstop)
-            new_cells += 1
-            _directed_queue_enqueue_2way!(scratch, cstart, mid, cstop, was_queued)
-        end
-        return new_cells
-    end
-    @inbounds for i in 1:touched_count
-        u = touched[i]
-        cstart = vstart[u]
-        2 * ctouched[cstart] < cend[cstart] - cstart + 1 || continue
-        back = cursor[cstart]
-        from = pos[u]
-        if from != back
-            other = lab[back]
-            lab[from] = other
-            pos[other] = from
-            lab[back] = u
-            pos[u] = back
-        end
-        cursor[cstart] = back - 1
-    end
+    has_in || return _dq_split_all_key1!(scratch, touched_count, cell_count, is_root)
+
+    _dq_gather_small_touched!(scratch, touched_count)
     _directed_sort_tcells!(tcells, cell_count)
     new_cells = 0
     @inbounds for ci in 1:cell_count
@@ -1989,18 +1953,7 @@ end
         size = cstop - cstart + 1
         touched_start = cstop - cnt + 1
         if 2 * cnt >= size && touched_start > cstart
-            front = cstart
-            for p in cstart:cstop
-                u = lab[p]
-                if iszero(keys[u])
-                    lab[p] = lab[front]
-                    lab[front] = u
-                    front += 1
-                end
-            end
-            for p in cstart:(touched_start - 1)
-                pos[lab[p]] = p
-            end
+            _dq_partition_untouched_front!(scratch, cstart, cstop, touched_start)
         end
         # 3-way Dutch National Flag partition of `lab[touched_start:cstop]` by key in {1, 2, 3}.
         lo = touched_start
@@ -2024,21 +1977,17 @@ end
                 idx += 1
             end
         end
+        for p in touched_start:cstop
+            pos[lab[p]] = p
+        end
         has0 = touched_start > cstart
         has1 = lo > touched_start
         has2 = hi >= lo
         has3 = hi < cstop
         nfrags = Int(has0) + Int(has1) + Int(has2) + Int(has3)
-        if nfrags <= 1
-            for p in touched_start:cstop
-                pos[lab[p]] = p
-            end
-            continue
-        end
-        for p in touched_start:cstop
-            pos[lab[p]] = p
-        end
+        nfrags <= 1 && continue
         was_queued = _directed_queue_is_queued(scratch, cstart)
+        do_hash = !is_root && nfrags > 2
         largest_start = cstart
         largest_size = 0
         if has0
@@ -2046,71 +1995,26 @@ end
             cend[cstart] = fe
             fe == cstart && (vstart[lab[cstart]] = 0)
             largest_size = fe - cstart + 1
-            if !is_root && nfrags > 2
+            if do_hash
                 scratch.round_hash[] += _splitmix64(
                     ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
                 )
             end
         end
         if has1
-            fs = touched_start
-            fe = lo - 1
-            if fs == fe
-                vstart[lab[fs]] = 0
-            else
-                for p in fs:fe
-                    vstart[lab[p]] = fs
-                end
-            end
-            cend[fs] = fe
-            if !is_root && nfrags > 2
-                scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
-            end
-            sz = fe - fs + 1
-            if sz > largest_size
-                largest_start = fs
-                largest_size = sz
-            end
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, touched_start, lo - 1, false, do_hash, largest_start, largest_size
+            )
         end
         if has2
-            fs = lo
-            fe = hi
-            if fs == fe
-                vstart[lab[fs]] = 0
-            else
-                for p in fs:fe
-                    vstart[lab[p]] = fs
-                end
-            end
-            cend[fs] = fe
-            if !is_root && nfrags > 2
-                scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
-            end
-            sz = fe - fs + 1
-            if sz > largest_size
-                largest_start = fs
-                largest_size = sz
-            end
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, lo, hi, false, do_hash, largest_start, largest_size
+            )
         end
         if has3
-            fs = hi + 1
-            fe = cstop
-            if fs == fe
-                vstart[lab[fs]] = 0
-            else
-                for p in fs:fe
-                    vstart[lab[p]] = fs
-                end
-            end
-            cend[fs] = fe
-            if !is_root && nfrags > 2
-                scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
-            end
-            sz = fe - fs + 1
-            if sz > largest_size
-                largest_start = fs
-                largest_size = sz
-            end
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, hi + 1, cstop, false, do_hash, largest_start, largest_size
+            )
         end
         new_cells += nfrags - 1
         _directed_queue_enqueue_multi!(scratch, cstart, cstop, was_queued, largest_start)
@@ -2182,183 +2086,83 @@ end
         end
     end
     iszero(cell_count) && return 0
-    if has_two
-        # Every touched vertex has key 1 or 2; move touched vertices to back of each cell
-        # and partition 1s before 2s directly without clearing or recounting `cell_touched`.
-        @inbounds for i in 1:touched_count
-            u = touched_arr[i]
-            cstart = vstart[u]
-            2 * ctouched[cstart] < cend[cstart] - cstart + 1 || continue
-            back = cursor[cstart]
-            from = pos[u]
-            if from != back
-                other = lab[back]
-                lab[from] = other
-                pos[other] = from
-                lab[back] = u
-                pos[u] = back
-            end
-            cursor[cstart] = back - 1
-        end
-        _directed_sort_tcells!(tcells, cell_count)
-        new_cells = 0
-        @inbounds for ci in 1:cell_count
-            cstart = tcells[ci]
-            touched = ctouched[cstart]
-            ctouched[cstart] = 0
-            cstop = cend[cstart]
-            cstart == cstop && continue
-            size = cstop - cstart + 1
-            touched_start = cstop - touched + 1
-            if 2 * touched >= size && touched_start > cstart
-                front = cstart
-                for p in cstart:cstop
-                    u = lab[p]
-                    if iszero(keys[u])
-                        lab[p] = lab[front]
-                        lab[front] = u
-                        front += 1
-                    end
-                end
-                for p in cstart:(touched_start - 1)
-                    pos[lab[p]] = p
-                end
-            end
-            # Partition `lab[touched_start:cstop]` into key==1 before key==2.
-            mid2 = touched_start
-            for p in touched_start:cstop
-                u = lab[p]
-                if keys[u] == 1
-                    if p != mid2
-                        lab[p] = lab[mid2]
-                        lab[mid2] = u
-                    end
-                    mid2 += 1
-                end
-            end
-            if touched_start == cstart && (mid2 == cstart || mid2 > cstop)
-                # Entire cell had one uniform key (all 1s or all 2s); no split.
-                continue
-            end
-            for p in touched_start:cstop
-                pos[lab[p]] = p
-            end
-            has0 = touched_start > cstart
-            has1 = mid2 > touched_start
-            has2 = mid2 <= cstop
-            nfrags = Int(has0) + Int(has1) + Int(has2)
-            was_queued = _directed_queue_is_queued(scratch, cstart)
-            largest_start = cstart
-            largest_size = 0
-            # Fragment 0: untouched [cstart .. touched_start-1]
-            if has0
-                fe = touched_start - 1
-                cend[cstart] = fe
-                fe == cstart && (vstart[lab[cstart]] = 0)
-                largest_size = touched_start - cstart
-                if !is_root && nfrags > 2
-                    scratch.round_hash[] += _splitmix64(
-                        ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
-                    )
-                end
-            end
-            # Fragment 1: key==1 [touched_start .. mid2-1]
-            if has1
-                fe = mid2 - 1
-                if touched_start == fe
-                    vstart[lab[touched_start]] = 0
-                else
-                    for p in touched_start:fe
-                        vstart[lab[p]] = touched_start
-                    end
-                end
-                cend[touched_start] = fe
-                if !is_root && nfrags > 2
-                    scratch.round_hash[] += _splitmix64(
-                        ((touched_start % UInt64) << 32) ⊻ (fe % UInt64)
-                    )
-                end
-                f1 = mid2 - touched_start
-                if f1 > largest_size
-                    largest_start = touched_start
-                    largest_size = f1
-                end
-            end
-            # Fragment 2: key==2 [mid2 .. cstop]
-            if has2
-                if mid2 == cstop
-                    vstart[lab[cstop]] = 0
-                else
-                    for p in mid2:cstop
-                        vstart[lab[p]] = mid2
-                    end
-                end
-                cend[mid2] = cstop
-                if !is_root && nfrags > 2
-                    scratch.round_hash[] += _splitmix64(
-                        ((mid2 % UInt64) << 32) ⊻ (cstop % UInt64)
-                    )
-                end
-                f2 = cstop - mid2 + 1
-                if f2 > largest_size
-                    largest_start = mid2
-                    largest_size = f2
-                end
-            end
-            new_cells += nfrags - 1
-            _directed_queue_enqueue_multi!(
-                scratch, cstart, cstop, was_queued, largest_start
-            )
-            is_root ||
-                _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
-        end
-        @inbounds for i in 1:touched_count
-            keys[touched_arr[i]] = 0
-        end
-        return new_cells
-    end
-    @inbounds for i in 1:touched_count
-        u = touched_arr[i]
-        keys[u] = 0
-        cstart = vstart[u]
-        cnt = ctouched[cstart]
-        cstop = cend[cstart]
-        cnt == cstop - cstart + 1 && continue
-        back = cursor[cstart]
-        from = pos[u]
-        if from != back
-            other = lab[back]
-            lab[from] = other
-            pos[other] = from
-            lab[back] = u
-            pos[u] = back
-        end
-        cursor[cstart] = back - 1
-    end
+    has_two || return _dq_split_all_key1!(scratch, touched_count, cell_count, is_root)
+
+    # Every touched vertex has key 1 or 2; move touched vertices to back of each cell
+    # and partition 1s before 2s directly without clearing or recounting `cell_touched`.
+    _dq_gather_small_touched!(scratch, touched_count)
     _directed_sort_tcells!(tcells, cell_count)
     new_cells = 0
     @inbounds for ci in 1:cell_count
         cstart = tcells[ci]
-        cnt = ctouched[cstart]
+        touched = ctouched[cstart]
         ctouched[cstart] = 0
         cstop = cend[cstart]
+        cstart == cstop && continue
         size = cstop - cstart + 1
-        cnt == size && continue
-        mid = cstop - cnt + 1
-        if cnt == 1
-            vstart[lab[cstop]] = 0
-        else
-            for p in mid:cstop
-                vstart[lab[p]] = mid
+        touched_start = cstop - touched + 1
+        if 2 * touched >= size && touched_start > cstart
+            _dq_partition_untouched_front!(scratch, cstart, cstop, touched_start)
+        end
+        # Partition `lab[touched_start:cstop]` into key==1 before key==2.
+        mid2 = touched_start
+        for p in touched_start:cstop
+            u = lab[p]
+            if keys[u] == 1
+                if p != mid2
+                    lab[p] = lab[mid2]
+                    lab[mid2] = u
+                end
+                mid2 += 1
             end
         end
-        mid - 1 == cstart && (vstart[lab[cstart]] = 0)
+        if touched_start == cstart && (mid2 == cstart || mid2 > cstop)
+            continue
+        end
+        for p in touched_start:cstop
+            pos[lab[p]] = p
+        end
+        has0 = touched_start > cstart
+        has1 = mid2 > touched_start
+        has2 = mid2 <= cstop
+        nfrags = Int(has0) + Int(has1) + Int(has2)
         was_queued = _directed_queue_is_queued(scratch, cstart)
-        cend[cstart] = mid - 1
-        cend[mid] = cstop
-        is_root || _directed_queue_record_split!(scratch, cstart, mid, cstop)
-        new_cells += 1
-        _directed_queue_enqueue_2way!(scratch, cstart, mid, cstop, was_queued)
+        do_hash = !is_root && nfrags > 2
+        largest_start = cstart
+        largest_size = 0
+        if has0
+            fe = touched_start - 1
+            cend[cstart] = fe
+            fe == cstart && (vstart[lab[cstart]] = 0)
+            largest_size = touched_start - cstart
+            if do_hash
+                scratch.round_hash[] += _splitmix64(
+                    ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
+                )
+            end
+        end
+        if has1
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch,
+                touched_start,
+                mid2 - 1,
+                false,
+                do_hash,
+                largest_start,
+                largest_size,
+            )
+        end
+        if has2
+            largest_start, largest_size = _dq_commit_fragment!(
+                scratch, mid2, cstop, false, do_hash, largest_start, largest_size
+            )
+        end
+        new_cells += nfrags - 1
+        _directed_queue_enqueue_multi!(scratch, cstart, cstop, was_queued, largest_start)
+        is_root || _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
+    end
+    @inbounds for i in 1:touched_count
+        keys[touched_arr[i]] = 0
     end
     return new_cells
 end
@@ -2450,6 +2254,164 @@ end
     return @inbounds workspace.schreier_sims[1]
 end
 
+@inline function _dq_gather_sym_singleton!(
+    lab::Vector{Int},
+    pos::Vector{Int},
+    vstart::Vector{Int},
+    cend::Vector{Int},
+    ctouched::Vector{Int},
+    tcells::Vector{Int},
+    out_offsets::Vector{Int},
+    out_targets::Vector{Int},
+    v::Int,
+)::Tuple{Int,Int}
+    cell_count = 0
+    first_cstart = 0
+    @inbounds for edge in out_offsets[v]:(out_offsets[v + 1] - 1)
+        u = out_targets[edge]
+        cstart = vstart[u]
+        iszero(cstart) && continue
+        cstop = cend[cstart]
+        cnt = ctouched[cstart]
+        if iszero(cnt)
+            if iszero(cell_count)
+                first_cstart = cstart
+                cell_count = 1
+            else
+                cell_count == 1 && (tcells[1] = first_cstart)
+                cell_count += 1
+                tcells[cell_count] = cstart
+            end
+        end
+        back = cstop - cnt
+        from = pos[u]
+        if from != back
+            other = lab[back]
+            lab[from] = other
+            pos[other] = from
+            lab[back] = u
+            pos[u] = back
+        end
+        ctouched[cstart] = cnt + 1
+    end
+    return (cell_count, first_cstart)
+end
+
+@inline function _dq_apply_sym_cell!(
+    lab::Vector{Int},
+    vstart::Vector{Int},
+    cend::Vector{Int},
+    ctouched::Vector{Int},
+    ustart::Vector{Int},
+    umid::Vector{Int},
+    ustop::Vector{Int},
+    acts::Vector{Int},
+    actc::Vector{Int},
+    in_q::Vector{UInt8},
+    cstart::Int,
+    is_root::Bool,
+    utop::Int,
+    ns::Int,
+    tail::Int,
+    rhash::UInt64,
+    ::Val{ENQUEUE},
+)::Tuple{Bool,Int,Int,Int,UInt64} where {ENQUEUE}
+    @inbounds begin
+        cnt = ctouched[cstart]
+        ctouched[cstart] = 0
+        cstop = cend[cstart]
+        cnt == cstop - cstart + 1 && return (false, utop, ns, tail, rhash)
+        mid = cstop - cnt + 1
+        if cnt == 1
+            vstart[lab[cstop]] = 0
+        else
+            for p in mid:cstop
+                vstart[lab[p]] = mid
+            end
+        end
+        mid - 1 == cstart && (vstart[lab[cstart]] = 0)
+        was_queued = ENQUEUE ? !iszero(in_q[cstart]) : false
+        cend[cstart] = mid - 1
+        cend[mid] = cstop
+        if !is_root
+            utop += 1
+            ustart[utop] = cstart
+            umid[utop] = mid
+            ustop[utop] = cstop
+            rhash =
+                (
+                    rhash ⊻ ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
+                    (cstop % UInt64)
+                ) * 0x100000001b3
+        end
+        if ENQUEUE
+            if was_queued
+                if mid - 1 == cstart
+                    in_q[cstart] = 0x00
+                    ns += 1
+                    acts[ns] = cstart
+                end
+                if mid == cstop
+                    ns += 1
+                    acts[ns] = mid
+                else
+                    tail += 1
+                    actc[tail] = mid
+                    in_q[mid] = 0x01
+                end
+            elseif mid - cstart < cnt
+                if mid - 1 == cstart
+                    ns += 1
+                    acts[ns] = cstart
+                else
+                    tail += 1
+                    actc[tail] = cstart
+                    in_q[cstart] = 0x01
+                end
+            else
+                if mid == cstop
+                    ns += 1
+                    acts[ns] = mid
+                else
+                    tail += 1
+                    actc[tail] = mid
+                    in_q[mid] = 0x01
+                end
+            end
+        end
+        return (true, utop, ns, tail, rhash)
+    end
+end
+
+@inline function _dq_individualize!(
+    scratch::DirectedQueueRefinementScratch,
+    target_start::Int,
+    chosen::Int,
+    n::Int,
+    init_queue::Bool,
+)::Nothing
+    @inbounds begin
+        stop = scratch.cell_end[target_start]
+        other = scratch.position[chosen]
+        last_v = scratch.lab[stop]
+        scratch.lab[other] = last_v
+        scratch.lab[stop] = chosen
+        scratch.position[last_v] = other
+        scratch.position[chosen] = stop
+        _directed_queue_record_split!(scratch, target_start, stop, stop)
+        scratch.cell_end[target_start] = stop - 1
+        scratch.cell_end[stop] = stop
+        scratch.vertex_start[chosen] = 0
+        stop - 1 == target_start && (scratch.vertex_start[scratch.lab[target_start]] = 0)
+        if init_queue
+            _directed_queue_clear!(scratch, n)
+            scratch.active_singletons[1] = stop
+            scratch.act_sing_top[] = 1
+        end
+    end
+    return nothing
+end
+
 # Runs the 2-queue equitable refinement loop with runtime `is_root`, `do_trace`, and `do_bp`
 # flags (single specialization for low compile latency). For simple symmetric graphs, the
 # singleton splitter is inlined directly into the drain loop so all scratch array pointers
@@ -2508,101 +2470,69 @@ end
         if ns > 0
             start = acts[ns]
             ns -= 1
-            v = lab[start]
-            cell_count = 0
-            first_cstart = 0
-            for edge in out_offsets[v]:(out_offsets[v + 1] - 1)
-                u = out_targets[edge]
-                cstart = vstart[u]
-                iszero(cstart) && continue
-                cstop = cend[cstart]
-                cnt = ctouched[cstart]
-                if iszero(cnt)
-                    if iszero(cell_count)
-                        first_cstart = cstart
-                        cell_count = 1
-                    else
-                        cell_count == 1 && (tcells[1] = first_cstart)
-                        cell_count += 1
-                        tcells[cell_count] = cstart
-                    end
-                end
-                back = cstop - cnt
-                from = pos[u]
-                if from != back
-                    other = lab[back]
-                    lab[from] = other
-                    pos[other] = from
-                    lab[back] = u
-                    pos[u] = back
-                end
-                ctouched[cstart] = cnt + 1
-            end
+            cell_count, first_cstart = _dq_gather_sym_singleton!(
+                lab,
+                pos,
+                vstart,
+                cend,
+                ctouched,
+                tcells,
+                out_offsets,
+                out_targets,
+                lab[start],
+            )
             iszero(cell_count) && continue
+            delta = 0
+            rhash = UInt64(0)
             if cell_count == 1
-                cstart = first_cstart
-                cnt = ctouched[cstart]
-                ctouched[cstart] = 0
-                cstop = cend[cstart]
-                cnt == cstop - cstart + 1 && continue
-                mid = cstop - cnt + 1
-                if cnt == 1
-                    vstart[lab[cstop]] = 0
-                else
-                    for p in mid:cstop
-                        vstart[lab[p]] = mid
-                    end
+                did, utop, ns, tail, rhash = _dq_apply_sym_cell!(
+                    lab,
+                    vstart,
+                    cend,
+                    ctouched,
+                    ustart,
+                    umid,
+                    ustop,
+                    acts,
+                    actc,
+                    in_q,
+                    first_cstart,
+                    is_root,
+                    utop,
+                    ns,
+                    tail,
+                    rhash,
+                    Val(true),
+                )
+                delta = Int(did)
+            else
+                _directed_sort_tcells!(tcells, cell_count)
+                for ci in 1:cell_count
+                    did, utop, ns, tail, rhash = _dq_apply_sym_cell!(
+                        lab,
+                        vstart,
+                        cend,
+                        ctouched,
+                        ustart,
+                        umid,
+                        ustop,
+                        acts,
+                        actc,
+                        in_q,
+                        tcells[ci],
+                        is_root,
+                        utop,
+                        ns,
+                        tail,
+                        rhash,
+                        Val(true),
+                    )
+                    delta += Int(did)
                 end
-                mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-                was_queued = !iszero(in_q[cstart])
-                cend[cstart] = mid - 1
-                cend[mid] = cstop
-                cells += 1
-                if !is_root
-                    utop += 1
-                    ustart[utop] = cstart
-                    umid[utop] = mid
-                    ustop[utop] = cstop
-                    rhash =
-                        (
-                            ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
-                            (cstop % UInt64)
-                        ) * 0x100000001b3
-                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
-                end
-                if was_queued
-                    if mid - 1 == cstart
-                        in_q[cstart] = 0x00
-                        ns += 1
-                        acts[ns] = cstart
-                    end
-                    if mid == cstop
-                        ns += 1
-                        acts[ns] = mid
-                    else
-                        tail += 1
-                        actc[tail] = mid
-                        in_q[mid] = 0x01
-                    end
-                elseif mid - cstart < cnt
-                    if mid - 1 == cstart
-                        ns += 1
-                        acts[ns] = cstart
-                    else
-                        tail += 1
-                        actc[tail] = cstart
-                        in_q[cstart] = 0x01
-                    end
-                else
-                    if mid == cstop
-                        ns += 1
-                        acts[ns] = mid
-                    else
-                        tail += 1
-                        actc[tail] = mid
-                        in_q[mid] = 0x01
-                    end
-                end
+            end
+            cells += delta
+            if !is_root && delta > 0
+                trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
                 if do_bp && bp_ok
                     bp_ok = _bp_record!(ss, start, cells)
                 end
@@ -2621,97 +2551,6 @@ end
                         vs_best,
                     )
                     aborted && break
-                end
-            else
-                _directed_sort_tcells!(tcells, cell_count)
-                delta = 0
-                rhash = UInt64(0)
-                for ci in 1:cell_count
-                    cstart = tcells[ci]
-                    cnt = ctouched[cstart]
-                    ctouched[cstart] = 0
-                    cstop = cend[cstart]
-                    cnt == cstop - cstart + 1 && continue
-                    mid = cstop - cnt + 1
-                    if cnt == 1
-                        vstart[lab[cstop]] = 0
-                    else
-                        for p in mid:cstop
-                            vstart[lab[p]] = mid
-                        end
-                    end
-                    mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-                    was_queued = !iszero(in_q[cstart])
-                    cend[cstart] = mid - 1
-                    cend[mid] = cstop
-                    delta += 1
-                    if !is_root
-                        utop += 1
-                        ustart[utop] = cstart
-                        umid[utop] = mid
-                        ustop[utop] = cstop
-                        rhash =
-                            (
-                                rhash ⊻ ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
-                                (cstop % UInt64)
-                            ) * 0x100000001b3
-                    end
-                    if was_queued
-                        if mid - 1 == cstart
-                            in_q[cstart] = 0x00
-                            ns += 1
-                            acts[ns] = cstart
-                        end
-                        if mid == cstop
-                            ns += 1
-                            acts[ns] = mid
-                        else
-                            tail += 1
-                            actc[tail] = mid
-                            in_q[mid] = 0x01
-                        end
-                    elseif mid - cstart < cnt
-                        if mid - 1 == cstart
-                            ns += 1
-                            acts[ns] = cstart
-                        else
-                            tail += 1
-                            actc[tail] = cstart
-                            in_q[cstart] = 0x01
-                        end
-                    else
-                        if mid == cstop
-                            ns += 1
-                            acts[ns] = mid
-                        else
-                            tail += 1
-                            actc[tail] = mid
-                            in_q[mid] = 0x01
-                        end
-                    end
-                end
-                cells += delta
-                if !is_root && delta > 0
-                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
-                    if do_bp && bp_ok
-                        bp_ok = _bp_record!(ss, start, cells)
-                    end
-                    if do_trace
-                        step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
-                            cur_trace,
-                            first_trace,
-                            best_trace,
-                            depth,
-                            cells,
-                            trace,
-                            step_idx,
-                            use_trace,
-                            first_len,
-                            eq_first,
-                            vs_best,
-                        )
-                        aborted && break
-                    end
                 end
             end
         else
@@ -2934,21 +2773,9 @@ function _directed_queue_replay_blueprint!(
 )::Tuple{Int,Bool}
     @inbounds scratch.undo_mark[depth] = scratch.undo_top[]
     @inbounds scratch.cells_stack[depth] = scratch.num_cells[]
-    chosen = @inbounds workspace.current_path[depth - 1]
-    stop = @inbounds scratch.cell_end[target_start]
-    other = @inbounds scratch.position[chosen]
-    @inbounds begin
-        last_v = scratch.lab[stop]
-        scratch.lab[other] = last_v
-        scratch.lab[stop] = chosen
-        scratch.position[last_v] = other
-        scratch.position[chosen] = stop
-        _directed_queue_record_split!(scratch, target_start, stop, stop)
-        scratch.cell_end[target_start] = stop - 1
-        scratch.cell_end[stop] = stop
-        scratch.vertex_start[chosen] = 0
-        stop - 1 == target_start && (scratch.vertex_start[scratch.lab[target_start]] = 0)
-    end
+    _dq_individualize!(
+        scratch, target_start, @inbounds(workspace.current_path[depth - 1]), n, false
+    )
     cells = scratch.num_cells[] + 1
     trace = UInt64(0xcbf29ce484222325)
     bp_lo = @inbounds ss.bp_level_off[depth] + 1
@@ -2966,6 +2793,9 @@ function _directed_queue_replay_blueprint!(
     ustart = scratch.undo_start
     umid = scratch.undo_mid
     ustop = scratch.undo_stop
+    acts = scratch.active_singletons
+    actc = scratch.active_cells
+    in_q = scratch.in_queue
     utop = scratch.undo_top[]
     simple = rows.simple
     symmetric = rows.symmetric
@@ -2982,107 +2812,76 @@ function _directed_queue_replay_blueprint!(
                 break
             end
             if simple && symmetric
-                v = lab[start]
-                cell_count = 0
-                first_cstart = 0
-                for edge in out_offsets[v]:(out_offsets[v + 1] - 1)
-                    u = out_targets[edge]
-                    cstart = vstart[u]
-                    iszero(cstart) && continue
-                    cstop = cend[cstart]
-                    cnt = ctouched[cstart]
-                    if iszero(cnt)
-                        if iszero(cell_count)
-                            first_cstart = cstart
-                            cell_count = 1
-                        else
-                            cell_count == 1 && (tcells[1] = first_cstart)
-                            cell_count += 1
-                            tcells[cell_count] = cstart
-                        end
-                    end
-                    back = cstop - cnt
-                    from = pos[u]
-                    if from != back
-                        other_v = lab[back]
-                        lab[from] = other_v
-                        pos[other_v] = from
-                        lab[back] = u
-                        pos[u] = back
-                    end
-                    ctouched[cstart] = cnt + 1
-                end
+                cell_count, first_cstart = _dq_gather_sym_singleton!(
+                    lab,
+                    pos,
+                    vstart,
+                    cend,
+                    ctouched,
+                    tcells,
+                    out_offsets,
+                    out_targets,
+                    lab[start],
+                )
                 if iszero(cell_count)
                     mismatch = true
                     break
                 end
+                delta = 0
+                rhash = UInt64(0)
                 if cell_count == 1
-                    cstart = first_cstart
-                    cnt = ctouched[cstart]
-                    ctouched[cstart] = 0
-                    cstop = cend[cstart]
-                    if cnt == cstop - cstart + 1
+                    did, utop, _, _, rhash = _dq_apply_sym_cell!(
+                        lab,
+                        vstart,
+                        cend,
+                        ctouched,
+                        ustart,
+                        umid,
+                        ustop,
+                        acts,
+                        actc,
+                        in_q,
+                        first_cstart,
+                        false,
+                        utop,
+                        0,
+                        0,
+                        rhash,
+                        Val(false),
+                    )
+                    if !did
                         mismatch = true
                         break
                     end
-                    mid = cstop - cnt + 1
-                    if cnt == 1
-                        vstart[lab[cstop]] = 0
-                    else
-                        for p in mid:cstop
-                            vstart[lab[p]] = mid
-                        end
-                    end
-                    mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-                    cend[cstart] = mid - 1
-                    cend[mid] = cstop
-                    cells += 1
-                    utop += 1
-                    ustart[utop] = cstart
-                    umid[utop] = mid
-                    ustop[utop] = cstop
-                    rhash =
-                        (
-                            ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
-                            (cstop % UInt64)
-                        ) * 0x100000001b3
-                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
+                    delta = 1
                 else
                     _directed_sort_tcells!(tcells, cell_count)
-                    delta = 0
-                    rhash = UInt64(0)
                     for ci in 1:cell_count
-                        cstart = tcells[ci]
-                        cnt = ctouched[cstart]
-                        ctouched[cstart] = 0
-                        cstop = cend[cstart]
-                        cnt == cstop - cstart + 1 && continue
-                        mid = cstop - cnt + 1
-                        if cnt == 1
-                            vstart[lab[cstop]] = 0
-                        else
-                            for p in mid:cstop
-                                vstart[lab[p]] = mid
-                            end
-                        end
-                        mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-                        cend[cstart] = mid - 1
-                        cend[mid] = cstop
-                        delta += 1
-                        utop += 1
-                        ustart[utop] = cstart
-                        umid[utop] = mid
-                        ustop[utop] = cstop
-                        rhash =
-                            (
-                                rhash ⊻ ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
-                                (cstop % UInt64)
-                            ) * 0x100000001b3
+                        did, utop, _, _, rhash = _dq_apply_sym_cell!(
+                            lab,
+                            vstart,
+                            cend,
+                            ctouched,
+                            ustart,
+                            umid,
+                            ustop,
+                            acts,
+                            actc,
+                            in_q,
+                            tcells[ci],
+                            false,
+                            utop,
+                            0,
+                            0,
+                            rhash,
+                            Val(false),
+                        )
+                        delta += Int(did)
                     end
-                    cells += delta
-                    if delta > 0
-                        trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
-                    end
+                end
+                cells += delta
+                if delta > 0
+                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
                 end
             else
                 if !dirty_queue
@@ -3301,25 +3100,9 @@ function _directed_queue_refine!(
     else
         @inbounds scratch.undo_mark[depth] = scratch.undo_top[]
         @inbounds scratch.cells_stack[depth] = scratch.num_cells[]
-        chosen = @inbounds workspace.current_path[depth - 1]
-        stop = @inbounds scratch.cell_end[target_start]
-        other = @inbounds scratch.position[chosen]
-        @inbounds begin
-            last_v = scratch.lab[stop]
-            scratch.lab[other] = last_v
-            scratch.lab[stop] = chosen
-            scratch.position[last_v] = other
-            scratch.position[chosen] = stop
-            _directed_queue_record_split!(scratch, target_start, stop, stop)
-            scratch.cell_end[target_start] = stop - 1
-            scratch.cell_end[stop] = stop
-            scratch.vertex_start[chosen] = 0
-            stop - 1 == target_start &&
-                (scratch.vertex_start[scratch.lab[target_start]] = 0)
-            _directed_queue_clear!(scratch, n)
-            scratch.active_singletons[1] = stop
-            scratch.act_sing_top[] = 1
-        end
+        _dq_individualize!(
+            scratch, target_start, @inbounds(workspace.current_path[depth - 1]), n, true
+        )
         cells = scratch.num_cells[] + 1
     end
     trace = UInt64(0xcbf29ce484222325)
@@ -3463,15 +3246,6 @@ function _directed_queue_refine!(
     return nothing
 end
 
-@inline function _comp_uf_find(parent::Vector{Int}, x::Int)::Int
-    @inbounds while parent[x] != x
-        p = parent[x]
-        parent[x] = parent[p]
-        x = p
-    end
-    return x
-end
-
 # Fused nauty bestcell + active cell-graph union-find (`0 B` warmed).
 # Returns `(best_target_start, num_components)`. As soon as `num_components == 1` (the
 # common connected case), restores full early-exit pruning identically to bestcell.
@@ -3548,8 +3322,8 @@ function _directed_queue_best_cell_and_components!(
             if splits
                 count += 1
                 if num_comps > 1 && cell != start
-                    ra = _comp_uf_find(comp_parent, start)
-                    rb = _comp_uf_find(comp_parent, cell)
+                    ra = _find_root(comp_parent, start)
+                    rb = _find_root(comp_parent, cell)
                     if ra != rb
                         if ra < rb
                             comp_parent[rb] = ra
@@ -3624,19 +3398,10 @@ end
     return nothing
 end
 
-@inline function _comp_orbit_root(parent::Vector{Int}, v::Int)::Int
-    @inbounds while parent[v] != v
-        p = parent[v]
-        parent[v] = parent[p]
-        v = p
-    end
-    return v
-end
-
 @inline function _comp_orbit_union!(parent::Vector{Int}, a::Int, b::Int)::Nothing
     @inbounds parent[a] == parent[b] && return nothing
-    ra = _comp_orbit_root(parent, a)
-    rb = _comp_orbit_root(parent, b)
+    ra = _find_root(parent, a)
+    rb = _find_root(parent, b)
     @inbounds if ra < rb
         parent[rb] = ra
     elseif rb < ra
@@ -3745,7 +3510,7 @@ function _comp_collect_components!(
     k = 0
     @inbounds for idx in 1:ns_count
         s = ns_cells[idx]
-        r = _comp_uf_find(comp_parent, s)
+        r = _find_root(comp_parent, s)
         vc = comp_vcount[r]
         if iszero(vc)
             k += 1
@@ -3807,7 +3572,7 @@ function _comp_collect_components!(
     end
     @inbounds for idx in 1:ns_count
         s = ns_cells[idx]
-        c = comp_id_map[_comp_uf_find(comp_parent, s)]
+        c = comp_id_map[_find_root(comp_parent, s)]
         cnt_stack[comp_base + c] += 1
     end
     cur_off = cell_base + 1
@@ -3821,7 +3586,7 @@ function _comp_collect_components!(
     end
     @inbounds for idx in 1:ns_count
         s = ns_cells[idx]
-        r = _comp_uf_find(comp_parent, s)
+        r = _find_root(comp_parent, s)
         slot = comp_mincell[r]
         cell_stack[slot] = s
         comp_mincell[r] = slot + 1
@@ -4001,6 +3766,33 @@ function _comp_record_to_parent!(
     return nothing
 end
 
+@inline function _comp_handle_aut!(
+    workspace::DirectedCanonicalizationWorkspace,
+    f::ComponentSearchFrame,
+    comp_in::Vector{Int},
+    cur_lab::Vector{Int},
+    ref_lab::Vector{Int},
+    ref_path::Vector{Int},
+    d::Int,
+    n::Int,
+    n_c::Int,
+    record_to_parent::Bool,
+)::Int
+    @inbounds for k in 1:n_c
+        s = cur_lab[k]
+        t = ref_lab[k]
+        s == t && continue
+        _comp_orbit_union!(f.orbit_parent, comp_in[s], comp_in[t])
+    end
+    record_to_parent && _comp_record_to_parent!(workspace, n, cur_lab, ref_lab, n_c)
+    common_depth = 1
+    @inbounds while common_depth < d && f.cur_path[common_depth] == ref_path[common_depth]
+        common_depth += 1
+    end
+    _comp_local_orbits_union!(f, comp_in, n_c, min(common_depth, d - 1), cur_lab, ref_lab)
+    return common_depth
+end
+
 function _comp_record_leaf!(
     workspace::DirectedCanonicalizationWorkspace,
     scratch::DirectedQueueRefinementScratch,
@@ -4045,22 +3837,18 @@ function _comp_record_leaf!(
     comp_in = scratch.comp_in
     if @inbounds(f.equal_first[d]) &&
         _comp_is_automorphism(scratch, rows, comp_in, cur_lab, f.first_lab, n_c)
-        @inbounds for k in 1:n_c
-            s = cur_lab[k]
-            t = f.first_lab[k]
-            s == t && continue
-            _comp_orbit_union!(f.orbit_parent, comp_in[s], comp_in[t])
-        end
-        record_to_parent && _comp_record_to_parent!(workspace, n, cur_lab, f.first_lab, n_c)
-        common_depth = 1
-        @inbounds while common_depth < d &&
-                        f.cur_path[common_depth] == f.first_path[common_depth]
-            common_depth += 1
-        end
-        _comp_local_orbits_union!(
-            f, comp_in, n_c, min(common_depth, d - 1), cur_lab, f.first_lab
+        return _comp_handle_aut!(
+            workspace,
+            f,
+            comp_in,
+            cur_lab,
+            f.first_lab,
+            f.first_path,
+            d,
+            n,
+            n_c,
+            record_to_parent,
         )
-        return common_depth
     end
 
     cmp = @inbounds f.versus_best[d]
@@ -4082,22 +3870,18 @@ function _comp_record_leaf!(
         f.best_leaf_depth = d
         f.best_leaf_composite = is_composite
     elseif iszero(cmp)
-        @inbounds for k in 1:n_c
-            s = cur_lab[k]
-            t = f.best_lab[k]
-            s == t && continue
-            _comp_orbit_union!(f.orbit_parent, comp_in[s], comp_in[t])
-        end
-        record_to_parent && _comp_record_to_parent!(workspace, n, cur_lab, f.best_lab, n_c)
-        common_depth = 1
-        @inbounds while common_depth < d &&
-                        f.cur_path[common_depth] == f.best_path[common_depth]
-            common_depth += 1
-        end
-        _comp_local_orbits_union!(
-            f, comp_in, n_c, min(common_depth, d - 1), cur_lab, f.best_lab
+        return _comp_handle_aut!(
+            workspace,
+            f,
+            comp_in,
+            cur_lab,
+            f.best_lab,
+            f.best_path,
+            d,
+            n,
+            n_c,
+            record_to_parent,
         )
-        return common_depth
     end
     return d - 1
 end
@@ -4296,7 +4080,7 @@ function _comp_dfs!(
         if !on_first_c
             f.local_ready[d] && _comp_local_root(f, n_c, d, lc) != lc && continue
         else
-            _comp_orbit_root(f.orbit_parent, lc) != lc && continue
+            _find_root(f.orbit_parent, lc) != lc && continue
         end
 
         if !workspace.known_twin_free
@@ -4318,21 +4102,7 @@ function _comp_dfs!(
         # Individualize `chosen` in `target_start` and refine in `scratch`.
         f.undo_mark[child_d] = scratch.undo_top[]
         f.cells_stack[child_d] = scratch.num_cells[]
-        stop = cend[target_start]
-        other = scratch.position[chosen]
-        last_v = scratch.lab[stop]
-        scratch.lab[other] = last_v
-        scratch.lab[stop] = chosen
-        scratch.position[last_v] = other
-        scratch.position[chosen] = stop
-        _directed_queue_record_split!(scratch, target_start, stop, stop)
-        cend[target_start] = stop - 1
-        cend[stop] = stop
-        scratch.vertex_start[chosen] = 0
-        stop - 1 == target_start && (scratch.vertex_start[scratch.lab[target_start]] = 0)
-        _directed_queue_clear!(scratch, n)
-        scratch.active_singletons[1] = stop
-        scratch.act_sing_top[] = 1
+        _dq_individualize!(scratch, target_start, chosen, n, true)
         cells = scratch.num_cells[] + 1
         ss = _ensure_schreier_sims!(workspace)
         cells, trace, _, _, _, _, _ = _directed_queue_drain!(
@@ -4367,11 +4137,11 @@ function _comp_dfs!(
     end
 
     if on_first_c
-        first_root = _comp_orbit_root(f.orbit_parent, @inbounds comp_in[first_child])
+        first_root = _find_root(f.orbit_parent, @inbounds comp_in[first_child])
         orb_sz = 0
         @inbounds for m in 1:member_count
             v = members[base + m]
-            orb_sz += _comp_orbit_root(f.orbit_parent, comp_in[v]) == first_root
+            orb_sz += _find_root(f.orbit_parent, comp_in[v]) == first_root
         end
         if orb_sz > 1
             push!(f.order_factors, orb_sz)
@@ -4669,27 +4439,7 @@ end
         scratch.num_cells[] = 1
         return nothing
     end
-    top = scratch.undo_top[]
-    ustart = scratch.undo_start
-    umid = scratch.undo_mid
-    ustop = scratch.undo_stop
-    cend = scratch.cell_end
-    vstart = scratch.vertex_start
-    lab = scratch.lab
-    @inbounds while top > mark
-        start = ustart[top]
-        mid = umid[top]
-        stop = ustop[top]
-        top -= 1
-        cend[start] = stop
-        mid == start + 1 && (vstart[lab[start]] = start)
-        for pos in mid:stop
-            vstart[lab[pos]] = start
-        end
-    end
-    scratch.undo_top[] = mark
-    scratch.num_cells[] = cells
-    return nothing
+    return _comp_restore_scratch!(scratch, mark, cells)
 end
 
 # The target cell is `target_start:cell_end[target_start]` in `lab`; bits over its members

@@ -49,36 +49,276 @@ end
 
 # --- Direct zero-allocation verbs on Graphs.SimpleGraph and Graphs.SimpleDiGraph ---
 
-function GC.canonicalize!(ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph)
-    return GC._canonicalize_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(false)
-    )
+struct _IsomorphismOutVerb
+    out::Vector{Int}
 end
+@inline (v::_IsomorphismOutVerb)(ws, g, h)::Bool = GC.isomorphism!(v.out, ws, g, h)
 
-function GC.canonicalize!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._canonicalize_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(false)
-    )
-end
+struct _VerifyNeedMapVerb end
+@inline (::_VerifyNeedMapVerb)(ws, g, h)::Bool = GC._verify_isomorphic!(ws, g, h, true)
 
-function GC.canonicalize!(ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph)
-    return GC._canonicalize_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(true)
-    )
-end
+for (G, D) in ((Graphs.SimpleGraph, false), (Graphs.SimpleDiGraph, true))
+    @eval begin
+        function GC.canonicalize!(ws::GC.CanonicalizationWorkspace, g::$G)
+            return GC._run_simple_adjlist!(
+                GC.canonicalize!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.canonicalize!(
+            ws::GC.CanonicalizationWorkspace, g::$G, colors::AbstractVector{<:Integer}
+        )
+            return GC._run_simple_adjlist!(
+                GC.canonicalize!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                colors,
+                Val($D),
+            )
+        end
 
-function GC.canonicalize!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._canonicalize_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(true)
-    )
+        function GC.canonical_form(g::$G{T}, c::GC.Canonicalization) where {T}
+            n = Int(Graphs.nv(g))
+            length(c.rank) == n || throw(
+                ArgumentError("Canonicalization length must match the graph vertex count."),
+            )
+            out = $G{T}(n)
+            rank = c.rank
+            @inbounds for u in 1:n
+                ru = T(rank[u])
+                for v in g.fadjlist[u]
+                    vi = Int(v)
+                    ($D || vi >= u) && Graphs.add_edge!(out, ru, T(rank[vi]))
+                end
+            end
+            return out
+        end
+        function GC.canonical_form(g::$G)
+            return GC.canonical_form(g, GC.canonicalize!(GC.CanonicalizationWorkspace(), g))
+        end
+        function GC.canonical_form(g::$G, colors::AbstractVector{<:Integer})
+            return GC.canonical_form(
+                g, GC.canonicalize!(GC.CanonicalizationWorkspace(), g, colors)
+            )
+        end
+
+        function GC.canonical_hash128!(ws::GC.CanonicalizationWorkspace, g::$G)::UInt128
+            return GC._run_simple_adjlist!(
+                GC.canonical_hash128!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.canonical_hash128!(
+            ws::GC.CanonicalizationWorkspace, g::$G, colors::AbstractVector{<:Integer}
+        )::UInt128
+            return GC._run_simple_adjlist!(
+                GC.canonical_hash128!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                colors,
+                Val($D),
+            )
+        end
+
+        function GC.is_isomorphic!(ws::GC.CanonicalizationWorkspace, g::$G, h::$G)::Bool
+            return GC._run_pair_simple_adjlist!(
+                GC.is_isomorphic!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.is_isomorphic!(
+            ws::GC.CanonicalizationWorkspace,
+            g::$G,
+            cg::AbstractVector{<:Integer},
+            h::$G,
+            ch::AbstractVector{<:Integer},
+        )::Bool
+            return GC._run_pair_simple_adjlist!(
+                GC.is_isomorphic!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                cg,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                ch,
+                Val($D),
+            )
+        end
+        GC.is_isomorphic(g::$G, h::$G)::Bool =
+            GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, h)
+        function GC.is_isomorphic(
+            g::$G, cg::AbstractVector{<:Integer}, h::$G, ch::AbstractVector{<:Integer}
+        )::Bool
+            return GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
+        end
+
+        function GC.isomorphism!(
+            out::Vector{Int}, ws::GC.CanonicalizationWorkspace, g::$G, h::$G
+        )::Bool
+            return GC._run_pair_simple_adjlist!(
+                _IsomorphismOutVerb(out),
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.isomorphism!(
+            out::Vector{Int},
+            ws::GC.CanonicalizationWorkspace,
+            g::$G,
+            cg::AbstractVector{<:Integer},
+            h::$G,
+            ch::AbstractVector{<:Integer},
+        )::Bool
+            return GC._run_pair_simple_adjlist!(
+                _IsomorphismOutVerb(out),
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                cg,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                ch,
+                Val($D),
+            )
+        end
+
+        function GC.isomorphism!(
+            ws::GC.CanonicalizationWorkspace, g::$G, h::$G
+        )::Union{Nothing,Vector{Int}}
+            n = Int(Graphs.nv(g))
+            GC._run_pair_simple_adjlist!(
+                _VerifyNeedMapVerb(),
+                ws,
+                g.fadjlist,
+                n,
+                Int(Graphs.ne(g)),
+                nothing,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                nothing,
+                Val($D),
+            ) || return nothing
+            return GC._extract_isomorphism(ws, n)
+        end
+        function GC.isomorphism!(
+            ws::GC.CanonicalizationWorkspace,
+            g::$G,
+            cg::AbstractVector{<:Integer},
+            h::$G,
+            ch::AbstractVector{<:Integer},
+        )::Union{Nothing,Vector{Int}}
+            n = Int(Graphs.nv(g))
+            GC._run_pair_simple_adjlist!(
+                _VerifyNeedMapVerb(),
+                ws,
+                g.fadjlist,
+                n,
+                Int(Graphs.ne(g)),
+                cg,
+                h.fadjlist,
+                Int(Graphs.nv(h)),
+                Int(Graphs.ne(h)),
+                ch,
+                Val($D),
+            ) || return nothing
+            return GC._extract_isomorphism(ws, n)
+        end
+        function GC.isomorphism(g::$G, h::$G)::Union{Nothing,Vector{Int}}
+            return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, h)
+        end
+        function GC.isomorphism(
+            g::$G, cg::AbstractVector{<:Integer}, h::$G, ch::AbstractVector{<:Integer}
+        )::Union{Nothing,Vector{Int}}
+            return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
+        end
+
+        function GC.automorphism_group!(ws::GC.CanonicalizationWorkspace, g::$G)
+            return GC._run_simple_adjlist!(
+                GC.automorphism_group!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.automorphism_group!(
+            ws::GC.CanonicalizationWorkspace, g::$G, colors::AbstractVector{<:Integer}
+        )
+            return GC._run_simple_adjlist!(
+                GC.automorphism_group!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                colors,
+                Val($D),
+            )
+        end
+
+        function GC.canonicalize_with_group!(ws::GC.CanonicalizationWorkspace, g::$G)
+            return GC._run_simple_adjlist!(
+                GC.canonicalize_with_group!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                nothing,
+                Val($D),
+            )
+        end
+        function GC.canonicalize_with_group!(
+            ws::GC.CanonicalizationWorkspace, g::$G, colors::AbstractVector{<:Integer}
+        )
+            return GC._run_simple_adjlist!(
+                GC.canonicalize_with_group!,
+                ws,
+                g.fadjlist,
+                Int(Graphs.nv(g)),
+                Int(Graphs.ne(g)),
+                colors,
+                Val($D),
+            )
+        end
+    end
 end
 
 function GC.canonicalize(g::Graphs.AbstractSimpleGraph)
@@ -87,93 +327,6 @@ end
 
 function GC.canonicalize(g::Graphs.AbstractSimpleGraph, colors::AbstractVector{<:Integer})
     return copy(GC.canonicalize!(GC.CanonicalizationWorkspace(), g, colors))
-end
-
-function GC.canonical_form(g::Graphs.SimpleGraph{T}, c::GC.Canonicalization) where {T}
-    n = Int(Graphs.nv(g))
-    length(c.rank) == n ||
-        throw(ArgumentError("Canonicalization length must match the graph vertex count."))
-    out = Graphs.SimpleGraph{T}(n)
-    rank = c.rank
-    @inbounds for u in 1:n
-        ru = T(rank[u])
-        for v in g.fadjlist[u]
-            vi = Int(v)
-            vi >= u && Graphs.add_edge!(out, ru, T(rank[vi]))
-        end
-    end
-    return out
-end
-
-function GC.canonical_form(g::Graphs.SimpleDiGraph{T}, c::GC.Canonicalization) where {T}
-    n = Int(Graphs.nv(g))
-    length(c.rank) == n ||
-        throw(ArgumentError("Canonicalization length must match the graph vertex count."))
-    out = Graphs.SimpleDiGraph{T}(n)
-    rank = c.rank
-    @inbounds for u in 1:n
-        ru = T(rank[u])
-        for v in g.fadjlist[u]
-            Graphs.add_edge!(out, ru, T(rank[Int(v)]))
-        end
-    end
-    return out
-end
-
-function GC.canonical_form(g::Graphs.SimpleGraph)
-    ws = GC.CanonicalizationWorkspace()
-    return GC.canonical_form(g, GC.canonicalize!(ws, g))
-end
-
-function GC.canonical_form(g::Graphs.SimpleGraph, colors::AbstractVector{<:Integer})
-    ws = GC.CanonicalizationWorkspace()
-    return GC.canonical_form(g, GC.canonicalize!(ws, g, colors))
-end
-
-function GC.canonical_form(g::Graphs.SimpleDiGraph)
-    ws = GC.CanonicalizationWorkspace()
-    return GC.canonical_form(g, GC.canonicalize!(ws, g))
-end
-
-function GC.canonical_form(g::Graphs.SimpleDiGraph, colors::AbstractVector{<:Integer})
-    ws = GC.CanonicalizationWorkspace()
-    return GC.canonical_form(g, GC.canonicalize!(ws, g, colors))
-end
-
-function GC.canonical_hash128!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph
-)::UInt128
-    return GC._canonical_hash128_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(false)
-    )
-end
-
-function GC.canonical_hash128!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    colors::AbstractVector{<:Integer},
-)::UInt128
-    return GC._canonical_hash128_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(false)
-    )
-end
-
-function GC.canonical_hash128!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph
-)::UInt128
-    return GC._canonical_hash128_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(true)
-    )
-end
-
-function GC.canonical_hash128!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    colors::AbstractVector{<:Integer},
-)::UInt128
-    return GC._canonical_hash128_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(true)
-    )
 end
 
 function GC.canonical_hash128(g::Graphs.AbstractSimpleGraph)::UInt128
@@ -186,312 +339,26 @@ function GC.canonical_hash128(
     return GC.canonical_hash128!(GC.CanonicalizationWorkspace(), g, colors)
 end
 
-function GC.is_isomorphic!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph, h::Graphs.SimpleGraph
-)::Bool
-    return GC._is_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(false),
-    )
+function GC.automorphism_group(g::Graphs.AbstractSimpleGraph)
+    return copy(GC.automorphism_group!(GC.CanonicalizationWorkspace(), g))
 end
 
-function GC.is_isomorphic!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC._is_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(false),
-    )
+function GC.automorphism_group(
+    g::Graphs.AbstractSimpleGraph, colors::AbstractVector{<:Integer}
+)
+    return copy(GC.automorphism_group!(GC.CanonicalizationWorkspace(), g, colors))
 end
 
-function GC.is_isomorphic!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph, h::Graphs.SimpleDiGraph
-)::Bool
-    return GC._is_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(true),
-    )
+function GC.canonicalize_with_group(g::Graphs.AbstractSimpleGraph)
+    c, G = GC.canonicalize_with_group!(GC.CanonicalizationWorkspace(), g)
+    return (copy(c), copy(G))
 end
 
-function GC.is_isomorphic!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleDiGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC._is_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(true),
-    )
-end
-
-function GC.is_isomorphic(g::Graphs.SimpleGraph, h::Graphs.SimpleGraph)::Bool
-    return GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, h)
-end
-
-function GC.is_isomorphic(
-    g::Graphs.SimpleGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
-end
-
-function GC.is_isomorphic(g::Graphs.SimpleDiGraph, h::Graphs.SimpleDiGraph)::Bool
-    return GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, h)
-end
-
-function GC.is_isomorphic(
-    g::Graphs.SimpleDiGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleDiGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC.is_isomorphic!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
-end
-
-function GC.isomorphism!(
-    out::Vector{Int},
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    h::Graphs.SimpleGraph,
-)::Bool
-    return GC._isomorphism_simple_adjlist!(
-        out,
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(false),
-    )
-end
-
-function GC.isomorphism!(
-    out::Vector{Int},
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC._isomorphism_simple_adjlist!(
-        out,
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(false),
-    )
-end
-
-function GC.isomorphism!(
-    out::Vector{Int},
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    h::Graphs.SimpleDiGraph,
-)::Bool
-    return GC._isomorphism_simple_adjlist!(
-        out,
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(true),
-    )
-end
-
-function GC.isomorphism!(
-    out::Vector{Int},
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleDiGraph,
-    ch::AbstractVector{<:Integer},
-)::Bool
-    return GC._isomorphism_simple_adjlist!(
-        out,
-        ws,
-        g.fadjlist,
-        Int(Graphs.nv(g)),
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(true),
-    )
-end
-
-function GC.isomorphism!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph, h::Graphs.SimpleGraph
-)::Union{Nothing,Vector{Int}}
-    n = Int(Graphs.nv(g))
-    GC._verify_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        n,
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(false),
-        true,
-    ) || return nothing
-    return GC._extract_isomorphism(ws, n)
-end
-
-function GC.isomorphism!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleGraph,
-    ch::AbstractVector{<:Integer},
-)::Union{Nothing,Vector{Int}}
-    n = Int(Graphs.nv(g))
-    GC._verify_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        n,
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(false),
-        true,
-    ) || return nothing
-    return GC._extract_isomorphism(ws, n)
-end
-
-function GC.isomorphism!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph, h::Graphs.SimpleDiGraph
-)::Union{Nothing,Vector{Int}}
-    n = Int(Graphs.nv(g))
-    GC._verify_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        n,
-        Int(Graphs.ne(g)),
-        nothing,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        nothing,
-        Val(true),
-        true,
-    ) || return nothing
-    return GC._extract_isomorphism(ws, n)
-end
-
-function GC.isomorphism!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleDiGraph,
-    ch::AbstractVector{<:Integer},
-)::Union{Nothing,Vector{Int}}
-    n = Int(Graphs.nv(g))
-    GC._verify_isomorphic_simple_adjlist!(
-        ws,
-        g.fadjlist,
-        n,
-        Int(Graphs.ne(g)),
-        cg,
-        h.fadjlist,
-        Int(Graphs.nv(h)),
-        Int(Graphs.ne(h)),
-        ch,
-        Val(true),
-        true,
-    ) || return nothing
-    return GC._extract_isomorphism(ws, n)
-end
-
-function GC.isomorphism(
-    g::Graphs.SimpleGraph, h::Graphs.SimpleGraph
-)::Union{Nothing,Vector{Int}}
-    return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, h)
-end
-
-function GC.isomorphism(
-    g::Graphs.SimpleGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleGraph,
-    ch::AbstractVector{<:Integer},
-)::Union{Nothing,Vector{Int}}
-    return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
-end
-
-function GC.isomorphism(
-    g::Graphs.SimpleDiGraph, h::Graphs.SimpleDiGraph
-)::Union{Nothing,Vector{Int}}
-    return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, h)
-end
-
-function GC.isomorphism(
-    g::Graphs.SimpleDiGraph,
-    cg::AbstractVector{<:Integer},
-    h::Graphs.SimpleDiGraph,
-    ch::AbstractVector{<:Integer},
-)::Union{Nothing,Vector{Int}}
-    return GC.isomorphism!(GC.CanonicalizationWorkspace(), g, cg, h, ch)
+function GC.canonicalize_with_group(
+    g::Graphs.AbstractSimpleGraph, colors::AbstractVector{<:Integer}
+)
+    c, G = GC.canonicalize_with_group!(GC.CanonicalizationWorkspace(), g, colors)
+    return (copy(c), copy(G))
 end
 
 @inline function _check_simple_pair_colors(
@@ -567,96 +434,6 @@ for (G1, G2) in
             return nothing
         end
     end
-end
-
-function GC.automorphism_group!(ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph)
-    return GC._automorphism_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(false)
-    )
-end
-
-function GC.automorphism_group!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._automorphism_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(false)
-    )
-end
-
-function GC.automorphism_group!(ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph)
-    return GC._automorphism_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(true)
-    )
-end
-
-function GC.automorphism_group!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._automorphism_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(true)
-    )
-end
-
-function GC.automorphism_group(g::Graphs.AbstractSimpleGraph)
-    return copy(GC.automorphism_group!(GC.CanonicalizationWorkspace(), g))
-end
-
-function GC.automorphism_group(
-    g::Graphs.AbstractSimpleGraph, colors::AbstractVector{<:Integer}
-)
-    return copy(GC.automorphism_group!(GC.CanonicalizationWorkspace(), g, colors))
-end
-
-function GC.canonicalize_with_group!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleGraph
-)
-    return GC._canonicalize_with_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(false)
-    )
-end
-
-function GC.canonicalize_with_group!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._canonicalize_with_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(false)
-    )
-end
-
-function GC.canonicalize_with_group!(
-    ws::GC.CanonicalizationWorkspace, g::Graphs.SimpleDiGraph
-)
-    return GC._canonicalize_with_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), nothing, Val(true)
-    )
-end
-
-function GC.canonicalize_with_group!(
-    ws::GC.CanonicalizationWorkspace,
-    g::Graphs.SimpleDiGraph,
-    colors::AbstractVector{<:Integer},
-)
-    return GC._canonicalize_with_group_simple_adjlist!(
-        ws, g.fadjlist, Int(Graphs.nv(g)), Int(Graphs.ne(g)), colors, Val(true)
-    )
-end
-
-function GC.canonicalize_with_group(g::Graphs.AbstractSimpleGraph)
-    c, G = GC.canonicalize_with_group!(GC.CanonicalizationWorkspace(), g)
-    return (copy(c), copy(G))
-end
-
-function GC.canonicalize_with_group(
-    g::Graphs.AbstractSimpleGraph, colors::AbstractVector{<:Integer}
-)
-    c, G = GC.canonicalize_with_group!(GC.CanonicalizationWorkspace(), g, colors)
-    return (copy(c), copy(G))
 end
 
 end

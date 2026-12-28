@@ -64,97 +64,76 @@ end
 
 # --- Width-specialized bitset primitives ---
 
+@inline _pb_nwords(::Type{UInt64}) = Val(1)
+@inline _pb_nwords(::Type{UInt128}) = Val(2)
+@inline _pb_nwords(::Type{NTuple{N,UInt64}}) where {N} = Val(N)
+
 @inline _pb_zero(::Type{UInt64})::UInt64 = UInt64(0)
 @inline _pb_zero(::Type{UInt128})::UInt128 = UInt128(0)
-@inline _pb_zero(::Type{Bit256})::Bit256 = (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
-@inline _pb_zero(::Type{Bit512})::Bit512 =
-    (UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+@inline function _pb_zero(::Type{NTuple{N,UInt64}})::NTuple{N,UInt64} where {N}
+    return ntuple(_ -> UInt64(0), Val(N))
+end
+
+@inline _pb_reduce_or(w::UInt64)::UInt64 = w
+@inline function _pb_reduce_or(w::UInt64, rest::Vararg{UInt64,M})::UInt64 where {M}
+    return w | _pb_reduce_or(rest...)
+end
 
 @inline _pb_iszero(a::UInt64)::Bool = iszero(a)
 @inline _pb_iszero(a::UInt128)::Bool = iszero(a)
-@inline _pb_iszero(a::Bit256)::Bool = iszero(a[1] | a[2] | a[3] | a[4])
-@inline _pb_iszero(a::Bit512)::Bool =
-    iszero((a[1] | a[2] | a[3] | a[4]) | (a[5] | a[6] | a[7] | a[8]))
+@inline _pb_iszero(a::NTuple{N,UInt64}) where {N} = iszero(_pb_reduce_or(a...))
 
 @inline _pb_and(a::UInt64, b::UInt64)::UInt64 = a & b
 @inline _pb_and(a::UInt128, b::UInt128)::UInt128 = a & b
-@inline _pb_and(a::Bit256, b::Bit256)::Bit256 =
-    (a[1] & b[1], a[2] & b[2], a[3] & b[3], a[4] & b[4])
-@inline _pb_and(a::Bit512, b::Bit512)::Bit512 = (
-    a[1] & b[1],
-    a[2] & b[2],
-    a[3] & b[3],
-    a[4] & b[4],
-    a[5] & b[5],
-    a[6] & b[6],
-    a[7] & b[7],
-    a[8] & b[8],
-)
+@inline function _pb_and(
+    a::NTuple{N,UInt64}, b::NTuple{N,UInt64}
+)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(a[i] & b[i]), Val(N))
+end
 
 @inline _pb_or(a::UInt64, b::UInt64)::UInt64 = a | b
 @inline _pb_or(a::UInt128, b::UInt128)::UInt128 = a | b
-@inline _pb_or(a::Bit256, b::Bit256)::Bit256 =
-    (a[1] | b[1], a[2] | b[2], a[3] | b[3], a[4] | b[4])
-@inline _pb_or(a::Bit512, b::Bit512)::Bit512 = (
-    a[1] | b[1],
-    a[2] | b[2],
-    a[3] | b[3],
-    a[4] | b[4],
-    a[5] | b[5],
-    a[6] | b[6],
-    a[7] | b[7],
-    a[8] | b[8],
-)
+@inline function _pb_or(
+    a::NTuple{N,UInt64}, b::NTuple{N,UInt64}
+)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(a[i] | b[i]), Val(N))
+end
 
 @inline _pb_xor(a::UInt64, b::UInt64)::UInt64 = a ⊻ b
 @inline _pb_xor(a::UInt128, b::UInt128)::UInt128 = a ⊻ b
-@inline _pb_xor(a::Bit256, b::Bit256)::Bit256 =
-    (a[1] ⊻ b[1], a[2] ⊻ b[2], a[3] ⊻ b[3], a[4] ⊻ b[4])
-@inline _pb_xor(a::Bit512, b::Bit512)::Bit512 = (
-    a[1] ⊻ b[1],
-    a[2] ⊻ b[2],
-    a[3] ⊻ b[3],
-    a[4] ⊻ b[4],
-    a[5] ⊻ b[5],
-    a[6] ⊻ b[6],
-    a[7] ⊻ b[7],
-    a[8] ⊻ b[8],
-)
+@inline function _pb_xor(
+    a::NTuple{N,UInt64}, b::NTuple{N,UInt64}
+)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(a[i] ⊻ b[i]), Val(N))
+end
 
 @inline _pb_not(a::UInt64)::UInt64 = ~a
 @inline _pb_not(a::UInt128)::UInt128 = ~a
-@inline _pb_not(a::Bit256)::Bit256 = (~a[1], ~a[2], ~a[3], ~a[4])
-@inline _pb_not(a::Bit512)::Bit512 =
-    (~a[1], ~a[2], ~a[3], ~a[4], ~a[5], ~a[6], ~a[7], ~a[8])
+@inline function _pb_not(a::NTuple{N,UInt64})::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(~a[i]), Val(N))
+end
 
 @inline _pb_andnot(a::UInt64, b::UInt64)::UInt64 = a & ~b
 @inline _pb_andnot(a::UInt128, b::UInt128)::UInt128 = a & ~b
-@inline _pb_andnot(a::Bit256, b::Bit256)::Bit256 =
-    (a[1] & ~b[1], a[2] & ~b[2], a[3] & ~b[3], a[4] & ~b[4])
-@inline _pb_andnot(a::Bit512, b::Bit512)::Bit512 = (
-    a[1] & ~b[1],
-    a[2] & ~b[2],
-    a[3] & ~b[3],
-    a[4] & ~b[4],
-    a[5] & ~b[5],
-    a[6] & ~b[6],
-    a[7] & ~b[7],
-    a[8] & ~b[8],
-)
+@inline function _pb_andnot(
+    a::NTuple{N,UInt64}, b::NTuple{N,UInt64}
+)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(a[i] & ~b[i]), Val(N))
+end
+
+@inline _pb_sum_popcnt(w::UInt64)::Int = count_ones(w)
+@inline function _pb_sum_popcnt(w::UInt64, rest::Vararg{UInt64,M})::Int where {M}
+    return count_ones(w) + _pb_sum_popcnt(rest...)
+end
 
 @inline _pb_popcnt(a::UInt64)::Int = count_ones(a)
 @inline _pb_popcnt(a::UInt128)::Int = count_ones(a)
-@inline _pb_popcnt(a::Bit256)::Int =
-    count_ones(a[1]) + count_ones(a[2]) + count_ones(a[3]) + count_ones(a[4])
-@inline _pb_popcnt(a::Bit512)::Int =
-    (count_ones(a[1]) + count_ones(a[2]) + count_ones(a[3]) + count_ones(a[4])) +
-    (count_ones(a[5]) + count_ones(a[6]) + count_ones(a[7]) + count_ones(a[8]))
+@inline _pb_popcnt(a::NTuple{N,UInt64}) where {N} = _pb_sum_popcnt(a...)
 
 # True iff nonzero mask `a` has exactly one set bit.
 @inline _pb_issingle_nz(a::UInt64)::Bool = iszero(a & (a - UInt64(1)))
 @inline _pb_issingle_nz(a::UInt128)::Bool = iszero(a & (a - UInt128(1)))
-@inline _pb_issingle_nz(a::Bit256)::Bool = _pb_popcnt(a) == 1
-@inline _pb_issingle_nz(a::Bit512)::Bool = _pb_popcnt(a) == 1
+@inline _pb_issingle_nz(a::NTuple{N,UInt64}) where {N} = _pb_popcnt(a) == 1
 
 @inline function _pb_has_deg1(p::PackedRefinementScratch{N,W,I}, n::Int)::Bool where {N,W,I}
     rows = p.out_rows
@@ -177,37 +156,18 @@ end
     return (UInt128(hi) << 64) | UInt128(lo)
 end
 
-@inline function _pb_bit0(::Type{Bit256}, idx::Int)::Bit256
+@inline function _pb_bit0(::Type{NTuple{N,UInt64}}, idx::Int)::NTuple{N,UInt64} where {N}
     w = idx >> 6
     bit = UInt64(1) << (idx & 63)
-    return (
-        ifelse(w == 0, bit, UInt64(0)),
-        ifelse(w == 1, bit, UInt64(0)),
-        ifelse(w == 2, bit, UInt64(0)),
-        ifelse(w == 3, bit, UInt64(0)),
-    )
-end
-
-@inline function _pb_bit0(::Type{Bit512}, idx::Int)::Bit512
-    w = idx >> 6
-    bit = UInt64(1) << (idx & 63)
-    return (
-        ifelse(w == 0, bit, UInt64(0)),
-        ifelse(w == 1, bit, UInt64(0)),
-        ifelse(w == 2, bit, UInt64(0)),
-        ifelse(w == 3, bit, UInt64(0)),
-        ifelse(w == 4, bit, UInt64(0)),
-        ifelse(w == 5, bit, UInt64(0)),
-        ifelse(w == 6, bit, UInt64(0)),
-        ifelse(w == 7, bit, UInt64(0)),
-    )
+    return ntuple(i -> ifelse(w == i - 1, bit, UInt64(0)), Val(N))
 end
 
 # Single-bit mask for 1-based `v`.
 @inline _pb_bit(::Type{UInt64}, v::Int)::UInt64 = _pb_bit0(UInt64, (v - 1) & 63)
 @inline _pb_bit(::Type{UInt128}, v::Int)::UInt128 = _pb_bit0(UInt128, (v - 1) & 127)
-@inline _pb_bit(::Type{Bit256}, v::Int)::Bit256 = _pb_bit0(Bit256, (v - 1) & 255)
-@inline _pb_bit(::Type{Bit512}, v::Int)::Bit512 = _pb_bit0(Bit512, (v - 1) & 511)
+@inline function _pb_bit(::Type{NTuple{N,UInt64}}, v::Int)::NTuple{N,UInt64} where {N}
+    return _pb_bit0(NTuple{N,UInt64}, (v - 1) & (64 * N - 1))
+end
 
 # Lowest set bit index (1-based) of nonzero mask `m`.
 @inline _pb_first_bit(m::UInt64)::Int = trailing_zeros(m) + 1
@@ -217,50 +177,25 @@ end
     return iszero(lo) ? trailing_zeros((m >> 64) % UInt64) + 65 : trailing_zeros(lo) + 1
 end
 
-@inline function _pb_first_bit(m::Bit256)::Int
-    !iszero(m[1]) && return trailing_zeros(m[1]) + 1
-    !iszero(m[2]) && return trailing_zeros(m[2]) + 65
-    !iszero(m[3]) && return trailing_zeros(m[3]) + 129
-    return trailing_zeros(m[4]) + 193
+@inline _pb_first_bit_rec(base::Int, w::UInt64)::Int = trailing_zeros(w) + base
+@inline function _pb_first_bit_rec(
+    base::Int, w::UInt64, rest::Vararg{UInt64,M}
+)::Int where {M}
+    !iszero(w) && return trailing_zeros(w) + base
+    return _pb_first_bit_rec(base + 64, rest...)
 end
-
-@inline function _pb_first_bit(m::Bit512)::Int
-    !iszero(m[1]) && return trailing_zeros(m[1]) + 1
-    !iszero(m[2]) && return trailing_zeros(m[2]) + 65
-    !iszero(m[3]) && return trailing_zeros(m[3]) + 129
-    !iszero(m[4]) && return trailing_zeros(m[4]) + 193
-    !iszero(m[5]) && return trailing_zeros(m[5]) + 257
-    !iszero(m[6]) && return trailing_zeros(m[6]) + 321
-    !iszero(m[7]) && return trailing_zeros(m[7]) + 385
-    return trailing_zeros(m[8]) + 449
-end
+@inline _pb_first_bit(m::NTuple{N,UInt64}) where {N} = _pb_first_bit_rec(1, m...)
 
 @inline _pb_clear_first_bit(m::UInt64)::UInt64 = m & (m - UInt64(1))
 @inline _pb_clear_first_bit(m::UInt128)::UInt128 = m & (m - UInt128(1))
 
-@inline function _pb_clear_first_bit(m::Bit256)::Bit256
-    !iszero(m[1]) && return (m[1] & (m[1] - UInt64(1)), m[2], m[3], m[4])
-    !iszero(m[2]) && return (m[1], m[2] & (m[2] - UInt64(1)), m[3], m[4])
-    !iszero(m[3]) && return (m[1], m[2], m[3] & (m[3] - UInt64(1)), m[4])
-    return (m[1], m[2], m[3], m[4] & (m[4] - UInt64(1)))
+@inline _pb_clear_first_bit_rec(w::UInt64) = (w & (w - UInt64(1)),)
+@inline function _pb_clear_first_bit_rec(w::UInt64, rest::Vararg{UInt64,M}) where {M}
+    !iszero(w) && return (w & (w - UInt64(1)), rest...)
+    return (w, _pb_clear_first_bit_rec(rest...)...)
 end
-
-@inline function _pb_clear_first_bit(m::Bit512)::Bit512
-    !iszero(m[1]) &&
-        return (m[1] & (m[1] - UInt64(1)), m[2], m[3], m[4], m[5], m[6], m[7], m[8])
-    !iszero(m[2]) &&
-        return (m[1], m[2] & (m[2] - UInt64(1)), m[3], m[4], m[5], m[6], m[7], m[8])
-    !iszero(m[3]) &&
-        return (m[1], m[2], m[3] & (m[3] - UInt64(1)), m[4], m[5], m[6], m[7], m[8])
-    !iszero(m[4]) &&
-        return (m[1], m[2], m[3], m[4] & (m[4] - UInt64(1)), m[5], m[6], m[7], m[8])
-    !iszero(m[5]) &&
-        return (m[1], m[2], m[3], m[4], m[5] & (m[5] - UInt64(1)), m[6], m[7], m[8])
-    !iszero(m[6]) &&
-        return (m[1], m[2], m[3], m[4], m[5], m[6] & (m[6] - UInt64(1)), m[7], m[8])
-    !iszero(m[7]) &&
-        return (m[1], m[2], m[3], m[4], m[5], m[6], m[7] & (m[7] - UInt64(1)), m[8])
-    return (m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8] & (m[8] - UInt64(1)))
+@inline function _pb_clear_first_bit(m::NTuple{N,UInt64})::NTuple{N,UInt64} where {N}
+    return _pb_clear_first_bit_rec(m...)
 end
 
 @inline function _pb_word_mask(n::Int, lo::Int)::UInt64
@@ -281,40 +216,20 @@ end
     return n == 128 ? typemax(UInt128) : (UInt128(1) << n) - UInt128(1)
 end
 
-@inline function _pb_all_mask(::Type{Bit256}, n::Int)::Bit256
-    return (
-        _pb_word_mask(n, 0),
-        _pb_word_mask(n, 64),
-        _pb_word_mask(n, 128),
-        _pb_word_mask(n, 192),
-    )
-end
-
-@inline function _pb_all_mask(::Type{Bit512}, n::Int)::Bit512
-    return (
-        _pb_word_mask(n, 0),
-        _pb_word_mask(n, 64),
-        _pb_word_mask(n, 128),
-        _pb_word_mask(n, 192),
-        _pb_word_mask(n, 256),
-        _pb_word_mask(n, 320),
-        _pb_word_mask(n, 384),
-        _pb_word_mask(n, 448),
-    )
+@inline function _pb_all_mask(::Type{NTuple{N,UInt64}}, n::Int)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> _pb_word_mask(n, (i - 1) << 6), Val(N))
 end
 
 # 0-based word extraction for loops `for wi in 0:(N - 1)`.
 @inline _pb_word(m::UInt64, ::Int)::UInt64 = m
 @inline _pb_word(m::UInt128, wi::Int)::UInt64 =
     wi == 0 ? (m % UInt64) : ((m >> 64) % UInt64)
-@inline _pb_word(m::Bit256, wi::Int)::UInt64 = @inbounds m[wi + 1]
-@inline _pb_word(m::Bit512, wi::Int)::UInt64 = @inbounds m[wi + 1]
+@inline _pb_word(m::NTuple{N,UInt64}, wi::Int) where {N} = @inbounds m[wi + 1]
 
 # Word-level bit update for `Vector{W}` buckets/fragments without full-tuple reload for N >= 4.
 @inline _pb_word_view(v::Vector{UInt64}) = v
 @inline _pb_word_view(v::Vector{UInt128}) = v
-@inline _pb_word_view(v::Vector{Bit256}) = reinterpret(UInt64, v)
-@inline _pb_word_view(v::Vector{Bit512}) = reinterpret(UInt64, v)
+@inline _pb_word_view(v::Vector{NTuple{N,UInt64}}) where {N} = reinterpret(UInt64, v)
 
 @inline function _pb_or_word_bit!(
     v::Vector{UInt64}, idx::Int, ::Int, tz::Int, ::Val{1}
@@ -338,11 +253,21 @@ end
     return nothing
 end
 
+@inline _pb_reduce_xor(w::UInt64)::UInt64 = w
+@inline function _pb_reduce_xor(w::UInt64, rest::Vararg{UInt64,M})::UInt64 where {M}
+    return w ⊻ _pb_reduce_xor(rest...)
+end
+
 @inline _pb_xor_words(a::UInt64)::UInt64 = a
 @inline _pb_xor_words(a::UInt128)::UInt64 = (a % UInt64) ⊻ ((a >> 64) % UInt64)
-@inline _pb_xor_words(a::Bit256)::UInt64 = a[1] ⊻ a[2] ⊻ a[3] ⊻ a[4]
-@inline _pb_xor_words(a::Bit512)::UInt64 =
-    (a[1] ⊻ a[2] ⊻ a[3] ⊻ a[4]) ⊻ (a[5] ⊻ a[6] ⊻ a[7] ⊻ a[8])
+@inline _pb_xor_words(a::NTuple{N,UInt64}) where {N} = _pb_reduce_xor(a...)
+
+@inline _pb_hash_rec(h::UInt64, w::UInt64)::UInt64 = (h ⊻ w) * 0x100000001b3
+@inline function _pb_hash_rec(
+    h::UInt64, w::UInt64, rest::Vararg{UInt64,M}
+)::UInt64 where {M}
+    return _pb_hash_rec((h ⊻ w) * 0x100000001b3, rest...)
+end
 
 @inline _pb_hash_words(h::UInt64, a::UInt64)::UInt64 = (h ⊻ a) * 0x100000001b3
 
@@ -351,23 +276,7 @@ end
     return (h ⊻ ((a >> 64) % UInt64)) * 0x100000001b3
 end
 
-@inline function _pb_hash_words(h::UInt64, a::Bit256)::UInt64
-    h = (h ⊻ a[1]) * 0x100000001b3
-    h = (h ⊻ a[2]) * 0x100000001b3
-    h = (h ⊻ a[3]) * 0x100000001b3
-    return (h ⊻ a[4]) * 0x100000001b3
-end
-
-@inline function _pb_hash_words(h::UInt64, a::Bit512)::UInt64
-    h = (h ⊻ a[1]) * 0x100000001b3
-    h = (h ⊻ a[2]) * 0x100000001b3
-    h = (h ⊻ a[3]) * 0x100000001b3
-    h = (h ⊻ a[4]) * 0x100000001b3
-    h = (h ⊻ a[5]) * 0x100000001b3
-    h = (h ⊻ a[6]) * 0x100000001b3
-    h = (h ⊻ a[7]) * 0x100000001b3
-    return (h ⊻ a[8]) * 0x100000001b3
-end
+@inline _pb_hash_words(h::UInt64, a::NTuple{N,UInt64}) where {N} = _pb_hash_rec(h, a...)
 
 @inline _pb_best_cell_limit(::Val{1})::Int = 64
 @inline _pb_best_cell_limit(::Val{2})::Int = 64
@@ -455,9 +364,9 @@ function PackedRefinementScratch{N,W,I}(capacity::Integer) where {N,W,I<:Unsigne
         _alloc_zeros(Int, cap),
         _alloc_zeros(Int, cap),
         _alloc_zeros(Int, cap),
-        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
-        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
-        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
+        N >= 4 ? _alloc_zeros(UInt64, N) : UInt64[],
+        N >= 4 ? _alloc_zeros(UInt64, N) : UInt64[],
+        N >= 4 ? _alloc_zeros(UInt64, N) : UInt64[],
         0,
         0,
     )
@@ -490,59 +399,16 @@ end
 # --- Width-specialized vertex-start and key-filter helpers ---
 
 @inline function _pb_set_vertex_start!(
-    vertex_start::Vector{I}, mask::UInt64, start0::I
-)::Nothing where {I<:Unsigned}
-    @inbounds while !iszero(mask)
-        vertex_start[trailing_zeros(mask) + 1] = start0
-        mask &= mask - UInt64(1)
-    end
-    return nothing
+    vertex_start::Vector{I}, mask::W, start0::I
+)::Nothing where {W,I<:Unsigned}
+    return _pb_set_vertex_start!(vertex_start, mask, start0, _pb_nwords(W))
 end
 
 @inline function _pb_set_vertex_start!(
-    vertex_start::Vector{I}, mask::UInt128, start0::I
-)::Nothing where {I<:Unsigned}
-    lo = mask % UInt64
-    @inbounds while !iszero(lo)
-        vertex_start[trailing_zeros(lo) + 1] = start0
-        lo &= lo - UInt64(1)
-    end
-    hi = (mask >> 64) % UInt64
-    @inbounds while !iszero(hi)
-        vertex_start[trailing_zeros(hi) + 65] = start0
-        hi &= hi - UInt64(1)
-    end
-    return nothing
-end
-
-@inline function _pb_set_vertex_start!(
-    vertex_start::Vector{I}, mask::Bit256, start0::I
-)::Nothing where {I<:Unsigned}
-    w1, w2, w3, w4 = mask
-    @inbounds while !iszero(w1)
-        vertex_start[trailing_zeros(w1) + 1] = start0
-        w1 &= w1 - UInt64(1)
-    end
-    @inbounds while !iszero(w2)
-        vertex_start[trailing_zeros(w2) + 65] = start0
-        w2 &= w2 - UInt64(1)
-    end
-    @inbounds while !iszero(w3)
-        vertex_start[trailing_zeros(w3) + 129] = start0
-        w3 &= w3 - UInt64(1)
-    end
-    @inbounds while !iszero(w4)
-        vertex_start[trailing_zeros(w4) + 193] = start0
-        w4 &= w4 - UInt64(1)
-    end
-    return nothing
-end
-
-@inline function _pb_set_vertex_start!(
-    vertex_start::Vector{I}, mask::Bit512, start0::I
-)::Nothing where {I<:Unsigned}
-    @inbounds for wi in 0:7
-        w = mask[wi + 1]
+    vertex_start::Vector{I}, mask::W, start0::I, ::Val{N}
+)::Nothing where {N,W,I<:Unsigned}
+    @inbounds for wi in 0:(N - 1)
+        w = _pb_word(mask, wi)
         base = wi * 64 + 1
         while !iszero(w)
             vertex_start[trailing_zeros(w) + base] = start0
@@ -553,102 +419,31 @@ end
 end
 
 @inline function _pb_touched_starts(
-    p::PackedRefinementScratch{1,UInt64,I}, touched::UInt64
-)::UInt64 where {I<:Unsigned}
+    p::PackedRefinementScratch{N,W,I}, touched::W
+)::W where {N,W<:Unsigned,I<:Unsigned}
     vertex_start = p.vertex_start
-    starts = UInt64(0)
-    @inbounds while !iszero(touched)
-        starts |= UInt64(1) << (vertex_start[trailing_zeros(touched) + 1] & 63)
-        touched &= touched - UInt64(1)
+    starts = _pb_zero(W)
+    @inbounds for wi in 0:(N - 1)
+        w = _pb_word(touched, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            starts |= _pb_bit0(W, Int(vertex_start[trailing_zeros(w) + base]))
+            w &= w - UInt64(1)
+        end
     end
     return starts
 end
 
 @inline function _pb_touched_starts(
-    p::PackedRefinementScratch{2,UInt128,I}, touched::UInt128
-)::UInt128 where {I<:Unsigned}
-    vertex_start = p.vertex_start
-    starts = UInt128(0)
-    lo = touched % UInt64
-    @inbounds while !iszero(lo)
-        starts |= _pb_bit0(UInt128, Int(vertex_start[trailing_zeros(lo) + 1]))
-        lo &= lo - UInt64(1)
-    end
-    hi = (touched >> 64) % UInt64
-    @inbounds while !iszero(hi)
-        starts |= _pb_bit0(UInt128, Int(vertex_start[trailing_zeros(hi) + 65]))
-        hi &= hi - UInt64(1)
-    end
-    return starts
-end
-
-@inline function _pb_touched_starts(
-    p::PackedRefinementScratch{4,Bit256,I}, touched::Bit256
-)::Bit256 where {I<:Unsigned}
-    vertex_start = p.vertex_start
-    s1 = UInt64(0)
-    s2 = UInt64(0)
-    s3 = UInt64(0)
-    s4 = UInt64(0)
-    w1, w2, w3, w4 = touched
-    @inbounds while !iszero(w1)
-        idx = Int(vertex_start[trailing_zeros(w1) + 1])
-        w1 &= w1 - UInt64(1)
-        b = UInt64(1) << (idx & 63)
-        q = idx >> 6
-        s1 |= ifelse(q == 0, b, UInt64(0))
-        s2 |= ifelse(q == 1, b, UInt64(0))
-        s3 |= ifelse(q == 2, b, UInt64(0))
-        s4 |= ifelse(q == 3, b, UInt64(0))
-    end
-    @inbounds while !iszero(w2)
-        idx = Int(vertex_start[trailing_zeros(w2) + 65])
-        w2 &= w2 - UInt64(1)
-        b = UInt64(1) << (idx & 63)
-        q = idx >> 6
-        s1 |= ifelse(q == 0, b, UInt64(0))
-        s2 |= ifelse(q == 1, b, UInt64(0))
-        s3 |= ifelse(q == 2, b, UInt64(0))
-        s4 |= ifelse(q == 3, b, UInt64(0))
-    end
-    @inbounds while !iszero(w3)
-        idx = Int(vertex_start[trailing_zeros(w3) + 129])
-        w3 &= w3 - UInt64(1)
-        b = UInt64(1) << (idx & 63)
-        q = idx >> 6
-        s1 |= ifelse(q == 0, b, UInt64(0))
-        s2 |= ifelse(q == 1, b, UInt64(0))
-        s3 |= ifelse(q == 2, b, UInt64(0))
-        s4 |= ifelse(q == 3, b, UInt64(0))
-    end
-    @inbounds while !iszero(w4)
-        idx = Int(vertex_start[trailing_zeros(w4) + 193])
-        w4 &= w4 - UInt64(1)
-        b = UInt64(1) << (idx & 63)
-        q = idx >> 6
-        s1 |= ifelse(q == 0, b, UInt64(0))
-        s2 |= ifelse(q == 1, b, UInt64(0))
-        s3 |= ifelse(q == 2, b, UInt64(0))
-        s4 |= ifelse(q == 3, b, UInt64(0))
-    end
-    return (s1, s2, s3, s4)
-end
-
-@inline function _pb_touched_starts(
-    p::PackedRefinementScratch{8,Bit512,I}, touched::Bit512
-)::Bit512 where {I<:Unsigned}
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I}, touched::NTuple{N,UInt64}
+)::NTuple{N,UInt64} where {N,I<:Unsigned}
     vertex_start = p.vertex_start
     word_buf = p.word_buf
     @inbounds begin
-        word_buf[1] = UInt64(0)
-        word_buf[2] = UInt64(0)
-        word_buf[3] = UInt64(0)
-        word_buf[4] = UInt64(0)
-        word_buf[5] = UInt64(0)
-        word_buf[6] = UInt64(0)
-        word_buf[7] = UInt64(0)
-        word_buf[8] = UInt64(0)
-        for wi in 0:7
+        for wi in 1:N
+            word_buf[wi] = UInt64(0)
+        end
+        for wi in 0:(N - 1)
             w = touched[wi + 1]
             base = wi * 64 + 1
             while !iszero(w)
@@ -657,101 +452,45 @@ end
                 word_buf[(idx >> 6) + 1] |= UInt64(1) << (idx & 63)
             end
         end
-        return (
-            word_buf[1],
-            word_buf[2],
-            word_buf[3],
-            word_buf[4],
-            word_buf[5],
-            word_buf[6],
-            word_buf[7],
-            word_buf[8],
-        )
+        return ntuple(i -> @inbounds(word_buf[i]), Val(N))
     end
+end
+
+@inline function _pb_filter_word(
+    keys::Vector{Int}, w::UInt64, base::Int, target_key::Int
+)::UInt64
+    lw = UInt64(0)
+    @inbounds while !iszero(w)
+        tz = trailing_zeros(w)
+        w &= w - UInt64(1)
+        keys[tz + base] == target_key && (lw |= UInt64(1) << tz)
+    end
+    return lw
 end
 
 @noinline function _pb_filter_key(
     p::PackedRefinementScratch{1,UInt64,I}, mask::UInt64, target_key::Int
 )::UInt64 where {I<:Unsigned}
-    keys = p.keys
-    low = UInt64(0)
-    @inbounds while !iszero(mask)
-        tz = trailing_zeros(mask)
-        mask &= mask - UInt64(1)
-        keys[tz + 1] == target_key && (low |= UInt64(1) << tz)
-    end
-    return low
+    return _pb_filter_word(p.keys, mask, 1, target_key)
 end
 
 @noinline function _pb_filter_key(
     p::PackedRefinementScratch{2,UInt128,I}, mask::UInt128, target_key::Int
 )::UInt128 where {I<:Unsigned}
-    keys = p.keys
-    low = UInt128(0)
-    lo = mask % UInt64
-    @inbounds while !iszero(lo)
-        tz = trailing_zeros(lo)
-        lo &= lo - UInt64(1)
-        keys[tz + 1] == target_key && (low |= UInt128(UInt64(1) << tz))
-    end
-    hi = (mask >> 64) % UInt64
-    @inbounds while !iszero(hi)
-        tz = trailing_zeros(hi)
-        hi &= hi - UInt64(1)
-        keys[tz + 65] == target_key && (low |= UInt128(UInt64(1) << tz) << 64)
-    end
-    return low
+    lo = _pb_filter_word(p.keys, mask % UInt64, 1, target_key)
+    hi = _pb_filter_word(p.keys, (mask >> 64) % UInt64, 65, target_key)
+    return UInt128(lo) | (UInt128(hi) << 64)
 end
 
 @noinline function _pb_filter_key(
-    p::PackedRefinementScratch{4,Bit256,I}, mask::Bit256, target_key::Int
-)::Bit256 where {I<:Unsigned}
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I},
+    mask::NTuple{N,UInt64},
+    target_key::Int,
+)::NTuple{N,UInt64} where {N,I<:Unsigned}
     keys = p.keys
-    l1 = UInt64(0)
-    l2 = UInt64(0)
-    l3 = UInt64(0)
-    l4 = UInt64(0)
-    w1, w2, w3, w4 = mask
-    @inbounds while !iszero(w1)
-        tz = trailing_zeros(w1)
-        w1 &= w1 - UInt64(1)
-        keys[tz + 1] == target_key && (l1 |= UInt64(1) << tz)
-    end
-    @inbounds while !iszero(w2)
-        tz = trailing_zeros(w2)
-        w2 &= w2 - UInt64(1)
-        keys[tz + 65] == target_key && (l2 |= UInt64(1) << tz)
-    end
-    @inbounds while !iszero(w3)
-        tz = trailing_zeros(w3)
-        w3 &= w3 - UInt64(1)
-        keys[tz + 129] == target_key && (l3 |= UInt64(1) << tz)
-    end
-    @inbounds while !iszero(w4)
-        tz = trailing_zeros(w4)
-        w4 &= w4 - UInt64(1)
-        keys[tz + 193] == target_key && (l4 |= UInt64(1) << tz)
-    end
-    return (l1, l2, l3, l4)
-end
-
-@noinline function _pb_filter_key(
-    p::PackedRefinementScratch{8,Bit512,I}, mask::Bit512, target_key::Int
-)::Bit512 where {I<:Unsigned}
-    keys = p.keys
-    wb = p.word_buf
-    @inbounds for wi in 0:7
-        lw = UInt64(0)
-        w = mask[wi + 1]
-        base = wi * 64 + 1
-        while !iszero(w)
-            tz = trailing_zeros(w)
-            w &= w - UInt64(1)
-            keys[tz + base] == target_key && (lw |= UInt64(1) << tz)
-        end
-        wb[wi + 1] = lw
-    end
-    return @inbounds (wb[1], wb[2], wb[3], wb[4], wb[5], wb[6], wb[7], wb[8])
+    return ntuple(
+        i -> _pb_filter_word(keys, @inbounds(mask[i]), (i - 1) * 64 + 1, target_key), Val(N)
+    )
 end
 
 # --- Parametric partition splitting and refinement ---
@@ -1190,120 +929,55 @@ end
     return _pb_apply_fragments!(p, start, cell, fragments)
 end
 
-@inline function _pb_apply_3way_cell!(
-    p::PackedRefinementScratch{N,W,I}, start::Int, u_all::W, cnt1::W, cnt2::W
-)::Int where {N,W,I<:Unsigned}
+@inline function _pb_apply_kway_cell!(
+    p::PackedRefinementScratch{N,W,I}, start::Int, u_all::W, cnts::Vararg{W,K}
+)::Int where {N,W,I<:Unsigned,K}
     cell = @inbounds p.start_masks[start]
-    m1 = _pb_and(cell, cnt1)
-    m1 == cell && return 0
     m0 = _pb_andnot(cell, u_all)
     m0 == cell && return 0
-    if _pb_iszero(m0)
-        _pb_iszero(m1) && return 0
-        lo = m1
-        hi = _pb_andnot(cell, m1)
-    else
-        if !_pb_iszero(m1)
-            m2 = _pb_and(cell, cnt2)
-            if !_pb_iszero(m2)
-                @inbounds begin
-                    p.frag_masks[1] = m0
-                    p.frag_masks[2] = m1
-                    p.frag_masks[3] = m2
-                end
-                return _pb_apply_fragments!(p, start, cell, 3)
+    frags = 0
+    @inbounds begin
+        if !_pb_iszero(m0)
+            frags += 1
+            p.frag_masks[frags] = m0
+        end
+        for ci in cnts
+            mi = _pb_and(cell, ci)
+            mi == cell && return 0
+            if !_pb_iszero(mi)
+                frags += 1
+                p.frag_masks[frags] = mi
             end
         end
-        lo = m0
-        hi = _pb_andnot(cell, m0)
     end
-    return _pb_apply_2way!(p, start, cell, lo, hi)
-end
-
-@inline function _pb_apply_4way_cell!(
-    p::PackedRefinementScratch{N,W,I}, start::Int, u_all::W, cnt1::W, cnt2::W, cnt3::W
-)::Int where {N,W,I<:Unsigned}
-    cell = @inbounds p.start_masks[start]
-    m0 = _pb_andnot(cell, u_all)
-    m0 == cell && return 0
-    m1 = _pb_and(cell, cnt1)
-    m1 == cell && return 0
-    m2 = _pb_and(cell, cnt2)
-    m2 == cell && return 0
-    m3 = _pb_and(cell, cnt3)
-    m3 == cell && return 0
-    frags = 0
-    @inbounds begin
-        if !_pb_iszero(m0)
-            frags += 1
-            p.frag_masks[frags] = m0
-        end
-        if !_pb_iszero(m1)
-            frags += 1
-            p.frag_masks[frags] = m1
-        end
-        if !_pb_iszero(m2)
-            frags += 1
-            p.frag_masks[frags] = m2
-        end
-        if !_pb_iszero(m3)
-            frags += 1
-            p.frag_masks[frags] = m3
-        end
-    end
+    frags <= 1 && return 0
     if frags == 2
         return @inbounds _pb_apply_2way!(p, start, cell, p.frag_masks[1], p.frag_masks[2])
     end
     return _pb_apply_fragments!(p, start, cell, frags)
 end
 
-@inline function _pb_apply_5way_cell!(
-    p::PackedRefinementScratch{N,W,I},
-    start::Int,
-    u_all::W,
-    cnt1::W,
-    cnt2::W,
-    cnt3::W,
-    cnt4::W,
-)::Int where {N,W,I<:Unsigned}
-    cell = @inbounds p.start_masks[start]
-    m0 = _pb_andnot(cell, u_all)
-    m0 == cell && return 0
-    m1 = _pb_and(cell, cnt1)
-    m1 == cell && return 0
-    m2 = _pb_and(cell, cnt2)
-    m2 == cell && return 0
-    m3 = _pb_and(cell, cnt3)
-    m3 == cell && return 0
-    m4 = _pb_and(cell, cnt4)
-    m4 == cell && return 0
-    frags = 0
-    @inbounds begin
-        if !_pb_iszero(m0)
-            frags += 1
-            p.frag_masks[frags] = m0
-        end
-        if !_pb_iszero(m1)
-            frags += 1
-            p.frag_masks[frags] = m1
-        end
-        if !_pb_iszero(m2)
-            frags += 1
-            p.frag_masks[frags] = m2
-        end
-        if !_pb_iszero(m3)
-            frags += 1
-            p.frag_masks[frags] = m3
-        end
-        if !_pb_iszero(m4)
-            frags += 1
-            p.frag_masks[frags] = m4
+@inline function _pb_split_sym_k!(
+    p::PackedRefinementScratch{N,W,I}, u_all::W, cnts::Vararg{W,K}
+)::Int where {N,W,I<:Unsigned,K}
+    touched = _pb_and(u_all, p.non_singleton_vertices)
+    _pb_iszero(touched) && return 0
+    ns = p.non_singletons
+    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
+        ns
+    else
+        _pb_touched_starts(p, touched)
+    end
+    new_cells = 0
+    for wi in 0:(N - 1)
+        w = _pb_word(cand, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            new_cells += _pb_apply_kway_cell!(p, trailing_zeros(w) + base, u_all, cnts...)
+            w &= w - UInt64(1)
         end
     end
-    if frags == 2
-        return @inbounds _pb_apply_2way!(p, start, cell, p.frag_masks[1], p.frag_masks[2])
-    end
-    return _pb_apply_fragments!(p, start, cell, frags)
+    return new_cells
 end
 
 function _pb_split_sym2!(
@@ -1311,35 +985,13 @@ function _pb_split_sym2!(
 )::Int where {N,W,I<:Unsigned}
     splitter = @inbounds p.start_masks[splitter_start]
     out_rows = p.out_rows
-    ns = p.non_singletons
     v1 = _pb_first_bit(splitter)
     v2 = _pb_first_bit(_pb_clear_first_bit(splitter))
     @inbounds begin
         a = out_rows[v1]
         b = out_rows[v2]
     end
-    u_all = _pb_or(a, b)
-    touched = _pb_and(u_all, p.non_singleton_vertices)
-    _pb_iszero(touched) && return 0
-    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-        ns
-    else
-        _pb_touched_starts(p, touched)
-    end
-    cnt1 = _pb_xor(a, b)
-    cnt2 = _pb_and(a, b)
-    new_cells = 0
-    for wi in 0:(N - 1)
-        w = _pb_word(cand, wi)
-        base = wi * 64 + 1
-        while !iszero(w)
-            new_cells += _pb_apply_3way_cell!(
-                p, trailing_zeros(w) + base, u_all, cnt1, cnt2
-            )
-            w &= w - UInt64(1)
-        end
-    end
-    return new_cells
+    return _pb_split_sym_k!(p, _pb_or(a, b), _pb_xor(a, b), _pb_and(a, b))
 end
 
 function _pb_split_sym3!(
@@ -1347,7 +999,6 @@ function _pb_split_sym3!(
 )::Int where {N,W,I<:Unsigned}
     s = @inbounds p.start_masks[splitter_start]
     out_rows = p.out_rows
-    ns = p.non_singletons
     v1 = _pb_first_bit(s)
     s = _pb_clear_first_bit(s)
     v2 = _pb_first_bit(s)
@@ -1361,29 +1012,9 @@ function _pb_split_sym3!(
     ab = _pb_xor(a, b)
     s0 = _pb_xor(ab, c)
     s1 = _pb_or(_pb_and(a, b), _pb_and(c, ab))
-    u_all = _pb_or(s0, s1)
-    touched = _pb_and(u_all, p.non_singleton_vertices)
-    _pb_iszero(touched) && return 0
-    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-        ns
-    else
-        _pb_touched_starts(p, touched)
-    end
-    cnt1 = _pb_andnot(s0, s1)
-    cnt2 = _pb_andnot(s1, s0)
-    cnt3 = _pb_and(s0, s1)
-    new_cells = 0
-    for wi in 0:(N - 1)
-        w = _pb_word(cand, wi)
-        base = wi * 64 + 1
-        while !iszero(w)
-            new_cells += _pb_apply_4way_cell!(
-                p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3
-            )
-            w &= w - UInt64(1)
-        end
-    end
-    return new_cells
+    return _pb_split_sym_k!(
+        p, _pb_or(s0, s1), _pb_andnot(s0, s1), _pb_andnot(s1, s0), _pb_and(s0, s1)
+    )
 end
 
 function _pb_split_sym4!(
@@ -1391,7 +1022,6 @@ function _pb_split_sym4!(
 )::Int where {N,W,I<:Unsigned}
     s = @inbounds p.start_masks[splitter_start]
     out_rows = p.out_rows
-    ns = p.non_singletons
     v1 = _pb_first_bit(s)
     s = _pb_clear_first_bit(s)
     v2 = _pb_first_bit(s)
@@ -1413,29 +1043,14 @@ function _pb_split_sym4!(
     t1 = _pb_and(x0, x1)
     b1 = _pb_xor(_pb_xor(c0, c1), t1)
     b2 = _pb_or(_pb_and(c0, c1), _pb_and(t1, _pb_or(c0, c1)))
-    u_all = _pb_or(_pb_or(b0, b1), b2)
-    touched = _pb_and(u_all, p.non_singleton_vertices)
-    _pb_iszero(touched) && return 0
-    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-        ns
-    else
-        _pb_touched_starts(p, touched)
-    end
-    cnt1 = _pb_andnot(b0, b1)
-    cnt2 = _pb_andnot(b1, b0)
-    cnt3 = _pb_and(b0, b1)
-    new_cells = 0
-    for wi in 0:(N - 1)
-        w = _pb_word(cand, wi)
-        base = wi * 64 + 1
-        while !iszero(w)
-            new_cells += _pb_apply_5way_cell!(
-                p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3, b2
-            )
-            w &= w - UInt64(1)
-        end
-    end
-    return new_cells
+    return _pb_split_sym_k!(
+        p,
+        _pb_or(_pb_or(b0, b1), b2),
+        _pb_andnot(b0, b1),
+        _pb_andnot(b1, b0),
+        _pb_and(b0, b1),
+        b2,
+    )
 end
 
 function _pb_split_multi!(
@@ -1821,178 +1436,77 @@ end
 # --- Width-specialized automorphism verification and leaf comparison ---
 
 function _pb_is_automorphism(
-    p::PackedRefinementScratch{1,UInt64,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Bool where {I<:Unsigned}
+    p::PackedRefinementScratch{N,W,I}, current::Vector{Int}, reference::Vector{Int}, n::Int
+)::Bool where {N,W<:Unsigned,I<:Unsigned}
     perm = p.perm
     perm_bit = p.frag_masks
-    fixed_mask = UInt64(0)
+    fixed_mask = _pb_zero(W)
     @inbounds for pos in 1:n
         src = current[pos]
         dst = reference[pos]
         perm[src] = dst
-        dbit = _pb_bit(UInt64, dst)
+        dbit = _pb_bit(W, dst)
         perm_bit[src] = dbit
         src == dst && (fixed_mask |= dbit)
     end
-    all_mask = _pb_all_mask(UInt64, n)
+    all_mask = _pb_all_mask(W, n)
     moved_mask = all_mask & ~fixed_mask
     out_rows = p.out_rows
     if p.symmetric
-        ms = moved_mask
-        @inbounds while !iszero(ms)
-            tz = trailing_zeros(ms)
-            source = tz + 1
-            ms &= ms - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            upper = ~((UInt64(1) << tz) - UInt64(1))
-            moved = row_s & moved_mask & upper
-            while !iszero(moved)
-                t = trailing_zeros(moved) + 1
-                moved &= moved - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
+        @inbounds for wi in 0:(N - 1)
+            ms = _pb_word(moved_mask, wi)
+            sbase = wi * 64 + 1
+            while !iszero(ms)
+                tz = trailing_zeros(ms)
+                source = tz + sbase
+                ms &= ms - UInt64(1)
+                image = perm[source]
+                row_s = out_rows[source]
+                row_i = out_rows[image]
+                count_ones(row_s) == count_ones(row_i) || return false
+                (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+                upper = ~((UInt64(1) << tz) - UInt64(1))
+                mw = _pb_word(row_s, wi) & _pb_word(moved_mask, wi) & upper
+                while !iszero(mw)
+                    t = trailing_zeros(mw) + sbase
+                    mw &= mw - UInt64(1)
+                    iszero(row_i & perm_bit[t]) && return false
+                end
+                for ti in (wi + 1):(N - 1)
+                    mw2 = _pb_word(row_s, ti) & _pb_word(moved_mask, ti)
+                    tbase = ti * 64 + 1
+                    while !iszero(mw2)
+                        t = trailing_zeros(mw2) + tbase
+                        mw2 &= mw2 - UInt64(1)
+                        iszero(row_i & perm_bit[t]) && return false
+                    end
+                end
             end
         end
     else
         in_rows = p.in_rows
-        ms = moved_mask
-        @inbounds while !iszero(ms)
-            source = trailing_zeros(ms) + 1
-            ms &= ms - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
-            moved = row_s & moved_mask
-            while !iszero(moved)
-                t = trailing_zeros(moved) + 1
-                moved &= moved - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-        end
-    end
-    return true
-end
-
-function _pb_is_automorphism(
-    p::PackedRefinementScratch{2,UInt128,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Bool where {I<:Unsigned}
-    perm = p.perm
-    perm_bit = p.frag_masks
-    fixed_mask = UInt128(0)
-    @inbounds for pos in 1:n
-        src = current[pos]
-        dst = reference[pos]
-        perm[src] = dst
-        dbit = _pb_bit(UInt128, dst)
-        perm_bit[src] = dbit
-        src == dst && (fixed_mask |= dbit)
-    end
-    all_mask = _pb_all_mask(UInt128, n)
-    moved_mask = all_mask & ~fixed_mask
-    moved_lo_mask = moved_mask % UInt64
-    moved_hi_mask = (moved_mask >> 64) % UInt64
-    out_rows = p.out_rows
-    if p.symmetric
-        ms_lo = moved_lo_mask
-        @inbounds while !iszero(ms_lo)
-            tz = trailing_zeros(ms_lo)
-            source = tz + 1
-            ms_lo &= ms_lo - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            upper_lo = ~((UInt64(1) << tz) - UInt64(1))
-            lo = (row_s % UInt64) & moved_lo_mask & upper_lo
-            while !iszero(lo)
-                t = trailing_zeros(lo) + 1
-                lo &= lo - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
-            while !iszero(hi)
-                t = trailing_zeros(hi) + 65
-                hi &= hi - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-        end
-        ms_hi = moved_hi_mask
-        @inbounds while !iszero(ms_hi)
-            tz = trailing_zeros(ms_hi)
-            source = tz + 65
-            ms_hi &= ms_hi - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            upper_hi = ~((UInt64(1) << tz) - UInt64(1))
-            hi = ((row_s >> 64) % UInt64) & moved_hi_mask & upper_hi
-            while !iszero(hi)
-                t = trailing_zeros(hi) + 65
-                hi &= hi - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-        end
-    else
-        in_rows = p.in_rows
-        ms_lo = moved_lo_mask
-        @inbounds while !iszero(ms_lo)
-            source = trailing_zeros(ms_lo) + 1
-            ms_lo &= ms_lo - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
-            lo = (row_s % UInt64) & moved_lo_mask
-            while !iszero(lo)
-                t = trailing_zeros(lo) + 1
-                lo &= lo - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
-            while !iszero(hi)
-                t = trailing_zeros(hi) + 65
-                hi &= hi - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-        end
-        ms_hi = moved_hi_mask
-        @inbounds while !iszero(ms_hi)
-            source = trailing_zeros(ms_hi) + 65
-            ms_hi &= ms_hi - UInt64(1)
-            image = perm[source]
-            row_s = out_rows[source]
-            row_i = out_rows[image]
-            count_ones(row_s) == count_ones(row_i) || return false
-            (row_s & fixed_mask) == (row_i & fixed_mask) || return false
-            (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) || return false
-            lo = (row_s % UInt64) & moved_lo_mask
-            while !iszero(lo)
-                t = trailing_zeros(lo) + 1
-                lo &= lo - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
-            end
-            hi = ((row_s >> 64) % UInt64) & moved_hi_mask
-            while !iszero(hi)
-                t = trailing_zeros(hi) + 65
-                hi &= hi - UInt64(1)
-                iszero(row_i & perm_bit[t]) && return false
+        @inbounds for wi in 0:(N - 1)
+            ms = _pb_word(moved_mask, wi)
+            sbase = wi * 64 + 1
+            while !iszero(ms)
+                source = trailing_zeros(ms) + sbase
+                ms &= ms - UInt64(1)
+                image = perm[source]
+                row_s = out_rows[source]
+                row_i = out_rows[image]
+                count_ones(row_s) == count_ones(row_i) || return false
+                (row_s & fixed_mask) == (row_i & fixed_mask) || return false
+                (in_rows[source] & fixed_mask) == (in_rows[image] & fixed_mask) ||
+                    return false
+                for ti in 0:(N - 1)
+                    mw = _pb_word(row_s, ti) & _pb_word(moved_mask, ti)
+                    tbase = ti * 64 + 1
+                    while !iszero(mw)
+                        t = trailing_zeros(mw) + tbase
+                        mw &= mw - UInt64(1)
+                        iszero(row_i & perm_bit[t]) && return false
+                    end
+                end
             end
         end
     end
@@ -2000,49 +1514,17 @@ function _pb_is_automorphism(
 end
 
 @inline function _pb_build_perm_fixed!(
-    p::PackedRefinementScratch{4,Bit256,I},
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I},
     current::Vector{Int},
     reference::Vector{Int},
     n::Int,
-)::Bit256 where {I<:Unsigned}
-    perm = p.perm
-    perm_word = p.cur_pos
-    perm_mask = p.keys
-    f1 = UInt64(0)
-    f2 = UInt64(0)
-    f3 = UInt64(0)
-    f4 = UInt64(0)
-    @inbounds for pos in 1:n
-        src = current[pos]
-        dst = reference[pos]
-        perm[src] = dst
-        d0 = dst - 1
-        w = (d0 >> 6) + 1
-        b = UInt64(1) << (d0 & 63)
-        perm_word[src] = w
-        perm_mask[src] = reinterpret(Int, b)
-        if src == dst
-            f1 |= ifelse(w == 1, b, UInt64(0))
-            f2 |= ifelse(w == 2, b, UInt64(0))
-            f3 |= ifelse(w == 3, b, UInt64(0))
-            f4 |= ifelse(w == 4, b, UInt64(0))
-        end
-    end
-    return (f1, f2, f3, f4)
-end
-
-@inline function _pb_build_perm_fixed!(
-    p::PackedRefinementScratch{8,Bit512,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Bit512 where {I<:Unsigned}
+)::NTuple{N,UInt64} where {N,I<:Unsigned}
     perm = p.perm
     perm_word = p.cur_pos
     perm_mask = p.keys
     wb = p.word_buf
     @inbounds begin
-        for wi in 1:8
+        for wi in 1:N
             wb[wi] = UInt64(0)
         end
         for pos in 1:n
@@ -2056,7 +1538,7 @@ end
             perm_mask[src] = reinterpret(Int, b)
             src == dst && (wb[w] |= b)
         end
-        return (wb[1], wb[2], wb[3], wb[4], wb[5], wb[6], wb[7], wb[8])
+        return ntuple(i -> @inbounds(wb[i]), Val(N))
     end
 end
 
@@ -2133,31 +1615,18 @@ end
 end
 
 function _pb_is_automorphism(
-    p::PackedRefinementScratch{4,Bit256,I},
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I},
     current::Vector{Int},
     reference::Vector{Int},
     n::Int,
-)::Bool where {I<:Unsigned}
+)::Bool where {N,I<:Unsigned}
     fixed_mask = _pb_build_perm_fixed!(p, current, reference, n)
-    return _pb_is_automorphism_words(p, fixed_mask, _pb_all_mask(Bit256, n))
-end
-
-function _pb_is_automorphism(
-    p::PackedRefinementScratch{8,Bit512,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Bool where {I<:Unsigned}
-    fixed_mask = _pb_build_perm_fixed!(p, current, reference, n)
-    return _pb_is_automorphism_words(p, fixed_mask, _pb_all_mask(Bit512, n))
+    return _pb_is_automorphism_words(p, fixed_mask, _pb_all_mask(NTuple{N,UInt64}, n))
 end
 
 function _pb_leaf_compare(
-    p::PackedRefinementScratch{1,UInt64,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Int where {I<:Unsigned}
+    p::PackedRefinementScratch{N,W,I}, current::Vector{Int}, reference::Vector{Int}, n::Int
+)::Int where {N,W<:Unsigned,I<:Unsigned}
     cur_pos = p.cur_pos
     ref_pos = p.ref_pos
     @inbounds for pos in 1:n
@@ -2168,148 +1637,38 @@ function _pb_leaf_compare(
     @inbounds for i in 1:n
         rc = out_rows[current[i]]
         rr = out_rows[reference[i]]
-        cm = UInt64(0)
-        while !iszero(rc)
-            cm |= _pb_bit(UInt64, cur_pos[trailing_zeros(rc) + 1])
-            rc &= rc - UInt64(1)
+        cm = _pb_zero(W)
+        for wi in 0:(N - 1)
+            w = _pb_word(rc, wi)
+            vbase = wi * 64 + 1
+            while !iszero(w)
+                cm |= _pb_bit(W, cur_pos[trailing_zeros(w) + vbase])
+                w &= w - UInt64(1)
+            end
         end
-        rm = UInt64(0)
-        while !iszero(rr)
-            rm |= _pb_bit(UInt64, ref_pos[trailing_zeros(rr) + 1])
-            rr &= rr - UInt64(1)
-        end
-        diff = cm ⊻ rm
-        iszero(diff) && continue
-        col_bit = UInt64(1) << trailing_zeros(diff)
-        return iszero(cm & col_bit) ? -1 : 1
-    end
-    return 0
-end
-
-function _pb_leaf_compare(
-    p::PackedRefinementScratch{2,UInt128,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Int where {I<:Unsigned}
-    cur_pos = p.cur_pos
-    ref_pos = p.ref_pos
-    @inbounds for pos in 1:n
-        cur_pos[current[pos]] = pos
-        ref_pos[reference[pos]] = pos
-    end
-    out_rows = p.out_rows
-    @inbounds for i in 1:n
-        rc = out_rows[current[i]]
-        rr = out_rows[reference[i]]
-        cm = UInt128(0)
-        lo = rc % UInt64
-        while !iszero(lo)
-            cm |= _pb_bit(UInt128, cur_pos[trailing_zeros(lo) + 1])
-            lo &= lo - UInt64(1)
-        end
-        hi = (rc >> 64) % UInt64
-        while !iszero(hi)
-            cm |= _pb_bit(UInt128, cur_pos[trailing_zeros(hi) + 65])
-            hi &= hi - UInt64(1)
-        end
-        rm = UInt128(0)
-        lo2 = rr % UInt64
-        while !iszero(lo2)
-            rm |= _pb_bit(UInt128, ref_pos[trailing_zeros(lo2) + 1])
-            lo2 &= lo2 - UInt64(1)
-        end
-        hi2 = (rr >> 64) % UInt64
-        while !iszero(hi2)
-            rm |= _pb_bit(UInt128, ref_pos[trailing_zeros(hi2) + 65])
-            hi2 &= hi2 - UInt64(1)
+        rm = _pb_zero(W)
+        for wi in 0:(N - 1)
+            w = _pb_word(rr, wi)
+            vbase = wi * 64 + 1
+            while !iszero(w)
+                rm |= _pb_bit(W, ref_pos[trailing_zeros(w) + vbase])
+                w &= w - UInt64(1)
+            end
         end
         diff = cm ⊻ rm
         iszero(diff) && continue
         col = _pb_first_bit(diff)
-        return iszero(cm & _pb_bit(UInt128, col)) ? -1 : 1
+        return iszero(cm & _pb_bit(W, col)) ? -1 : 1
     end
     return 0
 end
 
 function _pb_leaf_compare(
-    p::PackedRefinementScratch{4,Bit256,I},
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I},
     current::Vector{Int},
     reference::Vector{Int},
     n::Int,
-)::Int where {I<:Unsigned}
-    cur_pos = p.cur_pos
-    ref_pos = p.ref_pos
-    @inbounds for pos in 1:n
-        cur_pos[current[pos]] = pos
-        ref_pos[reference[pos]] = pos
-    end
-    out_rows = p.out_rows
-    @inbounds for i in 1:n
-        rc = out_rows[current[i]]
-        rr = out_rows[reference[i]]
-        cm1 = UInt64(0)
-        cm2 = UInt64(0)
-        cm3 = UInt64(0)
-        cm4 = UInt64(0)
-        for wi in 0:3
-            w = rc[wi + 1]
-            vbase = wi * 64 + 1
-            while !iszero(w)
-                c0 = cur_pos[trailing_zeros(w) + vbase] - 1
-                w &= w - UInt64(1)
-                b = UInt64(1) << (c0 & 63)
-                q = c0 >> 6
-                cm1 |= ifelse(q == 0, b, UInt64(0))
-                cm2 |= ifelse(q == 1, b, UInt64(0))
-                cm3 |= ifelse(q == 2, b, UInt64(0))
-                cm4 |= ifelse(q == 3, b, UInt64(0))
-            end
-        end
-        rm1 = UInt64(0)
-        rm2 = UInt64(0)
-        rm3 = UInt64(0)
-        rm4 = UInt64(0)
-        for wi in 0:3
-            w = rr[wi + 1]
-            vbase = wi * 64 + 1
-            while !iszero(w)
-                c0 = ref_pos[trailing_zeros(w) + vbase] - 1
-                w &= w - UInt64(1)
-                b = UInt64(1) << (c0 & 63)
-                q = c0 >> 6
-                rm1 |= ifelse(q == 0, b, UInt64(0))
-                rm2 |= ifelse(q == 1, b, UInt64(0))
-                rm3 |= ifelse(q == 2, b, UInt64(0))
-                rm4 |= ifelse(q == 3, b, UInt64(0))
-            end
-        end
-        d1 = cm1 ⊻ rm1
-        if !iszero(d1)
-            return iszero(cm1 & (UInt64(1) << trailing_zeros(d1))) ? -1 : 1
-        end
-        d2 = cm2 ⊻ rm2
-        if !iszero(d2)
-            return iszero(cm2 & (UInt64(1) << trailing_zeros(d2))) ? -1 : 1
-        end
-        d3 = cm3 ⊻ rm3
-        if !iszero(d3)
-            return iszero(cm3 & (UInt64(1) << trailing_zeros(d3))) ? -1 : 1
-        end
-        d4 = cm4 ⊻ rm4
-        if !iszero(d4)
-            return iszero(cm4 & (UInt64(1) << trailing_zeros(d4))) ? -1 : 1
-        end
-    end
-    return 0
-end
-
-function _pb_leaf_compare(
-    p::PackedRefinementScratch{8,Bit512,I},
-    current::Vector{Int},
-    reference::Vector{Int},
-    n::Int,
-)::Int where {I<:Unsigned}
+)::Int where {N,I<:Unsigned}
     cur_pos = p.cur_pos
     ref_pos = p.ref_pos
     @inbounds for pos in 1:n
@@ -2322,11 +1681,11 @@ function _pb_leaf_compare(
     @inbounds for i in 1:n
         rc = out_rows[current[i]]
         rr = out_rows[reference[i]]
-        for wi in 1:8
+        for wi in 1:N
             row_cur[wi] = UInt64(0)
             row_ref[wi] = UInt64(0)
         end
-        for wi in 0:7
+        for wi in 0:(N - 1)
             w = rc[wi + 1]
             vbase = wi * 64 + 1
             while !iszero(w)
@@ -2335,7 +1694,7 @@ function _pb_leaf_compare(
                 row_cur[(c0 >> 6) + 1] |= UInt64(1) << (c0 & 63)
             end
         end
-        for wi in 0:7
+        for wi in 0:(N - 1)
             w = rr[wi + 1]
             vbase = wi * 64 + 1
             while !iszero(w)
@@ -2344,7 +1703,7 @@ function _pb_leaf_compare(
                 row_ref[(c0 >> 6) + 1] |= UInt64(1) << (c0 & 63)
             end
         end
-        for wi in 1:8
+        for wi in 1:N
             d = row_cur[wi] ⊻ row_ref[wi]
             if !iszero(d)
                 return iszero(row_cur[wi] & (UInt64(1) << trailing_zeros(d))) ? -1 : 1
@@ -2671,21 +2030,10 @@ function _pb_prepare_sparse!(
     return nothing
 end
 
-@inline function _pb_pack_bits(::Type{Bit256}, bits::Vector{UInt64}, off::Int)::Bit256
-    return @inbounds (bits[off + 1], bits[off + 2], bits[off + 3], bits[off + 4])
-end
-
-@inline function _pb_pack_bits(::Type{Bit512}, bits::Vector{UInt64}, off::Int)::Bit512
-    return @inbounds (
-        bits[off + 1],
-        bits[off + 2],
-        bits[off + 3],
-        bits[off + 4],
-        bits[off + 5],
-        bits[off + 6],
-        bits[off + 7],
-        bits[off + 8],
-    )
+@inline function _pb_pack_bits(
+    ::Type{NTuple{N,UInt64}}, bits::Vector{UInt64}, off::Int
+)::NTuple{N,UInt64} where {N}
+    return ntuple(i -> @inbounds(bits[off + i]), Val(N))
 end
 
 function _pb_prepare_sparse!(
@@ -2844,146 +2192,38 @@ function _pb_load_rows!(
 end
 
 function _pb_load_rows!(
-    p::Packed256RefinementScratch,
+    p::PackedRefinementScratch{N,NTuple{N,UInt64},I},
     offsets::Vector{Int},
     targets::Vector{Int},
     n::Int,
     directed::Bool,
-)::Nothing
-    out_rows = p.out_rows
-    in_rows = p.in_rows
-    z = _pb_zero(Bit256)
-    if directed
-        @inbounds for v in 1:n
-            in_rows[v] = z
-        end
-    else
-        @inbounds for v in 1:n
-            out_rows[v] = z
-        end
-    end
-    out_u64 = reinterpret(UInt64, out_rows)
-    in_u64 = reinterpret(UInt64, in_rows)
+)::Nothing where {N,I<:Unsigned}
+    out_u64 = reinterpret(UInt64, p.out_rows)
+    in_u64 = reinterpret(UInt64, p.in_rows)
+    fill!(view(out_u64, 1:(N * n)), UInt64(0))
+    directed && fill!(view(in_u64, 1:(N * n)), UInt64(0))
     if !directed
         @inbounds for u in 1:n
             u0 = u - 1
-            u_word = (u0 >> 6) + 1
-            u_mask = UInt64(1) << (u0 & 63)
-            idx = offsets[u]
-            hi = offsets[u + 1] - 1
-            r1 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 64 && break
-                r1 |= UInt64(1) << (v - 1)
-                u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
-                idx += 1
-            end
-            r2 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 128 && break
-                r2 |= UInt64(1) << (v - 65)
-                u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
-                idx += 1
-            end
-            r3 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 192 && break
-                r3 |= UInt64(1) << (v - 129)
-                u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
-                idx += 1
-            end
-            r4 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                r4 |= UInt64(1) << (v - 193)
-                u != v && (out_u64[(v - 1) * 4 + u_word] |= u_mask)
-                idx += 1
-            end
-            old = out_rows[u]
-            out_rows[u] = (old[1] | r1, old[2] | r2, old[3] | r3, old[4] | r4)
-        end
-    else
-        @inbounds for u in 1:n
-            u0 = u - 1
-            u_word = (u0 >> 6) + 1
-            u_mask = UInt64(1) << (u0 & 63)
-            idx = offsets[u]
-            hi = offsets[u + 1] - 1
-            r1 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 64 && break
-                r1 |= UInt64(1) << (v - 1)
-                in_u64[(v - 1) * 4 + u_word] |= u_mask
-                idx += 1
-            end
-            r2 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 128 && break
-                r2 |= UInt64(1) << (v - 65)
-                in_u64[(v - 1) * 4 + u_word] |= u_mask
-                idx += 1
-            end
-            r3 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                v > 192 && break
-                r3 |= UInt64(1) << (v - 129)
-                in_u64[(v - 1) * 4 + u_word] |= u_mask
-                idx += 1
-            end
-            r4 = UInt64(0)
-            while idx <= hi
-                v = targets[idx]
-                r4 |= UInt64(1) << (v - 193)
-                in_u64[(v - 1) * 4 + u_word] |= u_mask
-                idx += 1
-            end
-            out_rows[u] = (r1, r2, r3, r4)
-        end
-    end
-    return nothing
-end
-
-function _pb_load_rows!(
-    p::Packed512RefinementScratch,
-    offsets::Vector{Int},
-    targets::Vector{Int},
-    n::Int,
-    directed::Bool,
-)::Nothing
-    out_rows = p.out_rows
-    in_rows = p.in_rows
-    out_u64 = reinterpret(UInt64, out_rows)
-    in_u64 = reinterpret(UInt64, in_rows)
-    fill!(view(out_u64, 1:(8 * n)), UInt64(0))
-    directed && fill!(view(in_u64, 1:(8 * n)), UInt64(0))
-    if !directed
-        @inbounds for u in 1:n
-            u0 = u - 1
-            u_base = u0 * 8
+            u_base = u0 * N
             u_word = (u0 >> 6) + 1
             u_mask = UInt64(1) << (u0 & 63)
             for idx in offsets[u]:(offsets[u + 1] - 1)
                 v0 = targets[idx] - 1
                 out_u64[u_base + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
-                u0 != v0 && (out_u64[v0 * 8 + u_word] |= u_mask)
+                u0 != v0 && (out_u64[v0 * N + u_word] |= u_mask)
             end
         end
     else
         @inbounds for u in 1:n
             u0 = u - 1
-            u_base = u0 * 8
+            u_base = u0 * N
             u_word = (u0 >> 6) + 1
             u_mask = UInt64(1) << (u0 & 63)
             for idx in offsets[u]:(offsets[u + 1] - 1)
                 v0 = targets[idx] - 1
                 out_u64[u_base + (v0 >> 6) + 1] |= UInt64(1) << (v0 & 63)
-                in_u64[v0 * 8 + u_word] |= u_mask
+                in_u64[v0 * N + u_word] |= u_mask
             end
         end
     end

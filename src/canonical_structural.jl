@@ -579,24 +579,26 @@ function _canonicalize_tree_adj!(
     end
 
     # 4. Top-down iterative canonical DFS (reusing `queue` as explicit stack).
-    if save_aut
-        sub_size = ss.sub_size
-        resize!(sub_size, n)
-        @inbounds for v in 1:n
-            sub_size[v] = 1
-        end
-        @inbounds for d in max_depth:-1:1
-            lo = level_off[d + 1]
-            hi = level_off[d + 2] - 1
-            for idx in lo:hi
-                v = queue[idx]
-                sub_size[parent[v]] += sub_size[v]
+    if save_aut || need_canon
+        if save_aut
+            sub_size = ss.sub_size
+            resize!(sub_size, n)
+            @inbounds for v in 1:n
+                sub_size[v] = 1
             end
+            @inbounds for d in max_depth:-1:1
+                lo = level_off[d + 1]
+                hi = level_off[d + 2] - 1
+                for idx in lo:hi
+                    v = queue[idx]
+                    sub_size[parent[v]] += sub_size[v]
+                end
+            end
+            resize!(ss.pre_ord, n)
+            resize!(ss.pre_pos, n)
         end
-        pre_ord = ss.pre_ord
+        dst_ord = save_aut ? ss.pre_ord : (resize!(ss.ord, n); ss.ord)
         pre_pos = ss.pre_pos
-        resize!(pre_ord, n)
-        resize!(pre_pos, n)
         top = 0
         if bicentered
             top += 1
@@ -609,8 +611,8 @@ function _canonicalize_tree_adj!(
             u = queue[top]
             top -= 1
             pos += 1
-            pre_ord[pos] = u
-            pre_pos[u] = pos
+            dst_ord[pos] = u
+            save_aut && (pre_pos[u] = pos)
             c_lo = child_off[u]
             c_hi = child_off[u + 1] - 1
             for j in c_hi:-1:c_lo
@@ -618,37 +620,15 @@ function _canonicalize_tree_adj!(
                 queue[top] = children[j]
             end
         end
-        ss.last_kind = 1
-        ss.last_n = n
-        ss.tree_c1 = c1
-        ss.tree_c2 = c2
-        ss.tree_bicentered = bicentered
-        if need_canon
-            ord = ss.ord
-            resize!(ord, n)
-            copyto!(ord, 1, pre_ord, 1, n)
-        end
-    elseif need_canon
-        ord = ss.ord
-        resize!(ord, n)
-        top = 0
-        if bicentered
-            top += 1
-            @inbounds queue[top] = c2
-        end
-        top += 1
-        @inbounds queue[top] = c1
-        pos = 0
-        @inbounds while top > 0
-            u = queue[top]
-            top -= 1
-            pos += 1
-            ord[pos] = u
-            c_lo = child_off[u]
-            c_hi = child_off[u + 1] - 1
-            for j in c_hi:-1:c_lo
-                top += 1
-                queue[top] = children[j]
+        if save_aut
+            ss.last_kind = 1
+            ss.last_n = n
+            ss.tree_c1 = c1
+            ss.tree_c2 = c2
+            ss.tree_bicentered = bicentered
+            if need_canon
+                resize!(ss.ord, n)
+                copyto!(ss.ord, 1, dst_ord, 1, n)
             end
         end
     end
@@ -678,6 +658,153 @@ function _canonicalize_tree_adj!(
     return order
 end
 
+struct _IdentityVertexMap end
+@inline _map_vertex(::_IdentityVertexMap, v::Int)::Int = v
+@inline _local_vertex(::_IdentityVertexMap, v::Int)::Int = v
+
+struct _ComponentVertexMap
+    verts::Vector{Int}
+    first_v::Int
+    local_index::Vector{Int}
+end
+@inline _map_vertex(m::_ComponentVertexMap, v::Int)::Int =
+    @inbounds m.verts[m.first_v + v - 1]
+@inline _local_vertex(m::_ComponentVertexMap, v::Int)::Int = @inbounds m.local_index[v]
+
+# Unified O(n) tree/cycle detector for both connected graphs (`_IdentityVertexMap`) and
+# weak components (`_ComponentVertexMap`).
+function _try_canonicalize_structural_core!(
+    ss::StructuralScratch,
+    g::ColoredMultigraph{D},
+    colors::AbstractVector{Int},
+    sz::Int,
+    m::Int,
+    vmap::M;
+    need_canon::Bool=true,
+    save_aut::Bool=false,
+    check_single_cycle::Bool=false,
+)::Int where {D,M}
+    if !D
+        (m == sz - 1 || (sz >= 3 && m == sz)) || return -1
+    else
+        m == sz || return -1
+    end
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+    deg = ss.deg
+    resize!(deg, sz)
+    @inbounds for i in 1:sz
+        deg[i] = 0
+    end
+    if !D
+        @inbounds for i in 1:sz
+            u = _map_vertex(vmap, i)
+            for idx in offsets[u]:(offsets[u + 1] - 1)
+                mults[idx] == 1 || return -1
+                lv = _local_vertex(vmap, targets[idx])
+                i == lv && return -1
+                deg[i] += 1
+                deg[lv] += 1
+            end
+        end
+        if m == sz
+            @inbounds for i in 1:sz
+                deg[i] == 2 || return -1
+            end
+            adj_tgt = ss.adj_targets
+            resize!(adj_tgt, 2 * sz)
+            @inbounds for i in 1:sz
+                deg[i] = 0
+            end
+            @inbounds for i in 1:sz
+                u = _map_vertex(vmap, i)
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = _local_vertex(vmap, targets[idx])
+                    di = deg[i] + 1
+                    deg[i] = di
+                    adj_tgt[2 * (i - 1) + di] = lv
+                    dv = deg[lv] + 1
+                    deg[lv] = dv
+                    adj_tgt[2 * (lv - 1) + dv] = i
+                end
+            end
+            cyc = ss.cyc
+            resize!(cyc, sz)
+            prev = 0
+            cur = 1
+            @inbounds for i in 1:sz
+                check_single_cycle && i > 1 && cur == 1 && return -1
+                cyc[i] = cur
+                a = adj_tgt[2 * (cur - 1) + 1]
+                b = adj_tgt[2 * (cur - 1) + 2]
+                nxt = (a == prev) ? b : a
+                prev = cur
+                cur = nxt
+            end
+            return _canonicalize_cycle_order!(
+                ss, colors, sz, true; need_canon=need_canon, save_aut=save_aut
+            )
+        else
+            adj_off = ss.adj_offsets
+            adj_tgt = ss.adj_targets
+            resize!(adj_off, sz + 1)
+            resize!(adj_tgt, 2 * m)
+            @inbounds adj_off[1] = 1
+            @inbounds for i in 1:sz
+                adj_off[i + 1] = adj_off[i] + deg[i]
+            end
+            cursor = ss.tmp
+            resize!(cursor, sz)
+            @inbounds for i in 1:sz
+                cursor[i] = adj_off[i]
+            end
+            @inbounds for i in 1:sz
+                u = _map_vertex(vmap, i)
+                for idx in offsets[u]:(offsets[u + 1] - 1)
+                    lv = _local_vertex(vmap, targets[idx])
+                    su = cursor[i]
+                    adj_tgt[su] = lv
+                    cursor[i] = su + 1
+                    sv = cursor[lv]
+                    adj_tgt[sv] = i
+                    cursor[lv] = sv + 1
+                end
+            end
+            return _canonicalize_tree_adj!(
+                ss, colors, sz; need_canon=need_canon, save_aut=save_aut
+            )
+        end
+    else
+        adj_tgt = ss.adj_targets
+        resize!(adj_tgt, sz)
+        @inbounds for i in 1:sz
+            u = _map_vertex(vmap, i)
+            offsets[u + 1] - offsets[u] == 1 || return -1
+            idx = offsets[u]
+            mults[idx] == 1 || return -1
+            lv = _local_vertex(vmap, targets[idx])
+            i == lv && return -1
+            deg[lv] += 1
+            adj_tgt[i] = lv
+        end
+        @inbounds for i in 1:sz
+            deg[i] == 1 || return -1
+        end
+        cyc = ss.cyc
+        resize!(cyc, sz)
+        cur = 1
+        @inbounds for i in 1:sz
+            check_single_cycle && i > 1 && cur == 1 && return -1
+            cyc[i] = cur
+            cur = adj_tgt[cur]
+        end
+        return _canonicalize_cycle_order!(
+            ss, colors, sz, false; need_canon=need_canon, save_aut=save_aut
+        )
+    end
+end
+
 # Try exact O(n) tree or cycle canonicalization on a connected single-edge-color
 # `ColoredMultigraph{D}` (`n >= 2`). Returns `-1` if the graph is neither a simple tree nor
 # a simple cycle; otherwise writes `ss.ord[1:n]`, `ss.rank[1:n]` (when `need_canon=true`),
@@ -691,126 +818,18 @@ function _try_canonicalize_structural_connected!(
     save_aut::Bool=false,
 )::Int where {D}
     m = @inbounds g.offsets[n + 1] - 1
-    if !D
-        (m == n - 1 || (n >= 3 && m == n)) || return -1
-    else
-        m == n || return -1
-    end
-    offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
-    # Verify simple & loop-free while computing degrees.
-    deg = ss.deg
-    resize!(deg, n)
-    @inbounds for v in 1:n
-        deg[v] = 0
-    end
-    if !D
-        @inbounds for u in 1:n
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                mults[idx] == 1 || return -1
-                v = targets[idx]
-                u == v && return -1
-                deg[u] += 1
-                deg[v] += 1
-            end
-        end
-        if m == n
-            # Undirected simple cycle iff every vertex has degree 2.
-            @inbounds for v in 1:n
-                deg[v] == 2 || return -1
-            end
-            # Build 2-neighbor slots in `adj_targets[1:2n]` (2 slots per vertex).
-            adj_tgt = ss.adj_targets
-            resize!(adj_tgt, 2 * n)
-            @inbounds for v in 1:n
-                deg[v] = 0
-            end
-            @inbounds for u in 1:n
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    v = targets[idx]
-                    du = deg[u] + 1
-                    deg[u] = du
-                    adj_tgt[2 * (u - 1) + du] = v
-                    dv = deg[v] + 1
-                    deg[v] = dv
-                    adj_tgt[2 * (v - 1) + dv] = u
-                end
-            end
-            cyc = ss.cyc
-            resize!(cyc, n)
-            prev = 0
-            cur = 1
-            @inbounds for i in 1:n
-                i > 1 && cur == 1 && return -1
-                cyc[i] = cur
-                a = adj_tgt[2 * (cur - 1) + 1]
-                b = adj_tgt[2 * (cur - 1) + 2]
-                nxt = (a == prev) ? b : a
-                prev = cur
-                cur = nxt
-            end
-            order = _canonicalize_cycle_order!(
-                ss, g.colors, n, true; need_canon=need_canon, save_aut=save_aut
-            )
-        else
-            # Connected simple undirected graph with m == n - 1 is always a tree.
-            adj_off = ss.adj_offsets
-            adj_tgt = ss.adj_targets
-            resize!(adj_off, n + 1)
-            resize!(adj_tgt, 2 * m)
-            @inbounds adj_off[1] = 1
-            @inbounds for v in 1:n
-                adj_off[v + 1] = adj_off[v] + deg[v]
-            end
-            cursor = ss.tmp
-            resize!(cursor, n)
-            @inbounds for v in 1:n
-                cursor[v] = adj_off[v]
-            end
-            @inbounds for u in 1:n
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    v = targets[idx]
-                    su = cursor[u]
-                    adj_tgt[su] = v
-                    cursor[u] = su + 1
-                    sv = cursor[v]
-                    adj_tgt[sv] = u
-                    cursor[v] = sv + 1
-                end
-            end
-            order = _canonicalize_tree_adj!(
-                ss, g.colors, n; need_canon=need_canon, save_aut=save_aut
-            )
-            order < 0 && return -1
-        end
-    else
-        # Directed simple cycle iff every vertex has out_deg == 1 and in_deg == 1.
-        @inbounds for u in 1:n
-            offsets[u + 1] - offsets[u] == 1 || return -1
-            idx = offsets[u]
-            mults[idx] == 1 || return -1
-            v = targets[idx]
-            u == v && return -1
-            deg[v] += 1
-        end
-        @inbounds for v in 1:n
-            deg[v] == 1 || return -1
-        end
-        cyc = ss.cyc
-        resize!(cyc, n)
-        cur = 1
-        @inbounds for i in 1:n
-            i > 1 && cur == 1 && return -1
-            cyc[i] = cur
-            cur = targets[offsets[cur]]
-        end
-        order = _canonicalize_cycle_order!(
-            ss, g.colors, n, false; need_canon=need_canon, save_aut=save_aut
-        )
-    end
-
-    # Compute inverse rank in `ss.rank[1:n]`.
+    order = _try_canonicalize_structural_core!(
+        ss,
+        g,
+        g.colors,
+        n,
+        m,
+        _IdentityVertexMap();
+        need_canon=need_canon,
+        save_aut=save_aut,
+        check_single_cycle=true,
+    )
+    order < 0 && return -1
     if need_canon
         ord = ss.ord
         rank = ss.rank
@@ -837,129 +856,17 @@ function _try_canonicalize_structural_component!(
     save_aut::Bool=false,
 )::Int where {D}
     offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
     m = 0
     @inbounds for i in 1:sz
         u = comp_vertices[first_v + i - 1]
         m += offsets[u + 1] - offsets[u]
         m > sz && return -1
     end
-    if !D
-        (m == sz - 1 || (sz >= 3 && m == sz)) || return -1
-    else
-        m == sz || return -1
-    end
-    deg = ss.deg
-    resize!(deg, sz)
-    @inbounds for i in 1:sz
-        deg[i] = 0
-    end
-    if !D
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            for idx in offsets[u]:(offsets[u + 1] - 1)
-                mults[idx] == 1 || return -1
-                lv = local_index[targets[idx]]
-                i == lv && return -1
-                deg[i] += 1
-                deg[lv] += 1
-            end
-        end
-        if m == sz
-            @inbounds for i in 1:sz
-                deg[i] == 2 || return -1
-            end
-            adj_tgt = ss.adj_targets
-            resize!(adj_tgt, 2 * sz)
-            @inbounds for i in 1:sz
-                deg[i] = 0
-            end
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = local_index[targets[idx]]
-                    di = deg[i] + 1
-                    deg[i] = di
-                    adj_tgt[2 * (i - 1) + di] = lv
-                    dv = deg[lv] + 1
-                    deg[lv] = dv
-                    adj_tgt[2 * (lv - 1) + dv] = i
-                end
-            end
-            cyc = ss.cyc
-            resize!(cyc, sz)
-            prev = 0
-            cur = 1
-            @inbounds for i in 1:sz
-                cyc[i] = cur
-                a = adj_tgt[2 * (cur - 1) + 1]
-                b = adj_tgt[2 * (cur - 1) + 2]
-                nxt = (a == prev) ? b : a
-                prev = cur
-                cur = nxt
-            end
-            order = _canonicalize_cycle_order!(
-                ss, comp_colors, sz, true; need_canon=need_canon, save_aut=save_aut
-            )
-        else
-            adj_off = ss.adj_offsets
-            adj_tgt = ss.adj_targets
-            resize!(adj_off, sz + 1)
-            resize!(adj_tgt, 2 * m)
-            @inbounds adj_off[1] = 1
-            @inbounds for i in 1:sz
-                adj_off[i + 1] = adj_off[i] + deg[i]
-            end
-            cursor = ss.tmp
-            resize!(cursor, sz)
-            @inbounds for i in 1:sz
-                cursor[i] = adj_off[i]
-            end
-            @inbounds for i in 1:sz
-                u = comp_vertices[first_v + i - 1]
-                for idx in offsets[u]:(offsets[u + 1] - 1)
-                    lv = local_index[targets[idx]]
-                    su = cursor[i]
-                    adj_tgt[su] = lv
-                    cursor[i] = su + 1
-                    sv = cursor[lv]
-                    adj_tgt[sv] = i
-                    cursor[lv] = sv + 1
-                end
-            end
-            order = _canonicalize_tree_adj!(
-                ss, comp_colors, sz; need_canon=need_canon, save_aut=save_aut
-            )
-        end
-    else
-        # Directed simple cycle
-        adj_tgt = ss.adj_targets
-        resize!(adj_tgt, sz)
-        @inbounds for i in 1:sz
-            u = comp_vertices[first_v + i - 1]
-            offsets[u + 1] - offsets[u] == 1 || return -1
-            idx = offsets[u]
-            mults[idx] == 1 || return -1
-            lv = local_index[targets[idx]]
-            i == lv && return -1
-            deg[lv] += 1
-            adj_tgt[i] = lv
-        end
-        @inbounds for i in 1:sz
-            deg[i] == 1 || return -1
-        end
-        cyc = ss.cyc
-        resize!(cyc, sz)
-        cur = 1
-        @inbounds for i in 1:sz
-            cyc[i] = cur
-            cur = adj_tgt[cur]
-        end
-        order = _canonicalize_cycle_order!(
-            ss, comp_colors, sz, false; need_canon=need_canon, save_aut=save_aut
-        )
-    end
+    vmap = _ComponentVertexMap(comp_vertices, first_v, local_index)
+    order = _try_canonicalize_structural_core!(
+        ss, g, comp_colors, sz, m, vmap; need_canon=need_canon, save_aut=save_aut
+    )
+    order < 0 && return -1
 
     if need_canon
         ord = ss.ord
@@ -983,15 +890,91 @@ end
 
 # --- Zero-allocation sparse-support generator emission for trees and cycles ---
 
-struct _IdentityVertexMap end
-@inline _map_vertex(::_IdentityVertexMap, v::Int)::Int = v
-
-struct _ComponentVertexMap
-    verts::Vector{Int}
-    first_v::Int
+function _emit_tree_wreath_gens!(
+    aut::AutomorphismScratch,
+    stack::Vector{Int},
+    wtop::Int,
+    node_id::Vector{Int},
+    sub_size::Vector{Int},
+    pre_ord::Vector{Int},
+    pre_pos::Vector{Int},
+    child_off::Vector{Int},
+    children::Vector{Int},
+    vmap::M,
+)::Nothing where {M}
+    tmp_dom = aut.tmp_dom
+    tmp_img = aut.tmp_img
+    @inbounds while wtop > 0
+        u = stack[wtop]
+        wtop -= 1
+        c_lo = child_off[u]
+        c_hi = child_off[u + 1] - 1
+        j1 = c_lo
+        while j1 <= c_hi
+            v1 = children[j1]
+            id1 = node_id[v1]
+            j2 = j1
+            while j2 < c_hi && node_id[children[j2 + 1]] == id1
+                j2 += 1
+            end
+            k = j2 - j1 + 1
+            # Recurse into representative `v1` only; `S_k` conjugates its generators to the rest.
+            wtop += 1
+            stack[wtop] = v1
+            if k >= 2
+                s = sub_size[v1]
+                v2 = children[j1 + 1]
+                p1 = pre_pos[v1]
+                p2 = pre_pos[v2]
+                if s == 1
+                    a = _map_vertex(vmap, pre_ord[p1])
+                    b = _map_vertex(vmap, pre_ord[p2])
+                    _aut_push_transposition!(aut, a, b)
+                else
+                    need = 2 * s
+                    if length(tmp_dom) < need
+                        resize!(tmp_dom, need)
+                        resize!(tmp_img, need)
+                    end
+                    pos = 0
+                    for r in 0:(s - 1)
+                        a = Int32(_map_vertex(vmap, pre_ord[p1 + r]))
+                        b = Int32(_map_vertex(vmap, pre_ord[p2 + r]))
+                        pos += 1
+                        tmp_dom[pos] = a
+                        tmp_img[pos] = b
+                        pos += 1
+                        tmp_dom[pos] = b
+                        tmp_img[pos] = a
+                    end
+                    _aut_push_unsorted_gen!(aut, need)
+                end
+                if k >= 3
+                    need = k * s
+                    if length(tmp_dom) < need
+                        resize!(tmp_dom, need)
+                        resize!(tmp_img, need)
+                    end
+                    pos = 0
+                    for j in 0:(k - 1)
+                        va = children[j1 + j]
+                        vb = children[j1 + (j + 1 == k ? 0 : j + 1)]
+                        pa = pre_pos[va]
+                        pb = pre_pos[vb]
+                        for r in 0:(s - 1)
+                            pos += 1
+                            tmp_dom[pos] = Int32(_map_vertex(vmap, pre_ord[pa + r]))
+                            tmp_img[pos] = Int32(_map_vertex(vmap, pre_ord[pb + r]))
+                        end
+                    end
+                    _aut_push_unsorted_gen!(aut, need)
+                end
+            end
+            j1 = j2 + 1
+        end
+    end
+    return nothing
 end
-@inline _map_vertex(m::_ComponentVertexMap, v::Int)::Int =
-    @inbounds m.verts[m.first_v + v - 1]
 
 # Emits minimal sparse-support wreath/cycle generators from the saved state in `ss` directly
 # into `aut` without allocating on warmed calls.
@@ -1109,75 +1092,9 @@ function _emit_structural_aut!(
             end
         end
 
-        @inbounds while wtop > 0
-            u = queue[wtop]
-            wtop -= 1
-            c_lo = child_off[u]
-            c_hi = child_off[u + 1] - 1
-            j1 = c_lo
-            while j1 <= c_hi
-                v1 = children[j1]
-                id1 = node_id[v1]
-                j2 = j1
-                while j2 < c_hi && node_id[children[j2 + 1]] == id1
-                    j2 += 1
-                end
-                k = j2 - j1 + 1
-                # Recurse into representative `v1` only; `S_k` conjugates its generators to the rest.
-                wtop += 1
-                queue[wtop] = v1
-                if k >= 2
-                    s = sub_size[v1]
-                    v2 = children[j1 + 1]
-                    p1 = pre_pos[v1]
-                    p2 = pre_pos[v2]
-                    if s == 1
-                        a = _map_vertex(vmap, pre_ord[p1])
-                        b = _map_vertex(vmap, pre_ord[p2])
-                        _aut_push_transposition!(aut, a, b)
-                    else
-                        need = 2 * s
-                        if length(tmp_dom) < need
-                            resize!(tmp_dom, need)
-                            resize!(tmp_img, need)
-                        end
-                        pos = 0
-                        for r in 0:(s - 1)
-                            a = Int32(_map_vertex(vmap, pre_ord[p1 + r]))
-                            b = Int32(_map_vertex(vmap, pre_ord[p2 + r]))
-                            pos += 1
-                            tmp_dom[pos] = a
-                            tmp_img[pos] = b
-                            pos += 1
-                            tmp_dom[pos] = b
-                            tmp_img[pos] = a
-                        end
-                        _aut_push_unsorted_gen!(aut, need)
-                    end
-                    if k >= 3
-                        need = k * s
-                        if length(tmp_dom) < need
-                            resize!(tmp_dom, need)
-                            resize!(tmp_img, need)
-                        end
-                        pos = 0
-                        for j in 0:(k - 1)
-                            va = children[j1 + j]
-                            vb = children[j1 + (j + 1 == k ? 0 : j + 1)]
-                            pa = pre_pos[va]
-                            pb = pre_pos[vb]
-                            for r in 0:(s - 1)
-                                pos += 1
-                                tmp_dom[pos] = Int32(_map_vertex(vmap, pre_ord[pa + r]))
-                                tmp_img[pos] = Int32(_map_vertex(vmap, pre_ord[pb + r]))
-                            end
-                        end
-                        _aut_push_unsorted_gen!(aut, need)
-                    end
-                end
-                j1 = j2 + 1
-            end
-        end
+        _emit_tree_wreath_gens!(
+            aut, queue, wtop, node_id, sub_size, pre_ord, pre_pos, child_off, children, vmap
+        )
     end
     return nothing
 end
@@ -1191,7 +1108,7 @@ end
 @inline function _emit_structural_component_aut!(
     ss::StructuralScratch, aut::AutomorphismScratch, verts::Vector{Int}, first_v::Int
 )::Nothing
-    return _emit_structural_aut!(ss, aut, _ComponentVertexMap(verts, first_v))
+    return _emit_structural_aut!(ss, aut, _ComponentVertexMap(verts, first_v, ss.tmp))
 end
 
 # --- Exact O(n + m) 2-core degree-1 tree appendage peeling ---
@@ -1761,75 +1678,19 @@ function _twocore_lift_aut!(
         k_orbits[i] == i || continue
         r = core_verts[i]
         sub_size[r] > 1 || continue
-        wtop = 1
         stack[1] = r
-        while wtop > 0
-            u = stack[wtop]
-            wtop -= 1
-            c_lo = child_off[u]
-            c_hi = child_off[u + 1] - 1
-            j1 = c_lo
-            while j1 <= c_hi
-                v1 = children[j1]
-                id1 = node_id[v1]
-                j2 = j1
-                while j2 < c_hi && node_id[children[j2 + 1]] == id1
-                    j2 += 1
-                end
-                k = j2 - j1 + 1
-                # Recurse into representative `v1` only; S_k conjugates it to siblings.
-                wtop += 1
-                stack[wtop] = v1
-                if k >= 2
-                    s = sub_size[v1]
-                    v2 = children[j1 + 1]
-                    p1 = pre_pos[v1]
-                    p2 = pre_pos[v2]
-                    if s == 1
-                        _aut_push_transposition!(aut, pre_ord[p1], pre_ord[p2])
-                    else
-                        need = 2 * s
-                        if length(aut.tmp_dom) < need
-                            resize!(aut.tmp_dom, need)
-                            resize!(aut.tmp_img, need)
-                        end
-                        pos = 0
-                        for t in 0:(s - 1)
-                            a = Int32(pre_ord[p1 + t])
-                            b = Int32(pre_ord[p2 + t])
-                            pos += 1
-                            aut.tmp_dom[pos] = a
-                            aut.tmp_img[pos] = b
-                            pos += 1
-                            aut.tmp_dom[pos] = b
-                            aut.tmp_img[pos] = a
-                        end
-                        _aut_push_unsorted_gen!(aut, need)
-                    end
-                    if k >= 3
-                        need = k * s
-                        if length(aut.tmp_dom) < need
-                            resize!(aut.tmp_dom, need)
-                            resize!(aut.tmp_img, need)
-                        end
-                        pos = 0
-                        for j in 0:(k - 1)
-                            va = children[j1 + j]
-                            vb = children[j1 + (j + 1 == k ? 0 : j + 1)]
-                            pa = pre_pos[va]
-                            pb = pre_pos[vb]
-                            for t in 0:(s - 1)
-                                pos += 1
-                                aut.tmp_dom[pos] = Int32(pre_ord[pa + t])
-                                aut.tmp_img[pos] = Int32(pre_ord[pb + t])
-                            end
-                        end
-                        _aut_push_unsorted_gen!(aut, need)
-                    end
-                end
-                j1 = j2 + 1
-            end
-        end
+        _emit_tree_wreath_gens!(
+            aut,
+            stack,
+            1,
+            node_id,
+            sub_size,
+            pre_ord,
+            pre_pos,
+            child_off,
+            children,
+            _IdentityVertexMap(),
+        )
     end
 
     _aut_compute_orbits!(aut, n)
