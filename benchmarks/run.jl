@@ -4,18 +4,48 @@
 #
 # Pull requests, the main tracker, and `make benchmark` all run this script with the same
 # flags:
-#     julia --project=benchmarks --threads=2 --gcthreads=1 benchmarks/run.jl [output.json]
+#     julia --project=benchmarks --threads=2 --gcthreads=1 benchmarks/run.jl [--filter=names.txt] [output.json]
 #
 # The suite is loaded from the active project directory (`dirname(Base.active_project())`),
-# so a PR comparison runs `base`'s own suite through `head`'s runner. Without an argument,
-# entries are saved under `benchmarks/results/` and compared against the previous run.
+# so a PR comparison runs `base`'s own suite through `head`'s runner. Without an output
+# path, entries are saved under `benchmarks/results/` and compared against the previous run.
 
-using BenchmarkTools: BenchmarkTools, allocs, gctime, leaves, median, memory
+using BenchmarkTools: BenchmarkGroup, BenchmarkTools, allocs, gctime, leaves, median, memory
 using Dates: format, now
 using JSON: JSON
 
 const SUITE_DIRECTORY = dirname(Base.active_project())
 include(joinpath(@__DIR__, "compare.jl"))
+
+function _parse_run_args(args::Vector{String})
+    filter_path = nothing
+    output_path = nothing
+    for arg in args
+        if startswith(arg, "--filter=")
+            filter_path = String(split(arg, '='; limit=2)[2])
+        elseif output_path === nothing
+            output_path = arg
+        else
+            throw(ArgumentError("Unexpected argument: $arg"))
+        end
+    end
+    return filter_path, output_path
+end
+
+function _filter_suite!(
+    group::BenchmarkGroup, allowed::Set{String}, prefix::String=""
+)::Bool
+    for key in collect(keys(group))
+        name = isempty(prefix) ? string(key) : string(prefix, "/", key)
+        val = group[key]
+        if val isa BenchmarkGroup
+            _filter_suite!(val, allowed, name) || delete!(group, key)
+        elseif !(name in allowed)
+            delete!(group, key)
+        end
+    end
+    return !isempty(group)
+end
 
 function benchmark_entries(estimates)
     cpu = Sys.cpu_info()[1].model
@@ -30,16 +60,34 @@ function benchmark_entries(estimates)
     end
 end
 
+filter_path, output_path = _parse_run_args(copy(ARGS))
+allowed_names = if filter_path !== nothing
+    Set{String}(strip(line) for line in eachline(filter_path) if !isempty(strip(line)))
+else
+    nothing
+end
+
 estimates = if isfile(joinpath(SUITE_DIRECTORY, "benchmarks.jl"))
     include(joinpath(SUITE_DIRECTORY, "benchmarks.jl"))
-    BenchmarkTools.tune!(SUITE)
-    median(BenchmarkTools.run(SUITE; verbose=false))
+    if allowed_names !== nothing
+        _filter_suite!(SUITE, allowed_names)
+    end
+    if isempty(SUITE)
+        BenchmarkGroup()
+    else
+        BenchmarkTools.tune!(SUITE)
+        median(BenchmarkTools.run(SUITE; verbose=false))
+    end
 else
     # Older base revisions define and execute SUITE inside runbenchmarks.jl.
     include(joinpath(SUITE_DIRECTORY, "runbenchmarks.jl"))
     median(results)
 end
+
 entries = benchmark_entries(estimates)
+if allowed_names !== nothing
+    entries = filter(e -> e["name"] in allowed_names, entries)
+end
 
 const RESULTS = joinpath(@__DIR__, "results")
 
@@ -54,7 +102,7 @@ function previous_entries()
     return isempty(files) ? Dict{String,Any}() : read_entries(last(files))
 end
 
-if isempty(ARGS)
+if output_path === nothing
     previous = previous_entries()
     commit = readchomp(Cmd(`git rev-parse --short HEAD`; dir=SUITE_DIRECTORY))
     mkpath(RESULTS)
@@ -66,7 +114,7 @@ if isempty(ARGS)
         comparison(previous, Dict{String,Any}(entry["name"] => entry for entry in entries))
     )
 else
-    write(ARGS[1], JSON.json(entries))
+    write(output_path, JSON.json(entries))
     print(
         comparison(
             Dict{String,Any}(),
