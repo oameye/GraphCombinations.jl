@@ -108,7 +108,7 @@ function enumerate_clusters(num_sub::Int, bonds, max_size::Int)
     graphs, counts, class_of = ColoredGraph[], Int[], Dict{UInt128,Int}()
     local_id = zeros(Int, length(adj))
     function dfs!(root, seen, selected, untried, popped)
-        pmark = length(popped)
+        popped_mark = length(popped)
         while !isempty(untried)
             v = pop!(untried)
             push!(popped, v)
@@ -116,7 +116,7 @@ function enumerate_clusters(num_sub::Int, bonds, max_size::Int)
             local_id[v] = length(selected)
             record_cluster!(ws, builder, adj, selected, local_id, graphs, counts, class_of)
             if length(selected) < max_size
-                umark = length(untried)
+                untried_mark = length(untried)
                 for (w, _) in adj[v]
                     if w > root && !seen[w]
                         seen[w] = true
@@ -124,13 +124,13 @@ function enumerate_clusters(num_sub::Int, bonds, max_size::Int)
                     end
                 end
                 dfs!(root, seen, selected, untried, popped)
-                while length(untried) > umark
+                while length(untried) > untried_mark
                     seen[pop!(untried)] = false
                 end
             end
             local_id[pop!(selected)] = 0
         end
-        while length(popped) > pmark
+        while length(popped) > popped_mark
             push!(untried, pop!(popped))
         end
     end
