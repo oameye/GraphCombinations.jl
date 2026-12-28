@@ -531,12 +531,20 @@ function _CCPWorkspace64(n::Int)
     canon_ws = CanonicalizationWorkspace()
     _reserve!(canon_ws, cap)
     _ensure_packed64!(canon_ws.kernels[1])
-    forbid_levels = [zeros(UInt64, cap) for _ in 1:cap]
-    twin_tail_levels = [zeros(UInt64, cap) for _ in 1:cap]
-    twin_class_masks = [UInt64[] for _ in 1:cap]
-    twin_prefix_offsets = [Int[] for _ in 1:cap]
-    twin_prefix_table = [UInt64[] for _ in 1:cap]
-    quotient_gens_levels = [Vector{Vector{Int}}() for _ in 1:cap]
+    forbid_levels = Vector{Vector{UInt64}}(undef, cap)
+    twin_tail_levels = Vector{Vector{UInt64}}(undef, cap)
+    twin_class_masks = Vector{Vector{UInt64}}(undef, cap)
+    twin_prefix_offsets = Vector{Vector{Int}}(undef, cap)
+    twin_prefix_table = Vector{Vector{UInt64}}(undef, cap)
+    quotient_gens_levels = Vector{Vector{Vector{Int}}}(undef, cap)
+    @inbounds for i in 1:cap
+        forbid_levels[i] = zeros(UInt64, cap)
+        twin_tail_levels[i] = zeros(UInt64, cap)
+        twin_class_masks[i] = UInt64[]
+        twin_prefix_offsets[i] = Int[]
+        twin_prefix_table[i] = UInt64[]
+        quotient_gens_levels[i] = Vector{Vector{Int}}()
+    end
     return _CCPWorkspace64(
         canon_ws,
         zeros(UInt64, cap),
@@ -1541,8 +1549,17 @@ function _colored_graph_from_adj_gen(
             end
         end
         hi = pos - 1
-        if hi > offsets[u]
-            sort!(view(targets, offsets[u]:hi))
+        lo = offsets[u]
+        if hi > lo
+            for i in (lo + 1):hi
+                x = targets[i]
+                j = i - 1
+                while j >= lo && targets[j] > x
+                    targets[j + 1] = targets[j]
+                    j -= 1
+                end
+                targets[j + 1] = x
+            end
         end
     end
     @inbounds offsets[n + 1] = pos

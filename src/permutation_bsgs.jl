@@ -1129,7 +1129,20 @@ function _builder_build_h_orbit_tree!(
         end
     end
     if length(s_lvl) > 1
-        sort!(s_lvl; by=g -> @inbounds(goff[Int(g) + 1] - goff[Int(g)]))
+        @inbounds for i in 2:length(s_lvl)
+            gi = s_lvl[i]
+            si = goff[Int(gi) + 1] - goff[Int(gi)]
+            j = i - 1
+            while j >= 1
+                gj = s_lvl[j]
+                if goff[Int(gj) + 1] - goff[Int(gj)] <= si
+                    break
+                end
+                s_lvl[j + 1] = gj
+                j -= 1
+            end
+            s_lvl[j + 1] = gi
+        end
     end
 
     # Map each point to its base index (if in `base[(lvl+1):L]`), 0 otherwise.

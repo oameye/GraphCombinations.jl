@@ -32,7 +32,7 @@ end
 
 # Cache-friendly layer-by-layer application of `word_ids[1:wlen]` to `h[1:n]`:
 # streams sequentially through `h[1:n]` and indexes one L1-resident perm row per step.
-@inline function _ss_apply_word_to_perm!(
+function _ss_apply_word_to_perm!(
     h::Vector{Int32},
     perms::Vector{Int32},
     inv_perms::Vector{Int32},
@@ -561,6 +561,67 @@ function _ss_mark_dead_orbit!(
     return nothing
 end
 
+@noinline function _ss_walk_leaf_init!(ss::DirectedSchreierSimsScratch, n::Int)::Nothing
+    length(ss.walk_leaf_hash) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_hash, _SS_LEAF_SLOTS)
+    length(ss.walk_leaf_d0) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_d0, _SS_LEAF_SLOTS)
+    length(ss.walk_leaf_ref) < n && resize!(ss.walk_leaf_ref, n)
+    needed = _SS_LEAF_SLOTS * n
+    length(ss.walk_leaf_inv) < needed && resize!(ss.walk_leaf_inv, needed)
+    hashes = ss.walk_leaf_hash
+    @inbounds for i in 1:_SS_LEAF_SLOTS
+        hashes[i] = UInt64(0)
+    end
+    ss.walk_leaf_stride = n
+    ss.walk_leaf_ready = true
+    return nothing
+end
+
+@noinline function _ss_walk_leaf_store!(
+    ss::DirectedSchreierSimsScratch,
+    slot::Int,
+    lh::UInt64,
+    d0::Int,
+    c_inv::Vector{Int},
+    n::Int,
+)::Nothing
+    off = (slot - 1) * ss.walk_leaf_stride
+    @inbounds begin
+        ss.walk_leaf_hash[slot] = lh
+        ss.walk_leaf_d0[slot] = Int32(d0)
+        invs = ss.walk_leaf_inv
+        for pos in 1:n
+            invs[off + pos] = Int32(c_inv[pos])
+        end
+    end
+    return nothing
+end
+
+@noinline function _ss_accept_automorphism!(
+    ss::DirectedSchreierSimsScratch,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    L::Int,
+    d_start::Int,
+    ref::Vector{Int},
+)::Bool
+    h = ss.sift_perm
+    c_inv = workspace.inverse_mapping
+    @inbounds for pos in 1:n
+        h[ref[pos]] = Int32(c_inv[pos])
+    end
+    added = _ss_sift_perm_and_add!(
+        ss, workspace.first_path, workspace.target_offsets, n, L, h, d_start
+    )
+    if added > 0
+        _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
+        _ss_schreier_closure!(
+            ss, workspace.first_path, workspace.target_offsets, n, L, L <= 10 ? 80 : 48
+        )
+        return true
+    end
+    return false
+end
+
 # Birthday-paradox open-addressed hash table of non-automorphic walk leaves: when two walks
 # land on isomorphic leaves with the same hash, their map `h[stored_inv[pos]] = cur_inv[pos]`
 # is a verified automorphism fixing `first_path[1:(min(d0, stored_d0) - 1)]`.
@@ -572,26 +633,10 @@ function _ss_walk_leaf_match_or_store!(
     n::Int,
     L::Int,
     d0::Int,
-    first_path::Vector{Int},
-    t_offsets::Vector{Int},
-    h::Vector{Int32},
 )::Bool where {R,G}
     lh = _directed_leaf_hash(refine!, workspace, graph)
     iszero(lh) && return false
-    if !ss.walk_leaf_ready
-        length(ss.walk_leaf_hash) < _SS_LEAF_SLOTS &&
-            resize!(ss.walk_leaf_hash, _SS_LEAF_SLOTS)
-        length(ss.walk_leaf_d0) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_d0, _SS_LEAF_SLOTS)
-        length(ss.walk_leaf_ref) < n && resize!(ss.walk_leaf_ref, n)
-        needed = _SS_LEAF_SLOTS * n
-        length(ss.walk_leaf_inv) < needed && resize!(ss.walk_leaf_inv, needed)
-        hashes = ss.walk_leaf_hash
-        @inbounds for i in 1:_SS_LEAF_SLOTS
-            hashes[i] = UInt64(0)
-        end
-        ss.walk_leaf_stride = n
-        ss.walk_leaf_ready = true
-    end
+    ss.walk_leaf_ready || _ss_walk_leaf_init!(ss, n)
     stride = ss.walk_leaf_stride
     hashes = ss.walk_leaf_hash
     d0s = ss.walk_leaf_d0
@@ -603,12 +648,7 @@ function _ss_walk_leaf_match_or_store!(
         slot = ((slot0 + probe) & (_SS_LEAF_SLOTS - 1)) + 1
         sh = hashes[slot]
         if iszero(sh)
-            hashes[slot] = lh
-            d0s[slot] = Int32(d0)
-            off = (slot - 1) * stride
-            for pos in 1:n
-                invs[off + pos] = Int32(c_inv[pos])
-            end
+            _ss_walk_leaf_store!(ss, slot, lh, d0, c_inv, n)
             return false
         elseif sh == lh
             off = (slot - 1) * stride
@@ -616,41 +656,113 @@ function _ss_walk_leaf_match_or_store!(
                 ref[pos] = Int(invs[off + pos])
             end
             if _directed_walk_is_automorphism(refine!, workspace, graph, n, ref)
-                for pos in 1:n
-                    h[ref[pos]] = Int32(c_inv[pos])
-                end
-                d_start = min(d0, Int(d0s[slot]))
-                added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d_start)
-                if added > 0
-                    _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
-                    _ss_schreier_closure!(
-                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
-                    )
-                    return true
-                end
-                return false
+                return _ss_accept_automorphism!(
+                    ss, workspace, n, L, min(d0, Int(d0s[slot])), ref
+                )
             end
         end
     end
-    slot = slot0 + 1
-    off = (slot - 1) * stride
-    @inbounds begin
-        hashes[slot] = lh
-        d0s[slot] = Int32(d0)
-        for pos in 1:n
-            invs[off + pos] = Int32(c_inv[pos])
-        end
-    end
+    _ss_walk_leaf_store!(ss, slot0 + 1, lh, d0, c_inv, n)
     return false
 end
 
-# Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
-# keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
-function _directed_run_schreier_sims!(
-    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
-)::Int where {R,G}
-    L = depth - 1
-    n = graph.num_vertices
+@noinline function _ss_pick_walk_target!(
+    ss::DirectedSchreierSimsScratch,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    L::Int,
+    d0::Int,
+    bottom_up::Bool,
+)::Tuple{Int,Int,Int}
+    t_offsets = workspace.target_offsets
+    t_members = workspace.target_members
+    found_d0 = false
+    @inbounds for step in 0:(L - 1)
+        cand_d = bottom_up ? mod1(d0 - step, L) : mod1(d0 + step, L)
+        Int(ss.orbit_len[cand_d]) < ss.target_sizes[cand_d] || continue
+        off = (cand_d - 1) * n
+        base = t_offsets[cand_d]
+        ts = ss.target_sizes[cand_d]
+        has_live = false
+        for idx in 1:ts
+            iszero(ss.dead[base + idx]) || continue
+            if iszero(ss.schreier_gen[off + t_members[base + idx]])
+                has_live = true
+                break
+            end
+        end
+        if has_live
+            d0 = cand_d
+            found_d0 = true
+            break
+        end
+    end
+    found_d0 || return (0, 0, 0)
+
+    off0 = (d0 - 1) * n
+    base0 = t_offsets[d0]
+    ts0 = ss.target_sizes[d0]
+    live_count = 0
+    @inbounds for idx in 1:ts0
+        if iszero(ss.dead[base0 + idx]) &&
+            iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
+            live_count += 1
+        end
+    end
+    iszero(live_count) && return (0, 0, 0)
+    pick_k = Int(mod(_ss_rand!(ss), UInt64(live_count))) + 1
+    seen_live = 0
+    @inbounds for idx in 1:ts0
+        if iszero(ss.dead[base0 + idx]) &&
+            iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
+            seen_live += 1
+            if seen_live == pick_k
+                return (d0, t_members[base0 + idx], idx)
+            end
+        end
+    end
+    return (0, 0, 0)
+end
+
+@noinline function _ss_post_walk!(
+    ss::DirectedSchreierSimsScratch,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    L::Int,
+    d0::Int,
+    w0::Int,
+    w0_idx::Int,
+    found_new::Bool,
+    consecutive_fails::Int,
+    bottom_up::Bool,
+)::Tuple{Bool,Int,Int}
+    if found_new
+        @inbounds for d in L:-1:1
+            if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+                return (false, 0, d0)
+            end
+        end
+        return (true, 0, d0)
+    end
+    all_below_sat = true
+    @inbounds for d in (d0 + 1):L
+        if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+            all_below_sat = false
+            break
+        end
+    end
+    if all_below_sat
+        base0 = @inbounds workspace.target_offsets[d0]
+        ts0 = @inbounds ss.target_sizes[d0]
+        _ss_mark_dead_orbit!(ss, n, L, d0, w0, w0_idx, base0, ts0, workspace.target_members)
+    end
+    next_d0 = bottom_up ? mod1(d0 - 1, L) : mod1(d0 + 1, L)
+    return (false, consecutive_fails + 1, next_d0)
+end
+
+@noinline function _ss_init_from_first_leaf!(
+    workspace::DirectedCanonicalizationWorkspace, n::Int, L::Int, depth::Int
+)::DirectedSchreierSimsScratch
     total_targets = @inbounds workspace.target_offsets[depth]
     ss = if isempty(workspace.schreier_sims)
         s = DirectedSchreierSimsScratch()
@@ -660,7 +772,6 @@ function _directed_run_schreier_sims!(
         @inbounds workspace.schreier_sims[1]
     end
     _ss_prepare!(ss, n, L, total_targets)
-
     @inbounds for d in 1:L
         ts = workspace.target_offsets[d + 1] - workspace.target_offsets[d]
         ss.target_starts[d] = workspace.first_target_starts[d]
@@ -671,6 +782,46 @@ function _directed_run_schreier_sims!(
         ss.orbit_pts[workspace.target_offsets[d] + 1] = Int32(b)
         ss.orbit_len[d] = Int32(1)
     end
+    return ss
+end
+
+@noinline function _ss_finalize_order!(
+    ss::DirectedSchreierSimsScratch,
+    workspace::DirectedCanonicalizationWorkspace,
+    n::Int,
+    L::Int,
+)::Int
+    d_max = 0
+    @inbounds for d in L:-1:1
+        if Int(ss.orbit_len[d]) < ss.target_sizes[d]
+            d_max = d
+            break
+        end
+    end
+    @inbounds for d in (d_max + 1):L
+        orbit_size = ss.target_sizes[d]
+        workspace.order_factors[d] = orbit_size
+        order, overflowed = Base.mul_with_overflow(workspace.automorphism_order, orbit_size)
+        workspace.automorphism_order = order
+        workspace.order_overflowed |= overflowed
+    end
+    if iszero(d_max) && workspace.recording
+        while ss.unioned_above > 1
+            ss.unioned_above -= 1
+            _ss_union_level_orbits!(ss, workspace, n, ss.unioned_above)
+        end
+    end
+    return d_max
+end
+
+# Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
+# keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
+function _directed_run_schreier_sims!(
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
+)::Int where {R,G}
+    L = depth - 1
+    n = graph.num_vertices
+    ss = _ss_init_from_first_leaf!(workspace, n, L, depth)
 
     h = ss.sift_perm
     if !workspace.known_twin_free
@@ -707,55 +858,9 @@ function _directed_run_schreier_sims!(
     t_members = workspace.target_members
 
     while total_walks < max_walks && consecutive_fails < max_fails
-        found_d0 = false
-        @inbounds for step in 0:(L - 1)
-            cand_d = bottom_up ? mod1(d0 - step, L) : mod1(d0 + step, L)
-            Int(ss.orbit_len[cand_d]) < ss.target_sizes[cand_d] || continue
-            off = (cand_d - 1) * n
-            base = t_offsets[cand_d]
-            ts = ss.target_sizes[cand_d]
-            has_live = false
-            for idx in 1:ts
-                iszero(ss.dead[base + idx]) || continue
-                if iszero(ss.schreier_gen[off + t_members[base + idx]])
-                    has_live = true
-                    break
-                end
-            end
-            if has_live
-                d0 = cand_d
-                found_d0 = true
-                break
-            end
-        end
-        found_d0 || break
-
-        off0 = (d0 - 1) * n
-        base0 = t_offsets[d0]
-        ts0 = ss.target_sizes[d0]
-        live_count = 0
-        @inbounds for idx in 1:ts0
-            if iszero(ss.dead[base0 + idx]) &&
-                iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
-                live_count += 1
-            end
-        end
-        iszero(live_count) && break
-        pick_k = Int(mod(_ss_rand!(ss), UInt64(live_count))) + 1
-        w0 = 0
-        w0_idx = 0
-        seen_live = 0
-        @inbounds for idx in 1:ts0
-            if iszero(ss.dead[base0 + idx]) &&
-                iszero(ss.schreier_gen[off0 + t_members[base0 + idx]])
-                seen_live += 1
-                if seen_live == pick_k
-                    w0 = t_members[base0 + idx]
-                    w0_idx = idx
-                    break
-                end
-            end
-        end
+        d0, w0, w0_idx = _ss_pick_walk_target!(ss, workspace, n, L, d0, bottom_up)
+        iszero(d0) && break
+        base0 = @inbounds t_offsets[d0]
 
         total_walks += 1
 
@@ -826,77 +931,26 @@ function _directed_run_schreier_sims!(
             if same_code_leaf && _directed_walk_is_automorphism(
                 refine!, workspace, graph, n, workspace.first_inverse_mapping
             )
-                f_inv = workspace.first_inverse_mapping
-                c_inv = workspace.inverse_mapping
-                @inbounds for pos in 1:n
-                    h[f_inv[pos]] = Int32(c_inv[pos])
-                end
-                added = _ss_sift_perm_and_add!(ss, first_path, t_offsets, n, L, h, d0)
-                if added > 0
-                    _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
-                    found_new = true
-                    _ss_schreier_closure!(
-                        ss, first_path, t_offsets, n, L, L <= 10 ? 80 : 48
-                    )
-                end
+                found_new = _ss_accept_automorphism!(
+                    ss, workspace, n, L, d0, workspace.first_inverse_mapping
+                )
             else
                 found_new = _ss_walk_leaf_match_or_store!(
-                    ss, refine!, workspace, graph, n, L, d0, first_path, t_offsets, h
+                    ss, refine!, workspace, graph, n, L, d0
                 )
             end
         end
 
         reached > d0 && _directed_restore_parent!(refine!, workspace, d0 + 1)
 
-        if found_new
-            consecutive_fails = 0
-            all_sat = true
-            @inbounds for d in L:-1:1
-                if Int(ss.orbit_len[d]) < ss.target_sizes[d]
-                    all_sat = false
-                    break
-                end
-            end
-            all_sat && break
-        else
-            all_below_sat = true
-            @inbounds for d in (d0 + 1):L
-                if Int(ss.orbit_len[d]) < ss.target_sizes[d]
-                    all_below_sat = false
-                    break
-                end
-            end
-            if all_below_sat
-                _ss_mark_dead_orbit!(ss, n, L, d0, w0, w0_idx, base0, ts0, t_members)
-            end
-            consecutive_fails += 1
-            d0 = bottom_up ? mod1(d0 - 1, L) : mod1(d0 + 1, L)
-        end
+        all_sat, consecutive_fails, d0 = _ss_post_walk!(
+            ss, workspace, n, L, d0, w0, w0_idx, found_new, consecutive_fails, bottom_up
+        )
+        all_sat && break
     end
 
-    d_max = 0
-    @inbounds for d in L:-1:1
-        if Int(ss.orbit_len[d]) < ss.target_sizes[d]
-            d_max = d
-            break
-        end
-    end
-
-    @inbounds for d in (d_max + 1):L
-        orbit_size = ss.target_sizes[d]
-        workspace.order_factors[d] = orbit_size
-        order, overflowed = Base.mul_with_overflow(workspace.automorphism_order, orbit_size)
-        workspace.automorphism_order = order
-        workspace.order_overflowed |= overflowed
-    end
-
+    d_max = _ss_finalize_order!(ss, workspace, n, L)
     if iszero(d_max)
-        if workspace.recording
-            while ss.unioned_above > 1
-                ss.unioned_above -= 1
-                _ss_union_level_orbits!(ss, workspace, n, ss.unioned_above)
-            end
-        end
         workspace.ss_active = true
         workspace.ss_unwinding = true
         workspace.ss_unwind_to = 0

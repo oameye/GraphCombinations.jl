@@ -424,8 +424,8 @@ function PackedRefinementScratch{N,W,I}(capacity::Integer) where {N,W,I<:Unsigne
     end
     init_depth = N == 1 ? cap + 2 : min(cap + 2, 16)
     return PackedRefinementScratch{N,W,I}(
-        fill(z, cap),
-        fill(z, cap),
+        _alloc_fill(z, cap),
+        _alloc_fill(z, cap),
         true,
         0,
         0,
@@ -436,28 +436,28 @@ function PackedRefinementScratch{N,W,I}(capacity::Integer) where {N,W,I<:Unsigne
         z,
         z,
         z,
-        fill(z, cap),
-        zeros(I, cap),
-        fill(z, init_depth),
-        fill(z, init_depth),
-        fill(z, init_depth),
-        zeros(Int, init_depth),
-        zeros(Int, init_depth),
-        zeros(I, cap * init_depth),
-        zeros(I, cap),
-        fill(z, cap),
+        _alloc_fill(z, cap),
+        _alloc_zeros(I, cap),
+        _alloc_fill(z, init_depth),
+        _alloc_fill(z, init_depth),
+        _alloc_fill(z, init_depth),
+        _alloc_zeros(Int, init_depth),
+        _alloc_zeros(Int, init_depth),
+        _alloc_zeros(I, cap * init_depth),
+        _alloc_zeros(I, cap),
+        _alloc_fill(z, cap),
         0,
         0,
-        zeros(Int, cap),
-        zeros(Int, cap),
-        fill(z, cap),
-        fill(z, cap + 1),
-        zeros(Int, cap),
-        zeros(Int, cap),
-        zeros(Int, cap),
-        N == 8 ? zeros(UInt64, 8) : UInt64[],
-        N == 8 ? zeros(UInt64, 8) : UInt64[],
-        N == 8 ? zeros(UInt64, 8) : UInt64[],
+        _alloc_zeros(Int, cap),
+        _alloc_zeros(Int, cap),
+        _alloc_fill(z, cap),
+        _alloc_fill(z, cap + 1),
+        _alloc_zeros(Int, cap),
+        _alloc_zeros(Int, cap),
+        _alloc_zeros(Int, cap),
+        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
+        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
+        N == 8 ? _alloc_zeros(UInt64, 8) : UInt64[],
         0,
         0,
     )
@@ -670,7 +670,7 @@ end
     end
 end
 
-@inline function _pb_filter_key(
+@noinline function _pb_filter_key(
     p::PackedRefinementScratch{1,UInt64,I}, mask::UInt64, target_key::Int
 )::UInt64 where {I<:Unsigned}
     keys = p.keys
@@ -683,7 +683,7 @@ end
     return low
 end
 
-@inline function _pb_filter_key(
+@noinline function _pb_filter_key(
     p::PackedRefinementScratch{2,UInt128,I}, mask::UInt128, target_key::Int
 )::UInt128 where {I<:Unsigned}
     keys = p.keys
@@ -703,7 +703,7 @@ end
     return low
 end
 
-@inline function _pb_filter_key(
+@noinline function _pb_filter_key(
     p::PackedRefinementScratch{4,Bit256,I}, mask::Bit256, target_key::Int
 )::Bit256 where {I<:Unsigned}
     keys = p.keys
@@ -735,7 +735,7 @@ end
     return (l1, l2, l3, l4)
 end
 
-@inline function _pb_filter_key(
+@noinline function _pb_filter_key(
     p::PackedRefinementScratch{8,Bit512,I}, mask::Bit512, target_key::Int
 )::Bit512 where {I<:Unsigned}
     keys = p.keys
@@ -893,7 +893,7 @@ function _pb_split_singleton_sym!(
     return new_cells
 end
 
-@inline function _pb_split_cell_dir!(
+@noinline function _pb_split_cell_dir!(
     p::PackedRefinementScratch{N,W,I}, start::Int, to_v::W, from_v::W
 )::Int where {N,W,I<:Unsigned}
     cell = @inbounds p.start_masks[start]
@@ -967,58 +967,18 @@ function _pb_split_singleton_dir!(
     return new_cells
 end
 
-@inline function _pb_split_cell_multi!(
-    p::PackedRefinementScratch{N,W,I}, start::Int, splitter::W, touched::W, n::Int
+@noinline function _pb_split_cell_multi_dir!(
+    p::PackedRefinementScratch{N,W,I},
+    start::Int,
+    cell::W,
+    touched_cell::W,
+    untouched::W,
+    splitter::W,
+    n::Int,
 )::Int where {N,W,I<:Unsigned}
-    cell = @inbounds p.start_masks[start]
-    touched_cell = _pb_and(cell, touched)
-    _pb_iszero(touched_cell) && return 0
-    untouched = _pb_andnot(cell, touched_cell)
     out_rows = p.out_rows
-    z = _pb_zero(W)
-
-    if p.symmetric
-        buckets = p.bucket_masks
-        buckets_view = _pb_word_view(buckets)
-        min_k = typemax(Int)
-        max_k = 0
-        if !_pb_iszero(untouched)
-            @inbounds buckets[1] = untouched
-            min_k = 0
-        end
-        @inbounds for wi in 0:(N - 1)
-            w = _pb_word(touched_cell, wi)
-            base = wi * 64 + 1
-            while !iszero(w)
-                tz = trailing_zeros(w)
-                w &= w - UInt64(1)
-                k = _pb_popcnt(_pb_and(out_rows[tz + base], splitter))
-                min_k = min(min_k, k)
-                max_k = max(max_k, k)
-                _pb_or_word_bit!(buckets_view, k + 1, wi, tz, Val(N))
-            end
-        end
-        if min_k == max_k
-            @inbounds buckets[min_k + 1] = z
-            return 0
-        end
-        fragments = 0
-        @inbounds for k in min_k:max_k
-            bm = buckets[k + 1]
-            _pb_iszero(bm) && continue
-            buckets[k + 1] = z
-            fragments += 1
-            p.frag_masks[fragments] = bm
-        end
-        if fragments == 2
-            return @inbounds _pb_apply_2way!(
-                p, start, cell, p.frag_masks[1], p.frag_masks[2]
-            )
-        end
-        return _pb_apply_fragments!(p, start, cell, fragments)
-    end
-
     in_rows = p.in_rows
+    z = _pb_zero(W)
     keys = p.keys
     k1 = _pb_iszero(untouched) ? -1 : 0
     k2 = -1
@@ -1178,6 +1138,58 @@ end
     return _pb_apply_fragments!(p, start, cell, fragments)
 end
 
+@inline function _pb_split_cell_multi!(
+    p::PackedRefinementScratch{N,W,I}, start::Int, splitter::W, touched::W, n::Int
+)::Int where {N,W,I<:Unsigned}
+    cell = @inbounds p.start_masks[start]
+    touched_cell = _pb_and(cell, touched)
+    _pb_iszero(touched_cell) && return 0
+    untouched = _pb_andnot(cell, touched_cell)
+    if !p.symmetric
+        return _pb_split_cell_multi_dir!(
+            p, start, cell, touched_cell, untouched, splitter, n
+        )
+    end
+    out_rows = p.out_rows
+    z = _pb_zero(W)
+    buckets = p.bucket_masks
+    buckets_view = _pb_word_view(buckets)
+    min_k = typemax(Int)
+    max_k = 0
+    if !_pb_iszero(untouched)
+        @inbounds buckets[1] = untouched
+        min_k = 0
+    end
+    @inbounds for wi in 0:(N - 1)
+        w = _pb_word(touched_cell, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            tz = trailing_zeros(w)
+            w &= w - UInt64(1)
+            k = _pb_popcnt(_pb_and(out_rows[tz + base], splitter))
+            min_k = min(min_k, k)
+            max_k = max(max_k, k)
+            _pb_or_word_bit!(buckets_view, k + 1, wi, tz, Val(N))
+        end
+    end
+    if min_k == max_k
+        @inbounds buckets[min_k + 1] = z
+        return 0
+    end
+    fragments = 0
+    @inbounds for k in min_k:max_k
+        bm = buckets[k + 1]
+        _pb_iszero(bm) && continue
+        buckets[k + 1] = z
+        fragments += 1
+        p.frag_masks[fragments] = bm
+    end
+    if fragments == 2
+        return @inbounds _pb_apply_2way!(p, start, cell, p.frag_masks[1], p.frag_masks[2])
+    end
+    return _pb_apply_fragments!(p, start, cell, fragments)
+end
+
 @inline function _pb_apply_3way_cell!(
     p::PackedRefinementScratch{N,W,I}, start::Int, u_all::W, cnt1::W, cnt2::W
 )::Int where {N,W,I<:Unsigned}
@@ -1185,24 +1197,27 @@ end
     m1 = _pb_and(cell, cnt1)
     m1 == cell && return 0
     m0 = _pb_andnot(cell, u_all)
+    m0 == cell && return 0
     if _pb_iszero(m0)
         _pb_iszero(m1) && return 0
-        return _pb_apply_2way!(p, start, cell, m1, _pb_andnot(cell, m1))
+        lo = m1
+        hi = _pb_andnot(cell, m1)
+    else
+        if !_pb_iszero(m1)
+            m2 = _pb_and(cell, cnt2)
+            if !_pb_iszero(m2)
+                @inbounds begin
+                    p.frag_masks[1] = m0
+                    p.frag_masks[2] = m1
+                    p.frag_masks[3] = m2
+                end
+                return _pb_apply_fragments!(p, start, cell, 3)
+            end
+        end
+        lo = m0
+        hi = _pb_andnot(cell, m0)
     end
-    m0 == cell && return 0
-    if _pb_iszero(m1)
-        return _pb_apply_2way!(p, start, cell, m0, _pb_andnot(cell, m0))
-    end
-    m2 = _pb_and(cell, cnt2)
-    if _pb_iszero(m2)
-        return _pb_apply_2way!(p, start, cell, m0, m1)
-    end
-    @inbounds begin
-        p.frag_masks[1] = m0
-        p.frag_masks[2] = m1
-        p.frag_masks[3] = m2
-    end
-    return _pb_apply_fragments!(p, start, cell, 3)
+    return _pb_apply_2way!(p, start, cell, lo, hi)
 end
 
 @inline function _pb_apply_4way_cell!(
@@ -1291,130 +1306,153 @@ end
     return _pb_apply_fragments!(p, start, cell, frags)
 end
 
+function _pb_split_sym2!(
+    p::PackedRefinementScratch{N,W,I}, splitter_start::Int
+)::Int where {N,W,I<:Unsigned}
+    splitter = @inbounds p.start_masks[splitter_start]
+    out_rows = p.out_rows
+    ns = p.non_singletons
+    v1 = _pb_first_bit(splitter)
+    v2 = _pb_first_bit(_pb_clear_first_bit(splitter))
+    @inbounds begin
+        a = out_rows[v1]
+        b = out_rows[v2]
+    end
+    u_all = _pb_or(a, b)
+    touched = _pb_and(u_all, p.non_singleton_vertices)
+    _pb_iszero(touched) && return 0
+    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
+        ns
+    else
+        _pb_touched_starts(p, touched)
+    end
+    cnt1 = _pb_xor(a, b)
+    cnt2 = _pb_and(a, b)
+    new_cells = 0
+    for wi in 0:(N - 1)
+        w = _pb_word(cand, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            new_cells += _pb_apply_3way_cell!(
+                p, trailing_zeros(w) + base, u_all, cnt1, cnt2
+            )
+            w &= w - UInt64(1)
+        end
+    end
+    return new_cells
+end
+
+function _pb_split_sym3!(
+    p::PackedRefinementScratch{N,W,I}, splitter_start::Int
+)::Int where {N,W,I<:Unsigned}
+    s = @inbounds p.start_masks[splitter_start]
+    out_rows = p.out_rows
+    ns = p.non_singletons
+    v1 = _pb_first_bit(s)
+    s = _pb_clear_first_bit(s)
+    v2 = _pb_first_bit(s)
+    s = _pb_clear_first_bit(s)
+    v3 = _pb_first_bit(s)
+    @inbounds begin
+        a = out_rows[v1]
+        b = out_rows[v2]
+        c = out_rows[v3]
+    end
+    ab = _pb_xor(a, b)
+    s0 = _pb_xor(ab, c)
+    s1 = _pb_or(_pb_and(a, b), _pb_and(c, ab))
+    u_all = _pb_or(s0, s1)
+    touched = _pb_and(u_all, p.non_singleton_vertices)
+    _pb_iszero(touched) && return 0
+    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
+        ns
+    else
+        _pb_touched_starts(p, touched)
+    end
+    cnt1 = _pb_andnot(s0, s1)
+    cnt2 = _pb_andnot(s1, s0)
+    cnt3 = _pb_and(s0, s1)
+    new_cells = 0
+    for wi in 0:(N - 1)
+        w = _pb_word(cand, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            new_cells += _pb_apply_4way_cell!(
+                p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3
+            )
+            w &= w - UInt64(1)
+        end
+    end
+    return new_cells
+end
+
+function _pb_split_sym4!(
+    p::PackedRefinementScratch{N,W,I}, splitter_start::Int
+)::Int where {N,W,I<:Unsigned}
+    s = @inbounds p.start_masks[splitter_start]
+    out_rows = p.out_rows
+    ns = p.non_singletons
+    v1 = _pb_first_bit(s)
+    s = _pb_clear_first_bit(s)
+    v2 = _pb_first_bit(s)
+    s = _pb_clear_first_bit(s)
+    v3 = _pb_first_bit(s)
+    s = _pb_clear_first_bit(s)
+    v4 = _pb_first_bit(s)
+    @inbounds begin
+        a = out_rows[v1]
+        b = out_rows[v2]
+        c = out_rows[v3]
+        d = out_rows[v4]
+    end
+    x0 = _pb_xor(a, b)
+    c0 = _pb_and(a, b)
+    x1 = _pb_xor(c, d)
+    c1 = _pb_and(c, d)
+    b0 = _pb_xor(x0, x1)
+    t1 = _pb_and(x0, x1)
+    b1 = _pb_xor(_pb_xor(c0, c1), t1)
+    b2 = _pb_or(_pb_and(c0, c1), _pb_and(t1, _pb_or(c0, c1)))
+    u_all = _pb_or(_pb_or(b0, b1), b2)
+    touched = _pb_and(u_all, p.non_singleton_vertices)
+    _pb_iszero(touched) && return 0
+    cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
+        ns
+    else
+        _pb_touched_starts(p, touched)
+    end
+    cnt1 = _pb_andnot(b0, b1)
+    cnt2 = _pb_andnot(b1, b0)
+    cnt3 = _pb_and(b0, b1)
+    new_cells = 0
+    for wi in 0:(N - 1)
+        w = _pb_word(cand, wi)
+        base = wi * 64 + 1
+        while !iszero(w)
+            new_cells += _pb_apply_5way_cell!(
+                p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3, b2
+            )
+            w &= w - UInt64(1)
+        end
+    end
+    return new_cells
+end
+
 function _pb_split_multi!(
     p::PackedRefinementScratch{N,W,I}, splitter_start::Int, n::Int
 )::Int where {N,W,I<:Unsigned}
     splitter = @inbounds p.start_masks[splitter_start]
-    ns = p.non_singletons
     sz = _pb_popcnt(splitter)
     if p.symmetric && sz <= 4
-        out_rows = p.out_rows
         if sz == 2
-            v1 = _pb_first_bit(splitter)
-            v2 = _pb_first_bit(_pb_clear_first_bit(splitter))
-            @inbounds begin
-                a = out_rows[v1]
-                b = out_rows[v2]
-            end
-            u_all = _pb_or(a, b)
-            touched = _pb_and(u_all, p.non_singleton_vertices)
-            _pb_iszero(touched) && return 0
-            cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-                ns
-            else
-                _pb_touched_starts(p, touched)
-            end
-            cnt1 = _pb_xor(a, b)
-            cnt2 = _pb_and(a, b)
-            new_cells = 0
-            for wi in 0:(N - 1)
-                w = _pb_word(cand, wi)
-                base = wi * 64 + 1
-                while !iszero(w)
-                    new_cells += _pb_apply_3way_cell!(
-                        p, trailing_zeros(w) + base, u_all, cnt1, cnt2
-                    )
-                    w &= w - UInt64(1)
-                end
-            end
-            return new_cells
+            return _pb_split_sym2!(p, splitter_start)
         elseif sz == 3
-            s = splitter
-            v1 = _pb_first_bit(s)
-            s = _pb_clear_first_bit(s)
-            v2 = _pb_first_bit(s)
-            s = _pb_clear_first_bit(s)
-            v3 = _pb_first_bit(s)
-            @inbounds begin
-                a = out_rows[v1]
-                b = out_rows[v2]
-                c = out_rows[v3]
-            end
-            ab = _pb_xor(a, b)
-            s0 = _pb_xor(ab, c)
-            s1 = _pb_or(_pb_and(a, b), _pb_and(c, ab))
-            u_all = _pb_or(s0, s1)
-            touched = _pb_and(u_all, p.non_singleton_vertices)
-            _pb_iszero(touched) && return 0
-            cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-                ns
-            else
-                _pb_touched_starts(p, touched)
-            end
-            cnt1 = _pb_andnot(s0, s1)
-            cnt2 = _pb_andnot(s1, s0)
-            cnt3 = _pb_and(s0, s1)
-            new_cells = 0
-            for wi in 0:(N - 1)
-                w = _pb_word(cand, wi)
-                base = wi * 64 + 1
-                while !iszero(w)
-                    new_cells += _pb_apply_4way_cell!(
-                        p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3
-                    )
-                    w &= w - UInt64(1)
-                end
-            end
-            return new_cells
+            return _pb_split_sym3!(p, splitter_start)
         else
-            s = splitter
-            v1 = _pb_first_bit(s)
-            s = _pb_clear_first_bit(s)
-            v2 = _pb_first_bit(s)
-            s = _pb_clear_first_bit(s)
-            v3 = _pb_first_bit(s)
-            s = _pb_clear_first_bit(s)
-            v4 = _pb_first_bit(s)
-            @inbounds begin
-                a = out_rows[v1]
-                b = out_rows[v2]
-                c = out_rows[v3]
-                d = out_rows[v4]
-            end
-            x0 = _pb_xor(a, b)
-            c0 = _pb_and(a, b)
-            x1 = _pb_xor(c, d)
-            c1 = _pb_and(c, d)
-            b0 = _pb_xor(x0, x1)
-            t1 = _pb_and(x0, x1)
-            b1 = _pb_xor(_pb_xor(c0, c1), t1)
-            b2 = _pb_or(_pb_and(c0, c1), _pb_and(t1, _pb_or(c0, c1)))
-            u_all = _pb_or(_pb_or(b0, b1), b2)
-            touched = _pb_and(u_all, p.non_singleton_vertices)
-            _pb_iszero(touched) && return 0
-            cand = if _pb_popcnt(ns) <= _pb_popcnt(touched)
-                ns
-            else
-                _pb_touched_starts(p, touched)
-            end
-            cnt1 = _pb_andnot(b0, b1)
-            cnt2 = _pb_andnot(b1, b0)
-            cnt3 = _pb_and(b0, b1)
-            new_cells = 0
-            for wi in 0:(N - 1)
-                w = _pb_word(cand, wi)
-                base = wi * 64 + 1
-                while !iszero(w)
-                    new_cells += _pb_apply_5way_cell!(
-                        p, trailing_zeros(w) + base, u_all, cnt1, cnt2, cnt3, b2
-                    )
-                    w &= w - UInt64(1)
-                end
-            end
-            return new_cells
+            return _pb_split_sym4!(p, splitter_start)
         end
     end
-
+    ns = p.non_singletons
     if sz * p.max_out_degree <= 2 * n
         nbrs = _pb_zero(W)
         symmetric = p.symmetric
@@ -1500,6 +1538,83 @@ function _pb_best_cell(p::PackedRefinementScratch{N,W,I})::Int where {N,W,I<:Uns
     return best
 end
 
+@noinline function _pb_refine_init!(
+    workspace::DirectedCanonicalizationWorkspace,
+    p::PackedRefinementScratch{N,W,I},
+    n::Int,
+    depth::Int,
+)::Nothing where {N,W,I<:Unsigned}
+    z = _pb_zero(W)
+    color_stack = workspace.color_stack
+    num_colors = 0
+    @inbounds for v in 1:n
+        num_colors = max(num_colors, color_stack[v, depth])
+    end
+    if num_colors == 1
+        @inbounds p.frag_masks[1] = _pb_all_mask(W, n)
+    else
+        @inbounds for c in 1:num_colors
+            p.frag_masks[c] = z
+        end
+        frag_view = _pb_word_view(p.frag_masks)
+        @inbounds for v in 1:n
+            c = color_stack[v, depth]
+            v0 = v - 1
+            _pb_or_word_bit!(frag_view, c, v0 >> 6, v0 & 63, Val(N))
+        end
+    end
+    cell_starts = z
+    non_singletons = z
+    ns_verts = z
+    queued = z
+    queued_singletons = z
+    pos = 1
+    @inbounds for c in 1:num_colors
+        m = p.frag_masks[c]
+        sz = _pb_popcnt(m)
+        sbit = _pb_bit(W, pos)
+        cell_starts = _pb_or(cell_starts, sbit)
+        queued = _pb_or(queued, sbit)
+        p.start_masks[pos] = m
+        if sz == 1
+            queued_singletons = _pb_or(queued_singletons, sbit)
+            p.vertex_start[_pb_first_bit(m)] = I(pos - 1)
+        else
+            non_singletons = _pb_or(non_singletons, sbit)
+            ns_verts = _pb_or(ns_verts, m)
+            _pb_set_vertex_start!(p.vertex_start, m, I(pos - 1))
+        end
+        pos += sz
+    end
+    p.cell_starts = cell_starts
+    p.non_singletons = non_singletons
+    p.non_singleton_vertices = ns_verts
+    if num_colors == 1 && n > 1
+        out_rows = p.out_rows
+        in_rows = p.in_rows
+        sym = p.symmetric
+        d0_out = _pb_popcnt(@inbounds out_rows[1])
+        d0_in = sym ? 0 : _pb_popcnt(@inbounds in_rows[1])
+        regular = true
+        @inbounds for v in 2:n
+            if _pb_popcnt(out_rows[v]) != d0_out ||
+                (!sym && _pb_popcnt(in_rows[v]) != d0_in)
+                regular = false
+                break
+            end
+        end
+        if regular
+            queued = z
+            queued_singletons = z
+        end
+    end
+    p.queued = queued
+    p.queued_singletons = queued_singletons
+    p.undo_top = 0
+    p.num_cells = num_colors
+    return nothing
+end
+
 function _pb_refine!(
     workspace::DirectedCanonicalizationWorkspace,
     p::PackedRefinementScratch{N,W,I},
@@ -1510,75 +1625,8 @@ function _pb_refine!(
     record_trace::Bool=compute_target,
     probe_vs_best::Bool=false,
 )::Nothing where {N,W,I<:Unsigned}
-    z = _pb_zero(W)
     if depth == 1 || iszero(target_start)
-        color_stack = workspace.color_stack
-        num_colors = 0
-        @inbounds for v in 1:n
-            num_colors = max(num_colors, color_stack[v, depth])
-        end
-        if num_colors == 1
-            @inbounds p.frag_masks[1] = _pb_all_mask(W, n)
-        else
-            @inbounds for c in 1:num_colors
-                p.frag_masks[c] = z
-            end
-            frag_view = _pb_word_view(p.frag_masks)
-            @inbounds for v in 1:n
-                c = color_stack[v, depth]
-                v0 = v - 1
-                _pb_or_word_bit!(frag_view, c, v0 >> 6, v0 & 63, Val(N))
-            end
-        end
-        cell_starts = z
-        non_singletons = z
-        ns_verts = z
-        queued = z
-        queued_singletons = z
-        pos = 1
-        @inbounds for c in 1:num_colors
-            m = p.frag_masks[c]
-            sz = _pb_popcnt(m)
-            sbit = _pb_bit(W, pos)
-            cell_starts = _pb_or(cell_starts, sbit)
-            queued = _pb_or(queued, sbit)
-            p.start_masks[pos] = m
-            if sz == 1
-                queued_singletons = _pb_or(queued_singletons, sbit)
-                p.vertex_start[_pb_first_bit(m)] = I(pos - 1)
-            else
-                non_singletons = _pb_or(non_singletons, sbit)
-                ns_verts = _pb_or(ns_verts, m)
-                _pb_set_vertex_start!(p.vertex_start, m, I(pos - 1))
-            end
-            pos += sz
-        end
-        p.cell_starts = cell_starts
-        p.non_singletons = non_singletons
-        p.non_singleton_vertices = ns_verts
-        if num_colors == 1 && n > 1
-            out_rows = p.out_rows
-            in_rows = p.in_rows
-            sym = p.symmetric
-            d0_out = _pb_popcnt(@inbounds out_rows[1])
-            d0_in = sym ? 0 : _pb_popcnt(@inbounds in_rows[1])
-            regular = true
-            @inbounds for v in 2:n
-                if _pb_popcnt(out_rows[v]) != d0_out ||
-                    (!sym && _pb_popcnt(in_rows[v]) != d0_in)
-                    regular = false
-                    break
-                end
-            end
-            if regular
-                queued = z
-                queued_singletons = z
-            end
-        end
-        p.queued = queued
-        p.queued_singletons = queued_singletons
-        p.undo_top = 0
-        p.num_cells = num_colors
+        _pb_refine_init!(workspace, p, n, depth)
     else
         _pb_ensure_depth!(p, depth)
         @inbounds begin
@@ -2726,27 +2774,29 @@ function _pb_prepare_sparse!(
 end
 
 function _pb_load_rows!(
-    p::Packed64RefinementScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
+    p::Packed64RefinementScratch,
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Nothing
     out_rows = p.out_rows
     in_rows = p.in_rows
     @inbounds for v in 1:n
         out_rows[v] = UInt64(0)
     end
-    if D
+    if directed
         @inbounds for v in 1:n
             in_rows[v] = UInt64(0)
         end
     end
-    offsets = g.offsets
-    targets = g.targets
     @inbounds for u in 1:n
         u_bit = UInt64(1) << (u - 1)
-        row = D ? UInt64(0) : out_rows[u]
+        row = directed ? UInt64(0) : out_rows[u]
         for idx in offsets[u]:(offsets[u + 1] - 1)
             v = targets[idx]
             row |= UInt64(1) << (v - 1)
-            if D
+            if directed
                 in_rows[v] |= u_bit
             else
                 u != v && (out_rows[v] |= u_bit)
@@ -2758,11 +2808,15 @@ function _pb_load_rows!(
 end
 
 function _pb_load_rows!(
-    p::Packed128RefinementScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
+    p::Packed128RefinementScratch,
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Nothing
     out_rows = p.out_rows
     in_rows = p.in_rows
-    if D
+    if directed
         @inbounds for v in 1:n
             in_rows[v] = UInt128(0)
         end
@@ -2771,9 +2825,7 @@ function _pb_load_rows!(
             out_rows[v] = UInt128(0)
         end
     end
-    offsets = g.offsets
-    targets = g.targets
-    if !D
+    if !directed
         @inbounds for u in 1:min(n, 64)
             u_bit = UInt128(UInt64(1) << (u - 1))
             idx = offsets[u]
@@ -2832,12 +2884,16 @@ function _pb_load_rows!(
 end
 
 function _pb_load_rows!(
-    p::Packed256RefinementScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
+    p::Packed256RefinementScratch,
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Nothing
     out_rows = p.out_rows
     in_rows = p.in_rows
     z = _pb_zero(Bit256)
-    if D
+    if directed
         @inbounds for v in 1:n
             in_rows[v] = z
         end
@@ -2848,9 +2904,7 @@ function _pb_load_rows!(
     end
     out_u64 = reinterpret(UInt64, out_rows)
     in_u64 = reinterpret(UInt64, in_rows)
-    offsets = g.offsets
-    targets = g.targets
-    if !D
+    if !directed
         @inbounds for u in 1:n
             u0 = u - 1
             u_word = (u0 >> 6) + 1
@@ -2936,17 +2990,19 @@ function _pb_load_rows!(
 end
 
 function _pb_load_rows!(
-    p::Packed512RefinementScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
+    p::Packed512RefinementScratch,
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Nothing
     out_rows = p.out_rows
     in_rows = p.in_rows
     out_u64 = reinterpret(UInt64, out_rows)
     in_u64 = reinterpret(UInt64, in_rows)
     fill!(view(out_u64, 1:(8 * n)), UInt64(0))
-    D && fill!(view(in_u64, 1:(8 * n)), UInt64(0))
-    offsets = g.offsets
-    targets = g.targets
-    if !D
+    directed && fill!(view(in_u64, 1:(8 * n)), UInt64(0))
+    if !directed
         @inbounds for u in 1:n
             u0 = u - 1
             u_base = u0 * 8
@@ -2974,14 +3030,9 @@ function _pb_load_rows!(
     return nothing
 end
 
-# Directly loads a ColoredMultigraph into `p` and checks connectivity via O(diam) bitset BFS.
-# Returns: 1 = connected simple uniform loaded; 0 = disconnected simple uniform;
-# -1 = non-uniform edge colors or multi-edges (caller falls back to general path).
-function _pb_load_multigraph!(
-    p::PackedRefinementScratch{N,W,I}, g::ColoredMultigraph{D}, n::Int
-)::Int where {N,W,I<:Unsigned,D}
-    (_uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)) || return -1
-    _pb_load_rows!(p, g, n)
+@noinline function _pb_finalize_connected!(
+    p::PackedRefinementScratch{N,W,I}, n::Int, directed::Bool
+)::Bool where {N,W,I<:Unsigned}
     out_rows = p.out_rows
     in_rows = p.in_rows
     all_mask = _pb_all_mask(W, n)
@@ -2996,62 +3047,67 @@ function _pb_load_multigraph!(
             while !iszero(fw)
                 v = trailing_zeros(fw) + vbase
                 fw &= fw - UInt64(1)
-                next = _pb_or(next, D ? _pb_or(out_rows[v], in_rows[v]) : out_rows[v])
+                next = _pb_or(
+                    next, directed ? _pb_or(out_rows[v], in_rows[v]) : out_rows[v]
+                )
             end
         end
         frontier = _pb_andnot(next, visited)
         visited = _pb_or(visited, frontier)
         visited == all_mask && break
     end
-    visited == all_mask || return 0
+    visited == all_mask || return false
 
     max_deg = 0
     sym = true
-    if D
-        offsets = g.offsets
-        @inbounds for v in 1:n
-            d = offsets[v + 1] - offsets[v]
-            d > max_deg && (max_deg = d)
-            if sym && out_rows[v] != in_rows[v]
-                sym = false
-            end
-        end
-    else
-        @inbounds for v in 1:n
-            d = _pb_popcnt(out_rows[v])
-            d > max_deg && (max_deg = d)
+    @inbounds for v in 1:n
+        d = _pb_popcnt(out_rows[v])
+        d > max_deg && (max_deg = d)
+        if directed && sym && out_rows[v] != in_rows[v]
+            sym = false
         end
     end
-    p.symmetric = !D || sym
+    p.symmetric = !directed || sym
     p.max_out_degree = max_deg
     p.n = n
-    return 1
+    return true
+end
+
+# Directly loads a ColoredMultigraph into `p` and checks connectivity via O(diam) bitset BFS.
+# Returns: 1 = connected simple uniform loaded; 0 = disconnected simple uniform;
+# -1 = non-uniform edge colors or multi-edges (caller falls back to general path).
+@inline function _pb_load_multigraph!(
+    p::PackedRefinementScratch{N,W,I}, g::ColoredMultigraph{D}, n::Int
+)::Int where {N,W,I<:Unsigned,D}
+    (_uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)) || return -1
+    _pb_load_rows!(p, g.offsets, g.targets, n, D)
+    return _pb_finalize_connected!(p, n, D) ? 1 : 0
 end
 
 # Loads one simple single-edge-color weak component directly into `p` in O(sz + m_c).
 function _pb_load_component!(
     p::PackedRefinementScratch{N,W,I},
-    g::ColoredMultigraph{D},
+    offsets::Vector{Int},
+    targets::Vector{Int},
     verts::Vector{Int},
     first_v::Int,
     sz::Int,
     local_index::Vector{Int},
-)::Nothing where {N,W,I<:Unsigned,D}
+    directed::Bool,
+)::Nothing where {N,W,I<:Unsigned}
     out_rows = p.out_rows
     in_rows = p.in_rows
     z = _pb_zero(W)
     @inbounds for i in 1:sz
         out_rows[i] = z
     end
-    if D
+    if directed
         @inbounds for i in 1:sz
             in_rows[i] = z
         end
     end
     out_v = _pb_word_view(out_rows)
     in_v = _pb_word_view(in_rows)
-    offsets = g.offsets
-    targets = g.targets
     @inbounds for i in 1:sz
         u = verts[first_v + i - 1]
         i0 = i - 1
@@ -3061,7 +3117,7 @@ function _pb_load_component!(
             lv = local_index[targets[idx]]
             lv0 = lv - 1
             _pb_or_word_bit!(out_v, i, lv0 >> 6, lv0 & 63, Val(N))
-            if !D
+            if !directed
                 lv != i && _pb_or_word_bit!(out_v, lv, iw, it, Val(N))
             else
                 _pb_or_word_bit!(in_v, lv, iw, it, Val(N))
@@ -3073,14 +3129,25 @@ function _pb_load_component!(
     @inbounds for i in 1:sz
         d = _pb_popcnt(out_rows[i])
         d > max_deg && (max_deg = d)
-        if D && sym && out_rows[i] != in_rows[i]
+        if directed && sym && out_rows[i] != in_rows[i]
             sym = false
         end
     end
-    p.symmetric = !D || sym
+    p.symmetric = !directed || sym
     p.max_out_degree = max_deg
     p.n = sz
     return nothing
+end
+
+@inline function _pb_load_component!(
+    p::PackedRefinementScratch{N,W,I},
+    g::ColoredMultigraph{D},
+    verts::Vector{Int},
+    first_v::Int,
+    sz::Int,
+    local_index::Vector{Int},
+)::Nothing where {N,W,I<:Unsigned,D}
+    return _pb_load_component!(p, g.offsets, g.targets, verts, first_v, sz, local_index, D)
 end
 
 # Fast Path 1 for GraphBuilder (`2 <= n <= 128`, simple uniform edge color, no self-loops,
@@ -3121,39 +3188,7 @@ function _pb_load_builder!(
             in_rows[v] = _pb_or(in_rows[v], ubit)
         end
     end
-    all_mask = _pb_all_mask(W, n)
-    visited = _pb_bit0(W, 0)
-    frontier = visited
-    @inbounds while !_pb_iszero(frontier)
-        next = z
-        for wi in 0:(N - 1)
-            fw = _pb_word(frontier, wi)
-            vbase = wi * 64 + 1
-            while !iszero(fw)
-                v = trailing_zeros(fw) + vbase
-                fw &= fw - UInt64(1)
-                next = _pb_or(next, D ? _pb_or(out_rows[v], in_rows[v]) : out_rows[v])
-            end
-        end
-        frontier = _pb_andnot(next, visited)
-        visited = _pb_or(visited, frontier)
-        visited == all_mask && break
-    end
-    visited == all_mask || return 0
-
-    max_deg = 0
-    sym = true
-    @inbounds for v in 1:n
-        d = _pb_popcnt(out_rows[v])
-        d > max_deg && (max_deg = d)
-        if D && sym && out_rows[v] != in_rows[v]
-            sym = false
-        end
-    end
-    p.symmetric = !D || sym
-    p.max_out_degree = max_deg
-    p.n = n
-    return 1
+    return _pb_finalize_connected!(p, n, D) ? 1 : 0
 end
 
 function _write_directed_buffer_packed!(

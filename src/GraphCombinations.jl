@@ -177,6 +177,21 @@ if ccall(:jl_generating_output, Cint, ()) == 1
             canonical_hash128!(ws, g)
             is_isomorphic!(ws, g, g)
         end
+        b = GraphBuilder{ColoredGraph}()
+        for _ in 1:4
+            push_vertex!(b, 1)
+        end
+        push!(b, 1 => 2)
+        push!(b, 2 => 3)
+        push!(b, 3 => 4)
+        push!(b, 4 => 1)
+        canonicalize!(ws, b)
+        st = DynamicCanonicalState(g_u)
+        insert_edge!(st, 1, 3)
+        canonicalize!(st)
+        remove_edge!(st, 1, 3)
+        bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]])
+        generate_graphs(SimpleGraphs(4))
     end
 end
 

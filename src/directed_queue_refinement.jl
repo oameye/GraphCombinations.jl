@@ -40,12 +40,12 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
     m = Int(edge_capacity)
     return DirectedSparseRows(
         0,
-        ones(Int, n + 1),
-        zeros(Int, m),
-        zeros(Int, m),
-        ones(Int, n + 1),
-        zeros(Int, m),
-        zeros(Int, m),
+        _alloc_ones(Int, n + 1),
+        _alloc_zeros(Int, m),
+        _alloc_zeros(Int, m),
+        _alloc_ones(Int, n + 1),
+        _alloc_zeros(Int, m),
+        _alloc_zeros(Int, m),
         true,
         true,
         false,
@@ -61,7 +61,7 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
     )
 end
 
-@inline function _ensure_row_bits!(rows::DirectedSparseRows)::Nothing
+@noinline function _ensure_row_bits!(rows::DirectedSparseRows)::Nothing
     rows.bits_ready && return nothing
     n = rows.num_vertices
     words = rows.words
@@ -249,54 +249,54 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     # The rows serve only dense input; their edge storage grows when that first needs it.
     return DirectedQueueRefinementScratch(
         DirectedSparseRows(n, 0),
-        zeros(Int, n),
-        zeros(Int, max(n, 1)),
-        zeros(Int, max(n, 1)),
-        zeros(Int, max(n, 1)),
-        zeros(Int, n + 2),
-        zeros(Int, n + 2),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, max(n, 1)),
+        _alloc_zeros(Int, max(n, 1)),
+        _alloc_zeros(Int, max(n, 1)),
+        _alloc_zeros(Int, n + 2),
+        _alloc_zeros(Int, n + 2),
         Ref(0),
         Ref(0),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, max(n, 1)),
-        zeros(Int, 2 * max(n, 1)),
-        zeros(UInt8, max(n, 1)),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, max(n, 1)),
+        _alloc_zeros(Int, 2 * max(n, 1)),
+        _alloc_zeros(UInt8, max(n, 1)),
         Ref(0),
         Ref(1),
         Ref(0),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Bool, n),
-        zeros(Int, n),
-        zeros(Int, max(n + 1, 256)),
-        zeros(UInt64, words),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Bool, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, max(n + 1, 256)),
+        _alloc_zeros(UInt64, words),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
         Ref(0),
         Ref(0),
         Ref(UInt64(0)),
         Ref(0),
         Ref(0),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
         Int[],
         Int[],
         Int[],
         Int[],
-        zeros(Int, n),
-        zeros(Int, n),
-        zeros(Bool, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Int, n),
+        _alloc_zeros(Bool, n),
         ComponentSearchFrame[],
     )
 end
@@ -952,20 +952,8 @@ end
     return nothing
 end
 
-# Sorts `tcells[1:k]` in ascending order so stack pushes are strictly isomorphism-invariant.
-@inline function _directed_sort_tcells!(tcells::Vector{Int}, k::Int)::Nothing
-    k <= 1 && return nothing
-    if k == 2
-        @inbounds begin
-            a = tcells[1]
-            b = tcells[2]
-            if a > b
-                tcells[1] = b
-                tcells[2] = a
-            end
-        end
-        return nothing
-    elseif k <= 16
+@noinline function _directed_sort_tcells_many!(tcells::Vector{Int}, k::Int)::Nothing
+    if k <= 16
         @inbounds for i in 2:k
             x = tcells[i]
             j = i - 1
@@ -996,6 +984,23 @@ end
     return nothing
 end
 
+# Sorts `tcells[1:k]` in ascending order so stack pushes are strictly isomorphism-invariant.
+@inline function _directed_sort_tcells!(tcells::Vector{Int}, k::Int)::Nothing
+    k <= 1 && return nothing
+    if k == 2
+        @inbounds begin
+            a = tcells[1]
+            b = tcells[2]
+            if a > b
+                tcells[1] = b
+                tcells[2] = a
+            end
+        end
+        return nothing
+    end
+    return _directed_sort_tcells_many!(tcells, k)
+end
+
 @inline function _directed_queue_enqueue_2way!(
     scratch::DirectedQueueRefinementScratch,
     cstart::Int,
@@ -1021,7 +1026,7 @@ end
 # cell was already queued, keeps `start` in `active_cells` (promoting to `active_singletons`
 # if it became a singleton) and pushes every new fragment; otherwise pushes every fragment
 # except `largest_start`.
-@inline function _directed_queue_enqueue_multi!(
+@noinline function _directed_queue_enqueue_multi!(
     scratch::DirectedQueueRefinementScratch,
     start::Int,
     stop::Int,
@@ -1388,7 +1393,7 @@ end
 # Adds every splitter member's edges to the keys of its neighbors and lists the touched
 # vertices; returns their number. `lab[splitter_start:splitter_end]` is read directly
 # because `_directed_queue_accumulate!` does not mutate `lab`.
-@inline function _directed_queue_accumulate!(
+@noinline function _directed_queue_accumulate!(
     scratch::DirectedQueueRefinementScratch, rows::DirectedSparseRows, splitter_start::Int
 )::Int
     rows.edge_colored &&
@@ -1676,8 +1681,8 @@ end
 
 # The split of the touched cells on a graph of low degree.
 function _directed_queue_split_touched!(
-    scratch::DirectedQueueRefinementScratch, touched_count::Int, ::Val{ROOT}
-)::Int where {ROOT}
+    scratch::DirectedQueueRefinementScratch, touched_count::Int, is_root::Bool
+)::Int
     new_cells = 0
     # The touched members of each cell are gathered at its back, so a split sorts only them:
     # the untouched members keep the smallest key, zero, and stay one fragment in front. A
@@ -1782,7 +1787,7 @@ function _directed_queue_split_touched!(
             was_queued = _directed_queue_is_queued(scratch, start)
             cend[start] = touched_start - 1
             cend[touched_start] = stop
-            ROOT || _directed_queue_record_split!(scratch, start, touched_start, stop)
+            is_root || _directed_queue_record_split!(scratch, start, touched_start, stop)
             new_cells += 1
             _directed_queue_enqueue_2way!(scratch, start, touched_start, stop, was_queued)
             continue
@@ -1810,7 +1815,7 @@ function _directed_queue_split_touched!(
                 cend[start] = fe
                 fe == start && (vstart[lab[start]] = 0)
                 largest_size = touched_start - start
-                if !ROOT
+                if !is_root
                     scratch.round_hash[] += _splitmix64(
                         ((start % UInt64) << 32) ⊻ (fe % UInt64)
                     )
@@ -1829,7 +1834,7 @@ function _directed_queue_split_touched!(
                 end
             end
             cend[touched_start] = fe1
-            if !ROOT && has0
+            if !is_root && has0
                 scratch.round_hash[] += _splitmix64(
                     ((touched_start % UInt64) << 32) ⊻ (fe1 % UInt64)
                 )
@@ -1851,7 +1856,7 @@ function _directed_queue_split_touched!(
                 end
             end
             cend[mid2] = stop
-            if !ROOT && has0
+            if !is_root && has0
                 scratch.round_hash[] += _splitmix64(
                     ((mid2 % UInt64) << 32) ⊻ (stop % UInt64)
                 )
@@ -1863,7 +1868,7 @@ function _directed_queue_split_touched!(
             end
             new_cells += nfrags - 1
             _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
-            ROOT || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
+            is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
             continue
         end
         _directed_queue_order_cell!(scratch, touched_start, stop, min_key, max_key)
@@ -1876,7 +1881,7 @@ function _directed_queue_split_touched!(
             touched_start - 1 == start && (vstart[lab[start]] = 0)
             largest_size = touched_start - start
             new_cells += 1
-            if !ROOT
+            if !is_root
                 scratch.round_hash[] += _splitmix64(
                     ((start % UInt64) << 32) ⊻ ((touched_start - 1) % UInt64)
                 )
@@ -1895,7 +1900,7 @@ function _directed_queue_split_touched!(
                 cend[fragment_start] = position
                 fragment_start == position && (vstart[vertex] = 0)
                 size = position - fragment_start + 1
-                if !ROOT
+                if !is_root
                     scratch.round_hash[] += _splitmix64(
                         ((fragment_start % UInt64) << 32) ⊻ (position % UInt64)
                     )
@@ -1907,7 +1912,7 @@ function _directed_queue_split_touched!(
             end
         end
         _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
-        ROOT || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
+        is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
     end
     return new_cells
 end
@@ -1915,8 +1920,8 @@ end
 # The split of the touched cells, each scanned whole: on graphs of higher degree this is
 # cheaper than keeping positions.
 function _directed_queue_split_whole!(
-    scratch::DirectedQueueRefinementScratch, touched_count::Int, ::Val{ROOT}
-)::Int where {ROOT}
+    scratch::DirectedQueueRefinementScratch, touched_count::Int, is_root::Bool
+)::Int
     lab = scratch.lab
     pos = scratch.position
     vstart = scratch.vertex_start
@@ -1961,7 +1966,7 @@ function _directed_queue_split_whole!(
         was_queued = _directed_queue_is_queued(scratch, start)
         if smallest == largest
             # Two fragments: the untouched members and the touched ones.
-            ROOT || _directed_queue_record_split!(scratch, start, touched_start, stop)
+            is_root || _directed_queue_record_split!(scratch, start, touched_start, stop)
             for position in start:(touched_start - 1)
                 pos[lab[position]] = position
             end
@@ -2000,7 +2005,7 @@ function _directed_queue_split_whole!(
                 cend[fragment_start] = position
                 fragment_start == position && (vstart[vertex] = 0)
                 size = position - fragment_start + 1
-                if !ROOT
+                if !is_root
                     scratch.round_hash[] += _splitmix64(
                         ((fragment_start % UInt64) << 32) ⊻ (position % UInt64)
                     )
@@ -2012,19 +2017,19 @@ function _directed_queue_split_whole!(
             end
         end
         _directed_queue_enqueue_multi!(scratch, start, stop, was_queued, largest_start)
-        ROOT || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
+        is_root || _directed_queue_record_split!(scratch, start, cend[start] + 1, stop)
     end
     return new_cells
 end
 
 # Fast singleton splitter for simple directed graphs: every neighbor of `v` has key 1 (out),
 # 2 (in), or 3 (both), partitioned in O(hits) via 3-way Dutch National Flag without sorting.
-function _directed_queue_split_singleton_dir!(
+@noinline function _directed_queue_split_singleton_dir!(
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
     splitter_start::Int,
-    ::Val{ROOT},
-)::Int where {ROOT}
+    is_root::Bool,
+)::Int
     v = @inbounds scratch.lab[splitter_start]
     lab = scratch.lab
     pos = scratch.position
@@ -2116,7 +2121,7 @@ function _directed_queue_split_singleton_dir!(
             was_queued = _directed_queue_is_queued(scratch, cstart)
             cend[cstart] = mid - 1
             cend[mid] = cstop
-            ROOT || _directed_queue_record_split!(scratch, cstart, mid, cstop)
+            is_root || _directed_queue_record_split!(scratch, cstart, mid, cstop)
             new_cells += 1
             _directed_queue_enqueue_2way!(scratch, cstart, mid, cstop, was_queued)
         end
@@ -2204,7 +2209,7 @@ function _directed_queue_split_singleton_dir!(
             cend[cstart] = fe
             fe == cstart && (vstart[lab[cstart]] = 0)
             largest_size = fe - cstart + 1
-            if !ROOT && nfrags > 2
+            if !is_root && nfrags > 2
                 scratch.round_hash[] += _splitmix64(
                     ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
                 )
@@ -2221,7 +2226,7 @@ function _directed_queue_split_singleton_dir!(
                 end
             end
             cend[fs] = fe
-            if !ROOT && nfrags > 2
+            if !is_root && nfrags > 2
                 scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
             end
             sz = fe - fs + 1
@@ -2241,7 +2246,7 @@ function _directed_queue_split_singleton_dir!(
                 end
             end
             cend[fs] = fe
-            if !ROOT && nfrags > 2
+            if !is_root && nfrags > 2
                 scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
             end
             sz = fe - fs + 1
@@ -2261,7 +2266,7 @@ function _directed_queue_split_singleton_dir!(
                 end
             end
             cend[fs] = fe
-            if !ROOT && nfrags > 2
+            if !is_root && nfrags > 2
                 scratch.round_hash[] += _splitmix64(((fs % UInt64) << 32) ⊻ (fe % UInt64))
             end
             sz = fe - fs + 1
@@ -2272,7 +2277,7 @@ function _directed_queue_split_singleton_dir!(
         end
         new_cells += nfrags - 1
         _directed_queue_enqueue_multi!(scratch, cstart, cstop, was_queued, largest_start)
-        ROOT || _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
+        is_root || _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
     end
     @inbounds for i in 1:touched_count
         keys[touched[i]] = 0
@@ -2283,12 +2288,12 @@ end
 # Fast pair (size-2) splitter for simple symmetric graphs: every neighbor of `{v1, v2}` has
 # key 1 unless both hit the same vertex (key 2). When all hits have key 1, splits in O(hits)
 # via `position` without sorting.
-function _directed_queue_split_pair_sym!(
+@noinline function _directed_queue_split_pair_sym!(
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
     splitter_start::Int,
-    ::Val{ROOT},
-)::Int where {ROOT}
+    is_root::Bool,
+)::Int
     v1 = @inbounds scratch.lab[splitter_start]
     v2 = @inbounds scratch.lab[splitter_start + 1]
     lab = scratch.lab
@@ -2414,7 +2419,7 @@ function _directed_queue_split_pair_sym!(
                 cend[cstart] = fe
                 fe == cstart && (vstart[lab[cstart]] = 0)
                 largest_size = touched_start - cstart
-                if !ROOT && nfrags > 2
+                if !is_root && nfrags > 2
                     scratch.round_hash[] += _splitmix64(
                         ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
                     )
@@ -2431,7 +2436,7 @@ function _directed_queue_split_pair_sym!(
                     end
                 end
                 cend[touched_start] = fe
-                if !ROOT && nfrags > 2
+                if !is_root && nfrags > 2
                     scratch.round_hash[] += _splitmix64(
                         ((touched_start % UInt64) << 32) ⊻ (fe % UInt64)
                     )
@@ -2452,7 +2457,7 @@ function _directed_queue_split_pair_sym!(
                     end
                 end
                 cend[mid2] = cstop
-                if !ROOT && nfrags > 2
+                if !is_root && nfrags > 2
                     scratch.round_hash[] += _splitmix64(
                         ((mid2 % UInt64) << 32) ⊻ (cstop % UInt64)
                     )
@@ -2467,7 +2472,8 @@ function _directed_queue_split_pair_sym!(
             _directed_queue_enqueue_multi!(
                 scratch, cstart, cstop, was_queued, largest_start
             )
-            ROOT || _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
+            is_root ||
+                _directed_queue_record_split!(scratch, cstart, cend[cstart] + 1, cstop)
         end
         @inbounds for i in 1:touched_count
             keys[touched_arr[i]] = 0
@@ -2513,7 +2519,7 @@ function _directed_queue_split_pair_sym!(
         was_queued = _directed_queue_is_queued(scratch, cstart)
         cend[cstart] = mid - 1
         cend[mid] = cstop
-        ROOT || _directed_queue_record_split!(scratch, cstart, mid, cstop)
+        is_root || _directed_queue_record_split!(scratch, cstart, mid, cstop)
         new_cells += 1
         _directed_queue_enqueue_2way!(scratch, cstart, mid, cstop, was_queued)
     end
@@ -2524,17 +2530,17 @@ end
 # member's key is its total edge multiplicity to the splitter, then from it; a split cell
 # becomes its key classes in ascending key order. A split cell that was queued queues all its
 # fragments, any other all but its first largest. Returns the change in the number of cells.
-@inline function _directed_queue_split_general!(
+@noinline function _directed_queue_split_general!(
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
     splitter_start::Int,
-    root::Val{ROOT},
-)::Int where {ROOT}
+    is_root::Bool,
+)::Int
     touched_count = _directed_queue_accumulate!(scratch, rows, splitter_start)
     new_cells = if 2 * touched_count <= rows.num_vertices
-        _directed_queue_split_touched!(scratch, touched_count, root)
+        _directed_queue_split_touched!(scratch, touched_count, is_root)
     else
-        _directed_queue_split_whole!(scratch, touched_count, root)
+        _directed_queue_split_whole!(scratch, touched_count, is_root)
     end
     @inbounds for index in 1:touched_count
         vertex = scratch.touched[index]
@@ -2559,7 +2565,7 @@ const _BP_MAX_STEPS = 16384
     return true
 end
 
-@inline function _directed_queue_trace_step!(
+@noinline function _directed_queue_trace_step!(
     cur_trace::Matrix{UInt64},
     first_trace::Matrix{UInt64},
     best_trace::Matrix{UInt64},
@@ -2611,7 +2617,7 @@ end
 # flags (single specialization for low compile latency). For simple symmetric graphs, the
 # singleton splitter is inlined directly into the drain loop so all scratch array pointers
 # and stack/undo counters stay in registers.
-function _directed_queue_drain!(
+@noinline function _directed_queue_drain_simple_sym!(
     workspace::DirectedCanonicalizationWorkspace,
     scratch::DirectedQueueRefinementScratch,
     rows::DirectedSparseRows,
@@ -2622,7 +2628,7 @@ function _directed_queue_drain!(
     do_trace::Bool,
     do_bp::Bool,
     ss::DirectedSchreierSimsScratch,
-    probe_vs_best::Bool=false,
+    probe_vs_best::Bool,
 )::Tuple{Int,UInt64,Int,Bool,Int,Bool,Bool}
     trace = UInt64(0xcbf29ce484222325)
     use_trace = do_trace && (workspace.has_best || probe_vs_best)
@@ -2647,60 +2653,144 @@ function _directed_queue_drain!(
     actc = scratch.active_cells
     in_q = scratch.in_queue
     cend = scratch.cell_end
-    simple = rows.simple
-    symmetric = rows.symmetric
-    if simple && symmetric
-        lab = scratch.lab
-        pos = scratch.position
-        vstart = scratch.vertex_start
-        ctouched = scratch.cell_touched
-        tcells = scratch.touched_cells
-        out_offsets = rows.out_offsets
-        out_targets = rows.out_targets
-        ustart = scratch.undo_start
-        umid = scratch.undo_mid
-        ustop = scratch.undo_stop
-        ns = scratch.act_sing_top[]
-        tail = scratch.act_cell_tail[]
-        head = scratch.act_cell_head[]
-        utop = scratch.undo_top[]
-        @inbounds while cells < n
-            if ns > 0
-                start = acts[ns]
-                ns -= 1
-                v = lab[start]
-                cell_count = 0
-                first_cstart = 0
-                for edge in out_offsets[v]:(out_offsets[v + 1] - 1)
-                    u = out_targets[edge]
-                    cstart = vstart[u]
-                    iszero(cstart) && continue
-                    cstop = cend[cstart]
-                    cnt = ctouched[cstart]
-                    if iszero(cnt)
-                        if iszero(cell_count)
-                            first_cstart = cstart
-                            cell_count = 1
-                        else
-                            cell_count == 1 && (tcells[1] = first_cstart)
-                            cell_count += 1
-                            tcells[cell_count] = cstart
-                        end
+    lab = scratch.lab
+    pos = scratch.position
+    vstart = scratch.vertex_start
+    ctouched = scratch.cell_touched
+    tcells = scratch.touched_cells
+    out_offsets = rows.out_offsets
+    out_targets = rows.out_targets
+    ustart = scratch.undo_start
+    umid = scratch.undo_mid
+    ustop = scratch.undo_stop
+    ns = scratch.act_sing_top[]
+    tail = scratch.act_cell_tail[]
+    head = scratch.act_cell_head[]
+    utop = scratch.undo_top[]
+    @inbounds while cells < n
+        if ns > 0
+            start = acts[ns]
+            ns -= 1
+            v = lab[start]
+            cell_count = 0
+            first_cstart = 0
+            for edge in out_offsets[v]:(out_offsets[v + 1] - 1)
+                u = out_targets[edge]
+                cstart = vstart[u]
+                iszero(cstart) && continue
+                cstop = cend[cstart]
+                cnt = ctouched[cstart]
+                if iszero(cnt)
+                    if iszero(cell_count)
+                        first_cstart = cstart
+                        cell_count = 1
+                    else
+                        cell_count == 1 && (tcells[1] = first_cstart)
+                        cell_count += 1
+                        tcells[cell_count] = cstart
                     end
-                    back = cstop - cnt
-                    from = pos[u]
-                    if from != back
-                        other = lab[back]
-                        lab[from] = other
-                        pos[other] = from
-                        lab[back] = u
-                        pos[u] = back
-                    end
-                    ctouched[cstart] = cnt + 1
                 end
-                iszero(cell_count) && continue
-                if cell_count == 1
-                    cstart = first_cstart
+                back = cstop - cnt
+                from = pos[u]
+                if from != back
+                    other = lab[back]
+                    lab[from] = other
+                    pos[other] = from
+                    lab[back] = u
+                    pos[u] = back
+                end
+                ctouched[cstart] = cnt + 1
+            end
+            iszero(cell_count) && continue
+            if cell_count == 1
+                cstart = first_cstart
+                cnt = ctouched[cstart]
+                ctouched[cstart] = 0
+                cstop = cend[cstart]
+                cnt == cstop - cstart + 1 && continue
+                mid = cstop - cnt + 1
+                if cnt == 1
+                    vstart[lab[cstop]] = 0
+                else
+                    for p in mid:cstop
+                        vstart[lab[p]] = mid
+                    end
+                end
+                mid - 1 == cstart && (vstart[lab[cstart]] = 0)
+                was_queued = !iszero(in_q[cstart])
+                cend[cstart] = mid - 1
+                cend[mid] = cstop
+                cells += 1
+                if !is_root
+                    utop += 1
+                    ustart[utop] = cstart
+                    umid[utop] = mid
+                    ustop[utop] = cstop
+                    rhash =
+                        (
+                            ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
+                            (cstop % UInt64)
+                        ) * 0x100000001b3
+                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
+                end
+                if was_queued
+                    if mid - 1 == cstart
+                        in_q[cstart] = 0x00
+                        ns += 1
+                        acts[ns] = cstart
+                    end
+                    if mid == cstop
+                        ns += 1
+                        acts[ns] = mid
+                    else
+                        tail += 1
+                        actc[tail] = mid
+                        in_q[mid] = 0x01
+                    end
+                elseif mid - cstart < cnt
+                    if mid - 1 == cstart
+                        ns += 1
+                        acts[ns] = cstart
+                    else
+                        tail += 1
+                        actc[tail] = cstart
+                        in_q[cstart] = 0x01
+                    end
+                else
+                    if mid == cstop
+                        ns += 1
+                        acts[ns] = mid
+                    else
+                        tail += 1
+                        actc[tail] = mid
+                        in_q[mid] = 0x01
+                    end
+                end
+                if do_bp && bp_ok
+                    bp_ok = _bp_record!(ss, start, cells)
+                end
+                if do_trace
+                    step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
+                        cur_trace,
+                        first_trace,
+                        best_trace,
+                        depth,
+                        cells,
+                        trace,
+                        step_idx,
+                        use_trace,
+                        first_len,
+                        eq_first,
+                        vs_best,
+                    )
+                    aborted && break
+                end
+            else
+                _directed_sort_tcells!(tcells, cell_count)
+                delta = 0
+                rhash = UInt64(0)
+                for ci in 1:cell_count
+                    cstart = tcells[ci]
                     cnt = ctouched[cstart]
                     ctouched[cstart] = 0
                     cstop = cend[cstart]
@@ -2717,7 +2807,7 @@ function _directed_queue_drain!(
                     was_queued = !iszero(in_q[cstart])
                     cend[cstart] = mid - 1
                     cend[mid] = cstop
-                    cells += 1
+                    delta += 1
                     if !is_root
                         utop += 1
                         ustart[utop] = cstart
@@ -2725,10 +2815,9 @@ function _directed_queue_drain!(
                         ustop[utop] = cstop
                         rhash =
                             (
-                                ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
+                                rhash ⊻ ((cstart % UInt64) << 42) ⊻ ((mid % UInt64) << 21) ⊻
                                 (cstop % UInt64)
                             ) * 0x100000001b3
-                        trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
                     end
                     if was_queued
                         if mid - 1 == cstart
@@ -2763,150 +2852,12 @@ function _directed_queue_drain!(
                             in_q[mid] = 0x01
                         end
                     end
-                    if do_bp && bp_ok
-                        bp_ok = _bp_record!(ss, start, cells)
-                    end
-                    if do_trace
-                        step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
-                            cur_trace,
-                            first_trace,
-                            best_trace,
-                            depth,
-                            cells,
-                            trace,
-                            step_idx,
-                            use_trace,
-                            first_len,
-                            eq_first,
-                            vs_best,
-                        )
-                        aborted && break
-                    end
-                else
-                    _directed_sort_tcells!(tcells, cell_count)
-                    delta = 0
-                    rhash = UInt64(0)
-                    for ci in 1:cell_count
-                        cstart = tcells[ci]
-                        cnt = ctouched[cstart]
-                        ctouched[cstart] = 0
-                        cstop = cend[cstart]
-                        cnt == cstop - cstart + 1 && continue
-                        mid = cstop - cnt + 1
-                        if cnt == 1
-                            vstart[lab[cstop]] = 0
-                        else
-                            for p in mid:cstop
-                                vstart[lab[p]] = mid
-                            end
-                        end
-                        mid - 1 == cstart && (vstart[lab[cstart]] = 0)
-                        was_queued = !iszero(in_q[cstart])
-                        cend[cstart] = mid - 1
-                        cend[mid] = cstop
-                        delta += 1
-                        if !is_root
-                            utop += 1
-                            ustart[utop] = cstart
-                            umid[utop] = mid
-                            ustop[utop] = cstop
-                            rhash =
-                                (
-                                    rhash ⊻ ((cstart % UInt64) << 42) ⊻
-                                    ((mid % UInt64) << 21) ⊻ (cstop % UInt64)
-                                ) * 0x100000001b3
-                        end
-                        if was_queued
-                            if mid - 1 == cstart
-                                in_q[cstart] = 0x00
-                                ns += 1
-                                acts[ns] = cstart
-                            end
-                            if mid == cstop
-                                ns += 1
-                                acts[ns] = mid
-                            else
-                                tail += 1
-                                actc[tail] = mid
-                                in_q[mid] = 0x01
-                            end
-                        elseif mid - cstart < cnt
-                            if mid - 1 == cstart
-                                ns += 1
-                                acts[ns] = cstart
-                            else
-                                tail += 1
-                                actc[tail] = cstart
-                                in_q[cstart] = 0x01
-                            end
-                        else
-                            if mid == cstop
-                                ns += 1
-                                acts[ns] = mid
-                            else
-                                tail += 1
-                                actc[tail] = mid
-                                in_q[mid] = 0x01
-                            end
-                        end
-                    end
-                    cells += delta
-                    if !is_root && delta > 0
-                        trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
-                        if do_bp && bp_ok
-                            bp_ok = _bp_record!(ss, start, cells)
-                        end
-                        if do_trace
-                            step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
-                                cur_trace,
-                                first_trace,
-                                best_trace,
-                                depth,
-                                cells,
-                                trace,
-                                step_idx,
-                                use_trace,
-                                first_len,
-                                eq_first,
-                                vs_best,
-                            )
-                            aborted && break
-                        end
-                    end
                 end
-            else
-                head > tail && break
-                start = actc[head]
-                head += 1
-                in_q[start] == 0x01 || continue
-                in_q[start] = 0x00
-                scratch.act_sing_top[] = ns
-                scratch.act_cell_head[] = head
-                scratch.act_cell_tail[] = tail
-                is_root || (scratch.undo_top[]=utop; scratch.round_hash[]=UInt64(0))
-                stop = cend[start]
-                delta = if stop == start + 1
-                    if is_root
-                        _directed_queue_split_pair_sym!(scratch, rows, start, Val(true))
-                    else
-                        _directed_queue_split_pair_sym!(scratch, rows, start, Val(false))
-                    end
-                else
-                    if is_root
-                        _directed_queue_split_general!(scratch, rows, start, Val(true))
-                    else
-                        _directed_queue_split_general!(scratch, rows, start, Val(false))
-                    end
-                end
-                ns = scratch.act_sing_top[]
-                tail = scratch.act_cell_tail[]
-                is_root || (utop = scratch.undo_top[])
                 cells += delta
                 if !is_root && delta > 0
-                    trace =
-                        (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
+                    trace = (trace ⊻ rhash ⊻ (start % UInt64)) * 0x100000001b3
                     if do_bp && bp_ok
-                        bp_ok = _bp_record!(ss, -start, cells)
+                        bp_ok = _bp_record!(ss, start, cells)
                     end
                     if do_trace
                         step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
@@ -2926,91 +2877,160 @@ function _directed_queue_drain!(
                     end
                 end
             end
-        end
-        scratch.act_sing_top[] = ns
-        scratch.act_cell_head[] = head
-        scratch.act_cell_tail[] = tail
-        is_root || (scratch.undo_top[] = utop)
-    else
-        @inbounds while cells < n
-            ns = scratch.act_sing_top[]
-            if ns > 0
-                start = acts[ns]
-                scratch.act_sing_top[] = ns - 1
-                is_root || (scratch.round_hash[] = UInt64(0))
-                delta = if simple
-                    if is_root
-                        _directed_queue_split_singleton_dir!(scratch, rows, start, Val(true))
-                    else
-                        _directed_queue_split_singleton_dir!(scratch, rows, start, Val(false))
-                    end
-                else
-                    if is_root
-                        _directed_queue_split_general!(scratch, rows, start, Val(true))
-                    else
-                        _directed_queue_split_general!(scratch, rows, start, Val(false))
-                    end
-                end
-                cells += delta
-                if !is_root && delta > 0
-                    trace =
-                        (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
-                    if do_bp && bp_ok
-                        bp_ok = _bp_record!(ss, start, cells)
-                    end
-                    if do_trace
-                        step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
-                            cur_trace,
-                            first_trace,
-                            best_trace,
-                            depth,
-                            cells,
-                            trace,
-                            step_idx,
-                            use_trace,
-                            first_len,
-                            eq_first,
-                            vs_best,
-                        )
-                        aborted && break
-                    end
-                end
+        else
+            head > tail && break
+            start = actc[head]
+            head += 1
+            in_q[start] == 0x01 || continue
+            in_q[start] = 0x00
+            scratch.act_sing_top[] = ns
+            scratch.act_cell_head[] = head
+            scratch.act_cell_tail[] = tail
+            is_root || (scratch.undo_top[]=utop; scratch.round_hash[]=UInt64(0))
+            stop = cend[start]
+            delta = if stop == start + 1
+                _directed_queue_split_pair_sym!(scratch, rows, start, is_root)
             else
-                head = scratch.act_cell_head[]
-                head > scratch.act_cell_tail[] && break
-                start = actc[head]
-                scratch.act_cell_head[] = head + 1
-                in_q[start] == 0x01 || continue
-                in_q[start] = 0x00
-                is_root || (scratch.round_hash[] = UInt64(0))
-                delta = if is_root
-                    _directed_queue_split_general!(scratch, rows, start, Val(true))
-                else
-                    _directed_queue_split_general!(scratch, rows, start, Val(false))
+                _directed_queue_split_general!(scratch, rows, start, is_root)
+            end
+            ns = scratch.act_sing_top[]
+            tail = scratch.act_cell_tail[]
+            is_root || (utop = scratch.undo_top[])
+            cells += delta
+            if !is_root && delta > 0
+                trace = (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
+                if do_bp && bp_ok
+                    bp_ok = _bp_record!(ss, -start, cells)
                 end
-                cells += delta
-                if !is_root && delta > 0
-                    trace =
-                        (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
-                    if do_bp && bp_ok
-                        bp_ok = _bp_record!(ss, -start, cells)
-                    end
-                    if do_trace
-                        step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
-                            cur_trace,
-                            first_trace,
-                            best_trace,
-                            depth,
-                            cells,
-                            trace,
-                            step_idx,
-                            use_trace,
-                            first_len,
-                            eq_first,
-                            vs_best,
-                        )
-                        aborted && break
-                    end
+                if do_trace
+                    step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
+                        cur_trace,
+                        first_trace,
+                        best_trace,
+                        depth,
+                        cells,
+                        trace,
+                        step_idx,
+                        use_trace,
+                        first_len,
+                        eq_first,
+                        vs_best,
+                    )
+                    aborted && break
+                end
+            end
+        end
+    end
+    scratch.act_sing_top[] = ns
+    scratch.act_cell_head[] = head
+    scratch.act_cell_tail[] = tail
+    is_root || (scratch.undo_top[] = utop)
+    if do_trace && aborted
+        _directed_queue_clear!(scratch, n)
+    end
+    return (cells, trace, step_idx, eq_first, vs_best, aborted, bp_ok)
+end
+
+@noinline function _directed_queue_drain_general!(
+    workspace::DirectedCanonicalizationWorkspace,
+    scratch::DirectedQueueRefinementScratch,
+    rows::DirectedSparseRows,
+    n::Int,
+    cells::Int,
+    depth::Int,
+    is_root::Bool,
+    do_trace::Bool,
+    do_bp::Bool,
+    ss::DirectedSchreierSimsScratch,
+    probe_vs_best::Bool,
+)::Tuple{Int,UInt64,Int,Bool,Int,Bool,Bool}
+    trace = UInt64(0xcbf29ce484222325)
+    use_trace = do_trace && (workspace.has_best || probe_vs_best)
+    find_canon = do_trace && workspace.find_canonical
+    eq_first = use_trace && !probe_vs_best && @inbounds workspace.equal_first[depth - 1]
+    vs_best = if probe_vs_best
+        0
+    elseif use_trace && find_canon
+        @inbounds workspace.versus_best[depth - 1]
+    else
+        1
+    end
+    first_len =
+        use_trace && !probe_vs_best ? (@inbounds workspace.first_trace_len[depth]) : 0
+    cur_trace = workspace.cur_trace
+    first_trace = workspace.first_trace
+    best_trace = workspace.best_trace
+    step_idx = 0
+    aborted = false
+    bp_ok = do_bp
+    acts = scratch.active_singletons
+    actc = scratch.active_cells
+    in_q = scratch.in_queue
+    simple = rows.simple
+    @inbounds while cells < n
+        ns = scratch.act_sing_top[]
+        if ns > 0
+            start = acts[ns]
+            scratch.act_sing_top[] = ns - 1
+            is_root || (scratch.round_hash[] = UInt64(0))
+            delta = if simple
+                _directed_queue_split_singleton_dir!(scratch, rows, start, is_root)
+            else
+                _directed_queue_split_general!(scratch, rows, start, is_root)
+            end
+            cells += delta
+            if !is_root && delta > 0
+                trace = (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
+                if do_bp && bp_ok
+                    bp_ok = _bp_record!(ss, start, cells)
+                end
+                if do_trace
+                    step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
+                        cur_trace,
+                        first_trace,
+                        best_trace,
+                        depth,
+                        cells,
+                        trace,
+                        step_idx,
+                        use_trace,
+                        first_len,
+                        eq_first,
+                        vs_best,
+                    )
+                    aborted && break
+                end
+            end
+        else
+            head = scratch.act_cell_head[]
+            head > scratch.act_cell_tail[] && break
+            start = actc[head]
+            scratch.act_cell_head[] = head + 1
+            in_q[start] == 0x01 || continue
+            in_q[start] = 0x00
+            is_root || (scratch.round_hash[] = UInt64(0))
+            delta = _directed_queue_split_general!(scratch, rows, start, is_root)
+            cells += delta
+            if !is_root && delta > 0
+                trace = (trace ⊻ scratch.round_hash[] ⊻ (start % UInt64)) * 0x100000001b3
+                if do_bp && bp_ok
+                    bp_ok = _bp_record!(ss, -start, cells)
+                end
+                if do_trace
+                    step_idx, eq_first, vs_best, aborted = _directed_queue_trace_step!(
+                        cur_trace,
+                        first_trace,
+                        best_trace,
+                        depth,
+                        cells,
+                        trace,
+                        step_idx,
+                        use_trace,
+                        first_len,
+                        eq_first,
+                        vs_best,
+                    )
+                    aborted && break
                 end
             end
         end
@@ -3019,6 +3039,49 @@ function _directed_queue_drain!(
         _directed_queue_clear!(scratch, n)
     end
     return (cells, trace, step_idx, eq_first, vs_best, aborted, bp_ok)
+end
+
+function _directed_queue_drain!(
+    workspace::DirectedCanonicalizationWorkspace,
+    scratch::DirectedQueueRefinementScratch,
+    rows::DirectedSparseRows,
+    n::Int,
+    cells::Int,
+    depth::Int,
+    is_root::Bool,
+    do_trace::Bool,
+    do_bp::Bool,
+    ss::DirectedSchreierSimsScratch,
+    probe_vs_best::Bool=false,
+)::Tuple{Int,UInt64,Int,Bool,Int,Bool,Bool}
+    if rows.simple && rows.symmetric
+        return _directed_queue_drain_simple_sym!(
+            workspace,
+            scratch,
+            rows,
+            n,
+            cells,
+            depth,
+            is_root,
+            do_trace,
+            do_bp,
+            ss,
+            probe_vs_best,
+        )
+    end
+    return _directed_queue_drain_general!(
+        workspace,
+        scratch,
+        rows,
+        n,
+        cells,
+        depth,
+        is_root,
+        do_trace,
+        do_bp,
+        ss,
+        probe_vs_best,
+    )
 end
 
 # Replays the first-path splitter blueprint for `depth` during a Schreier-Sims walk without
@@ -3192,9 +3255,9 @@ function _directed_queue_replay_blueprint!(
                 scratch.undo_top[] = utop
                 scratch.round_hash[] = UInt64(0)
                 delta = if simple
-                    _directed_queue_split_singleton_dir!(scratch, rows, start, Val(false))
+                    _directed_queue_split_singleton_dir!(scratch, rows, start, false)
                 else
-                    _directed_queue_split_general!(scratch, rows, start, Val(false))
+                    _directed_queue_split_general!(scratch, rows, start, false)
                 end
                 utop = scratch.undo_top[]
                 cells += delta
@@ -3217,9 +3280,9 @@ function _directed_queue_replay_blueprint!(
             scratch.round_hash[] = UInt64(0)
             stop_c = cend[start]
             delta = if simple && symmetric && stop_c == start + 1
-                _directed_queue_split_pair_sym!(scratch, rows, start, Val(false))
+                _directed_queue_split_pair_sym!(scratch, rows, start, false)
             else
-                _directed_queue_split_general!(scratch, rows, start, Val(false))
+                _directed_queue_split_general!(scratch, rows, start, false)
             end
             utop = scratch.undo_top[]
             cells += delta
@@ -4752,7 +4815,7 @@ end
     return nothing
 end
 
-@inline function _directed_restore_parent!(
+@noinline function _directed_restore_parent!(
     refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, child_depth::Int
 )::Nothing
     scratch = refine.scratch

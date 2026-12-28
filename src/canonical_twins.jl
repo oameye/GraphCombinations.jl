@@ -191,14 +191,14 @@ end
     out_xor::Vector{UInt64},
     in_xor::Vector{UInt64},
     u::Int,
-    ::Val{D},
-)::UInt64 where {D}
+    directed::Bool,
+)::UInt64
     @inbounds begin
         h = _splitmix64(
             out_xor[u] ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
         )
-        if D
+        if directed
             h ⊻= _splitmix64(in_xor[u] ⊻ 0xbf58476d1ce4e5b9)
         end
         return h
@@ -212,15 +212,15 @@ end
     in_xor::Vector{UInt64},
     vhash::Vector{UInt64},
     u::Int,
-    ::Val{D},
-)::UInt64 where {D}
+    directed::Bool,
+)::UInt64
     @inbounds begin
         ku = vhash[u]
         h = _splitmix64(
             (out_xor[u] ⊻ ku) ⊻ (reinterpret(UInt64, colors[u]) * 0x9e3779b97f4a7c15) ⊻
             (UInt64(has_loop[u]) << 63),
         )
-        if D
+        if directed
             h ⊻= _splitmix64((in_xor[u] ⊻ ku) ⊻ 0xbf58476d1ce4e5b9)
         end
         return h
@@ -228,16 +228,14 @@ end
 end
 
 function _twin_build_full_adj!(
-    tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
+    tw::TwinScratch, offsets::Vector{Int}, targets::Vector{Int}, n::Int, directed::Bool
+)::Nothing
     out_off = tw.adj_out_offsets
     cursor = tw.adj_cursor
     resize!(out_off, n + 1)
     resize!(cursor, n)
     fill!(view(out_off, 1:(n + 1)), 0)
-    offsets = g.offsets
-    targets = g.targets
-    if !D
+    if !directed
         @inbounds for u in 1:n
             for idx in offsets[u]:(offsets[u + 1] - 1)
                 v = targets[idx]
@@ -336,7 +334,7 @@ end
     return _twin_next_stamp_block!(tw, n, 1)
 end
 
-@inline function _verify_false_twin(
+@noinline function _verify_false_twin(
     tw::TwinScratch,
     u::Int,
     v::Int,
@@ -345,8 +343,8 @@ end
     s_out::Int,
     s_in::Int,
     s_both::Int,
-    ::Val{D},
-)::Bool where {D}
+    directed::Bool,
+)::Bool
     out_off = tw.adj_out_offsets
     out_t = tw.adj_out_targets
     stamp = tw.stamp
@@ -355,7 +353,7 @@ end
         hi = out_off[v + 1] - 1
         (hi - lo + 1) == deg_u_out || return false
         sv = stamp[v]
-        if D
+        if directed
             (sv == s_out || sv == s_both) && return false
             for idx in lo:hi
                 sx = stamp[out_t[idx]]
@@ -381,7 +379,7 @@ end
     return true
 end
 
-@inline function _verify_true_twin(
+@noinline function _verify_true_twin(
     tw::TwinScratch,
     u::Int,
     v::Int,
@@ -390,8 +388,8 @@ end
     s_out::Int,
     s_in::Int,
     s_both::Int,
-    ::Val{D},
-)::Bool where {D}
+    directed::Bool,
+)::Bool
     out_off = tw.adj_out_offsets
     out_t = tw.adj_out_targets
     stamp = tw.stamp
@@ -399,7 +397,7 @@ end
         lo = out_off[v]
         hi = out_off[v + 1] - 1
         (hi - lo + 1) == deg_u_out || return false
-        if D
+        if directed
             stamp[v] == s_both || return false
             saw_u = false
             for idx in lo:hi
@@ -447,7 +445,20 @@ end
 
 # Detects exact true/false twin equivalence classes in O(n + m).
 # Returns `q` (`1 <= q <= n`). When `q == n`, no non-trivial twin classes exist.
-function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int where {D}
+@inline function _detect_twins!(
+    tw::TwinScratch, g::ColoredMultigraph{D}, n::Int
+)::Int where {D}
+    return _detect_twins!(tw, g.colors, g.offsets, g.targets, n, D)
+end
+
+@noinline function _detect_twins!(
+    tw::TwinScratch,
+    colors::Vector{Int},
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    n::Int,
+    directed::Bool,
+)::Int
     has_loop = tw.has_loop
     out_xor = tw.out_xor
     in_xor = tw.in_xor
@@ -457,7 +468,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
     resize!(vhash, n)
     fill!(view(has_loop, 1:n), UInt8(0))
     fill!(view(out_xor, 1:n), UInt64(0))
-    if D
+    if directed
         resize!(in_xor, n)
         fill!(view(in_xor, 1:n), UInt64(0))
     end
@@ -465,9 +476,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
         vhash[u] = _splitmix64(UInt64(u))
     end
 
-    offsets = g.offsets
-    targets = g.targets
-    if !D
+    if !directed
         @inbounds for u in 1:n
             ku = vhash[u]
             lo = offsets[u]
@@ -511,23 +520,22 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
     resize!(ht_next, n)
     fill!(view(ht_head, 1:ht_size), 0)
 
-    colors = g.colors
     has_false_cand = false
     @inbounds for u in 1:n
-        h = _twin_false_hash(colors, has_loop, out_xor, in_xor, u, Val(D))
+        h = _twin_false_hash(colors, has_loop, out_xor, in_xor, u, directed)
         slot = Int(h & ht_mask) + 1
         head = ht_head[slot]
         if !iszero(head) && !has_false_cand
             cu = colors[u]
             lu = has_loop[u]
             oxu = out_xor[u]
-            ixu = D ? in_xor[u] : UInt64(0)
+            ixu = directed ? in_xor[u] : UInt64(0)
             w = head
             while !iszero(w)
                 if colors[w] == cu &&
                     has_loop[w] == lu &&
                     out_xor[w] == oxu &&
-                    (!D || in_xor[w] == ixu)
+                    (!directed || in_xor[w] == ixu)
                     has_false_cand = true
                     break
                 end
@@ -543,7 +551,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
     q = 0
 
     if has_false_cand
-        _twin_build_full_adj!(tw, g, n)
+        _twin_build_full_adj!(tw, offsets, targets, n, directed)
         adj_built = true
         resize!(v_class, n)
         fill!(view(v_class, 1:n), 0)
@@ -569,7 +577,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                     cu = colors[u]
                     lu = has_loop[u]
                     oxu = out_xor[u]
-                    ixu = D ? in_xor[u] : UInt64(0)
+                    ixu = directed ? in_xor[u] : UInt64(0)
                     # Check whether any later vertex in the chain shares the exact XOR signature.
                     w = ht_next[u]
                     any_match = false
@@ -578,14 +586,14 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                             colors[w] == cu &&
                             has_loop[w] == lu &&
                             out_xor[w] == oxu &&
-                            (!D || in_xor[w] == ixu)
+                            (!directed || in_xor[w] == ixu)
                             any_match = true
                             break
                         end
                         w = ht_next[w]
                     end
                     if any_match
-                        s_out = _twin_next_stamp_block!(tw, n, D ? 3 : 1)
+                        s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
                         lo = out_off[u]
                         hi = out_off[u + 1] - 1
                         deg_u_out = hi - lo + 1
@@ -595,7 +603,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                         s_in = 0
                         s_both = 0
                         deg_u_in = 0
-                        if D
+                        if directed
                             s_in = s_out + 1
                             s_both = s_out + 2
                             ilo = in_off[u]
@@ -612,7 +620,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                 colors[w] == cu &&
                                 has_loop[w] == lu &&
                                 out_xor[w] == oxu &&
-                                (!D || in_xor[w] == ixu) &&
+                                (!directed || in_xor[w] == ixu) &&
                                 _verify_false_twin(
                                     tw,
                                     u,
@@ -622,7 +630,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                     s_out,
                                     s_in,
                                     s_both,
-                                    Val(D),
+                                    directed,
                                 )
                                 if iszero(cid)
                                     q += 1
@@ -647,20 +655,20 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
     has_true_cand = false
     @inbounds for u in 1:n
         (adj_built && !iszero(v_class[u])) && continue
-        h = _twin_true_hash(colors, has_loop, out_xor, in_xor, vhash, u, Val(D))
+        h = _twin_true_hash(colors, has_loop, out_xor, in_xor, vhash, u, directed)
         slot = Int(h & ht_mask) + 1
         head = ht_head[slot]
         if !iszero(head) && !has_true_cand
             cu = colors[u]
             lu = has_loop[u]
             cxu = out_xor[u] ⊻ vhash[u]
-            cixu = D ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
+            cixu = directed ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
             w = head
             while !iszero(w)
                 if colors[w] == cu &&
                     has_loop[w] == lu &&
                     (out_xor[w] ⊻ vhash[w]) == cxu &&
-                    (!D || (in_xor[w] ⊻ vhash[w]) == cixu)
+                    (!directed || (in_xor[w] ⊻ vhash[w]) == cixu)
                     has_true_cand = true
                     break
                 end
@@ -673,7 +681,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
 
     if has_true_cand
         if !adj_built
-            _twin_build_full_adj!(tw, g, n)
+            _twin_build_full_adj!(tw, offsets, targets, n, directed)
             adj_built = true
             resize!(v_class, n)
             fill!(view(v_class, 1:n), 0)
@@ -700,7 +708,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                     cu = colors[u]
                     lu = has_loop[u]
                     cxu = out_xor[u] ⊻ vhash[u]
-                    cixu = D ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
+                    cixu = directed ? (in_xor[u] ⊻ vhash[u]) : UInt64(0)
                     w = ht_next[u]
                     any_match = false
                     while !iszero(w)
@@ -708,14 +716,14 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                             colors[w] == cu &&
                             has_loop[w] == lu &&
                             (out_xor[w] ⊻ vhash[w]) == cxu &&
-                            (!D || (in_xor[w] ⊻ vhash[w]) == cixu)
+                            (!directed || (in_xor[w] ⊻ vhash[w]) == cixu)
                             any_match = true
                             break
                         end
                         w = ht_next[w]
                     end
                     if any_match
-                        s_out = _twin_next_stamp_block!(tw, n, D ? 3 : 1)
+                        s_out = _twin_next_stamp_block!(tw, n, directed ? 3 : 1)
                         lo = out_off[u]
                         hi = out_off[u + 1] - 1
                         deg_u_out = hi - lo + 1
@@ -725,7 +733,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                         s_in = 0
                         s_both = 0
                         deg_u_in = 0
-                        if D
+                        if directed
                             s_in = s_out + 1
                             s_both = s_out + 2
                             ilo = in_off[u]
@@ -742,7 +750,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                 colors[w] == cu &&
                                 has_loop[w] == lu &&
                                 (out_xor[w] ⊻ vhash[w]) == cxu &&
-                                (!D || (in_xor[w] ⊻ vhash[w]) == cixu) &&
+                                (!directed || (in_xor[w] ⊻ vhash[w]) == cixu) &&
                                 _verify_true_twin(
                                     tw,
                                     u,
@@ -752,7 +760,7 @@ function _detect_twins!(tw::TwinScratch, g::ColoredMultigraph{D}, n::Int)::Int w
                                     s_out,
                                     s_in,
                                     s_both,
-                                    Val(D),
+                                    directed,
                                 )
                                 if iszero(cid)
                                     q += 1
@@ -830,7 +838,7 @@ function _build_twin_quotient!(
         order[c] = c
     end
     lt = _TwinClassLess(tw.class_color, tw.class_size, tw.class_type, tw.class_loop)
-    sort!(view(order, 1:q); alg=QuickSort, lt=lt)
+    _heapsort!(order, q, lt)
 
     q_colors = tw.q_colors
     resize!(q_colors, q)
@@ -871,7 +879,7 @@ function _build_twin_quotient!(
             push!(q_targets, c2)
         end
         row_end = length(q_targets)
-        row_end > row_start && sort!(view(q_targets, row_start:row_end); alg=QuickSort)
+        row_end > row_start && _heapsort_range!(q_targets, row_start, row_end)
     end
     q_m = length(q_targets)
     @inbounds q_offsets[q + 1] = q_m + 1
