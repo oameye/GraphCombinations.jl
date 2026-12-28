@@ -307,8 +307,31 @@ function _prepare_c_arrays(g::BenchmarkGraph)
     cmax = isempty(g.colors) ? 0 : maximum(g.colors)
     ecmin = minimum(g.edge_colors)
     ec_offset = (cmax - cmin) + 1
-    n_c = g.n + m
-    m_c = 2 * m
+    if !g.directed
+        n_c = g.n + m
+        m_c = 2 * m
+        u_arr = Vector{Cint}(undef, max(m_c, 1))
+        v_arr = Vector{Cint}(undef, max(m_c, 1))
+        c_arr = Vector{Cint}(undef, max(n_c, 1))
+        @inbounds for i in 1:g.n
+            c_arr[i] = Cint(g.colors[i] - cmin)
+        end
+        @inbounds for (i, (u, v)) in enumerate(g.edges)
+            w = g.n + i
+            c_arr[w] = Cint(ec_offset + g.edge_colors[i] - ecmin)
+            u_arr[2i - 1] = Cint(u - 1)
+            v_arr[2i - 1] = Cint(w - 1)
+            u_arr[2i] = Cint(w - 1)
+            v_arr[2i] = Cint(v - 1)
+        end
+        return n_c, m_c, u_arr, v_arr, c_arr
+    end
+
+    # Directed edge-colored arcs use a 2-vertex symmetric-arc path u <-> w_out <-> w_in <-> v
+    # with distinct colors for w_out and w_in so nauty's out-degree-only digraph refinement
+    # separates both endpoints without exponential branching.
+    n_c = g.n + 2 * m
+    m_c = 6 * m
     u_arr = Vector{Cint}(undef, max(m_c, 1))
     v_arr = Vector{Cint}(undef, max(m_c, 1))
     c_arr = Vector{Cint}(undef, max(n_c, 1))
@@ -316,12 +339,24 @@ function _prepare_c_arrays(g::BenchmarkGraph)
         c_arr[i] = Cint(g.colors[i] - cmin)
     end
     @inbounds for (i, (u, v)) in enumerate(g.edges)
-        w = g.n + i
-        c_arr[w] = Cint(ec_offset + g.edge_colors[i] - ecmin)
-        u_arr[2i - 1] = Cint(u - 1)
-        v_arr[2i - 1] = Cint(w - 1)
-        u_arr[2i] = Cint(w - 1)
-        v_arr[2i] = Cint(v - 1)
+        w_out = g.n + 2i - 1
+        w_in = g.n + 2i
+        col_off = 2 * (g.edge_colors[i] - ecmin)
+        c_arr[w_out] = Cint(ec_offset + col_off)
+        c_arr[w_in] = Cint(ec_offset + col_off + 1)
+        base = 6 * (i - 1)
+        u_arr[base + 1] = Cint(u - 1)
+        v_arr[base + 1] = Cint(w_out - 1)
+        u_arr[base + 2] = Cint(w_out - 1)
+        v_arr[base + 2] = Cint(u - 1)
+        u_arr[base + 3] = Cint(w_out - 1)
+        v_arr[base + 3] = Cint(w_in - 1)
+        u_arr[base + 4] = Cint(w_in - 1)
+        v_arr[base + 4] = Cint(w_out - 1)
+        u_arr[base + 5] = Cint(w_in - 1)
+        v_arr[base + 5] = Cint(v - 1)
+        u_arr[base + 6] = Cint(v - 1)
+        v_arr[base + 6] = Cint(w_in - 1)
     end
     return n_c, m_c, u_arr, v_arr, c_arr
 end

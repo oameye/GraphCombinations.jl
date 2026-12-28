@@ -54,13 +54,13 @@ function parse_report_args(args::Vector{String})
     out_path = ""
     for arg in args[2:end]
         if startswith(arg, "--task=")
-            task_filter = split(arg, "="; limit=2)[2]
+            task_filter = String(split(arg, "="; limit=2)[2])
         elseif startswith(arg, "--profile-csv=")
-            profile_csv = split(arg, "="; limit=2)[2]
+            profile_csv = String(split(arg, "="; limit=2)[2])
         elseif startswith(arg, "--par2-timeout-us=")
             par2_timeout_us = parse(Float64, split(arg, "="; limit=2)[2])
         elseif startswith(arg, "--out=")
-            out_path = split(arg, "="; limit=2)[2]
+            out_path = String(split(arg, "="; limit=2)[2])
         else
             error("Unknown option: $arg")
         end

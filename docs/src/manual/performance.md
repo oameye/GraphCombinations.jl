@@ -73,23 +73,29 @@ multiplicity, and component structure), so kernel selection never affects canoni
    are canonicalized directly in `O(n)` time via exact AHU subtree hashing [Aho1974](@cite)
    and Booth minimal rotation [Booth1980](@cite), with `O(n)` minimal wreath generator
    extraction for `automorphism_group`.
-3. **Exact twin-module quotienting.** Twin-rich simple graphs (`129..8192` vertices with low
-   degree diversity) undergo exact `O(n + m)` true/false twin quotienting before search,
-   collapsing wreath products and blowups prior to individualization-refinement
-   [Anders2023](@cite).
+3. **Canonical-safe sparse preprocessing (twin quotienting, 2-core peeling, and singleton
+   stripping).** Twin-rich simple graphs (`129..8192` vertices with low degree diversity)
+   undergo exact `O(n + m)` true/false twin quotienting before search, collapsing wreath
+   products and blowups prior to individualization-refinement [Anders2023](@cite). Sparse
+   graphs with dangling tree appendages undergo iterative 2-core degree-1 peeling via exact
+   AHU subtree signatures, and graphs whose root 1-WL equitable partition isolates large
+   singleton regions strip those singletons and encode their adjacency into non-singleton
+   vertex colors before recursing on the reduced core.
 4. **Parametric packed bitset kernels (`PackedRefinementScratch{N,W,I}`).** Dense and small
-   simple graphs up to 512 vertices run on a unified parametric bitset refinement engine
-   instantiated at 64-bit (`Packed64`, `n <= 64`), 128-bit (`Packed128`, `65..128`), 256-bit
-   (`Packed256`, `129..256`), and 512-bit (`Packed512`, `257..512`) word widths, loaded
-   directly from CSR adjacency. All multi-word kernels support Traces-style step-by-step
-   mid-refinement trace aborts and shallow-BFS strongly-regular-graph (SRG) lookahead to
-   prune 1-WL-blind search trees early [McKay2014](@cite).
-5. **Compact 2-queue sparse solver.** Larger, sparse, or multi-edged graphs use a 2-queue
-   sparse individualization-refinement engine with 4-way unrolled neighbor bitset
-   accumulation, `bestcell` target selection, monotone partition-count tie-breaking, and
-   dynamic Schreier-Sims targeted walks with birthday-paradox leaf hashing and blueprint
+   simple or multi-edge-colored graphs up to 512 vertices run on a unified parametric bitset
+   refinement engine instantiated at 64-bit (`Packed64`, `n <= 64`), 128-bit (`Packed128`,
+   `65..128`), 256-bit (`Packed256`, `129..256`), and 512-bit (`Packed512`, `257..512`) word
+   widths, loaded directly from CSR adjacency. All multi-word kernels support Traces-style
+   step-by-step mid-refinement trace aborts and shallow-BFS strongly-regular-graph (SRG)
+   lookahead to prune 1-WL-blind search trees early [McKay2014](@cite).
+5. **Compact 2-queue sparse solver with dynamic component recursion.** Larger, sparse, or
+   multi-edged graphs use a 2-queue sparse individualization-refinement engine with 4-way
+   unrolled neighbor bitset accumulation, `bestcell` target selection, monotone
+   partition-count tie-breaking, recursive in-search dynamic component decomposition when
+   individualization splits the remaining non-singleton vertices into independent components,
+   and dynamic Schreier-Sims targeted walks with birthday-paradox leaf hashing and blueprint
    replay for high-symmetry search trees [McKay2014, Junttila2007, Anders2021](@cite).
-   [`automorphism_group`](@ref) runs in automorphism-only mode (`find_canonical = false`),
+   [`automorphism_group!`](@ref) runs in automorphism-only mode (`find_canonical = false`),
    pruning branches as soon as their refinement trace diverges from the first leaf.
 
 Search workspaces scale with actual search depth (`O(n + m)` initial allocation instead of

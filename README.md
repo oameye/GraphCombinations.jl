@@ -11,7 +11,7 @@
 
 GraphCombinations.jl is a pure-Julia, zero-dependency engine for exact canonical labeling, automorphism groups, certified permutation BSGS and signed double-coset canonicalization, exact subgraph embedding counting, and isomorphism-free multigraph generation on colored graphs and digraphs.
 
-Across native `-O3` C/C++ builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, and `dejavu`, `canonicalize!` achieves a **0.53x** geometric-mean runtime ratio against the fastest reference canonicalizer on the 65-graph core suite (`n = 10..10000`) and **0.41x** on the 44-graph extreme frontier suite (`n = 70..50000`), with **0 B** warmed allocations and exact `group_order` agreement across all solvers.
+Across native `-O3 -march=native` C/C++ builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, `dejavu`, `sassy+Traces`, `sassy+nauty`, and `sassy+bliss` (single-threaded on exclusive Intel Xeon E5-2680 v3 nodes, Julia 1.13.5), `canonicalize!` achieves a **0.60x** geometric-mean runtime ratio against the fastest reference canonicalizer on the 65-graph core suite (195 runs across 3 random relabelings, `n = 10..10000`, 69.7% fastest overall), **0.48x** on the 44-graph extreme frontier suite (`n = 70..50000`, 75.0% fastest overall), **0.67x** on augmented Miyazaki (`mz_aug`, 3/3 wins), and **0.39x** on multi-edge-colored graphs (`edge_colored`, 18/18 wins). Both `canonicalize!` and `automorphism_group!` allocate **0 B** after warmup with exact `log10(|Aut|)` agreement across all solvers.
 
 ## Canonicalization, hashing, and isomorphism
 
@@ -24,7 +24,7 @@ group_order(c)       # 2
 canonical_form(g, c) # the canonical image
 ```
 
-`canonicalize` handles directed and undirected graphs with vertex colors, edge colors, parallel edges, and self-loops, selecting automatically among `O(n)` structural tree/cycle kernels, exact twin-module quotienting, unified parametric `Packed64`/`128`/`256`/`512` bitset kernels with Traces-style mid-refinement trace aborts and shallow-BFS SRG lookahead, and a 2-queue sparse individualization-refinement solver with dynamic Schreier-Sims walks.
+`canonicalize` handles directed and undirected graphs with vertex colors, native multi-edge colors, parallel edges, and self-loops, selecting automatically among `O(n)` structural tree/cycle kernels, canonical-safe sparse preprocessing (exact twin-module quotienting, iterative 2-core tree appendage peeling, and root 1-WL singleton-cell stripping), unified parametric `Packed64`/`128`/`256`/`512` bitset kernels with Traces-style mid-refinement trace aborts and shallow-BFS SRG lookahead, and a 2-queue sparse individualization-refinement solver with dynamic component recursion and Schreier-Sims targeted walks.
 
 Workspace-reusing verbs (`canonicalize!`, `automorphism_group!`, `canonicalize_with_group!`, `canonical_hash128!`, `is_isomorphic!`, `isomorphism!`) allocate **0 B** after warmup on both `ColoredGraph`/`ColoredDiGraph` and direct `Graphs.SimpleGraph`/`Graphs.SimpleDiGraph` inputs. For incremental graph edits and local search, `DynamicCanonicalState` provides nested `checkpoint!`/`rollback!`, surviving automorphisms, edge stabilizers, and exact multigraph symmetry-factor ratios alongside a 1-WL-indexed `CanonicalCache`.
 
