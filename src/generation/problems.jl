@@ -427,6 +427,25 @@ function Base.hash(r::GeneratedGraph, h::UInt)
     return hash(r.port_edges, h)
 end
 
+function symmetry_factor_from_canonicalization(
+    g::ColoredMultigraph{D}, c::Canonicalization
+)::BigInt where {D}
+    factor = group_order(c)
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+    @inbounds for u in 1:num_vertices(g)
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            m = mults[idx]
+            m > 1 && (factor *= factorial(big(m)))
+            if !D && targets[idx] == u
+                factor <<= m
+            end
+        end
+    end
+    return factor
+end
+
 """
     symmetry_factor(g::ColoredMultigraph)
     symmetry_factor(p, r)
@@ -449,25 +468,6 @@ julia> symmetry_factor(p, only(generate_graphs(p, Connected)))
 2
 ```
 """
-function symmetry_factor_from_canonicalization(
-    g::ColoredMultigraph{D}, c::Canonicalization
-)::BigInt where {D}
-    factor = group_order(c)
-    offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
-    @inbounds for u in 1:num_vertices(g)
-        for idx in offsets[u]:(offsets[u + 1] - 1)
-            m = mults[idx]
-            m > 1 && (factor *= factorial(big(m)))
-            if !D && targets[idx] == u
-                factor <<= m
-            end
-        end
-    end
-    return factor
-end
-
 function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
     return symmetry_factor_from_canonicalization(g, canonicalize(g))
 end
