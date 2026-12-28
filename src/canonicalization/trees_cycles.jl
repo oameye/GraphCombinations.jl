@@ -360,11 +360,6 @@ end
     return tree_signature_less(lt.sig_offsets, lt.sig_data, a, b)
 end
 
-struct NodeIdLess
-    node_id::Vector{Int}
-end
-@inline (lt::NodeIdLess)(a::Int, b::Int)::Bool = @inbounds lt.node_id[a] < lt.node_id[b]
-
 @inline function sort_tree_nodes!(
     nodes::Vector{Int}, lo::Int, hi::Int, sig_offsets::Vector{Int}, sig_data::Vector{Int}
 )::Nothing
@@ -374,7 +369,7 @@ end
 @inline function sort_children_by_id!(
     children::Vector{Int}, lo::Int, hi::Int, node_id::Vector{Int}
 )::Nothing
-    return heapsort_range!(children, lo, hi, NodeIdLess(node_id))
+    return heapsort_range!(children, lo, hi, KeyVectorLess(node_id))
 end
 
 # Canonicalizes a connected simple undirected tree on 1:n whose symmetric adjacency is

@@ -493,24 +493,15 @@ end
 @inline function bsgs_builder_append_inverse_coset!(
     builder::BSGSBuilder, off::Int, target_pt::Int, base_pt::Int, wlen::Int
 )::Int
-    sgen = builder.schreier_gen
-    sprev = builder.schreier_prev
-    word_ids = builder.word_ids
-    cur = target_pt
-    @inbounds while cur != base_pt
-        step = -sgen[off + cur]
-        if wlen > 0 && word_ids[wlen] == -step
-            wlen -= 1
-        else
-            wlen += 1
-            if wlen > length(word_ids)
-                resize!(word_ids, 2 * length(word_ids))
-            end
-            word_ids[wlen] = step
-        end
-        cur = Int(sprev[off + cur])
-    end
-    return wlen
+    return append_inverse_coset_word!(
+        builder.word_ids,
+        builder.schreier_gen,
+        builder.schreier_prev,
+        off,
+        target_pt,
+        base_pt,
+        wlen,
+    )
 end
 
 @inline function first_moved_point(perm::Vector{Int32}, n::Int)::Int

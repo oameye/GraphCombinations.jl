@@ -469,7 +469,7 @@ function directed_sparse_automorphism(
     return true
 end
 
-# `_compare_directed_inverse_mappings` from the sparse rows: canonical row by canonical row,
+# Compares two leaves' canonical adjacency matrices row by row from the sparse out-rows:
 # both leaves' rows are scattered and the first differing column decides.
 function directed_leaf_compare(
     refine::DirectedQueueRefine,
@@ -532,8 +532,7 @@ function directed_leaf_compare(
     return 0
 end
 
-# `_directed_workspace_exact_twins` from the sparse rows: `left` and `right` are exact twins
-# exactly when swapping them is an automorphism.
+# Order-invariant 64-bit hash of the current leaf's canonical adjacency matrix from sparse rows.
 function directed_leaf_hash(
     refine::DirectedQueueRefine, workspace::DirectedCanonicalizationWorkspace, graph::G
 )::UInt64 where {G}

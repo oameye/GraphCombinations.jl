@@ -1,135 +1,5 @@
 # --- Loaders and canonicalization driver ---
 
-function packed_prepare_sparse!(
-    p::Packed64RefinementScratch, rows::DirectedSparseRows, n::Int
-)::Nothing
-    out_rows = p.out_rows
-    in_rows = p.in_rows
-    out_offsets = rows.out_offsets
-    out_targets = rows.out_targets
-    if !rows.symmetric
-        @inbounds for v in 1:n
-            in_rows[v] = UInt64(0)
-        end
-    end
-    max_deg = 0
-    @inbounds for u in 1:n
-        row = UInt64(0)
-        lo = out_offsets[u]
-        hi = out_offsets[u + 1] - 1
-        deg = hi - lo + 1
-        deg > max_deg && (max_deg = deg)
-        if rows.symmetric
-            for edge in lo:hi
-                row |= UInt64(1) << (out_targets[edge] - 1)
-            end
-        else
-            u_bit = UInt64(1) << (u - 1)
-            for edge in lo:hi
-                v = out_targets[edge]
-                row |= UInt64(1) << (v - 1)
-                in_rows[v] |= u_bit
-            end
-        end
-        out_rows[u] = row
-    end
-    p.symmetric = rows.symmetric
-    p.max_out_degree = max_deg
-    p.n = n
-    return nothing
-end
-
-function packed_prepare_sparse!(
-    p::Packed128RefinementScratch, rows::DirectedSparseRows, n::Int
-)::Nothing
-    p.symmetric = rows.symmetric
-    p.max_out_degree = rows.max_out_degree
-    p.n = n
-    if rows.bits_ready && rows.words == 2
-        @inbounds for v in 1:n
-            off = (v - 1) * 2
-            p.out_rows[v] =
-                UInt128(rows.out_bits[off + 1]) | (UInt128(rows.out_bits[off + 2]) << 64)
-        end
-        if !rows.symmetric
-            @inbounds for v in 1:n
-                off = (v - 1) * 2
-                p.in_rows[v] =
-                    UInt128(rows.in_bits[off + 1]) | (UInt128(rows.in_bits[off + 2]) << 64)
-            end
-        end
-    else
-        @inbounds for v in 1:n
-            m = UInt128(0)
-            for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
-                m |= packed_bit(UInt128, rows.out_targets[edge])
-            end
-            p.out_rows[v] = m
-        end
-        if !rows.symmetric
-            @inbounds for v in 1:n
-                m = UInt128(0)
-                for edge in rows.in_offsets[v]:(rows.in_offsets[v + 1] - 1)
-                    m |= packed_bit(UInt128, rows.in_sources[edge])
-                end
-                p.in_rows[v] = m
-            end
-        end
-    end
-    return nothing
-end
-
-@inline function packed_pack_bits(
-    ::Type{NTuple{N,UInt64}}, bits::Vector{UInt64}, off::Int
-)::NTuple{N,UInt64} where {N}
-    return ntuple(i -> @inbounds(bits[off + i]), Val(N))
-end
-
-function packed_prepare_sparse!(
-    p::PackedRefinementScratch{N,NTuple{N,UInt64},I}, rows::DirectedSparseRows, n::Int
-)::Nothing where {N,I<:Unsigned}
-    W = NTuple{N,UInt64}
-    p.symmetric = rows.symmetric
-    p.max_out_degree = rows.max_out_degree
-    p.n = n
-    out_rows = p.out_rows
-    in_rows = p.in_rows
-    if rows.bits_ready && rows.words == N
-        ob = rows.out_bits
-        @inbounds for v in 1:n
-            out_rows[v] = packed_pack_bits(W, ob, (v - 1) * N)
-        end
-        if !rows.symmetric
-            ib = rows.in_bits
-            @inbounds for v in 1:n
-                in_rows[v] = packed_pack_bits(W, ib, (v - 1) * N)
-            end
-        end
-    else
-        out_u64 = reinterpret(UInt64, out_rows)
-        fill!(view(out_u64, 1:(N * n)), UInt64(0))
-        @inbounds for v in 1:n
-            base = (v - 1) * N
-            for edge in rows.out_offsets[v]:(rows.out_offsets[v + 1] - 1)
-                t0 = rows.out_targets[edge] - 1
-                out_u64[base + (t0 >> 6) + 1] |= UInt64(1) << (t0 & 63)
-            end
-        end
-        if !rows.symmetric
-            in_u64 = reinterpret(UInt64, in_rows)
-            fill!(view(in_u64, 1:(N * n)), UInt64(0))
-            @inbounds for v in 1:n
-                base = (v - 1) * N
-                for edge in rows.in_offsets[v]:(rows.in_offsets[v + 1] - 1)
-                    s0 = rows.in_sources[edge] - 1
-                    in_u64[base + (s0 >> 6) + 1] |= UInt64(1) << (s0 & 63)
-                end
-            end
-        end
-    end
-    return nothing
-end
-
 function packed_load_rows!(
     p::Packed64RefinementScratch,
     offsets::Vector{Int},
@@ -431,23 +301,6 @@ function packed_load_builder!(
     return packed_finalize_connected!(p, n, D) ? 1 : 0
 end
 
-function write_directed_buffer_packed!(
-    buffer::DirectedCanonicalizationBuffer,
-    ::PackedRefinementScratch{N,W,I},
-    n::Int,
-    inverse_mapping::Vector{Int},
-    automorphism_order::Int,
-)::DirectedCanonicalizationBuffer where {N,W,I<:Unsigned}
-    @inbounds for rank in 1:n
-        old_v = inverse_mapping[rank]
-        buffer.canonical_to_old[rank] = old_v
-        buffer.old_to_canonical[old_v] = rank
-    end
-    buffer.automorphism_order = automorphism_order
-    buffer.num_vertices = n
-    return buffer
-end
-
 function canonicalize_directed_packed!(
     buffer::DirectedCanonicalizationBuffer,
     workspace::DirectedCanonicalizationWorkspace,
@@ -465,7 +318,7 @@ function canonicalize_directed_packed!(
     )
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
-    return write_directed_buffer_packed!(
-        buffer, p, n, workspace.best_inverse_mapping, directed_reported_order(workspace)
+    return write_directed_buffer!(
+        buffer, n, workspace.best_inverse_mapping, directed_reported_order(workspace)
     )
 end

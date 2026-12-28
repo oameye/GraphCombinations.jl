@@ -31,28 +31,19 @@ end
     eq_first::Bool,
     vs_best::Int,
 )::Tuple{Int,Bool,Int,Bool}
-    step_idx < TRACE_MAX_STEPS - 1 || return (step_idx, eq_first, vs_best, false)
-    step_idx += 1
-    step_sig =
-        (UInt64(1) << 63) | ((min(cells, (1 << 21) - 1) % UInt64) << 42) |
-        (trace & ((UInt64(1) << 42) - UInt64(1)))
-    @inbounds cur_trace[step_idx, depth] = step_sig
-    if use_trace
-        if eq_first &&
-            (step_idx > first_len || @inbounds(first_trace[step_idx, depth]) != step_sig)
-            eq_first = false
-        end
-        if iszero(vs_best)
-            bt = @inbounds best_trace[step_idx, depth]
-            if step_sig != bt
-                vs_best = step_sig > bt ? -1 : 1
-            end
-        end
-        if !eq_first && vs_best > 0
-            return (step_idx, eq_first, vs_best, true)
-        end
-    end
-    return (step_idx, eq_first, vs_best, false)
+    return trace_bfs_step!(
+        cur_trace,
+        first_trace,
+        best_trace,
+        depth,
+        cells,
+        trace,
+        step_idx,
+        use_trace,
+        first_len,
+        eq_first,
+        vs_best,
+    )
 end
 
 @inline function ensure_schreier_sims!(
@@ -747,13 +738,10 @@ function queue_replay_blueprint!(
     scratch.undo_top[] = utop
     scratch.num_cells[] = cells
     dirty_queue && queue_clear!(scratch, n)
-    workspace.refinement_rounds += 1
     if mismatch
         return (~(@inbounds workspace.first_codes[depth]), false)
     end
-    code_h = (trace ⊻ (cells % UInt64)) * 0x100000001b3
-    code_c = min(cells, (1 << 21) - 1) % UInt64
-    code_u = (code_c << 42) | (code_h & ((UInt64(1) << 42) - UInt64(1)))
+    code_u = pack_node_code(cells, (trace ⊻ (cells % UInt64)) * 0x100000001b3)
     code = reinterpret(Int, code_u)
     scratch.code[] = code
     return (code, cells == n)
@@ -973,44 +961,26 @@ function queue_refine!(
         tb.active = true
         tb.aborted = true
         scratch.target[] = 0
-        workspace.refinement_rounds += 1
         return nothing
     end
     scratch.num_cells[] = cells
-    code_h = (trace ⊻ (cells % UInt64)) * 0x100000001b3
-    code_c = min(cells, (1 << 21) - 1) % UInt64
-    code_u = (code_c << 42) | (code_h & ((UInt64(1) << 42) - UInt64(1)))
+    code_u = pack_node_code(cells, (trace ⊻ (cells % UInt64)) * 0x100000001b3)
     scratch.code[] = reinterpret(Int, code_u)
     if do_trace
-        step_idx += 1
-        @inbounds tb.cur_trace[step_idx, depth] = code_u
-        @inbounds tb.cur_trace_len[depth] = step_idx
-        if workspace.has_best || probe_vs_best
-            first_len = probe_vs_best ? 0 : (@inbounds tb.first_trace_len[depth])
-            if eq_first && (
-                step_idx != first_len ||
-                @inbounds(tb.first_trace[step_idx, depth]) != code_u
-            )
-                eq_first = false
-            end
-            if iszero(vs_best)
-                bt = @inbounds tb.best_trace[step_idx, depth]
-                if code_u != bt
-                    vs_best = code_u > bt ? -1 : 1
-                end
-            end
-            if !eq_first && vs_best > 0
-                tb.active = true
-                tb.aborted = true
-                scratch.target[] = 0
-                workspace.refinement_rounds += 1
-                return nothing
-            end
+        first_len = probe_vs_best ? 0 : (@inbounds tb.first_trace_len[depth])
+        if trace_bfs_finalize!(
+            tb,
+            depth,
+            step_idx,
+            code_u,
+            workspace.has_best || probe_vs_best,
+            first_len,
+            eq_first,
+            vs_best,
+        )
+            scratch.target[] = 0
+            return nothing
         end
-        tb.active = true
-        tb.aborted = false
-        tb.eq_first = eq_first
-        tb.vs_best = vs_best
     end
 
     if cells == n || !compute_target
@@ -1055,6 +1025,5 @@ function queue_refine!(
         end
         scratch.target[] = target
     end
-    workspace.refinement_rounds += 1
     return nothing
 end

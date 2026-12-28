@@ -56,14 +56,6 @@ end
     return heapsort_range!(TripleSlice(targets, ecolors, mults), lo, hi, pair_key_less)
 end
 
-struct ColorIndexLess
-    colors::Vector{Int}
-end
-
-@inline function (lt::ColorIndexLess)(a::Int, b::Int)::Bool
-    @inbounds return lt.colors[a] < lt.colors[b]
-end
-
 function canonical_hash128_core!(
     hs::HashScratch,
     g::ColoredMultigraph{D},
@@ -359,34 +351,53 @@ function verify_isomorphic_prefilter!(
     end
 
     # Stage 1: O(n + m) vertex-color multiset, degree/loop signatures, edge histogram.
-    ca = hs.colors_a
-    cb = hs.colors_b
-    length(ca) < n && resize!(ca, n)
-    length(cb) < n && resize!(cb, n)
+    gcolors = g.colors
+    hcolors = h.colors
+    colors_equal = true
     @inbounds for u in 1:n
-        ca[u] = g.colors[u]
-        cb[u] = h.colors[u]
+        if gcolors[u] != hcolors[u]
+            colors_equal = false
+            break
+        end
     end
-    heapsort_range!(ca, 1, n)
-    heapsort_range!(cb, 1, n)
-    @inbounds for u in 1:n
-        ca[u] == cb[u] || return Int8(-1)
+    if !colors_equal
+        ca = hs.colors_a
+        cb = hs.colors_b
+        length(ca) < n && resize!(ca, n)
+        length(cb) < n && resize!(cb, n)
+        @inbounds for u in 1:n
+            ca[u] = gcolors[u]
+            cb[u] = hcolors[u]
+        end
+        heapsort_range!(ca, 1, n)
+        heapsort_range!(cb, 1, n)
+        @inbounds for u in 1:n
+            ca[u] == cb[u] || return Int8(-1)
+        end
     end
 
     if m_distinct == 0
         if need_map
-            pg = hs.perm_g
-            ph = hs.rank_g
-            length(pg) < n && resize!(pg, n)
-            length(ph) < n && resize!(ph, n)
-            @inbounds for u in 1:n
-                pg[u] = u
-                ph[u] = u
-            end
-            heapsort_range!(pg, 1, n, ColorIndexLess(g.colors))
-            heapsort_range!(ph, 1, n, ColorIndexLess(h.colors))
-            @inbounds for i in 1:n
-                ca[pg[i]] = ph[i]
+            ca = hs.colors_a
+            length(ca) < n && resize!(ca, n)
+            if colors_equal
+                @inbounds for u in 1:n
+                    ca[u] = u
+                end
+            else
+                pg = hs.perm_g
+                ph = hs.rank_g
+                length(pg) < n && resize!(pg, n)
+                length(ph) < n && resize!(ph, n)
+                @inbounds for u in 1:n
+                    pg[u] = u
+                    ph[u] = u
+                end
+                heapsort_range!(pg, 1, n, KeyVectorLess(gcolors))
+                heapsort_range!(ph, 1, n, KeyVectorLess(hcolors))
+                @inbounds for i in 1:n
+                    ca[pg[i]] = ph[i]
+                end
             end
         end
         return Int8(1)
@@ -432,6 +443,7 @@ function verify_isomorphic_candidate!(
 )::Bool where {D}
     n = num_vertices(g)
     phi = hs.colors_a
+    length(phi) < n && resize!(phi, n)
     rank_g = hs.rank_g
     @inbounds for u in 1:n
         phi[u] = cperm_h[rank_g[u]]
@@ -447,48 +459,14 @@ function verify_isomorphic_candidate!(
     gtgt = g.targets
     gec = g.edge_colors
     gmult = g.multiplicities
-    hoff = h.offsets
-    htgt = h.targets
-    hec = h.edge_colors
     hmult = h.multiplicities
 
     @inbounds for u in 1:n
         pu = phi[u]
         for idx in goff[u]:(goff[u + 1] - 1)
             pv = phi[gtgt[idx]]
-            if D
-                a = pu
-                b = pv
-            elseif pu <= pv
-                a = pu
-                b = pv
-            else
-                a = pv
-                b = pu
-            end
-            ec = gec[idx]
-            lo = hoff[a]
-            hi = hoff[a + 1] - 1
-            found = 0
-            while lo <= hi
-                mid = (lo + hi) >>> 1
-                tm = htgt[mid]
-                if tm < b
-                    lo = mid + 1
-                elseif tm > b
-                    hi = mid - 1
-                else
-                    cm = hec[mid]
-                    if cm < ec
-                        lo = mid + 1
-                    elseif cm > ec
-                        hi = mid - 1
-                    else
-                        found = mid
-                        break
-                    end
-                end
-            end
+            a, b = (D || pu <= pv) ? (pu, pv) : (pv, pu)
+            found = find_edge_entry_index(h, a, b, gec[idx])
             (found == 0 || hmult[found] != gmult[idx]) && return false
         end
     end

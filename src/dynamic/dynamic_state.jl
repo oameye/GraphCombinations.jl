@@ -18,7 +18,6 @@ mutable struct CanonicalCacheState
     rank::Vector{Int}
     order::Int
     factors::Vector{Int}
-    canon_hash::UInt64
     aut_valid::Bool
     orbits::Vector{Int}
     gen_offsets::Vector{Int}
@@ -34,7 +33,6 @@ function CanonicalCacheState()
         Int[],
         0,
         Int[],
-        UInt64(0),
         false,
         Int[],
         Int[1],
@@ -42,10 +40,6 @@ function CanonicalCacheState()
         Int32[],
         PermutationBSGS[],
     )
-end
-
-struct CanonicalSnapshot
-    state::CanonicalCacheState
 end
 
 """
@@ -68,7 +62,7 @@ mutable struct DynamicCanonicalState{D}
     num_edges::Int
     edits::Vector{DynamicEdit}
     checkpoint_marks::Vector{Int}
-    checkpoint_snapshots::Vector{CanonicalSnapshot}
+    checkpoint_snapshots::Vector{CanonicalCacheState}
     ws::CanonicalizationWorkspace
     # Reusable CSR scratch buffers for zero-allocation canonicalization views.
     csr_offsets::Vector{Int}
@@ -104,7 +98,7 @@ function DynamicCanonicalState(g::ColoredMultigraph{D}) where {D}
         g.num_edges,
         DynamicEdit[],
         Int[],
-        CanonicalSnapshot[],
+        CanonicalCacheState[],
         CanonicalizationWorkspace(),
         Vector{Int}(undef, n + 1),
         Int[],
@@ -190,27 +184,24 @@ function adjacency_decrement!(row::Vector{NTuple{3,Int}}, dst::Int, ec::Int)::In
     return old_m
 end
 
-function make_snapshot(st::DynamicCanonicalState)::CanonicalSnapshot
+function make_snapshot(st::DynamicCanonicalState)::CanonicalCacheState
     c = st.cache
-    return CanonicalSnapshot(
-        CanonicalCacheState(
-            c.canon_valid,
-            c.canon_valid ? copy(c.perm) : Int[],
-            c.canon_valid ? copy(c.rank) : Int[],
-            c.order,
-            if (c.canon_valid || c.aut_valid) && iszero(c.order)
-                copy(c.factors)
-            else
-                Int[]
-            end,
-            c.canon_hash,
-            c.aut_valid,
-            c.aut_valid ? copy(c.orbits) : Int[],
-            c.aut_valid ? copy(c.gen_offsets) : Int[1],
-            c.aut_valid ? copy(c.gen_domain) : Int32[],
-            c.aut_valid ? copy(c.gen_images) : Int32[],
-            c.aut_valid && !isempty(c.bsgs) ? copy(c.bsgs) : PermutationBSGS[],
-        ),
+    return CanonicalCacheState(
+        c.canon_valid,
+        c.canon_valid ? copy(c.perm) : Int[],
+        c.canon_valid ? copy(c.rank) : Int[],
+        c.order,
+        if (c.canon_valid || c.aut_valid) && iszero(c.order)
+            copy(c.factors)
+        else
+            Int[]
+        end,
+        c.aut_valid,
+        c.aut_valid ? copy(c.orbits) : Int[],
+        c.aut_valid ? copy(c.gen_offsets) : Int[1],
+        c.aut_valid ? copy(c.gen_domain) : Int32[],
+        c.aut_valid ? copy(c.gen_images) : Int32[],
+        c.aut_valid && !isempty(c.bsgs) ? copy(c.bsgs) : PermutationBSGS[],
     )
 end
 
@@ -266,46 +257,6 @@ function refresh_top_snapshot!(st::DynamicCanonicalState)::Nothing
         @inbounds st.checkpoint_snapshots[end] = make_snapshot(st)
     end
     return nothing
-end
-
-function canonical_graph_hash(
-    g::ColoredMultigraph{D}, perm::Vector{Int}, rank::Vector{Int}
-)::UInt64 where {D}
-    n = num_vertices(g)
-    h = splitmix64(
-        UInt64(n) ⊻ (D ? UInt64(0x9e3779b97f4a7c15) : UInt64(0x243f6a8885a308d3))
-    )
-    gcolors = g.colors
-    @inbounds for pos in 1:n
-        c = gcolors[perm[pos]]
-        h = splitmix64(
-            h ⊻ reinterpret(UInt64, Int64(c)) ⊻ UInt64(pos) * UInt64(0x517cc1b727220a95)
-        )
-    end
-    edge_sum = UInt64(0)
-    edge_xor = UInt64(0)
-    offsets = g.offsets
-    targets = g.targets
-    ecolors = g.edge_colors
-    mults = g.multiplicities
-    @inbounds for u in 1:n
-        cu = rank[u]
-        for idx in offsets[u]:(offsets[u + 1] - 1)
-            cv = rank[targets[idx]]
-            a, b = (D || cu <= cv) ? (cu, cv) : (cv, cu)
-            ec = ecolors[idx]
-            mult = mults[idx]
-            code = splitmix64(
-                (UInt64(a) << 32) | UInt64(b) ⊻ splitmix64(
-                    reinterpret(UInt64, Int64(ec)) ⊻
-                    UInt64(mult) * UInt64(0x94d049bb133111eb),
-                ),
-            )
-            edge_sum += code
-            edge_xor ⊻= splitmix64(code ⊻ UInt64(0xa0761d6478bd642f))
-        end
-    end
-    return splitmix64(h ⊻ edge_sum ⊻ splitmix64(edge_xor ⊻ UInt64(g.num_edges)))
 end
 
 @inline function cached_group_order(st::DynamicCanonicalState)::BigInt
@@ -465,14 +416,13 @@ function rollback!(
 
     c = st.cache
     if !isempty(marks) && (@inbounds marks[end]) == mark
-        snap = @inbounds snaps[end].state
+        snap = @inbounds snaps[end]
         if did_reverse || (!c.canon_valid && snap.canon_valid)
             c.canon_valid = snap.canon_valid
             copy_into!(c.perm, snap.perm)
             copy_into!(c.rank, snap.rank)
             c.order = snap.order
             copy_into!(c.factors, snap.factors)
-            c.canon_hash = snap.canon_hash
         end
         if did_reverse || (!c.aut_valid && snap.aut_valid)
             c.aut_valid = snap.aut_valid
@@ -519,13 +469,12 @@ end
 end
 
 function store_canonicalization_cache!(
-    st::DynamicCanonicalState{D}, g::ColoredMultigraph{D}, c_view::Canonicalization
-)::Nothing where {D}
+    st::DynamicCanonicalState, c_view::Canonicalization
+)::Nothing
     c = st.cache
     copy_into!(c.perm, c_view.permutation)
     copy_into!(c.rank, c_view.rank)
     store_order_cache!(st, c_view.order, c_view.factors)
-    c.canon_hash = canonical_graph_hash(g, c.perm, c.rank)
     c.canon_valid = true
     return nothing
 end
@@ -553,11 +502,11 @@ function canonicalize!(
     g = state_graph_view!(st)
     if !c.aut_valid
         c_view, G = canonicalize_with_group!(st.ws, g)
-        store_canonicalization_cache!(st, g, c_view)
+        store_canonicalization_cache!(st, c_view)
         store_automorphism_cache!(st, G)
     else
         c_view = canonicalize!(st.ws, g)
-        store_canonicalization_cache!(st, g, c_view)
+        store_canonicalization_cache!(st, c_view)
     end
     refresh_top_snapshot!(st)
     return Canonicalization(c.perm, c.rank, c.order, c.factors)
@@ -571,7 +520,7 @@ when valid.
 """
 function canonical_form(st::DynamicCanonicalState)
     c = canonicalize!(st)
-    return relabel(current_graph(st), canonical_permutation(c))
+    return relabel(state_graph_view!(st), canonical_permutation(c))
 end
 
 function automorphism_group(
@@ -807,17 +756,25 @@ function symmetry_factor_ratio(
         return (ord_gp * edge_num) // (ord_g * edge_den)
     end
 
-    mark = checkpoint!(st)
+    row = @inbounds st.adj[src]
     ord_gp = BigInt(1)
+    if add
+        adjacency_increment!(row, dst, ec)
+        st.num_edges += 1
+    else
+        adjacency_decrement!(row, dst, ec)
+        st.num_edges -= 1
+    end
     try
-        if add
-            insert_edge!(st, src, dst, ec)
-        else
-            remove_edge!(st, src, dst, ec)
-        end
         ord_gp = group_order(canonicalize!(st.ws, state_graph_view!(st)))
     finally
-        rollback!(st, mark)
+        if add
+            adjacency_decrement!(row, dst, ec)
+            st.num_edges -= 1
+        else
+            adjacency_increment!(row, dst, ec)
+            st.num_edges += 1
+        end
     end
     return (ord_gp * edge_num) // (ord_g * edge_den)
 end

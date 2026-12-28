@@ -235,19 +235,6 @@ function port_canonicalization_actions(
     return actions
 end
 
-@inline function insertion_sort_port_edges!(edges::Vector{ColoredPortEdge})::Nothing
-    @inbounds for i in 2:length(edges)
-        value = edges[i]
-        j = i - 1
-        while j >= 1 && isless(value, edges[j])
-            edges[j + 1] = edges[j]
-            j -= 1
-        end
-        edges[j + 1] = value
-    end
-    return nothing
-end
-
 function write_mapped_port_edges!(
     destination::Vector{ColoredPortEdge}, state::PortMatchingState, mapping::Vector{Int}
 )::Nothing
@@ -260,7 +247,7 @@ function write_mapped_port_edges!(
             edge.target_port_color,
         )
     end
-    insertion_sort_port_edges!(destination)
+    heapsort_range!(destination, 1, length(destination), isless)
     return nothing
 end
 
@@ -305,13 +292,6 @@ function state_from_port_key(state::PortMatchingState, key::PortStateKey)::PortM
     copyto!(source_ports, key.source_ports)
     copyto!(target_ports, key.target_ports)
     return PortMatchingState(key.edges, source_ports, target_ports)
-end
-
-function mapped_port_state(
-    state::PortMatchingState, mapping::Vector{Int}
-)::Tuple{PortStateKey,PortMatchingState}
-    key = mapped_port_key(state, mapping)
-    return key, state_from_port_key(state, key)
 end
 
 mutable struct PortCanonicalizationWorkspace

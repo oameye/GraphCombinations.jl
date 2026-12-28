@@ -170,10 +170,6 @@ end
 function bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::PermutationBSGS
     n = G.n
     L = length(G.base)
-    inv_c = Vector{Int32}(undef, n)
-    @inbounds for v in 1:n
-        inv_c[Int(conj_perm[v])] = Int32(v)
-    end
     new_base = Vector{Int32}(undef, L)
     @inbounds for lvl in 1:L
         new_base[lvl] = conj_perm[Int(G.base[lvl])]
@@ -455,8 +451,10 @@ function bsgs_builder_swap_adjacent!(builder::BSGSBuilder, i::Int)::Nothing
             end
 
             h_sgn = has_char ? Int8(old_ssign2[y] * old_ssign1[x]) : Int8(1)
-            bsgs_builder_insert_generator_at_level!(builder, i + 1, cand_perm, h_sgn)
-            max_d2 = bsgs_builder_rebuild_schreier_level!(builder, i + 1)
+            gen_id = bsgs_builder_insert_generator_at_level!(
+                builder, i + 1, cand_perm, h_sgn
+            )
+            max_d2 = bsgs_builder_extend_schreier_level!(builder, i + 1, gen_id)
             cur_size2 = length(builder.orbit_lists[i + 1])
         end
     end

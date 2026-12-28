@@ -368,6 +368,7 @@ mutable struct DoubleCosetContext
     tau_buf::Vector{Int}
     tmp_left::Vector{Int}
     cand_pos::Vector{Int}
+    word_ids::Vector{Int32}
 end
 
 function DoubleCosetContext(S::PermutationBSGS, state::PairState)
@@ -384,6 +385,7 @@ function DoubleCosetContext(S::PermutationBSGS, state::PairState)
         collect(1:n),
         Vector{Int}(undef, n),
         zeros(Int, n),
+        Int32[],
     )
 end
 
@@ -452,7 +454,11 @@ function double_coset_prune_candidates!(
         while !iszero(gen_id) && checked_gens < 64
             checked_gens += 1
             for x in 1:n
-                sx = sparse_perm_eval(goff, gdom, gimg, n, gen_id, x)
+                d_img[x] = x
+            end
+            for k_idx in goff[gen_id]:(goff[gen_id + 1] - 1)
+                x = Int(gdom[k_idx])
+                sx = Int(gimg[k_idx])
                 d_img[g_cur[sx]] = g_cur[x]
             end
             in_D, d_sgn = pair_check_permutation(state, d_img)
@@ -470,9 +476,7 @@ function double_coset_prune_candidates!(
                     sp = sparse_perm_eval(goff, gdom, gimg, n, gen_id, p)
                     sp_idx = cand_pos[sp]
                     if !iszero(sp_idx)
-                        ra = find_root(parent, idx)
-                        rb = find_root(parent, sp_idx)
-                        ra != rb && (parent[max(ra, rb)] = min(ra, rb))
+                        union_min_root!(parent, idx, sp_idx)
                     end
                 end
             end
@@ -500,6 +504,7 @@ function double_coset_prune_candidates!(
         g_inv[g_cur[x]] = x
     end
     tau = ctx.tau_buf
+    word_ids = ctx.word_ids
     kept = Int[]
 
     @inbounds for p in reps
@@ -520,7 +525,7 @@ function double_coset_prune_candidates!(
                 if g_cur[p0] == q_partner
                     tau[p0] = p
                     tau[p] = p0
-                    in_S, s_sgn = sift_membership_sign(tau, S, lvl)
+                    in_S, s_sgn = sift_membership_sign!(word_ids, tau, S, lvl)
                     tau[p0] = p0
                     tau[p] = p
                     if in_S
@@ -549,7 +554,7 @@ function double_coset_prune_candidates!(
             tau[p] = p0
             tau[p0_partner] = p_partner
             tau[p_partner] = p0_partner
-            in_S, s_sgn = sift_membership_sign(tau, S, lvl)
+            in_S, s_sgn = sift_membership_sign!(word_ids, tau, S, lvl)
             tau[p0] = p0
             tau[p] = p
             tau[p0_partner] = p0_partner
@@ -609,8 +614,13 @@ function double_coset_search!(
         if ctx.has_best && iszero(prefix_cmp) && r_min > @inbounds(ctx.best[slot])
             return nothing
         end
-        g_next = copy(g_cur)
-        d_sgn = pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        if iszero(target_pair)
+            g_next = g_cur
+            d_sgn = Int8(1)
+        else
+            g_next = copy(g_cur)
+            d_sgn = pair_apply_coset_right!(g_next, state, q, r_min, target_pair)
+        end
         toggled_pair = 0
         @inbounds begin
             rk = state.pair_of[r_min]

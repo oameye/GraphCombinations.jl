@@ -5,16 +5,6 @@ const EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
 const EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
 const EMPTY_BIT_ARRAY3 = BitArray{3}(undef, 0, 0, 0)
 
-function parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
-    res = Int(shard[1])
-    mod_val = Int(shard[2])
-    mod_val >= 1 || throw(ArgumentError("shard modulus must be >= 1; got $mod_val."))
-    0 <= res < mod_val || throw(
-        ArgumentError("shard residue must satisfy 0 <= res < mod; got ($res, $mod_val)."),
-    )
-    return mod_val == 1 ? (0, 0) : (res, mod_val)
-end
-
 function resolve_constraints(
     connectivity::Connectivity,
     constraints::GraphConstraints,

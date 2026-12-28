@@ -175,24 +175,11 @@ end
 function sort_csr_rows!(
     offsets::Vector{Int}, targets::Vector{Int}, ec::Vector{Int}, mult::Vector{Int}, n::Int
 )::Nothing
+    slice = TripleSlice(targets, ec, mult)
     @inbounds for u in 1:n
         lo = offsets[u]
         hi = offsets[u + 1] - 1
-        for i in (lo + 1):hi
-            t = targets[i]
-            c = ec[i]
-            m = mult[i]
-            j = i - 1
-            while j >= lo && (targets[j] > t || (targets[j] == t && ec[j] > c))
-                targets[j + 1] = targets[j]
-                ec[j + 1] = ec[j]
-                mult[j + 1] = mult[j]
-                j -= 1
-            end
-            targets[j + 1] = t
-            ec[j + 1] = c
-            mult[j + 1] = m
-        end
+        hi > lo && heapsort_range!(slice, lo, hi, pair_key_less)
     end
     return nothing
 end

@@ -152,33 +152,21 @@ end
     return nothing
 end
 
-@inline function component_orbit_union!(parent::Vector{Int}, a::Int, b::Int)::Nothing
-    @inbounds parent[a] == parent[b] && return nothing
-    ra = find_root(parent, a)
-    rb = find_root(parent, b)
-    @inbounds if ra < rb
-        parent[rb] = ra
-    elseif rb < ra
-        parent[ra] = rb
-    end
-    return nothing
-end
-
 @inline function component_local_root(
     f::ComponentSearchFrame, n_c::Int, d::Int, v::Int
 )::Int
-    parent = f.local_orbits
-    off = (d - 1) * n_c
-    r = v
-    @inbounds while parent[off + r] != r
-        r = parent[off + r]
+    return find_root_offset(f.local_orbits, (d - 1) * n_c, v)
+end
+
+struct ComponentRootLess
+    vcount::Vector{Int}
+    mincell::Vector{Int}
+end
+@inline function (lt::ComponentRootLess)(a::Int, b::Int)::Bool
+    @inbounds begin
+        va, vb = lt.vcount[a], lt.vcount[b]
+        return va != vb ? va < vb : lt.mincell[a] < lt.mincell[b]
     end
-    @inbounds while parent[off + v] != r
-        nxt = parent[off + v]
-        parent[off + v] = r
-        v = nxt
-    end
-    return r
 end
 
 function component_local_orbits_union!(
@@ -279,23 +267,7 @@ function component_collect_components!(
     end
 
     # Sort `comp_roots[1:k]` by `(comp_vcount[r], comp_mincell[r])` ascending.
-    @inbounds for i in 2:k
-        r = comp_roots[i]
-        vr = comp_vcount[r]
-        mr = comp_mincell[r]
-        j = i - 1
-        while j >= 1
-            rj = comp_roots[j]
-            vj = comp_vcount[rj]
-            if vj > vr || (vj == vr && comp_mincell[rj] > mr)
-                comp_roots[j + 1] = rj
-                j -= 1
-            else
-                break
-            end
-        end
-        comp_roots[j + 1] = r
-    end
+    heapsort_range!(comp_roots, 1, k, ComponentRootLess(comp_vcount, comp_mincell))
 
     new_comp_base = comp_base + k
     new_cell_base = cell_base + ns_count
@@ -538,7 +510,7 @@ end
         s = cur_lab[k]
         t = ref_lab[k]
         s == t && continue
-        component_orbit_union!(f.orbit_parent, comp_in[s], comp_in[t])
+        union_min_root!(f.orbit_parent, comp_in[s], comp_in[t])
     end
     record_to_parent && component_record_to_parent!(workspace, n, cur_lab, ref_lab, n_c)
     common_depth = 1
@@ -703,15 +675,9 @@ function component_target_members!(
     lab = scratch.lab
     comp_in = scratch.comp_in
     @inbounds for k in 1:sz
-        v = lab[target_start + k - 1]
-        lv = comp_in[v]
-        j = k - 1
-        while j >= 1 && lv < comp_in[members[base + j]]
-            members[base + j + 1] = members[base + j]
-            j -= 1
-        end
-        members[base + j + 1] = v
+        members[base + k] = lab[target_start + k - 1]
     end
+    heapsort_range!(members, base + 1, base + sz, KeyVectorLess(comp_in))
     @inbounds f.target_offsets[d + 1] = base + sz
     return sz
 end
@@ -848,7 +814,7 @@ function component_dfs!(
                 if directed_twins(refine_ref, rows, chosen, ev)
                     has_twin = true
                     if on_first_c
-                        component_orbit_union!(f.orbit_parent, comp_in[ev], lc)
+                        union_min_root!(f.orbit_parent, comp_in[ev], lc)
                         record_to_parent && directed_orbit_union!(workspace, ev, chosen)
                     end
                     break

@@ -88,99 +88,162 @@ struct EmbeddingGraphCSR
     in_mult_sum::Vector{Int}
 end
 
-function pack_adjacency_csr(
+function pack_flat_adjacency_csr(
     n::Int,
-    nbr_lists::Vector{Vector{Int}},
-    edge_maps::Vector{Dict{Int,Vector{Tuple{Int,Int}}}},
+    raw_offsets::Vector{Int},
+    raw_targets::Vector{Int},
+    raw_colors::Vector{Int},
+    raw_mults::Vector{Int},
+    needs_sort::Bool,
 )
+    if needs_sort
+        slice = TripleSlice(raw_targets, raw_colors, raw_mults)
+        @inbounds for u in 1:n
+            lo = raw_offsets[u]
+            hi = raw_offsets[u + 1] - 1
+            hi > lo && heapsort_range!(slice, lo, hi, pair_key_less)
+        end
+    end
+
     nbr_offsets = Vector{Int}(undef, n + 1)
     nbrs = Int[]
-    edge_offsets = Int[1]
-    edge_colors = Int[]
-    edge_mults = Int[]
+    edge_offsets = Int[]
+    sizehint!(nbrs, length(raw_targets))
+    sizehint!(edge_offsets, length(raw_targets) + 1)
     deg_distinct = Vector{Int}(undef, n)
-    mult_sum = zeros(Int, n)
+    mult_sum = Vector{Int}(undef, n)
 
-    nbr_offsets[1] = 1
-    for u in 1:n
-        list = nbr_lists[u]
-        sort!(list)
-        deg_distinct[u] = length(list)
+    @inbounds nbr_offsets[1] = 1
+    @inbounds for u in 1:n
+        lo = raw_offsets[u]
+        hi = raw_offsets[u + 1] - 1
         total_m = 0
-        emap = edge_maps[u]
-        for v in list
-            push!(nbrs, v)
-            entries = emap[v]
-            sort!(entries)
-            for (col, mult) in entries
-                push!(edge_colors, col)
-                push!(edge_mults, mult)
-                total_m += mult
+        start_nbrs = length(nbrs)
+        for p in lo:hi
+            total_m += raw_mults[p]
+            t = raw_targets[p]
+            if p == lo || t != raw_targets[p - 1]
+                push!(nbrs, t)
+                push!(edge_offsets, p)
             end
-            push!(edge_offsets, length(edge_colors) + 1)
         end
+        deg_distinct[u] = length(nbrs) - start_nbrs
         mult_sum[u] = total_m
         nbr_offsets[u + 1] = length(nbrs) + 1
     end
-    return nbr_offsets, nbrs, edge_offsets, edge_colors, edge_mults, deg_distinct, mult_sum
+    push!(edge_offsets, length(raw_colors) + 1)
+    return nbr_offsets, nbrs, edge_offsets, raw_colors, raw_mults, deg_distinct, mult_sum
 end
 
 function build_embedding_csr(g::ColoredMultigraph{D})::EmbeddingGraphCSR where {D}
     n = num_vertices(g)
-    loop_lists = [Tuple{Int,Int}[] for _ in 1:n]
-    out_nbr_lists = [Int[] for _ in 1:n]
-    out_edge_maps = [Dict{Int,Vector{Tuple{Int,Int}}}() for _ in 1:n]
-    in_nbr_lists = D ? [Int[] for _ in 1:n] : Vector{Int}[]
-    in_edge_maps = if D
-        [Dict{Int,Vector{Tuple{Int,Int}}}() for _ in 1:n]
-    else
-        Dict{Int,Vector{Tuple{Int,Int}}}[]
-    end
+    goff = g.offsets
+    gtgt = g.targets
+    gec = g.edge_colors
+    gmult = g.multiplicities
 
-    for u in 1:n
-        for idx in g.offsets[u]:(g.offsets[u + 1] - 1)
-            v = g.targets[idx]
-            col = g.edge_colors[idx]
-            mult = g.multiplicities[idx]
+    loop_offsets = zeros(Int, n + 1)
+    out_raw_offsets = zeros(Int, n + 1)
+    in_raw_offsets = D ? zeros(Int, n + 1) : Int[]
+
+    # Pass 1: count loops and non-loop half-edges per vertex.
+    @inbounds for u in 1:n
+        for idx in goff[u]:(goff[u + 1] - 1)
+            v = gtgt[idx]
             if u == v
-                push!(loop_lists[u], (col, mult))
+                loop_offsets[u + 1] += 1
             else
-                bucket_u = get!(Vector{Tuple{Int,Int}}, out_edge_maps[u], v)
-                isempty(bucket_u) && push!(out_nbr_lists[u], v)
-                push!(bucket_u, (col, mult))
+                out_raw_offsets[u + 1] += 1
                 if D
-                    bucket_v = get!(Vector{Tuple{Int,Int}}, in_edge_maps[v], u)
-                    isempty(bucket_v) && push!(in_nbr_lists[v], u)
-                    push!(bucket_v, (col, mult))
+                    in_raw_offsets[v + 1] += 1
                 else
-                    bucket_v = get!(Vector{Tuple{Int,Int}}, out_edge_maps[v], u)
-                    isempty(bucket_v) && push!(out_nbr_lists[v], u)
-                    push!(bucket_v, (col, mult))
+                    out_raw_offsets[v + 1] += 1
                 end
             end
         end
     end
 
-    loop_offsets = Vector{Int}(undef, n + 1)
-    loop_colors = Int[]
-    loop_mults = Int[]
-    loop_offsets[1] = 1
-    for u in 1:n
-        sort!(loop_lists[u])
-        for (col, mult) in loop_lists[u]
-            push!(loop_colors, col)
-            push!(loop_mults, mult)
+    @inbounds loop_offsets[1] = 1
+    @inbounds out_raw_offsets[1] = 1
+    @inbounds for u in 1:n
+        loop_offsets[u + 1] += loop_offsets[u]
+        out_raw_offsets[u + 1] += out_raw_offsets[u]
+    end
+    if D
+        @inbounds in_raw_offsets[1] = 1
+        @inbounds for u in 1:n
+            in_raw_offsets[u + 1] += in_raw_offsets[u]
         end
-        loop_offsets[u + 1] = length(loop_colors) + 1
     end
 
-    out_nbr_offsets, out_nbrs, out_edge_offsets, out_edge_colors, out_edge_mults, out_deg_distinct, out_mult_sum = pack_adjacency_csr(
-        n, out_nbr_lists, out_edge_maps
+    n_loops = @inbounds loop_offsets[n + 1] - 1
+    loop_colors = Vector{Int}(undef, n_loops)
+    loop_mults = Vector{Int}(undef, n_loops)
+
+    n_out = @inbounds out_raw_offsets[n + 1] - 1
+    out_raw_targets = Vector{Int}(undef, n_out)
+    out_raw_colors = Vector{Int}(undef, n_out)
+    out_raw_mults = Vector{Int}(undef, n_out)
+
+    n_in = D ? (@inbounds in_raw_offsets[n + 1] - 1) : 0
+    in_raw_targets = Vector{Int}(undef, n_in)
+    in_raw_colors = Vector{Int}(undef, n_in)
+    in_raw_mults = Vector{Int}(undef, n_in)
+
+    loop_cur = Vector{Int}(undef, n)
+    out_cur = Vector{Int}(undef, n)
+    in_cur = D ? Vector{Int}(undef, n) : Int[]
+    @inbounds for u in 1:n
+        loop_cur[u] = loop_offsets[u]
+        out_cur[u] = out_raw_offsets[u]
+        D && (in_cur[u] = in_raw_offsets[u])
+    end
+
+    # Pass 2: scatter into flat CSR arrays.
+    @inbounds for u in 1:n
+        for idx in goff[u]:(goff[u + 1] - 1)
+            v = gtgt[idx]
+            col = gec[idx]
+            mult = gmult[idx]
+            if u == v
+                p = loop_cur[u]
+                loop_colors[p] = col
+                loop_mults[p] = mult
+                loop_cur[u] = p + 1
+            else
+                pu = out_cur[u]
+                out_raw_targets[pu] = v
+                out_raw_colors[pu] = col
+                out_raw_mults[pu] = mult
+                out_cur[u] = pu + 1
+                if D
+                    pv = in_cur[v]
+                    in_raw_targets[pv] = u
+                    in_raw_colors[pv] = col
+                    in_raw_mults[pv] = mult
+                    in_cur[v] = pv + 1
+                else
+                    pv = out_cur[v]
+                    out_raw_targets[pv] = u
+                    out_raw_colors[pv] = col
+                    out_raw_mults[pv] = mult
+                    out_cur[v] = pv + 1
+                end
+            end
+        end
+    end
+
+    # For directed graphs, out-rows are already sorted by `(target, color)` from `g`.
+    # In-rows receive entries in ascending `u` and ascending `col` order per `u`, so they
+    # are also already sorted by `(source, color)`!
+    # For undirected graphs, rows may interleave `v < u` and `v > u`, so sort each row.
+    out_nbr_offsets, out_nbrs, out_edge_offsets, out_edge_colors, out_edge_mults, out_deg_distinct, out_mult_sum = pack_flat_adjacency_csr(
+        n, out_raw_offsets, out_raw_targets, out_raw_colors, out_raw_mults, !D
     )
 
     if D
-        in_nbr_offsets, in_nbrs, in_edge_offsets, in_edge_colors, in_edge_mults, in_deg_distinct, in_mult_sum = pack_adjacency_csr(
-            n, in_nbr_lists, in_edge_maps
+        in_nbr_offsets, in_nbrs, in_edge_offsets, in_edge_colors, in_edge_mults, in_deg_distinct, in_mult_sum = pack_flat_adjacency_csr(
+            n, in_raw_offsets, in_raw_targets, in_raw_colors, in_raw_mults, false
         )
     else
         in_nbr_offsets = Int[]
@@ -483,8 +546,7 @@ end
 
 function count_embeddings_bitset(
     ::Type{U},
-    pattern::ColoredMultigraph{D},
-    host::ColoredMultigraph{D},
+    ::Val{D},
     pat_csr::EmbeddingGraphCSR,
     host_csr::EmbeddingGraphCSR,
     domain_lists::Vector{Vector{Int}},
@@ -918,7 +980,13 @@ function count_embeddings_core(
     end
 
     # Per-color incident edge multiplicity tables for domain pruning.
-    need_color_tables = !(uniform_edge_colors(pattern) && uniform_edge_colors(host))
+    uniform_colors = uniform_edge_colors(pattern) && uniform_edge_colors(host)
+    if uniform_colors && !isempty(pattern.edge_colors) && !isempty(host.edge_colors)
+        if pattern.edge_colors[1] != host.edge_colors[1]
+            return BigInt(0)
+        end
+    end
+    need_color_tables = !uniform_colors
     p_out_col_tbl = if need_color_tables
         build_color_multiplicity_table(
             k,
@@ -1009,14 +1077,6 @@ function count_embeddings_core(
         dom_sizes[u] = length(dom)
     end
 
-    # Quick check for uniform-edge-color mismatch on simple non-loop edges.
-    uniform_colors = !need_color_tables
-    if uniform_colors && !isempty(pattern.edge_colors) && !isempty(host.edge_colors)
-        if pattern.edge_colors[1] != host.edge_colors[1]
-            return BigInt(0)
-        end
-    end
-
     order, pos = ri_matching_order(pat_csr, Val(D), dom_sizes)
     sym = compute_symmetry_constraints(pattern, order, pos)
 
@@ -1029,27 +1089,11 @@ function count_embeddings_core(
     if use_bitset
         if n_host <= 64
             return count_embeddings_bitset(
-                UInt64,
-                pattern,
-                host,
-                pat_csr,
-                host_csr,
-                domain_lists,
-                order,
-                sym,
-                Val(Induced),
+                UInt64, Val(D), pat_csr, host_csr, domain_lists, order, sym, Val(Induced)
             )
         else
             return count_embeddings_bitset(
-                UInt128,
-                pattern,
-                host,
-                pat_csr,
-                host_csr,
-                domain_lists,
-                order,
-                sym,
-                Val(Induced),
+                UInt128, Val(D), pat_csr, host_csr, domain_lists, order, sym, Val(Induced)
             )
         end
     end

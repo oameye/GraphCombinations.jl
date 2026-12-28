@@ -488,6 +488,19 @@ end
     end
 end
 
+@inline function queue_commit_front_fragment!(
+    scratch::DirectedQueueRefinementScratch, start::Int, fe::Int, do_hash::Bool
+)::Int
+    @inbounds begin
+        scratch.cell_end[start] = fe
+        fe == start && (scratch.vertex_start[scratch.lab[start]] = 0)
+        if do_hash
+            scratch.round_hash[] += splitmix64(((start % UInt64) << 32) ⊻ (fe % UInt64))
+        end
+        return fe - start + 1
+    end
+end
+
 @inline function queue_commit_sorted_fragments!(
     scratch::DirectedQueueRefinementScratch,
     start::Int,
@@ -687,15 +700,9 @@ function queue_split_touched!(
             largest_start = start
             largest_size = 0
             if has0
-                fe = touched_start - 1
-                cend[start] = fe
-                fe == start && (vstart[lab[start]] = 0)
-                largest_size = touched_start - start
-                if do_hash
-                    scratch.round_hash[] += splitmix64(
-                        ((start % UInt64) << 32) ⊻ (fe % UInt64)
-                    )
-                end
+                largest_size = queue_commit_front_fragment!(
+                    scratch, start, touched_start - 1, do_hash
+                )
             end
             largest_start, largest_size = queue_commit_fragment!(
                 scratch, touched_start, mid2 - 1, true, do_hash, largest_start, largest_size
@@ -714,14 +721,10 @@ function queue_split_touched!(
         largest_start = start
         largest_size = 0
         if touched_start > start
-            fe = touched_start - 1
-            cend[start] = fe
-            fe == start && (vstart[lab[start]] = 0)
-            largest_size = touched_start - start
+            largest_size = queue_commit_front_fragment!(
+                scratch, start, touched_start - 1, !is_root
+            )
             new_cells += 1
-            if !is_root
-                scratch.round_hash[] += splitmix64(((start % UInt64) << 32) ⊻ (fe % UInt64))
-            end
         end
         new_cells += queue_commit_sorted_fragments!(
             scratch,
@@ -911,15 +914,9 @@ end
         largest_start = cstart
         largest_size = 0
         if has0
-            fe = touched_start - 1
-            cend[cstart] = fe
-            fe == cstart && (vstart[lab[cstart]] = 0)
-            largest_size = fe - cstart + 1
-            if do_hash
-                scratch.round_hash[] += splitmix64(
-                    ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
-                )
-            end
+            largest_size = queue_commit_front_fragment!(
+                scratch, cstart, touched_start - 1, do_hash
+            )
         end
         if has1
             largest_start, largest_size = queue_commit_fragment!(
@@ -1051,15 +1048,9 @@ end
         largest_start = cstart
         largest_size = 0
         if has0
-            fe = touched_start - 1
-            cend[cstart] = fe
-            fe == cstart && (vstart[lab[cstart]] = 0)
-            largest_size = touched_start - cstart
-            if do_hash
-                scratch.round_hash[] += splitmix64(
-                    ((cstart % UInt64) << 32) ⊻ (fe % UInt64)
-                )
-            end
+            largest_size = queue_commit_front_fragment!(
+                scratch, cstart, touched_start - 1, do_hash
+            )
         end
         if has1
             largest_start, largest_size = queue_commit_fragment!(

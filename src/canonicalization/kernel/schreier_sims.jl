@@ -4,11 +4,9 @@
 @inline schreier_sims_max_permutations(n::Int)::Int = max(4096, 8 * n)
 
 @inline function schreier_sims_rand!(ss::DirectedSchreierSimsScratch)::UInt64
-    x = ss.rng_state + UInt64(0x9e3779b97f4a7c15)
-    ss.rng_state = x
-    z = (x ⊻ (x >> 30)) * UInt64(0xbf58476d1ce4e5b9)
-    z = (z ⊻ (z >> 27)) * UInt64(0x94d049bb133111eb)
-    return z ⊻ (z >> 31)
+    x = ss.rng_state
+    ss.rng_state = x + UInt64(0x9e3779b97f4a7c15)
+    return splitmix64(x)
 end
 
 @inline function schreier_sims_eval_word(
@@ -205,24 +203,9 @@ end
 @inline function schreier_sims_append_inverse_coset!(
     ss::DirectedSchreierSimsScratch, off::Int, w::Int, b::Int, wlen::Int
 )::Int
-    sgen = ss.schreier_gen
-    sprev = ss.schreier_prev
-    word_ids = ss.word_ids
-    cur = w
-    @inbounds while cur != b
-        step = -sgen[off + cur]
-        if wlen > 0 && word_ids[wlen] == -step
-            wlen -= 1
-        else
-            wlen += 1
-            if wlen > length(word_ids)
-                resize!(word_ids, 2 * length(word_ids))
-            end
-            word_ids[wlen] = step
-        end
-        cur = Int(sprev[off + cur])
-    end
-    return wlen
+    return append_inverse_coset_word!(
+        ss.word_ids, ss.schreier_gen, ss.schreier_prev, off, w, b, wlen
+    )
 end
 
 # Point-lazy sift of a full permutation `h` (verified automorphism fixing `b_1..b_{start-1}`).

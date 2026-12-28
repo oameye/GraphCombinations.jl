@@ -302,18 +302,9 @@ end
 @inline function directed_local_root(
     workspace::DirectedCanonicalizationWorkspace, depth::Int, vertex::Int
 )::Int
-    parent = workspace.local_orbits
-    offset = (depth - 1) * length(workspace.colors)
-    root = vertex
-    @inbounds while parent[offset + root] != root
-        root = parent[offset + root]
-    end
-    @inbounds while parent[offset + vertex] != root
-        next = parent[offset + vertex]
-        parent[offset + vertex] = root
-        vertex = next
-    end
-    return root
+    return find_root_offset(
+        workspace.local_orbits, (depth - 1) * length(workspace.colors), vertex
+    )
 end
 
 # Adds the automorphism from the current leaf to `reference` to the local orbits of the
@@ -706,7 +697,6 @@ function search_directed_partition_workspace!(
     on_first_path::Bool,
     singleton_color::Int,
 )::Int where {R,G}
-    workspace.search_nodes += 1
     tb = workspace.trace_bfs
     tb.active = false
     tb.aborted = false
@@ -721,21 +711,6 @@ function search_directed_partition_workspace!(
         return depth - 1
     iszero(target_color) &&
         return record_directed_workspace_leaf!(refine!, workspace, graph, depth)
-    if directed_has_decoupled_components(refine!)
-        n = graph.num_vertices
-        if depth == 1 && !workspace.recording
-            @inbounds for level in 1:(n + 1)
-                workspace.order_factors[level] = 1
-            end
-            @inbounds for vertex in 1:n
-                workspace.orbit_parent[vertex] = vertex
-            end
-        end
-        return directed_solve_decoupled_components!(
-            refine!, workspace, graph, depth, on_first_path
-        )
-    end
-
     n = graph.num_vertices
     if depth == 1 && !workspace.recording
         @inbounds for level in 1:(n + 1)
@@ -744,6 +719,11 @@ function search_directed_partition_workspace!(
         @inbounds for vertex in 1:n
             workspace.orbit_parent[vertex] = vertex
         end
+    end
+    if directed_has_decoupled_components(refine!)
+        return directed_solve_decoupled_components!(
+            refine!, workspace, graph, depth, on_first_path
+        )
     end
     child_depth = depth + 1
     first_child = 0

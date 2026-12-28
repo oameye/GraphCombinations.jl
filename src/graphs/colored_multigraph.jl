@@ -243,12 +243,50 @@ multiplicity.
 The order is that of [`edge_entries`](@ref).
 """
 function expanded_edges(g::ColoredMultigraph)::Vector{NTuple{3,Int}}
-    edges = NTuple{3,Int}[]
-    sizehint!(edges, num_edges(g))
-    for entry in edge_entries(g), _ in 1:entry.multiplicity
-        push!(edges, (entry.src, entry.dst, entry.color))
+    edges = Vector{NTuple{3,Int}}(undef, num_edges(g))
+    pos = 0
+    offsets = g.offsets
+    targets = g.targets
+    ecolors = g.edge_colors
+    mults = g.multiplicities
+    @inbounds for src in 1:num_vertices(g)
+        for idx in offsets[src]:(offsets[src + 1] - 1)
+            t = (src, targets[idx], ecolors[idx])
+            for _ in 1:mults[idx]
+                pos += 1
+                edges[pos] = t
+            end
+        end
     end
     return edges
+end
+
+@inline function find_edge_entry_index(
+    g::ColoredMultigraph, src::Int, dst::Int, ec::Int
+)::Int
+    lo = @inbounds g.offsets[src]
+    hi = @inbounds g.offsets[src + 1] - 1
+    targets = g.targets
+    ecs = g.edge_colors
+    @inbounds while lo <= hi
+        mid = (lo + hi) >>> 1
+        t = targets[mid]
+        if t < dst
+            lo = mid + 1
+        elseif t > dst
+            hi = mid - 1
+        else
+            c = ecs[mid]
+            if c == ec
+                return mid
+            elseif c < ec
+                lo = mid + 1
+            else
+                hi = mid - 1
+            end
+        end
+    end
+    return 0
 end
 
 """
@@ -271,12 +309,8 @@ function multiplicity(
     g::ColoredMultigraph, u::Integer, v::Integer, edge_color::Integer
 )::Int
     src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
-    for index in g.offsets[src]:(g.offsets[src + 1] - 1)
-        g.targets[index] == dst &&
-            g.edge_colors[index] == edge_color &&
-            return g.multiplicities[index]
-    end
-    return 0
+    idx = find_edge_entry_index(g, src, dst, Int(edge_color))
+    return iszero(idx) ? 0 : @inbounds(g.multiplicities[idx])
 end
 
 """
@@ -301,14 +335,95 @@ function relabel(g::ColoredMultigraph{D}, p::AbstractVector{<:Integer}) where {D
     n = num_vertices(g)
     length(p) == n || throw(ArgumentError("The permutation must have length $n."))
     rank = invperm(p)
-    entries = edge_entries(g)
-    return colored_multigraph(
-        Val(D),
-        g.colors[p],
-        Int[rank[e.src] for e in entries],
-        Int[rank[e.dst] for e in entries],
-        Int[e.color for e in entries],
-        Int[e.multiplicity for e in entries],
+    new_colors = Vector{Int}(undef, n)
+    gcolors = g.colors
+    @inbounds for i in 1:n
+        new_colors[i] = gcolors[p[i]]
+    end
+    m = length(g.targets)
+    offsets = zeros(Int, n + 1)
+    out_targets = Vector{Int}(undef, m)
+    out_colors = Vector{Int}(undef, m)
+    out_counts = Vector{Int}(undef, m)
+    if iszero(m)
+        fill!(offsets, 1)
+        return ColoredMultigraph{D}(
+            new_colors, offsets, out_targets, out_colors, out_counts, 0
+        )
+    end
+    goff = g.offsets
+    gtgt = g.targets
+    gec = g.edge_colors
+    gmult = g.multiplicities
+    if D
+        @inbounds for u in 1:n
+            offsets[rank[u] + 1] = goff[u + 1] - goff[u]
+        end
+        @inbounds offsets[1] = 1
+        @inbounds for v in 1:n
+            offsets[v + 1] += offsets[v]
+        end
+        @inbounds for u in 1:n
+            lo_g = goff[u]
+            hi_g = goff[u + 1] - 1
+            lo_g > hi_g && continue
+            dest = offsets[rank[u]]
+            for idx in lo_g:hi_g
+                out_targets[dest] = rank[gtgt[idx]]
+                out_colors[dest] = gec[idx]
+                out_counts[dest] = gmult[idx]
+                dest += 1
+            end
+            lo_out = offsets[rank[u]]
+            hi_out = dest - 1
+            if hi_out > lo_out
+                heapsort_range!(
+                    TripleSlice(out_targets, out_colors, out_counts),
+                    lo_out,
+                    hi_out,
+                    pair_key_less,
+                )
+            end
+        end
+    else
+        @inbounds for u in 1:n
+            ru = rank[u]
+            for idx in goff[u]:(goff[u + 1] - 1)
+                rv = rank[gtgt[idx]]
+                a = ru <= rv ? ru : rv
+                offsets[a + 1] += 1
+            end
+        end
+        cursor = Vector{Int}(undef, n)
+        @inbounds offsets[1] = 1
+        @inbounds for v in 1:n
+            cursor[v] = offsets[v]
+            offsets[v + 1] += offsets[v]
+        end
+        @inbounds for u in 1:n
+            ru = rank[u]
+            for idx in goff[u]:(goff[u + 1] - 1)
+                rv = rank[gtgt[idx]]
+                a, b = ru <= rv ? (ru, rv) : (rv, ru)
+                pos = cursor[a]
+                out_targets[pos] = b
+                out_colors[pos] = gec[idx]
+                out_counts[pos] = gmult[idx]
+                cursor[a] = pos + 1
+            end
+        end
+        @inbounds for u in 1:n
+            lo = offsets[u]
+            hi = offsets[u + 1] - 1
+            if hi > lo
+                heapsort_range!(
+                    TripleSlice(out_targets, out_colors, out_counts), lo, hi, pair_key_less
+                )
+            end
+        end
+    end
+    return ColoredMultigraph{D}(
+        new_colors, offsets, out_targets, out_colors, out_counts, g.num_edges
     )
 end
 
@@ -333,14 +448,37 @@ function Base.hash(g::ColoredMultigraph{D}, h::UInt) where {D}
 end
 
 function Base.isless(a::ColoredMultigraph{D}, b::ColoredMultigraph{D}) where {D}
-    num_vertices(a) == num_vertices(b) || return num_vertices(a) < num_vertices(b)
+    na, nb = num_vertices(a), num_vertices(b)
+    na == nb || return na < nb
     a.colors == b.colors || return isless(a.colors, b.colors)
-    entries_a, entries_b = edge_entries(a), edge_entries(b)
-    for index in 1:min(length(entries_a), length(entries_b))
-        x, y = Tuple(entries_a[index]), Tuple(entries_b[index])
-        x == y || return isless(x, y)
+    a_off, b_off = a.offsets, b.offsets
+    a_tgt, b_tgt = a.targets, b.targets
+    a_ec, b_ec = a.edge_colors, b.edge_colors
+    a_m, b_m = a.multiplicities, b.multiplicities
+    ma, mb = length(a_tgt), length(b_tgt)
+    @inbounds for u in 1:na
+        lo_a = a_off[u]
+        hi_a = a_off[u + 1] - 1
+        lo_b = b_off[u]
+        hi_b = b_off[u + 1] - 1
+        len_a = hi_a - lo_a + 1
+        len_b = hi_b - lo_b + 1
+        shared = min(len_a, len_b)
+        for k in 0:(shared - 1)
+            ia = lo_a + k
+            ib = lo_b + k
+            ta, tb = a_tgt[ia], b_tgt[ib]
+            ta == tb || return ta < tb
+            ca, cb = a_ec[ia], b_ec[ib]
+            ca == cb || return ca < cb
+            xa, xb = a_m[ia], b_m[ib]
+            xa == xb || return xa < xb
+        end
+        if len_a != len_b
+            return len_a > len_b ? (hi_b < mb) : (hi_a == ma)
+        end
     end
-    return length(entries_a) < length(entries_b)
+    return false
 end
 
 format_count(n::Int, word::String) = string(n, " ", word, isone(n) ? "" : "s")

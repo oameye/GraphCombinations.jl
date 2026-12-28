@@ -478,20 +478,9 @@ function twocore_lift_canonicalization!(
     factors = tc.factors
     empty!(factors)
     order = cK_order
-    if iszero(order)
-        @inbounds for f in cK_factors
-            f > 1 && push!(factors, f)
-        end
-    elseif order > 1
-        push!(factors, order)
-    end
+    seed_order_factors!(factors, order, cK_factors)
     @inbounds for f in tc.tree_factors
-        f > 1 || continue
-        push!(factors, f)
-        if !iszero(order)
-            order, overflowed = Base.mul_with_overflow(order, f)
-            overflowed && (order = 0)
-        end
+        order = multiply_order_factor!(factors, order, f)
     end
     iszero(order) || empty!(factors)
     return order
@@ -583,20 +572,9 @@ function twocore_lift_automorphisms!(
     automorphism_compute_orbits!(aut, n)
 
     order = GK_order
-    if iszero(order)
-        @inbounds for f in tc.k_factors
-            f > 1 && push!(aut.factors, f)
-        end
-    elseif order > 1
-        push!(aut.factors, order)
-    end
+    seed_order_factors!(aut.factors, order, tc.k_factors)
     @inbounds for f in tc.tree_factors
-        f > 1 || continue
-        push!(aut.factors, f)
-        if !iszero(order)
-            order, overflowed = Base.mul_with_overflow(order, f)
-            overflowed && (order = 0)
-        end
+        order = multiply_order_factor!(aut.factors, order, f)
     end
     iszero(order) || empty!(aut.factors)
     return order

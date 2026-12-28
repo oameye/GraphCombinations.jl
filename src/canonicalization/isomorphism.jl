@@ -171,17 +171,20 @@ function isomorphism!(
     return false
 end
 
-function isomorphism!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Vector{Int} where {D}
-    verify_isomorphic!(ws, g, h, true) || return Int[]
-    n = num_vertices(g)
+function extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
     out = Vector{Int}(undef, n)
     phi = ws.hash.colors_a
     @inbounds for u in 1:n
         out[phi[u]] = u
     end
     return out
+end
+
+function isomorphism!(
+    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
+)::Vector{Int} where {D}
+    verify_isomorphic!(ws, g, h, true) || return Int[]
+    return extract_isomorphism(ws, num_vertices(g))
 end
 
 function isomorphism!(

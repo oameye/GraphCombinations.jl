@@ -420,15 +420,7 @@ function automorphism_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     dom = aut.gen_domain
     img = aut.gen_images
     @inbounds for k in eachindex(dom)
-        u = Int(dom[k])
-        v = Int(img[k])
-        a = find_root(orbs, u)
-        b = find_root(orbs, v)
-        if a < b
-            orbs[b] = a
-        elseif b < a
-            orbs[a] = b
-        end
+        union_min_root!(orbs, Int(dom[k]), Int(img[k]))
     end
     @inbounds for v in 1:n
         orbs[v] = orbs[orbs[v]]
@@ -603,34 +595,6 @@ function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
     return partition_vertex_orbits(G.num_vertices, G.orbits)
 end
 
-@inline function find_edge_entry_index(
-    g::ColoredMultigraph, src::Int, dst::Int, ec::Int
-)::Int
-    lo = @inbounds g.offsets[src]
-    hi = @inbounds g.offsets[src + 1] - 1
-    targets = g.targets
-    ecs = g.edge_colors
-    @inbounds while lo <= hi
-        mid = (lo + hi) >>> 1
-        t = targets[mid]
-        if t < dst
-            lo = mid + 1
-        elseif t > dst
-            hi = mid - 1
-        else
-            c = ecs[mid]
-            if c == ec
-                return mid
-            elseif c < ec
-                lo = mid + 1
-            else
-                hi = mid - 1
-            end
-        end
-    end
-    return 0
-end
-
 """
     edge_orbits(g::ColoredMultigraph, G::AutomorphismGroup = automorphism_group(g)) -> Vector{Vector{Tuple{Int,Int,Int}}}
 
@@ -725,22 +689,10 @@ function edge_orbits(
             u = edge_src[e_idx]
             v = targets[e_idx]
             ec = ecs[e_idx]
-            # Apply generators moving u.
-            for j in v_off[u]:(v_off[u + 1] - 1)
-                p = gens[Int(v_gens[j])]
-                u2 = p[u]
-                v2 = p[v]
-                src2, dst2 = (!D && u2 > v2) ? (v2, u2) : (u2, v2)
-                nxt = find_edge_entry_index(g, src2, dst2, ec)
-                iszero(nxt) && throw(ArgumentError("G does not preserve the edges of g."))
-                if !visited[nxt]
-                    visited[nxt] = true
-                    push!(queue, nxt)
-                end
-            end
-            # Apply generators moving v (when v != u).
-            if v != u
-                for j in v_off[v]:(v_off[v + 1] - 1)
+            # Apply generators moving u (and v, when v != u).
+            for pass in 1:(v == u ? 1 : 2)
+                w = pass == 1 ? u : v
+                for j in v_off[w]:(v_off[w + 1] - 1)
                     p = gens[Int(v_gens[j])]
                     u2 = p[u]
                     v2 = p[v]
@@ -856,7 +808,7 @@ function cyclic_sparse_order!(
 end
 
 # Exact Schreier-Sims group order on the active moved points of a CSR generator list,
-# delegating to `bsgs` in `permutation_bsgs.jl`. Populates `factors` (when overflowed) and
+# delegating to `bsgs` in `groups/bsgs_builder.jl`. Populates `factors` (when overflowed) and
 # returns the `Int` order (0 on overflow).
 function sparse_schreier_sims_order!(
     factors::Vector{Int},

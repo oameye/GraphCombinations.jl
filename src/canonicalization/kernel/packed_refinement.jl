@@ -677,10 +677,7 @@ function packed_best_cell(p::PackedRefinementScratch{N,W,I})::Int where {N,W,I<:
 end
 
 @noinline function packed_refine_init!(
-    workspace::DirectedCanonicalizationWorkspace,
-    p::PackedRefinementScratch{N,W,I},
-    n::Int,
-    depth::Int,
+    workspace::DirectedCanonicalizationWorkspace, p::PackedRefinementScratch{N,W,I}, n::Int
 )::Nothing where {N,W,I<:Unsigned}
     z = packed_zero(W)
     root_colors = workspace.root_colors
@@ -764,7 +761,7 @@ function packed_refine!(
     probe_vs_best::Bool=false,
 )::Nothing where {N,W,I<:Unsigned}
     if depth == 1 || iszero(target_start)
-        packed_refine_init!(workspace, p, n, depth)
+        packed_refine_init!(workspace, p, n)
     else
         packed_ensure_depth!(p, depth)
         @inbounds begin
@@ -847,30 +844,21 @@ function packed_refine!(
         if delta > 0
             trace =
                 (trace ⊻ (start % UInt64) ⊻ packed_xor_words(p.cell_starts)) * 0x100000001b3
-            if do_trace && step_idx < TRACE_MAX_STEPS - 1
-                step_idx += 1
-                step_sig =
-                    (UInt64(1) << 63) | ((p.num_cells % UInt64) << 42) |
-                    (trace & ((UInt64(1) << 42) - UInt64(1)))
-                @inbounds cur_trace[step_idx, depth] = step_sig
-                if use_trace
-                    if eq_first && (
-                        step_idx > first_len ||
-                        @inbounds(first_trace[step_idx, depth]) != step_sig
-                    )
-                        eq_first = false
-                    end
-                    if iszero(vs_best)
-                        bt = @inbounds best_trace[step_idx, depth]
-                        if step_sig != bt
-                            vs_best = step_sig > bt ? -1 : 1
-                        end
-                    end
-                    if !eq_first && vs_best > 0
-                        aborted = true
-                        break
-                    end
-                end
+            if do_trace
+                step_idx, eq_first, vs_best, aborted = trace_bfs_step!(
+                    cur_trace,
+                    first_trace,
+                    best_trace,
+                    depth,
+                    p.num_cells,
+                    trace,
+                    step_idx,
+                    use_trace,
+                    first_len,
+                    eq_first,
+                    vs_best,
+                )
+                aborted && break
             end
         end
     end
@@ -879,49 +867,24 @@ function packed_refine!(
         tb.active = true
         tb.aborted = true
         p.target = 0
-        workspace.refinement_rounds += 1
         return nothing
     end
 
     ns = p.non_singletons
     if packed_is_zero(ns)
         p.target = 0
-        h = (trace ⊻ (n % UInt64)) * 0x100000001b3
-        code_u = ((n % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        code_u = pack_node_code(n, (trace ⊻ (n % UInt64)) * 0x100000001b3)
         p.code = reinterpret(Int, code_u)
     else
         h = packed_hash_words(trace, p.cell_starts)
-        h = (h ⊻ (p.num_cells % UInt64)) * 0x100000001b3
-        code_u = ((p.num_cells % UInt64) << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+        code_u = pack_node_code(p.num_cells, (h ⊻ (p.num_cells % UInt64)) * 0x100000001b3)
         p.code = reinterpret(Int, code_u)
     end
-    if do_trace
-        step_idx += 1
-        @inbounds cur_trace[step_idx, depth] = code_u
-        @inbounds tb.cur_trace_len[depth] = step_idx
-        if use_trace
-            if eq_first &&
-                (step_idx != first_len || @inbounds(first_trace[step_idx, depth]) != code_u)
-                eq_first = false
-            end
-            if iszero(vs_best)
-                bt = @inbounds best_trace[step_idx, depth]
-                if code_u != bt
-                    vs_best = code_u > bt ? -1 : 1
-                end
-            end
-            if !eq_first && vs_best > 0
-                tb.active = true
-                tb.aborted = true
-                p.target = 0
-                workspace.refinement_rounds += 1
-                return nothing
-            end
-        end
-        tb.active = true
-        tb.aborted = false
-        tb.eq_first = eq_first
-        tb.vs_best = vs_best
+    if do_trace && trace_bfs_finalize!(
+        tb, depth, step_idx, code_u, use_trace, first_len, eq_first, vs_best
+    )
+        p.target = 0
+        return nothing
     end
     if !packed_is_zero(ns)
         target = if !compute_target
@@ -952,6 +915,5 @@ function packed_refine!(
         end
         p.target = target
     end
-    workspace.refinement_rounds += 1
     return nothing
 end

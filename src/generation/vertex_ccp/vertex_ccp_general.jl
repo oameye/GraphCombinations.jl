@@ -18,17 +18,7 @@ function colored_graph_from_adjacency_general(
         end
         hi = pos - 1
         lo = offsets[u]
-        if hi > lo
-            for i in (lo + 1):hi
-                x = targets[i]
-                j = i - 1
-                while j >= lo && targets[j] > x
-                    targets[j + 1] = targets[j]
-                    j -= 1
-                end
-                targets[j + 1] = x
-            end
-        end
+        hi > lo && heapsort_range!(targets, lo, hi)
     end
     @inbounds offsets[n + 1] = pos
     return ColoredGraph(
@@ -130,8 +120,8 @@ function is_orbit_min_subset_general(subset::Vector{Int}, gens::Vector{Vector{In
             if isless(buf, start)
                 return false
             end
-            nxt = copy(buf)
-            if !(nxt in seen)
+            if !(buf in seen)
+                nxt = copy(buf)
                 push!(seen, nxt)
                 push!(queue, nxt)
             end
@@ -247,6 +237,8 @@ function choose_subsets_general!(
         deg[k] = target_d
 
         accepted = true
+        gens_Y = Vector{Vector{Int}}()
+        have_gens = false
         if plan.connectivity == Connected && !plan.connected_mode
             if count_components_general(adj, k) - 1 > plan.max_comp_merges[k]
                 accepted = false
@@ -281,7 +273,7 @@ function choose_subsets_general!(
                 g_sub = colored_graph_from_adjacency_general(
                     adj, plan.colors[1:k], k, new_edges
                 )
-                c = canonicalize!(st.canon_ws, g_sub)
+                c, G = canonicalize_with_group!(st.canon_ws, g_sub)
                 best_rank = -1
                 best_v = 0
                 for v in r1
@@ -294,9 +286,14 @@ function choose_subsets_general!(
                 if has_trivial_automorphisms(c)
                     accepted = (best_v == k)
                 else
-                    G = automorphism_group(g_sub)
-                    orb = orbits(G)
+                    orb = G.orbits
                     accepted = (orb[best_v] == orb[k])
+                end
+                if accepted && k < plan.n
+                    have_gens = true
+                    if !has_trivial_automorphisms(G)
+                        gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                    end
                 end
             end
         end
@@ -317,14 +314,14 @@ function choose_subsets_general!(
                     )
                     leaf_cb(st.canon_ws, g_leaf)
                 else
-                    g_sub = colored_graph_from_adjacency_general(
-                        adj, plan.colors[1:k], k, new_edges
-                    )
-                    G = automorphism_group!(st.canon_ws, g_sub)
-                    gens_Y = if has_trivial_automorphisms(G)
-                        Vector{Vector{Int}}()
-                    else
-                        Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                    if !have_gens
+                        g_sub = colored_graph_from_adjacency_general(
+                            adj, plan.colors[1:k], k, new_edges
+                        )
+                        G = automorphism_group!(st.canon_ws, g_sub)
+                        if !has_trivial_automorphisms(G)
+                            gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                        end
                     end
                     expand_node_general!(
                         st,

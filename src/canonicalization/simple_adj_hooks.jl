@@ -122,12 +122,3 @@ end
     h_view = load_simple_adjacency_list!(ws.adj_b, fadj2, n2, m2, c2, directed)
     return verb(ws, g_view, h_view)
 end
-
-function extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
-    out = Vector{Int}(undef, n)
-    phi = ws.hash.colors_a
-    @inbounds for u in 1:n
-        out[phi[u]] = u
-    end
-    return out
-end

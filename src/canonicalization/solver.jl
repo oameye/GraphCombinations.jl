@@ -91,6 +91,165 @@ function solve_bundles!(
     end
 end
 
+@noinline function components_emit_certificate_and_automorphisms!(
+    ws::CanonicalizationWorkspace,
+    g::ColoredMultigraph{D},
+    c::Int,
+    first_v::Int,
+    sz::Int,
+    is_uniform_g::Bool,
+    is_simple_g::Bool,
+    is_unique_size::Bool,
+    compute_aut::Bool,
+    was_structural::Bool,
+    struct_order::Int,
+    cert_mask::UInt64,
+)::Nothing where {D}
+    structural = ws.structural
+    aut = ws.aut
+    general = ws.kernels[1].general
+    cs = ws.components
+    gcolors = g.colors
+    offsets = g.offsets
+    targets = g.targets
+    g_ec = g.edge_colors
+    mults = g.multiplicities
+    verts = cs.vertices
+    lidx = cs.local_index
+    certificates = cs.certificates
+    cert_start = length(certificates) + 1
+    @inbounds cs.certificate_offsets[c] = cert_start
+    push!(certificates, sz)
+    if !is_unique_size
+        if is_uniform_g && is_simple_g
+            if sz == 1
+                u = @inbounds cs.canonical[first_v]
+                push!(certificates, @inbounds gcolors[u])
+                lo = @inbounds offsets[u]
+                hi = @inbounds offsets[u + 1] - 1
+                if lo > hi
+                    push!(certificates, 0)
+                else
+                    cnt = 0
+                    @inbounds for idx in lo:hi
+                        cnt += mults[idx]
+                    end
+                    push!(certificates, cnt)
+                    for _ in 1:cnt
+                        push!(certificates, 1)
+                    end
+                end
+            else
+                @inbounds for i in 1:sz
+                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+                end
+                @inbounds for i in 1:sz
+                    lidx[cs.canonical[first_v + i - 1]] = i
+                end
+                count_slot = length(certificates) + 1
+                push!(certificates, 0)
+                first_edge = length(certificates) + 1
+                @inbounds for i in 1:sz
+                    u = verts[first_v + i - 1]
+                    cu = lidx[u]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        v = targets[idx]
+                        cv = lidx[v]
+                        m = mults[idx]
+                        code1 = (cu - 1) * sz + cv
+                        code2 = (cv - 1) * sz + cu
+                        for _ in 1:m
+                            push!(certificates, code1)
+                            (!D && u != v) && push!(certificates, code2)
+                        end
+                    end
+                end
+                @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
+                heapsort_range!(certificates, first_edge, length(certificates))
+            end
+        else
+            if sz == 1
+                u = @inbounds cs.canonical[first_v]
+                push!(certificates, @inbounds gcolors[u])
+                lo = @inbounds offsets[u]
+                hi = @inbounds offsets[u + 1] - 1
+                push!(certificates, hi - lo + 1)
+                @inbounds for idx in lo:hi
+                    push!(certificates, g_ec[idx])
+                    push!(certificates, mults[idx])
+                end
+            else
+                @inbounds for i in 1:sz
+                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+                end
+                @inbounds for i in 1:sz
+                    lidx[cs.canonical[first_v + i - 1]] = i
+                end
+                ccodes = cs.cert_codes
+                cec = cs.cert_ec
+                cmult = cs.cert_mult
+                empty!(ccodes)
+                empty!(cec)
+                empty!(cmult)
+                @inbounds for i in 1:sz
+                    u = verts[first_v + i - 1]
+                    cu = lidx[u]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        cv = lidx[targets[idx]]
+                        code = if D || cu <= cv
+                            (cu - 1) * sz + cv
+                        else
+                            (cv - 1) * sz + cu
+                        end
+                        push!(ccodes, code)
+                        push!(cec, g_ec[idx])
+                        push!(cmult, mults[idx])
+                    end
+                end
+                ne = length(ccodes)
+                cidx = cs.cert_idx
+                resize!(cidx, ne)
+                @inbounds for k in 1:ne
+                    cidx[k] = k
+                end
+                heapsort_range!(cidx, 1, ne, CertificateEdgeLess(ccodes, cec))
+                push!(certificates, ne)
+                @inbounds for k in 1:ne
+                    j = cidx[k]
+                    push!(certificates, ccodes[j])
+                    push!(certificates, cec[j])
+                    push!(certificates, cmult[j])
+                end
+            end
+        end
+    end
+    cert_end = length(certificates)
+    @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
+
+    if compute_aut && sz >= 2
+        need_gens = true
+        if !is_unique_size
+            h = UInt64(0xcbf29ce484222325)
+            @inbounds for idx in cert_start:cert_end
+                h = (h ⊻ reinterpret(UInt64, certificates[idx])) * UInt64(0x100000001b3)
+            end
+            need_gens = certificate_hash_table_insert_new!(cs, c, h, cert_mask)
+        end
+        if need_gens
+            if was_structural
+                if struct_order != 1
+                    emit_structural_component_automorphisms!(
+                        structural, aut, verts, first_v
+                    )
+                end
+            else
+                automorphism_push_lifted_recorded!(aut, general, verts, first_v, sz)
+            end
+        end
+    end
+    return nothing
+end
+
 # Unified component decomposition for arbitrary ColoredMultigraph{D} (uniform or multi-edge-
 # color, simple or multigraph, with or without self-loops). Emits exact canonical certificates
 # carrying original `(edge_color, multiplicity)` values whenever the graph has multiple edge
@@ -139,9 +298,6 @@ function components_core!(
         cert_mask = certificate_hash_table_reset!(cs, count)
     end
     offsets = g.offsets
-    targets = g.targets
-    g_ec = g.edge_colors
-    mults = g.multiplicities
     verts = cs.vertices
     lidx = cs.local_index
 
@@ -194,16 +350,11 @@ function components_core!(
                     if compute_aut
                         general.recording = true
                         general.find_canonical = need_comp_canon
-                        general.known_twin_free = twin_free
                         clear_recorded!(general)
                     end
+                    general.known_twin_free = twin_free
                     try
-                        if sz <= 128 ||
-                            (sz <= 256 && (D || 2 * comp_edges > 4 * sz)) ||
-                            (
-                                sz <= 512 &&
-                                (D ? comp_edges > 8 * sz : 2 * comp_edges > 12 * sz)
-                            )
+                        if should_use_packed(sz, comp_edges, Val(D))
                             if sz <= 64
                                 p64 = ensure_packed64!(kernel)
                                 packed_load_component!(p64, g, verts, first_v, sz, lidx)
@@ -242,8 +393,8 @@ function components_core!(
                         if compute_aut
                             general.recording = false
                             general.find_canonical = true
-                            general.known_twin_free = false
                         end
+                        general.known_twin_free = false
                     end
                 end
             else
@@ -268,15 +419,8 @@ function components_core!(
         end
 
         components_emit_certificate_and_automorphisms!(
-            ws.structural,
-            ws.aut,
-            ws.kernels[1].general,
-            cs,
-            gcolors,
-            offsets,
-            targets,
-            g_ec,
-            mults,
+            ws,
+            g,
             c,
             first_v,
             sz,
@@ -287,7 +431,6 @@ function components_core!(
             was_structural,
             struct_order,
             cert_mask,
-            D,
         )
     end
     return components_finalize_order_and_permutation!(
@@ -305,6 +448,22 @@ const FLAG_ALL_PREPROCESSING = FLAG_ALLOW_TWINS | FLAG_ALLOW_PEEL | FLAG_ALLOW_S
     return n <= 128 ||
            (n <= 256 && (D || 2 * num_edges > 4 * n)) ||
            (n <= 512 && (D ? num_edges > 8 * n : 2 * num_edges > 12 * n))
+end
+
+@inline function finish_kernel_result!(
+    ws::CanonicalizationWorkspace, n::Int, total::Int, record::Bool, find_canonical::Bool
+)::Nothing
+    if record
+        order = automorphism_from_general!(ws.aut, ws.kernels[1].general, n, total)
+        if find_canonical
+            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
+        else
+            ws.res_order = order
+        end
+    else
+        set_result!(ws, SLOT_BUFFER, ws.buffers[1].automorphism_order, total + 1)
+    end
+    return nothing
 end
 
 function solve_twocore!(
@@ -486,16 +645,7 @@ end
         end
         general.known_twin_free = false
     end
-    if NEED_AUT
-        order = automorphism_from_general!(ws.aut, general, n, n)
-        if NEED_CANON
-            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
-        else
-            ws.res_order = order
-        end
-    else
-        set_result!(ws, SLOT_BUFFER, buffer.automorphism_order, n + 1)
-    end
+    finish_kernel_result!(ws, n, n, NEED_AUT, NEED_CANON)
     return nothing
 end
 
@@ -554,16 +704,7 @@ end
         end
         general.known_twin_free = false
     end
-    if record
-        order = automorphism_from_general!(ws.aut, general, n, n)
-        if find_canonical
-            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
-        else
-            ws.res_order = order
-        end
-    else
-        set_result!(ws, SLOT_BUFFER, buffer.automorphism_order, n + 1)
-    end
+    finish_kernel_result!(ws, n, n, record, find_canonical)
     return nothing
 end
 
@@ -571,9 +712,8 @@ end
 # packed helper never participates in polymorphic recursion across `{N,W,I}` widths.
 const PACKED_UNHANDLED = 0
 const PACKED_SOLVED = 1
-const PACKED_DISCONNECTED = 2
-const PACKED_TWINS = 3
-const PACKED_TWOCORE = 4
+const PACKED_TWINS = 2
+const PACKED_TWOCORE = 3
 
 @noinline function dispatch_packed!(
     ws::CanonicalizationWorkspace,
@@ -582,7 +722,6 @@ const PACKED_TWOCORE = 4
     directed::Bool,
     record::Bool,
     find_canonical::Bool,
-    check_twins::Bool,
 )::Int where {N,W,I<:Unsigned}
     n = frame.n
     flags = frame.flags
@@ -590,8 +729,8 @@ const PACKED_TWOCORE = 4
         !directed && !iszero(flags & FLAG_ALLOW_PEEL) && n >= 19 && frame.num_edges >= n
     frame_uniform_simple(frame) || return PACKED_UNHANDLED
     packed_load_rows!(p, frame.offsets, frame.targets, n, directed)
-    packed_finalize_connected!(p, n, directed) || return PACKED_DISCONNECTED
-    if check_twins &&
+    packed_finalize_connected!(p, n, directed) || return PACKED_UNHANDLED
+    if find_canonical &&
         N > 1 &&
         !iszero(flags & FLAG_ALLOW_TWINS) &&
         iszero(flags & FLAG_TWIN_FREE)
@@ -630,55 +769,17 @@ function solve_no_twins!(
     n = frame.n
     flags = frame.flags
     twin_free = !iszero(flags & FLAG_TWIN_FREE)
-    if !NEED_CANON && uniform_edge_colors(g) && all_unit_multiplicities(g.multiplicities)
-        if (!D && (g.num_edges == n - 1 || g.num_edges == n)) || (D && g.num_edges == n)
-            order = try_canonicalize_structural_connected!(
-                ws.structural, g, n; need_canon=false, save_aut=true
-            )
-            if order >= 0
-                automorphism_from_structural!(ws, n, order)
-                ws.res_order = order
-                return nothing
-            end
-        end
-    end
     if should_use_packed(n, g.num_edges, Val(D))
         reserve!(ws, n)
         kernel = ws.kernels[1]
         outcome = if n <= 64
-            dispatch_packed!(
-                ws, frame, ensure_packed64!(kernel), D, NEED_AUT, NEED_CANON, NEED_CANON
-            )
+            dispatch_packed!(ws, frame, ensure_packed64!(kernel), D, NEED_AUT, NEED_CANON)
         elseif n <= 128
-            dispatch_packed!(
-                ws,
-                frame,
-                ensure_packed128!(kernel),
-                D,
-                NEED_AUT,
-                NEED_CANON,
-                NEED_CANON,
-            )
+            dispatch_packed!(ws, frame, ensure_packed128!(kernel), D, NEED_AUT, NEED_CANON)
         elseif n <= 256
-            dispatch_packed!(
-                ws,
-                frame,
-                ensure_packed256!(kernel),
-                D,
-                NEED_AUT,
-                NEED_CANON,
-                NEED_CANON,
-            )
+            dispatch_packed!(ws, frame, ensure_packed256!(kernel), D, NEED_AUT, NEED_CANON)
         else
-            dispatch_packed!(
-                ws,
-                frame,
-                ensure_packed512!(kernel),
-                D,
-                NEED_AUT,
-                NEED_CANON,
-                NEED_CANON,
-            )
+            dispatch_packed!(ws, frame, ensure_packed512!(kernel), D, NEED_AUT, NEED_CANON)
         end
         if outcome == PACKED_SOLVED
             return nothing
@@ -688,24 +789,6 @@ function solve_no_twins!(
             )
         elseif outcome == PACKED_TWOCORE
             return solve_twocore!(ws, frame, depth, Val(NEED_CANON), Val(NEED_AUT))
-        elseif outcome == PACKED_DISCONNECTED
-            count = weak_components_multigraph!(ws.components, g)
-            order = components_core!(
-                ws,
-                g,
-                n,
-                count;
-                compute_canon=NEED_CANON,
-                compute_aut=NEED_AUT,
-                twin_free=twin_free,
-            )
-            if NEED_CANON
-                fac_len = NEED_AUT ? length(ws.aut.factors) : length(ws.components.factors)
-                set_result!(ws, SLOT_COMPONENTS, order, fac_len)
-            else
-                ws.res_order = order
-            end
-            return nothing
         end
     end
     count = weak_components_multigraph!(ws.components, g)
@@ -734,16 +817,7 @@ function solve_no_twins!(
     end
     bundle_load_graph!(ws.bundles, g, n)
     total = solve_bundles!(ws, D, n; record=NEED_AUT, find_canonical=NEED_CANON)
-    if NEED_AUT
-        order = automorphism_from_general!(ws.aut, ws.kernels[1].general, n, total)
-        if NEED_CANON
-            set_result!(ws, SLOT_BUFFER, order, length(ws.aut.factors))
-        else
-            ws.res_order = order
-        end
-    else
-        set_result!(ws, SLOT_BUFFER, ws.buffers[1].automorphism_order, total + 1)
-    end
+    finish_kernel_result!(ws, n, total, NEED_AUT, NEED_CANON)
     return nothing
 end
 
@@ -784,11 +858,7 @@ function solve_twin_quotient!(
             empty!(factors)
             order = 1
             for k in 2:n
-                push!(factors, k)
-                if !iszero(order)
-                    order, overflowed = Base.mul_with_overflow(order, k)
-                    overflowed && (order = 0)
-                end
+                order = multiply_order_factor!(factors, order, k)
             end
             set_result!(ws, SLOT_TWINS, order, length(factors))
         end
@@ -809,11 +879,11 @@ function solve_twin_quotient!(
             )
         else
             subframe = load_frame!(ws, depth + 1, qgraph, q, sub_flags | FLAG_TWIN_FREE)
-            solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(false), Val(true))
+            solve_dispatch!(ws, subframe, depth + 1, Val(D), Val(false), Val(true))
         end
     else
         subframe = load_frame!(ws, depth + 1, qgraph, q, sub_flags)
-        solve_no_twins!(ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT))
+        solve_dispatch!(ws, subframe, depth + 1, Val(D), Val(NEED_CANON), Val(NEED_AUT))
     end
 
     if NEED_CANON
@@ -843,25 +913,15 @@ function solve_twin_quotient!(
         factors = tw.factors
         empty!(factors)
         order = ws.res_order
-        if iszero(order)
-            q_facs = result_factors_vector(ws)
-            @inbounds for i in 1:ws.res_fac_len
-                f = q_facs[i]
-                f > 1 && push!(factors, f)
-            end
-        elseif order > 1
-            push!(factors, order)
-        end
+        seed_order_factors!(
+            factors, order, view(result_factors_vector(ws), 1:ws.res_fac_len)
+        )
         csize = tw.class_size
         @inbounds for c in 1:q
             sz = csize[c]
             sz >= 2 || continue
             for k in 2:sz
-                push!(factors, k)
-                if !iszero(order)
-                    order, overflowed = Base.mul_with_overflow(order, k)
-                    overflowed && (order = 0)
-                end
+                order = multiply_order_factor!(factors, order, k)
             end
         end
         set_result!(ws, SLOT_TWINS, order, length(factors))

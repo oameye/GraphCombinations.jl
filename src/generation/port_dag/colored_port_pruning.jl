@@ -1,20 +1,4 @@
 """
-Statistics for the pruned colored-port traversal.
-
-`pruned_transitions` counts admissible children rejected before canonicalization. The pruning
-predicate is required to be invariant under admissibility-preserving vertex relabelings and
-monotone under extension: once a state is rejected, no completion may become admissible again.
-"""
-struct PrunedPortGenerationStats
-    automorphisms::Int
-    layer_states::Vector{Int}
-    transitions::Int
-    canonicalization_calls::Int
-    merged_transitions::Int
-    pruned_transitions::Int
-end
-
-"""
 Generate weighted colored-port matchings while rejecting proven-invalid partial states before
 canonicalization.
 
@@ -24,7 +8,7 @@ GraphCombinations backend does not assign any domain-specific meaning to the pre
 function weighted_port_matchings_pruned_with_stats(
     problem::PortMatchingProblem, keep_child::F, transport::T
 )::Tuple{
-    Vector{Tuple{Vector{ColoredPortEdge},port_weight_type(T)}},PrunedPortGenerationStats
+    Vector{Tuple{Vector{ColoredPortEdge},port_weight_type(T)}},PortGenerationStats
 } where {F,T}
     W = port_weight_type(T)
     automorphisms = port_automorphisms(problem)
@@ -107,7 +91,7 @@ function weighted_port_matchings_pruned_with_stats(
 
         push!(layer_states, length(next_states))
         if isempty(next_states)
-            stats = PrunedPortGenerationStats(
+            stats = PortGenerationStats(
                 length(actions),
                 layer_states,
                 transitions,
@@ -128,7 +112,7 @@ function weighted_port_matchings_pruned_with_stats(
         iszero(weighted.weight) || push!(results, (weighted.state.edges, weighted.weight))
     end
     sort!(results; lt=(a, b) -> lexless_port_edges(first(a), first(b)))
-    stats = PrunedPortGenerationStats(
+    stats = PortGenerationStats(
         length(actions),
         layer_states,
         transitions,

@@ -449,16 +449,27 @@ julia> symmetry_factor(p, only(generate_graphs(p, Connected)))
 2
 ```
 """
-function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
-    factor = group_order(canonicalize(g))
-    for e in edge_entries(g)
-        m = e.multiplicity
-        m > 1 && (factor *= factorial(big(m)))
-        if !D && e.src == e.dst
-            factor <<= m
+function symmetry_factor_from_canonicalization(
+    g::ColoredMultigraph{D}, c::Canonicalization
+)::BigInt where {D}
+    factor = group_order(c)
+    offsets = g.offsets
+    targets = g.targets
+    mults = g.multiplicities
+    @inbounds for u in 1:num_vertices(g)
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            m = mults[idx]
+            m > 1 && (factor *= factorial(big(m)))
+            if !D && targets[idx] == u
+                factor <<= m
+            end
         end
     end
     return factor
+end
+
+function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
+    return symmetry_factor_from_canonicalization(g, canonicalize(g))
 end
 
 function symmetry_factor(
@@ -475,20 +486,38 @@ function weakly_connected(g::ColoredMultigraph)::Bool
     n = num_vertices(g)
     n <= 1 && return true
     parent = collect(1:n)
-    root(v) = (
-        while parent[v] != v
-            parent[v] = parent[parent[v]]
-            v = parent[v]
-        end;
-        v
-    )
-    for e in edge_entries(g)
-        parent[root(e.src)] = root(e.dst)
+    offsets = g.offsets
+    targets = g.targets
+    @inbounds for u in 1:n
+        ru = find_root(parent, u)
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            rv = find_root(parent, targets[idx])
+            ru != rv && (parent[rv] = ru)
+        end
     end
-    return all(v -> root(v) == root(1), 1:n)
+    r1 = find_root(parent, 1)
+    @inbounds for v in 2:n
+        find_root(parent, v) == r1 || return false
+    end
+    return true
 end
 
-# `generate_graphs` methods are defined in `canonical_augmentation.jl`.
+function validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
+    res = Int(shard[1])
+    modulus = Int(shard[2])
+    modulus >= 1 || throw(ArgumentError("shard modulus must be at least 1; got $modulus."))
+    0 <= res < modulus || throw(
+        ArgumentError("shard residue must satisfy 0 <= res < mod; got ($res, $modulus)."),
+    )
+    return (modulus > 1, res, modulus)
+end
+
+function parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
+    has_shard, res, modulus = validate_shard(shard)
+    return has_shard ? (res, modulus) : (0, 0)
+end
+
+# `generate_graphs` methods are defined in `vertex_ccp/api.jl` and `edge_ccp/edge_search.jl`.
 
 # --- Transports ---
 
@@ -675,5 +704,5 @@ function generation_statistics(
     transport::AbstractTransport=Multiplicities(),
 )
     raw, stats = port_matchings(p, transport)
-    return port_results(p, connectivity, raw), PortGenerationStats(stats)
+    return port_results(p, connectivity, raw), stats
 end

@@ -1,24 +1,5 @@
 # --- Exact Leaf Weight Computation and Emission ---
 
-function symmetry_factor_from_canonicalization(
-    g::ColoredMultigraph{D}, c::Canonicalization
-)::BigInt where {D}
-    factor = group_order(c)
-    offsets = g.offsets
-    targets = g.targets
-    mults = g.multiplicities
-    @inbounds for u in 1:num_vertices(g)
-        for idx in offsets[u]:(offsets[u + 1] - 1)
-            m = mults[idx]
-            m > 1 && (factor *= factorial(big(m)))
-            if !D && targets[idx] == u
-                factor <<= m
-            end
-        end
-    end
-    return factor
-end
-
 function materialize_port_edges(
     ws::AugmentationWorkspace{true}, spec::EdgeProblemSpec{true}
 )::Vector{ColoredPortEdge}
@@ -178,6 +159,49 @@ end
     return nothing
 end
 
+@inline function active_connectivity_feasible(
+    ws::AugmentationWorkspace, spec::EdgeProblemSpec
+)::Bool
+    spec.connectivity == Connected || return true
+    rem_e = spec.total_edges - ws.num_edges
+    na = length(ws.active_list)
+    return !(rem_e < spec.n - na || (na < spec.n && ws.active_rem_deg == 0))
+end
+
+function step_augmentation_candidate!(
+    sink::F,
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
+    emitter::E,
+    u::Int,
+    v::Int,
+    gamma::Int,
+    idx::Int,
+)::Nothing where {F,D,E}
+    check_pruned_keep(ws, spec, emitter, u, v, gamma) || return nothing
+    active_connectivity_feasible(ws, spec) || return nothing
+    t01 = fast_tier01_test!(ws, spec, idx)
+    t01 == 0 && return nothing
+    if ws.num_edges == spec.total_edges
+        if t01 == -1
+            accepted, _ = tier2_canonical_test!(ws, spec, idx)
+            accepted || return nothing
+        end
+        emit_leaf!(sink, ws, spec, emitter)
+        return nothing
+    end
+    in_flight_prune!(ws, spec) && return nothing
+    G_child = if t01 == -1
+        accepted, G_y = tier2_canonical_test!(ws, spec, idx)
+        accepted || return nothing
+        G_y
+    else
+        automorphism_group!(ws.canon_ws, build_active_graph!(ws, spec))
+    end
+    augmentation_expand!(sink, ws, spec, emitter, G_child)
+    return nothing
+end
+
 function augmentation_expand!(
     sink::F,
     ws::AugmentationWorkspace{D},
@@ -189,56 +213,12 @@ function augmentation_expand!(
     generate_candidates!(ws, spec, G_parent)
     cand_end = length(ws.cand_u)
 
-    total_edges = spec.total_edges
-    n = spec.n
-    is_conn = spec.connectivity == Connected
-
     @inbounds for ci in cand_start:cand_end
         u = ws.cand_u[ci]
         v = ws.cand_v[ci]
         gamma = ws.cand_c[ci]
         idx, is_new, pushed_u, pushed_v = push_augmentation_edge!(ws, spec, u, v, gamma)
-
-        keep_ok = check_pruned_keep(ws, spec, emitter, u, v, gamma)
-        if keep_ok
-            # O(1) active-subgraph connectivity feasibility bound.
-            feasible = true
-            if is_conn
-                rem_e = total_edges - ws.num_edges
-                na = length(ws.active_list)
-                if rem_e < n - na || (na < n && ws.active_rem_deg == 0)
-                    feasible = false
-                end
-            end
-
-            if feasible
-                t01 = fast_tier01_test!(ws, spec, idx)
-                if t01 != 0
-                    if ws.num_edges == total_edges
-                        if t01 == 1
-                            emit_leaf!(sink, ws, spec, emitter)
-                        else
-                            accepted, _ = tier2_canonical_test!(ws, spec, idx)
-                            accepted && emit_leaf!(sink, ws, spec, emitter)
-                        end
-                    else
-                        if !in_flight_prune!(ws, spec)
-                            if t01 == -1
-                                accepted, G_child = tier2_canonical_test!(ws, spec, idx)
-                                if accepted
-                                    augmentation_expand!(sink, ws, spec, emitter, G_child)
-                                end
-                            else
-                                y_active = build_active_graph!(ws, spec)
-                                G_child = automorphism_group!(ws.canon_ws, y_active)
-                                augmentation_expand!(sink, ws, spec, emitter, G_child)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
+        step_augmentation_candidate!(sink, ws, spec, emitter, u, v, gamma, idx)
         undo_pruned_keep!(ws, emitter)
         pop_augmentation_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
     end
@@ -255,6 +235,47 @@ struct FrontierNode
     edges::Vector{NTuple{3,Int}}
 end
 
+function step_frontier_candidate!(
+    frontier::Vector{FrontierNode},
+    path::Vector{NTuple{3,Int}},
+    split_depth::Int,
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
+    emitter::E,
+    u::Int,
+    v::Int,
+    gamma::Int,
+    idx::Int,
+)::Nothing where {D,E}
+    check_pruned_keep(ws, spec, emitter, u, v, gamma) || return nothing
+    active_connectivity_feasible(ws, spec) || return nothing
+    t01 = fast_tier01_test!(ws, spec, idx)
+    t01 == 0 && return nothing
+    if ws.num_edges == split_depth
+        if t01 == -1
+            accepted, _ = tier2_canonical_test!(ws, spec, idx)
+            accepted || return nothing
+        end
+        (ws.num_edges == spec.total_edges || !in_flight_prune!(ws, spec)) || return nothing
+        push!(path, (u, v, gamma))
+        push!(frontier, FrontierNode(copy(path)))
+        pop!(path)
+        return nothing
+    end
+    in_flight_prune!(ws, spec) && return nothing
+    G_child = if t01 == -1
+        accepted, G_y = tier2_canonical_test!(ws, spec, idx)
+        accepted || return nothing
+        G_y
+    else
+        automorphism_group!(ws.canon_ws, build_active_graph!(ws, spec))
+    end
+    push!(path, (u, v, gamma))
+    collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_child)
+    pop!(path)
+    return nothing
+end
+
 function collect_frontier_expand!(
     frontier::Vector{FrontierNode},
     path::Vector{NTuple{3,Int}},
@@ -268,73 +289,14 @@ function collect_frontier_expand!(
     generate_candidates!(ws, spec, G_parent)
     cand_end = length(ws.cand_u)
 
-    total_edges = spec.total_edges
-    n = spec.n
-    is_conn = spec.connectivity == Connected
-
     @inbounds for ci in cand_start:cand_end
         u = ws.cand_u[ci]
         v = ws.cand_v[ci]
         gamma = ws.cand_c[ci]
         idx, is_new, pushed_u, pushed_v = push_augmentation_edge!(ws, spec, u, v, gamma)
-
-        keep_ok = check_pruned_keep(ws, spec, emitter, u, v, gamma)
-        if keep_ok
-            feasible = true
-            if is_conn
-                rem_e = total_edges - ws.num_edges
-                na = length(ws.active_list)
-                if rem_e < n - na || (na < n && ws.active_rem_deg == 0)
-                    feasible = false
-                end
-            end
-
-            if feasible
-                t01 = fast_tier01_test!(ws, spec, idx)
-                if t01 != 0
-                    if ws.num_edges == split_depth
-                        accepted = true
-                        if t01 == -1
-                            accepted, _ = tier2_canonical_test!(ws, spec, idx)
-                        end
-                        if accepted &&
-                            (ws.num_edges == total_edges || !in_flight_prune!(ws, spec))
-                            push!(path, (u, v, gamma))
-                            push!(frontier, FrontierNode(copy(path)))
-                            pop!(path)
-                        end
-                    else
-                        if !in_flight_prune!(ws, spec)
-                            if t01 == -1
-                                accepted, G_child = tier2_canonical_test!(ws, spec, idx)
-                                if accepted
-                                    push!(path, (u, v, gamma))
-                                    collect_frontier_expand!(
-                                        frontier,
-                                        path,
-                                        split_depth,
-                                        ws,
-                                        spec,
-                                        emitter,
-                                        G_child,
-                                    )
-                                    pop!(path)
-                                end
-                            else
-                                y_active = build_active_graph!(ws, spec)
-                                G_child = automorphism_group!(ws.canon_ws, y_active)
-                                push!(path, (u, v, gamma))
-                                collect_frontier_expand!(
-                                    frontier, path, split_depth, ws, spec, emitter, G_child
-                                )
-                                pop!(path)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
+        step_frontier_candidate!(
+            frontier, path, split_depth, ws, spec, emitter, u, v, gamma, idx
+        )
         undo_pruned_keep!(ws, emitter)
         pop_augmentation_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
     end

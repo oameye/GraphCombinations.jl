@@ -99,14 +99,3 @@ struct PortGenerationStats
     merged_transitions::Int
     pruned_transitions::Int
 end
-
-function PortGenerationStats(stats::PrunedPortGenerationStats)
-    return PortGenerationStats(
-        stats.automorphisms,
-        stats.layer_states,
-        stats.transitions,
-        stats.canonicalization_calls,
-        stats.merged_transitions,
-        stats.pruned_transitions,
-    )
-end

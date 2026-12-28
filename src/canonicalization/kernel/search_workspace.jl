@@ -217,21 +217,13 @@ mutable struct DirectedCanonicalizationWorkspace
     best_leaf_composite::Bool
     automorphism_order::Int
     has_best::Bool
-    search_nodes::Int
     search_leaves::Int
-    refinement_rounds::Int
 end
 
 @noinline allocate_vector(::Type{T}, n::Int) where {T} = Vector{T}(undef, n)
 @noinline allocate_zeros(::Type{T}, n::Int) where {T} = zeros(T, n)
 @noinline allocate_ones(::Type{T}, n::Int) where {T} = ones(T, n)
 @noinline allocate_fill(val::T, n::Int) where {T} = fill(val, n)
-
-struct WorkspaceColorLess
-    colors::Vector{Int}
-end
-@inline (lt::WorkspaceColorLess)(a::Int, b::Int)::Bool =
-    @inbounds lt.colors[a] < lt.colors[b]
 
 function DirectedCanonicalizationWorkspace(capacity::Integer)
     n = Int(capacity)
@@ -296,8 +288,6 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         0,
         false,
         0,
-        0,
-        0,
     )
 end
 
@@ -344,6 +334,104 @@ function DirectedCanonicalizationBuffer(capacity::Integer)
     return DirectedCanonicalizationBuffer(
         Vector{Int}(undef, n), Vector{Int}(undef, n), 0, n
     )
+end
+
+@inline function pack_node_code(cells::Int, h::UInt64)::UInt64
+    code_c = min(cells, (1 << 21) - 1) % UInt64
+    return (code_c << 42) | (h & ((UInt64(1) << 42) - UInt64(1)))
+end
+
+@inline function trace_bfs_step!(
+    cur_trace::Matrix{UInt64},
+    first_trace::Matrix{UInt64},
+    best_trace::Matrix{UInt64},
+    depth::Int,
+    cells::Int,
+    trace::UInt64,
+    step_idx::Int,
+    use_trace::Bool,
+    first_len::Int,
+    eq_first::Bool,
+    vs_best::Int,
+)::Tuple{Int,Bool,Int,Bool}
+    step_idx < TRACE_MAX_STEPS - 1 || return (step_idx, eq_first, vs_best, false)
+    step_idx += 1
+    step_sig = (UInt64(1) << 63) | pack_node_code(cells, trace)
+    @inbounds cur_trace[step_idx, depth] = step_sig
+    if use_trace
+        if eq_first &&
+            (step_idx > first_len || @inbounds(first_trace[step_idx, depth]) != step_sig)
+            eq_first = false
+        end
+        if iszero(vs_best)
+            bt = @inbounds best_trace[step_idx, depth]
+            if step_sig != bt
+                vs_best = step_sig > bt ? -1 : 1
+            end
+        end
+        if !eq_first && vs_best > 0
+            return (step_idx, eq_first, vs_best, true)
+        end
+    end
+    return (step_idx, eq_first, vs_best, false)
+end
+
+@inline function trace_bfs_finalize!(
+    tb::TraceBfsScratch,
+    depth::Int,
+    step_idx::Int,
+    code_u::UInt64,
+    use_trace::Bool,
+    first_len::Int,
+    eq_first::Bool,
+    vs_best::Int,
+)::Bool
+    step_idx += 1
+    @inbounds tb.cur_trace[step_idx, depth] = code_u
+    @inbounds tb.cur_trace_len[depth] = step_idx
+    if use_trace
+        if eq_first &&
+            (step_idx != first_len || @inbounds(tb.first_trace[step_idx, depth]) != code_u)
+            eq_first = false
+        end
+        if iszero(vs_best)
+            bt = @inbounds tb.best_trace[step_idx, depth]
+            if code_u != bt
+                vs_best = code_u > bt ? -1 : 1
+            end
+        end
+        if !eq_first && vs_best > 0
+            tb.active = true
+            tb.aborted = true
+            return true
+        end
+    end
+    tb.active = true
+    tb.aborted = false
+    tb.eq_first = eq_first
+    tb.vs_best = vs_best
+    return false
+end
+
+function write_directed_buffer!(
+    buffer::DirectedCanonicalizationBuffer,
+    n::Int,
+    best_inverse_mapping::Vector{Int},
+    automorphism_order::Int,
+    compute_inverse::Bool=true,
+)::DirectedCanonicalizationBuffer
+    if compute_inverse
+        @inbounds for rank in 1:n
+            old_v = best_inverse_mapping[rank]
+            buffer.canonical_to_old[rank] = old_v
+            buffer.old_to_canonical[old_v] = rank
+        end
+    else
+        iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
+    end
+    buffer.automorphism_order = automorphism_order
+    buffer.num_vertices = n
+    return buffer
 end
 
 @noinline function check_directed_workspace_capacity(
@@ -403,7 +491,7 @@ function directed_workspace_initialize_colors!(
     @inbounds for vertex in 1:n
         order[vertex] = vertex
     end
-    heapsort_range!(order, 1, n, WorkspaceColorLess(colors))
+    heapsort_range!(order, 1, n, KeyVectorLess(colors))
 
     next_color = 0
     previous_value = 0
@@ -422,28 +510,13 @@ end
 # Orbit helpers for any search workspace with `orbit_parent`, `inverse_mapping` and
 # `current_path`.
 @inline function directed_orbit_root(workspace::W, vertex::Int)::Int where {W}
-    parent = workspace.orbit_parent
-    @inbounds while parent[vertex] != vertex
-        p = parent[vertex]
-        parent[vertex] = parent[p]
-        vertex = p
-    end
-    return vertex
+    return find_root(workspace.orbit_parent, vertex)
 end
 
 @inline function directed_orbit_union!(
     workspace::W, left::Int, right::Int
 )::Nothing where {W}
-    parent = workspace.orbit_parent
-    @inbounds parent[left] == parent[right] && return nothing
-    left_root = directed_orbit_root(workspace, left)
-    right_root = directed_orbit_root(workspace, right)
-    @inbounds if left_root < right_root
-        parent[right_root] = left_root
-    elseif right_root < left_root
-        parent[left_root] = right_root
-    end
-    return nothing
+    return union_min_root!(workspace.orbit_parent, left, right)
 end
 
 # Records the automorphism that maps the current leaf onto the leaf `reference` and returns
@@ -542,9 +615,7 @@ function reset_directed_workspace_search!(
     workspace.has_best = false
     workspace.generator_count = 0
     workspace.generators_ready = 0
-    workspace.search_nodes = 0
     workspace.search_leaves = 0
-    workspace.refinement_rounds = 0
     lp = workspace.leaf_pool
     lp.count = 0
     lp.next = 0

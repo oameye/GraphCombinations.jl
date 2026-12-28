@@ -101,49 +101,21 @@ function canonicalize_directed_queue!(
         start_directed_workspace_search!(workspace, n)
         directed_workspace_initialize_colors!(workspace, n)
     end
-    if !root_ready && 65 <= n <= 128 && rows.simple
-        p128 = ensure_packed128!(kernel)
-        packed_prepare_sparse!(p128, rows, n)
+    workspace.skip_root_refine = root_ready
+    try
         search_directed_partition_workspace!(
-            DirectedPackedRefine(p128), workspace, PackedGraphRef(n), 1, true, 0
+            DirectedQueueRefine(scratch, rows), workspace, rows, 1, true, 0
         )
-    elseif !root_ready &&
-        129 <= n <= 256 &&
-        rows.simple &&
-        (!rows.symmetric || rows.edges_per_vertex > 4)
-        p256 = ensure_packed256!(kernel)
-        packed_prepare_sparse!(p256, rows, n)
-        search_directed_partition_workspace!(
-            DirectedPackedRefine(p256), workspace, PackedGraphRef(n), 1, true, 0
-        )
-    elseif !root_ready &&
-        257 <= n <= 512 &&
-        rows.simple &&
-        (!rows.symmetric ? rows.edges_per_vertex > 8 : rows.edges_per_vertex > 12)
-        p512 = ensure_packed512!(kernel)
-        packed_prepare_sparse!(p512, rows, n)
-        search_directed_partition_workspace!(
-            DirectedPackedRefine(p512), workspace, PackedGraphRef(n), 1, true, 0
-        )
-    else
-        workspace.skip_root_refine = root_ready
-        try
-            search_directed_partition_workspace!(
-                DirectedQueueRefine(scratch, rows), workspace, rows, 1, true, 0
-            )
-        finally
-            workspace.skip_root_refine = false
-        end
+    finally
+        workspace.skip_root_refine = false
     end
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")
-    queue_write_buffer!(
+    return write_directed_buffer!(
         buffer,
-        rows,
         n,
         workspace.best_inverse_mapping,
         directed_reported_order(workspace),
         compute_inverse,
     )
-    return buffer
 end
