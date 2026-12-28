@@ -1797,24 +1797,73 @@ function _validate_and_convert_perm(
     return out
 end
 
-function _bsgs_build(
-    n::Int,
-    gens::AbstractVector{<:AbstractVector{<:Integer}},
-    known_order::Union{Nothing,BigInt},
-    signs::Union{Nothing,AbstractVector{<:Integer}},
-)::PermutationBSGS
-    n >= 0 || throw(ArgumentError("bsgs: degree n must be non-negative, got $n"))
-    if known_order !== nothing && known_order < 1
+struct NoKnownOrder end
+struct NoSigns end
+
+@inline _validate_known_order(::NoKnownOrder)::Nothing = nothing
+@inline function _validate_known_order(known_order::BigInt)::Nothing
+    known_order < 1 &&
         throw(ArgumentError("bsgs: known_order must be positive, got $known_order"))
-    end
-    has_char = signs !== nothing
-    if has_char && length(signs) != length(gens)
-        throw(
-            ArgumentError(
-                "bsgs: signs length $(length(signs)) must match generators length $(length(gens))",
-            ),
-        )
-    end
+    return nothing
+end
+
+@inline _normalize_known_order(::NoKnownOrder)::NoKnownOrder = NoKnownOrder()
+@inline _normalize_known_order(known_order::Integer)::BigInt = BigInt(known_order)
+
+@inline _has_signs(::NoSigns)::Bool = false
+@inline _has_signs(::AbstractVector{<:Integer})::Bool = true
+
+@inline _validate_signs_length(::NoSigns, ::Int)::Nothing = nothing
+@inline function _validate_signs_length(
+    signs::AbstractVector{<:Integer}, n_gens::Int
+)::Nothing
+    length(signs) == n_gens || throw(
+        ArgumentError(
+            "bsgs: signs length $(length(signs)) must match generators length $n_gens"
+        ),
+    )
+    return nothing
+end
+
+@inline _extract_generator_sign(::NoSigns, ::Int)::Int8 = Int8(1)
+@inline function _extract_generator_sign(signs::AbstractVector{<:Integer}, idx::Int)::Int8
+    sv = Int(signs[idx])
+    (sv == 1 || sv == -1) ||
+        throw(ArgumentError("bsgs: generator signs must be +1 or -1, got $sv"))
+    return Int8(sv)
+end
+
+function _finish_bsgs_build(
+    builder::_BSGSBuilder,
+    init_perms::Vector{Vector{Int32}},
+    init_signs::Vector{Int8},
+    known_order::BigInt,
+    has_char::Bool,
+)::PermutationBSGS
+    _builder_known_order_closure!(builder, init_perms, init_signs, known_order)
+    has_char && _builder_verify_character!(builder)
+    return _builder_freeze(builder)
+end
+
+function _finish_bsgs_build(
+    builder::_BSGSBuilder,
+    init_perms::Vector{Vector{Int32}},
+    init_signs::Vector{Int8},
+    ::NoKnownOrder,
+    ::Bool,
+)::PermutationBSGS
+    _builder_random_warmstart!(builder, init_perms, init_signs)
+    _builder_deterministic_closure!(builder)
+    return _builder_prune_and_freeze(builder)
+end
+
+function _bsgs_build(
+    n::Int, gens::AbstractVector{<:AbstractVector{<:Integer}}, known_order::KO, signs::S
+)::PermutationBSGS where {KO,S}
+    n >= 0 || throw(ArgumentError("bsgs: degree n must be non-negative, got $n"))
+    _validate_known_order(known_order)
+    has_char = _has_signs(signs)
+    _validate_signs_length(signs, length(gens))
 
     builder = _BSGSBuilder(n, has_char)
     seen = Vector{Bool}(undef, n)
@@ -1824,14 +1873,7 @@ function _bsgs_build(
 
     for idx in eachindex(gens)
         perm = _validate_and_convert_perm(gens[idx], n, seen)
-        sgn = if has_char
-            sv = Int(signs[idx])
-            (sv == 1 || sv == -1) ||
-                throw(ArgumentError("bsgs: generator signs must be +1 or -1, got $sv"))
-            Int8(sv)
-        else
-            Int8(1)
-        end
+        sgn = _extract_generator_sign(signs, idx)
         fm = _first_moved_point(perm, n)
         if iszero(fm)
             if has_char && sgn == Int8(-1)
@@ -1852,20 +1894,12 @@ function _bsgs_build(
         _builder_sift_perm_and_add!(builder, work, init_signs[idx], 1)
     end
 
-    if known_order !== nothing
-        _builder_known_order_closure!(builder, init_perms, init_signs, known_order)
-        has_char && _builder_verify_character!(builder)
-        return _builder_freeze(builder)
-    else
-        _builder_random_warmstart!(builder, init_perms, init_signs)
-        _builder_deterministic_closure!(builder)
-        return _builder_prune_and_freeze(builder)
-    end
+    return _finish_bsgs_build(builder, init_perms, init_signs, known_order, has_char)
 end
 
 """
     bsgs(G::AutomorphismGroup) -> PermutationBSGS
-    bsgs(n::Integer, gens; known_order=nothing, signs=nothing) -> PermutationBSGS
+    bsgs(n::Integer, gens; known_order, signs) -> PermutationBSGS
 
 Build a certified [`PermutationBSGS`](@ref) for a permutation group of degree `n`.
 
@@ -1884,17 +1918,16 @@ identity with sign `-1`.
 """
 function bsgs(G::AutomorphismGroup)::PermutationBSGS
     n = length(orbits(G))
-    return _bsgs_build(n, generators(G), group_order(G), nothing)
+    return _bsgs_build(n, generators(G), group_order(G), NoSigns())
 end
 
 function bsgs(
     n::Integer,
     gens::AbstractVector{<:AbstractVector{<:Integer}};
-    known_order::Union{Nothing,Integer}=nothing,
-    signs::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    known_order=NoKnownOrder(),
+    signs=NoSigns(),
 )::PermutationBSGS
-    known_ord = known_order === nothing ? nothing : BigInt(known_order)
-    return _bsgs_build(Int(n), gens, known_ord, signs)
+    return _bsgs_build(Int(n), gens, _normalize_known_order(known_order), signs)
 end
 
 # --- Core queries ---
@@ -2550,10 +2583,11 @@ function _builder_prune_and_freeze(builder::_BSGSBuilder)::PermutationBSGS
     gen_next = copy(builder.gen_next)
     next_kept = zeros(Int, L)
     cur_k = 0
-    for lvl in L:-1:1
-        pos = findfirst(==(lvl), keep_levels)
-        if pos !== nothing
-            cur_k = pos
+    keep_idx = new_L
+    @inbounds for lvl in L:-1:1
+        if keep_idx >= 1 && keep_levels[keep_idx] == lvl
+            cur_k = keep_idx
+            keep_idx -= 1
         end
         next_kept[lvl] = cur_k
     end

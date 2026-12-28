@@ -287,14 +287,14 @@ end
         @test [(r.graph, r.weight) for r in threaded] == [(r.graph, r.weight) for r in serial]
 
         # Streaming callback matches exactly
-        streamed = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+        streamed = GeneratedGraph{ColoredGraph,BigInt}[]
         foreach_graph(r -> push!(streamed, r), p, conn)
         sort!(streamed; by=r -> r.graph)
         @test [(r.graph, r.weight) for r in streamed] == [(r.graph, r.weight) for r in serial]
 
         # Disjoint sharding union for M = 3 and M = 5
         for M in (3, 5)
-            union_res = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+            union_res = GeneratedGraph{ColoredGraph,BigInt}[]
             for res_idx in 0:(M - 1)
                 part = generate_graphs(p, conn; shard=(res_idx, M))
                 append!(union_res, part)
@@ -310,7 +310,7 @@ end
     ref_3ec = generate_graphs(p_3ec, Connected; min_edge_connectivity=3, threads=false)
     threaded_3ec = generate_graphs(p_3ec, Connected; min_edge_connectivity=3, threads=true)
     @test [(r.graph, r.weight) for r in threaded_3ec] == [(r.graph, r.weight) for r in ref_3ec]
-    streamed_3ec = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+    streamed_3ec = GeneratedGraph{ColoredGraph,BigInt}[]
     foreach_graph(
         r -> push!(streamed_3ec, r), p_3ec, Connected; min_edge_connectivity=3, threads=true
     )

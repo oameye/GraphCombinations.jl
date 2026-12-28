@@ -130,12 +130,11 @@ struct PortMatching
     loops::BitArray{3}
 end
 
-function PortMatching(
+function _prepare_port_matching_allowed(
     source_ports::AbstractMatrix{<:Integer},
     target_ports::AbstractMatrix{<:Integer},
-    colors::AbstractVector{<:Integer}=ones(Int, size(source_ports, 1)),
-    allowed::Union{AllPairs,AbstractArray{Bool}}=AllPairs(),
-    loops::Union{Nothing,AbstractArray{Bool}}=nothing,
+    colors::AbstractVector{<:Integer},
+    allowed::Union{AllPairs,AbstractArray{Bool}},
 )
     n = size(source_ports, 1)
     size(target_ports, 1) == n ||
@@ -159,9 +158,55 @@ function PortMatching(
     else
         throw(ArgumentError("allowed must be AllPairs(), a matrix or a rank-4 array."))
     end
-    loops_by_color = if isnothing(loops)
-        BitArray(by_color[k, sc, k, tc] for k in 1:num_colors, sc in 1:s, tc in 1:t)
-    elseif ndims(loops) == 2
+    return c, by_color
+end
+
+function _finish_port_matching(
+    source_ports::AbstractMatrix{<:Integer},
+    target_ports::AbstractMatrix{<:Integer},
+    c::Vector{Int},
+    by_color::BitArray{4},
+    loops_by_color::BitArray{3},
+)
+    n = size(source_ports, 1)
+    s, t = size(source_ports, 2), size(target_ports, 2)
+    by_vertex = BitArray(
+        u == v ? loops_by_color[c[u], sc, tc] : by_color[c[u], sc, c[v], tc] for
+        u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
+    )
+    # A vertex of a color of its own is fixed by every color-preserving relabeling.
+    problem = _PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
+    return PortMatching(problem, c, by_color, loops_by_color)
+end
+
+function PortMatching(
+    source_ports::AbstractMatrix{<:Integer},
+    target_ports::AbstractMatrix{<:Integer},
+    colors::AbstractVector{<:Integer}=ones(Int, size(source_ports, 1)),
+    allowed::Union{AllPairs,AbstractArray{Bool}}=AllPairs(),
+)
+    c, by_color = _prepare_port_matching_allowed(
+        source_ports, target_ports, colors, allowed
+    )
+    num_colors, s, _, t = size(by_color)
+    loops_by_color = BitArray(
+        by_color[k, sc, k, tc] for k in 1:num_colors, sc in 1:s, tc in 1:t
+    )
+    return _finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
+end
+
+function PortMatching(
+    source_ports::AbstractMatrix{<:Integer},
+    target_ports::AbstractMatrix{<:Integer},
+    colors::AbstractVector{<:Integer},
+    allowed::Union{AllPairs,AbstractArray{Bool}},
+    loops::AbstractArray{Bool},
+)
+    c, by_color = _prepare_port_matching_allowed(
+        source_ports, target_ports, colors, allowed
+    )
+    num_colors, s, _, t = size(by_color)
+    loops_by_color = if ndims(loops) == 2
         size(loops) == (s, t) ||
             throw(ArgumentError("A port-color loops matrix must be $s × $t."))
         BitArray(loops[sc, tc] for _ in 1:num_colors, sc in 1:s, tc in 1:t)
@@ -173,13 +218,7 @@ function PortMatching(
     else
         throw(ArgumentError("loops must be a matrix or a rank-3 array."))
     end
-    by_vertex = BitArray(
-        u == v ? loops_by_color[c[u], sc, tc] : by_color[c[u], sc, c[v], tc] for
-        u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
-    )
-    # A vertex of a color of its own is fixed by every color-preserving relabeling.
-    problem = _PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
-    return PortMatching(problem, c, by_color, loops_by_color)
+    return _finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
 end
 
 # --- Accessors ---
@@ -371,12 +410,12 @@ One class of a generation problem, as returned by [`generate_graphs`](@ref).
 `graph` is the class's [`canonical_form`](@ref). `weight` is the number of labeled half-edge
 matchings in the class, or the weight of a custom transport. For a [`PortMatching`](@ref),
 `port_edges` lists the generator's representative, to which transport weights refer; otherwise it
-is `nothing`. A result destructures as `(graph, weight)`.
+is empty (`ColoredPortEdge[]`). A result destructures as `(graph, weight)`.
 """
-struct GeneratedGraph{G<:ColoredMultigraph,W,R<:Union{Nothing,Vector{ColoredPortEdge}}}
+struct GeneratedGraph{G<:ColoredMultigraph,W}
     graph::G
     weight::W
-    port_edges::R
+    port_edges::Vector{ColoredPortEdge}
 end
 
 @inline function Base.indexed_iterate(r::GeneratedGraph, i::Int, state::Int=1)
@@ -623,7 +662,7 @@ function _port_results(
     connectivity::Connectivity,
     raw::Vector{Tuple{Vector{ColoredPortEdge},W}},
 ) where {W}
-    results = GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}[]
+    results = GeneratedGraph{ColoredDiGraph,W}[]
     ws = CanonicalizationWorkspace()
     for (edges, weight) in raw
         iszero(weight) && continue

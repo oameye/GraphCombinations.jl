@@ -4153,6 +4153,43 @@ function _comp_dfs!(
     return d - 1
 end
 
+struct RootComponentParent end
+
+@inline function _merge_component_order_factors!(
+    workspace::DirectedCanonicalizationWorkspace,
+    ::RootComponentParent,
+    order_factors::Vector{Int},
+    slot_cursor::Int,
+)::Int
+    @inbounds for fac in order_factors
+        fac > 1 || continue
+        ord, ovf = Base.mul_with_overflow(workspace.automorphism_order, fac)
+        workspace.automorphism_order = ord
+        workspace.order_overflowed |= ovf
+        if slot_cursor <= length(workspace.order_factors)
+            workspace.order_factors[slot_cursor] = fac
+            slot_cursor += 1
+        end
+    end
+    return slot_cursor
+end
+
+@inline function _merge_component_order_factors!(
+    ::DirectedCanonicalizationWorkspace,
+    parent_frame::ComponentSearchFrame,
+    order_factors::Vector{Int},
+    slot_cursor::Int,
+)::Int
+    @inbounds for fac in order_factors
+        fac > 1 || continue
+        push!(parent_frame.order_factors, fac)
+        ord, ovf = Base.mul_with_overflow(parent_frame.order, fac)
+        parent_frame.order = ord
+        parent_frame.order_overflowed |= ovf
+    end
+    return slot_cursor
+end
+
 # Solves `k` decoupled components at `comp_base + (1:k)` sequentially, locking each
 # component's canonical ordering into `scratch` (on `scratch`'s undo stack) and merging
 # order factors when `accumulate_order` is true.
@@ -4169,7 +4206,7 @@ function _comp_solve_list!(
     accumulate_order::Bool,
     parent_frame::P,
     ws_factor_slot::Int,
-)::Int where {P<:Union{Nothing,ComponentSearchFrame}}
+)::Int where {P}
     lab = scratch.lab
     pos = scratch.position
     vstart = scratch.vertex_start
@@ -4261,26 +4298,9 @@ function _comp_solve_list!(
         scratch.num_cells[] = cells_before + added_cells
 
         if accumulate_order
-            if parent_frame === nothing
-                @inbounds for fac in f.order_factors
-                    fac > 1 || continue
-                    ord, ovf = Base.mul_with_overflow(workspace.automorphism_order, fac)
-                    workspace.automorphism_order = ord
-                    workspace.order_overflowed |= ovf
-                    if slot_cursor <= length(workspace.order_factors)
-                        workspace.order_factors[slot_cursor] = fac
-                        slot_cursor += 1
-                    end
-                end
-            else
-                @inbounds for fac in f.order_factors
-                    fac > 1 || continue
-                    push!(parent_frame.order_factors, fac)
-                    ord, ovf = Base.mul_with_overflow(parent_frame.order, fac)
-                    parent_frame.order = ord
-                    parent_frame.order_overflowed |= ovf
-                end
-            end
+            slot_cursor = _merge_component_order_factors!(
+                workspace, parent_frame, f.order_factors, slot_cursor
+            )
         end
     end
     return slot_cursor
@@ -4320,7 +4340,7 @@ function _directed_solve_decoupled_components!(
         new_comp_base,
         on_first_path,
         on_first_path,
-        nothing,
+        RootComponentParent(),
         depth,
     )
     return _record_directed_workspace_leaf!(

@@ -1233,8 +1233,9 @@ function _cache_upsert!(
     h128::UInt128,
     count_shortcut::Bool,
 )::Nothing where {D,V}
-    bucket = get(cache.buckets, sig, nothing)
-    if bucket === nothing
+    empty_b = cache.empty_bucket
+    bucket = get(cache.buckets, sig, empty_b)
+    if bucket === empty_b
         cache.buckets[sig] = _CacheBucket{D,V}(
             has_h128, _CacheEntry{D,V}[_CacheEntry{D,V}(h128, g, v_conv)]
         )

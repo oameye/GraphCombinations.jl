@@ -76,11 +76,13 @@ end
 
 const _ROOT_LOCK = ReentrantLock()
 const _ROOTS = IdDict{Ptr{Cvoid},CWorkspaceHandle}()
+const _MISSING_WORKSPACE = CWorkspaceHandle(0)
 
-@inline function _lookup_workspace(ptr::Ptr{Cvoid})::Union{CWorkspaceHandle,Nothing}
+@inline function _lookup_workspace(ptr::Ptr{Cvoid})::Tuple{Bool,CWorkspaceHandle}
     lock(_ROOT_LOCK)
     try
-        return get(_ROOTS, ptr, nothing)
+        h = get(_ROOTS, ptr, _MISSING_WORKSPACE)
+        return (h !== _MISSING_WORKSPACE, h)
     finally
         unlock(_ROOT_LOCK)
     end
@@ -679,8 +681,8 @@ Base.@ccallable function gc_canonicalize_csr(
 )::Int32
     try
         ws == C_NULL && return GC_ERR_NULL
-        h = _lookup_workspace(ws)
-        h === nothing && return GC_ERR_INVALID_ARG
+        found, h = _lookup_workspace(ws)
+        found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
             return _canonicalize_typed!(
                 h,
@@ -738,8 +740,8 @@ Base.@ccallable function gc_canonical_hash128_csr(
     try
         (ws == C_NULL || hash_lo_out == C_NULL || hash_hi_out == C_NULL) &&
             return GC_ERR_NULL
-        h = _lookup_workspace(ws)
-        h === nothing && return GC_ERR_INVALID_ARG
+        found, h = _lookup_workspace(ws)
+        found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
             return _canonical_hash128_typed!(
                 h,
@@ -794,8 +796,8 @@ Base.@ccallable function gc_automorphism_group_csr(
 )::Int32
     try
         ws == C_NULL && return GC_ERR_NULL
-        h = _lookup_workspace(ws)
-        h === nothing && return GC_ERR_INVALID_ARG
+        found, h = _lookup_workspace(ws)
+        found || return GC_ERR_INVALID_ARG
         if directed != UInt8(0)
             return _automorphism_group_typed!(
                 h,
@@ -859,8 +861,8 @@ Base.@ccallable function gc_workspace_copy_last_generators(
         gen_offsets_out == C_NULL && return GC_ERR_NULL
         (gen_offsets_cap < Int32(0) || gen_support_cap < Int32(0)) &&
             return GC_ERR_INVALID_ARG
-        h = _lookup_workspace(ws)
-        h === nothing && return GC_ERR_INVALID_ARG
+        found, h = _lookup_workspace(ws)
+        found || return GC_ERR_INVALID_ARG
         h.has_cached_gens || return GC_ERR_INVALID_ARG
 
         if num_gens_out != C_NULL
@@ -904,8 +906,8 @@ Base.@ccallable function gc_is_isomorphic_csr(
 )::Int32
     try
         (ws == C_NULL || isomorphic_out == C_NULL) && return GC_ERR_NULL
-        h = _lookup_workspace(ws)
-        h === nothing && return GC_ERR_INVALID_ARG
+        found, h = _lookup_workspace(ws)
+        found || return GC_ERR_INVALID_ARG
 
         d1 = directed1 != UInt8(0)
         d2 = directed2 != UInt8(0)

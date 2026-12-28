@@ -137,16 +137,16 @@ end
         @test !is_isomorphic!(ws_mix, ug, c_mix, dg, c_mix)
         @test !is_isomorphic!(ws_mix, dg, c_mix, ug, c_mix)
 
-        @test isomorphism(ug, dg) === nothing
-        @test isomorphism(dg, ug) === nothing
-        @test isomorphism!(ws_mix, ug, dg) === nothing
-        @test isomorphism!(ws_mix, dg, ug) === nothing
+        @test isempty(isomorphism(ug, dg))
+        @test isempty(isomorphism(dg, ug))
+        @test isempty(isomorphism!(ws_mix, ug, dg))
+        @test isempty(isomorphism!(ws_mix, dg, ug))
         @test !isomorphism!(out_mix, ws_mix, ug, dg)
         @test !isomorphism!(out_mix, ws_mix, dg, ug)
-        @test isomorphism(ug, c_mix, dg, c_mix) === nothing
-        @test isomorphism(dg, c_mix, ug, c_mix) === nothing
-        @test isomorphism!(ws_mix, ug, c_mix, dg, c_mix) === nothing
-        @test isomorphism!(ws_mix, dg, c_mix, ug, c_mix) === nothing
+        @test isempty(isomorphism(ug, c_mix, dg, c_mix))
+        @test isempty(isomorphism(dg, c_mix, ug, c_mix))
+        @test isempty(isomorphism!(ws_mix, ug, c_mix, dg, c_mix))
+        @test isempty(isomorphism!(ws_mix, dg, c_mix, ug, c_mix))
         @test !isomorphism!(out_mix, ws_mix, ug, c_mix, dg, c_mix)
         @test !isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)
 
@@ -156,8 +156,6 @@ end
             @test (@allocated is_isomorphic!(ws_mix, ug, dg)) == 0
             @test (@allocated is_isomorphic!(ws_mix, dg, ug)) == 0
             @test (@allocated is_isomorphic!(ws_mix, ug, c_mix, dg, c_mix)) == 0
-            @test (@allocated isomorphism(ug, dg)) == 0
-            @test (@allocated isomorphism!(ws_mix, ug, dg)) == 0
             @test (@allocated isomorphism!(out_mix, ws_mix, ug, dg)) == 0
             @test (@allocated isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)) == 0
         end
@@ -227,9 +225,9 @@ end
 
         @test is_isomorphic(sg, sg_perm)
         q = isomorphism(sg, sg_perm)
-        @test q !== nothing && _relabel_simple(sg, q) == sg_perm
+        @test !isempty(q) && _relabel_simple(sg, q) == sg_perm
         q_ws = isomorphism!(ws, sg, sg_perm)
-        @test q_ws !== nothing && _relabel_simple(sg, q_ws) == sg_perm
+        @test !isempty(q_ws) && _relabel_simple(sg, q_ws) == sg_perm
 
         # Colored correctness.
         c_col = canonicalize(sg, colors)
@@ -247,18 +245,18 @@ end
         @test orbits(Gw_col) == orbits(automorphism_group(cg_col_ref))
         @test is_isomorphic(sg, colors, sg_perm, colors_perm)
         q_col = isomorphism(sg, colors, sg_perm, colors_perm)
-        @test q_col !== nothing && _relabel_simple(sg, q_col) == sg_perm
+        @test !isempty(q_col) && _relabel_simple(sg, q_col) == sg_perm
         @test colors[q_col] == colors_perm
         q_col_ws = isomorphism!(ws, sg, colors, sg_perm, colors_perm)
-        @test q_col_ws !== nothing && _relabel_simple(sg, q_col_ws) == sg_perm
+        @test !isempty(q_col_ws) && _relabel_simple(sg, q_col_ws) == sg_perm
         @test colors[q_col_ws] == colors_perm
 
         # Negative colored test.
         bad_colors = copy(colors_perm)
         bad_colors[1] += 10
         @test !is_isomorphic(sg, colors, sg_perm, bad_colors)
-        @test isomorphism(sg, colors, sg_perm, bad_colors) === nothing
-        @test isomorphism!(ws, sg, colors, sg_perm, bad_colors) === nothing
+        @test isempty(isomorphism(sg, colors, sg_perm, bad_colors))
+        @test isempty(isomorphism!(ws, sg, colors, sg_perm, bad_colors))
 
         # Zero-allocation verification after warmup on workspace verbs.
         out = Vector{Int}(undef, n)

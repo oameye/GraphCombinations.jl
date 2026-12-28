@@ -32,7 +32,7 @@ The tests have their own environment in `test/Project.toml`, which `Pkg.test()` 
 
 Beyond the semantic tests, a pull request passes these gates:
 
-- **StrictMode**: after the suite has run, every method it compiled in the package is checked for type stability. A method that deliberately returns a value or `nothing` is exempted by name in `test/runtests.jl`.
+- **StrictMode**: after the suite has run, every method it compiled in the package is checked for type stability (only `Base.indexed_iterate` for tuple destructuring is exempted in `test/runtests.jl`).
 - **Aqua**: checks for method ambiguities, unbound type parameters, stale dependencies, and type piracy as part of the main test suite (`Pkg.test()`).
 - **Static analysis**: `JET` and `ExplicitImports` run with `Pkg.test(; test_args=["static"])`.
 - **Doctests**: the examples in docstrings run as tests.

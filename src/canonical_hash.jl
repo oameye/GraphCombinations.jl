@@ -564,14 +564,14 @@ is_isomorphic(::ColoredMultigraph, ::ColoredMultigraph)::Bool = false
 
 """
     isomorphism!(out::Vector{Int}, ws, g, h) -> Bool
-    isomorphism!(ws, g, h) -> Union{Nothing,Vector{Int}}
+    isomorphism!(ws, g, h) -> Vector{Int}
 
 Find an isomorphism `p` with `relabel(g, p) == h` using the reusable workspace `ws`.
 
 The four-argument form writes `p` into `out` and returns `true` when `g` and `h` are
 isomorphic, or returns `false` otherwise; after warmup with `length(out) == num_vertices(g)`,
 it allocates zero bytes. The three-argument form allocates and returns `p` on a match, or
-returns `nothing`.
+returns an empty `Vector{Int}` (`Int[]`) when `g` and `h` are not isomorphic.
 
 See also [`isomorphism`](@ref), [`is_isomorphic!`](@ref), [`relabel`](@ref).
 """
@@ -599,8 +599,8 @@ end
 
 function isomorphism!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Union{Nothing,Vector{Int}} where {D}
-    _verify_isomorphic!(ws, g, h, true) || return nothing
+)::Vector{Int} where {D}
+    _verify_isomorphic!(ws, g, h, true) || return Int[]
     n = num_vertices(g)
     out = Vector{Int}(undef, n)
     phi = ws.hash.colors_a
@@ -612,15 +612,15 @@ end
 
 function isomorphism!(
     ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
-)::Nothing
-    return nothing
+)::Vector{Int}
+    return Int[]
 end
 
 """
-    isomorphism(g, h) -> Union{Nothing,Vector{Int}}
+    isomorphism(g, h) -> Vector{Int}
 
-Return a permutation `p` with `relabel(g, p) == h`, or `nothing` if the graphs `g` and `h` are
-not isomorphic.
+Return a permutation `p` with `relabel(g, p) == h`, or an empty `Vector{Int}` (`Int[]`) if
+the graphs `g` and `h` are not isomorphic.
 
 Isomorphisms preserve vertex and edge colors. Loops use [`isomorphism!`](@ref) with a reusable
 [`CanonicalizationWorkspace`](@ref).
@@ -639,8 +639,8 @@ See also [`isomorphism!`](@ref), [`is_isomorphic`](@ref), [`relabel`](@ref).
 """
 function isomorphism(
     g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Union{Nothing,Vector{Int}} where {D}
+)::Vector{Int} where {D}
     return isomorphism!(CanonicalizationWorkspace(), g, h)
 end
 
-isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Nothing = nothing
+isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Vector{Int} = Int[]

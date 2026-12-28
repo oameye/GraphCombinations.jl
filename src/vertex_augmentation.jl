@@ -23,16 +23,12 @@ function _validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int
     return matrix
 end
 
-function _validate_shard(shard::Union{Nothing,Tuple{Int,Int}})::Tuple{Bool,Int,Int}
-    shard === nothing && return (false, 0, 1)
-    res, modulus = shard
+function _validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
+    res = Int(shard[1])
+    modulus = Int(shard[2])
     modulus >= 1 || throw(ArgumentError("shard modulus must be at least 1."))
     0 <= res < modulus || throw(ArgumentError("shard residue must satisfy 0 <= res < mod."))
-    return (true, res, modulus)
-end
-
-function _validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
-    return _validate_shard((Int(shard[1]), Int(shard[2])))
+    return (modulus > 1, res, modulus)
 end
 
 # --- Problem types ---
@@ -941,6 +937,8 @@ struct _FrontierCollector64
     nodes::Vector{_FrontierNode64}
 end
 
+struct NoFrontierSink end
+
 # --- Core recursive McKay CCP search (n <= 64) ---
 
 function _test_and_recurse64!(
@@ -955,11 +953,10 @@ function _test_and_recurse64!(
     has_shard::Bool,
     shard_res::Int,
     shard_mod::Int,
-    collect_frontier::Bool,
-    frontier_sink::Union{Nothing,_FrontierCollector64},
+    frontier_sink::FS,
     leaf_cb::CB,
     need_leaf_aut::Bool,
-)::Nothing where {CB}
+)::Nothing where {FS,CB}
     # Step 1: Parent-automorphism orbit deduplication.
     _is_orbit_min_subset64!(ws, subset, k, n_nontrivial) || return nothing
 
@@ -1113,7 +1110,7 @@ function _test_and_recurse64!(
         end
 
         if pass_shard
-            if collect_frontier && k == plan.k_split
+            if frontier_sink isa _FrontierCollector64 && k == plan.k_split
                 nc_Y = if (plan.connected_mode && k < plan.n)
                     _noncut_mask_tarjan64!(ws, k)
                 else
@@ -1124,21 +1121,12 @@ function _test_and_recurse64!(
                     gens_Y = _extract_gens_from_ws64(ws, k, aut_order)
                     has_aut = true
                 end
-                if frontier_sink !== nothing
-                    push!(
-                        frontier_sink.nodes,
-                        _FrontierNode64(
-                            k,
-                            new_edges,
-                            nc_Y,
-                            adj[1:k],
-                            deg[1:k],
-                            gens_Y,
-                            has_aut,
-                            aut_order,
-                        ),
-                    )
-                end
+                push!(
+                    frontier_sink.nodes,
+                    _FrontierNode64(
+                        k, new_edges, nc_Y, adj[1:k], deg[1:k], gens_Y, has_aut, aut_order
+                    ),
+                )
             elseif k == plan.n
                 leaf_cb(ws, plan, new_edges, has_aut, aut_order, gens_Y)
             else
@@ -1157,7 +1145,6 @@ function _test_and_recurse64!(
                     has_shard,
                     shard_res,
                     shard_mod,
-                    collect_frontier,
                     frontier_sink,
                     leaf_cb,
                     need_leaf_aut,
@@ -1197,11 +1184,10 @@ function _choose_subsets64!(
     has_shard::Bool,
     shard_res::Int,
     shard_mod::Int,
-    collect_frontier::Bool,
-    frontier_sink::Union{Nothing,_FrontierCollector64},
+    frontier_sink::FS,
     leaf_cb::CB,
     need_leaf_aut::Bool,
-)::Nothing where {CB}
+)::Nothing where {FS,CB}
     if need == 0
         # Hereditary min_degree deficit check: |E(Y)| + E_needed(Y) <= max_edges.
         if base_deficit > 0 || target_d < plan.min_degree
@@ -1222,7 +1208,6 @@ function _choose_subsets64!(
             has_shard,
             shard_res,
             shard_mod,
-            collect_frontier,
             frontier_sink,
             leaf_cb,
             need_leaf_aut,
@@ -1256,7 +1241,6 @@ function _choose_subsets64!(
             has_shard,
             shard_res,
             shard_mod,
-            collect_frontier,
             frontier_sink,
             leaf_cb,
             need_leaf_aut,
@@ -1279,11 +1263,10 @@ function _expand_node64!(
     has_shard::Bool,
     shard_res::Int,
     shard_mod::Int,
-    collect_frontier::Bool,
-    frontier_sink::Union{Nothing,_FrontierCollector64},
+    frontier_sink::FS,
     leaf_cb::CB,
     need_leaf_aut::Bool,
-)::Nothing where {CB}
+)::Nothing where {FS,CB}
     m = k - 1
     deg = ws.deg
     colors = plan.colors
@@ -1394,7 +1377,6 @@ function _expand_node64!(
                         has_shard,
                         shard_res,
                         shard_mod,
-                        collect_frontier,
                         frontier_sink,
                         leaf_cb,
                         need_leaf_aut,
@@ -1416,7 +1398,6 @@ function _expand_node64!(
                         has_shard,
                         shard_res,
                         shard_mod,
-                        collect_frontier,
                         frontier_sink,
                         leaf_cb,
                         need_leaf_aut,
@@ -1439,7 +1420,6 @@ function _expand_node64!(
                     has_shard,
                     shard_res,
                     shard_mod,
-                    collect_frontier,
                     frontier_sink,
                     leaf_cb,
                     need_leaf_aut,
@@ -1471,7 +1451,6 @@ function _expand_node64!(
                 has_shard,
                 shard_res,
                 shard_mod,
-                collect_frontier,
                 frontier_sink,
                 leaf_cb,
                 need_leaf_aut,
@@ -1520,7 +1499,6 @@ function _expand_node64!(
                 has_shard,
                 shard_res,
                 shard_mod,
-                collect_frontier,
                 frontier_sink,
                 leaf_cb,
                 need_leaf_aut,
@@ -1949,8 +1927,7 @@ function _run_simple_serial_core!(
             has_shard,
             shard_res,
             shard_mod,
-            false,
-            nothing,
+            NoFrontierSink(),
             leaf_cb64,
             need_leaf_aut,
         )
@@ -2067,7 +2044,6 @@ function _collect_frontier64(
         has_shard,
         shard_res,
         shard_mod,
-        true,
         sink,
         _NoopLeafCallback(),
         need_leaf_aut,
@@ -2104,8 +2080,7 @@ function _run_frontier_slice64!(
                 false,
                 0,
                 1,
-                false,
-                nothing,
+                NoFrontierSink(),
                 leaf_cb,
                 need_leaf_aut,
             )
@@ -2855,22 +2830,22 @@ end
 # --- Public entry points (Base.@constprop :aggressive keeps threads=false trim-safe) ---
 
 """
-    foreach_graph(f, problem; threads=false, shard=nothing)
+    foreach_graph(f, problem; threads=false, shard=(0, 1))
     foreach_graph(
         f,
         problem,
         connectivity=Connected[,
         transport=Multiplicities()];
-        constraints=nothing,
-        max_multiplicity=nothing,
-        allow_loops=nothing,
-        bridge_free=nothing,
-        min_edge_connectivity=nothing,
-        min_girth=nothing,
-        max_degree=nothing,
-        boundary_vertices=nothing,
+        constraints=GraphConstraints(; connectivity),
+        max_multiplicity=constraints.max_multiplicity,
+        allow_loops=constraints.allow_loops,
+        bridge_free=constraints.bridge_free,
+        min_edge_connectivity=constraints.min_edge_connectivity,
+        min_girth=constraints.min_girth,
+        max_degree=constraints.max_degree,
+        boundary_vertices=AutoBoundary(),
         threads=false,
-        shard=nothing,
+        shard=(0, 1),
     )
 
 Stream every isomorphism class of `problem` directly to the callback `f` without storing all
@@ -2887,10 +2862,10 @@ generated graphs.
   [`AbstractTransport`](@ref)s). Optional structural constraints may be passed as a
   [`GraphConstraints`](@ref) object or via the keyword shortcuts `max_multiplicity`,
   `allow_loops`, `bridge_free`, `min_edge_connectivity`, `min_girth`, and `max_degree`, and are
-  pruned in-flight during search. When `boundary_vertices` is `nothing`, degree-1 vertices with
-  a unique vertex color are treated as boundary leaves. Setting `threads = true` distributes
-  deterministic frontier subtrees across worker threads with task-local workspaces and invokes
-  `f` on the main thread in a deterministic order across runs.
+  pruned in-flight during search. By default (`boundary_vertices = AutoBoundary()`), degree-1
+  vertices with a unique vertex color are treated as boundary leaves. Setting `threads = true`
+  distributes deterministic frontier subtrees across worker threads with task-local workspaces
+  and invokes `f` on the main thread in a deterministic order across runs.
 
 In all modes, setting `shard = (res, mod)` with `0 <= res < mod` restricts traversal to a
 deterministic disjoint partition of the search tree whose union over `res = 0:(mod - 1)` covers
@@ -2899,10 +2874,7 @@ every class once.
 See also [`generate_graphs`](@ref), [`GraphConstraints`](@ref).
 """
 Base.@constprop :aggressive function foreach_graph(
-    f::F,
-    problem::SimpleGraphs;
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    f::F, problem::SimpleGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Nothing where {F}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2914,10 +2886,7 @@ Base.@constprop :aggressive function foreach_graph(
 end
 
 Base.@constprop :aggressive function foreach_graph(
-    f::F,
-    problem::Multigraphs;
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    f::F, problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Nothing where {F}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2929,9 +2898,7 @@ Base.@constprop :aggressive function foreach_graph(
 end
 
 Base.@constprop :aggressive function generate_graphs(
-    problem::SimpleGraphs;
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    problem::SimpleGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads
@@ -2942,9 +2909,7 @@ Base.@constprop :aggressive function generate_graphs(
 end
 
 Base.@constprop :aggressive function generate_graphs(
-    problem::Multigraphs;
-    threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
     has_shard, shard_res, shard_mod = _validate_shard(shard)
     if threads

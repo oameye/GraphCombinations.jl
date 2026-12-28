@@ -5,10 +5,6 @@ const _EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
 const _EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
 const _EMPTY_BIT_ARRAY3 = BitArray{3}(undef, 0, 0, 0)
 
-function _parse_shard(shard::Nothing)::Tuple{Int,Int}
-    return (0, 0)
-end
-
 function _parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
     res = Int(shard[1])
     mod_val = Int(shard[2])
@@ -16,56 +12,38 @@ function _parse_shard(shard::Tuple{Integer,Integer})::Tuple{Int,Int}
     0 <= res < mod_val || throw(
         ArgumentError("shard residue must satisfy 0 <= res < mod; got ($res, $mod_val)."),
     )
-    return (res, mod_val)
+    return mod_val == 1 ? (0, 0) : (res, mod_val)
 end
 
 function _resolve_constraints(
     connectivity::Connectivity,
-    constraints::Union{Nothing,GraphConstraints},
-    max_multiplicity::Union{Nothing,Integer},
-    allow_loops::Union{Nothing,Bool},
-    bridge_free::Union{Nothing,Bool},
-    min_edge_connectivity::Union{Nothing,Integer},
-    min_girth::Union{Nothing,Integer},
-    max_degree::Union{Nothing,Integer},
+    constraints::GraphConstraints,
+    max_multiplicity::Integer,
+    allow_loops::Bool,
+    bridge_free::Bool,
+    min_edge_connectivity::Integer,
+    min_girth::Integer,
+    max_degree::Integer,
 )::Tuple{GraphConstraints,Bool}
-    has_extra =
-        constraints !== nothing ||
-        max_multiplicity !== nothing ||
-        allow_loops !== nothing ||
-        bridge_free !== nothing ||
-        min_edge_connectivity !== nothing ||
-        min_girth !== nothing ||
-        max_degree !== nothing
-    if !has_extra
-        return GraphConstraints(; connectivity), false
-    end
-    base = constraints === nothing ? GraphConstraints(; connectivity) : constraints
-    eff_min_ec = if min_edge_connectivity === nothing
-        base.min_edge_connectivity
-    else
-        Int(min_edge_connectivity)
-    end
+    eff_min_ec = Int(min_edge_connectivity)
     eff_conn =
-        if (connectivity == Connected || base.connectivity == Connected || eff_min_ec >= 1)
+        if (
+            connectivity == Connected ||
+            constraints.connectivity == Connected ||
+            eff_min_ec >= 1
+        )
             Connected
         else
             AnyConnectivity
         end
-    eff_max_mult =
-        max_multiplicity === nothing ? base.max_multiplicity : Int(max_multiplicity)
-    eff_allow_loops = allow_loops === nothing ? base.allow_loops : allow_loops
-    eff_bridge_free = bridge_free === nothing ? base.bridge_free : bridge_free
-    eff_min_girth = min_girth === nothing ? base.min_girth : Int(min_girth)
-    eff_max_deg = max_degree === nothing ? base.max_degree : Int(max_degree)
     resolved = GraphConstraints(;
         connectivity=eff_conn,
-        max_multiplicity=eff_max_mult,
-        allow_loops=eff_allow_loops,
-        bridge_free=eff_bridge_free,
+        max_multiplicity=Int(max_multiplicity),
+        allow_loops=allow_loops,
+        bridge_free=bridge_free,
         min_edge_connectivity=eff_min_ec,
-        min_girth=eff_min_girth,
-        max_degree=eff_max_deg,
+        min_girth=Int(min_girth),
+        max_degree=Int(max_degree),
     )
     is_nontrivial =
         resolved.max_multiplicity < typemax(Int) ||
@@ -77,27 +55,33 @@ function _resolve_constraints(
     return resolved, is_nontrivial
 end
 
+struct AutoBoundary end
+
 function _resolve_boundary_vertices(
-    colors::Vector{Int},
-    target_deg::Vector{Int},
-    kappa::Vector{Int},
-    num_kappa::Int,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
+    colors::Vector{Int}, target_deg::Vector{Int}, ::Vector{Int}, ::Int, ::AutoBoundary
 )::Vector{Int}
     n = length(colors)
-    if boundary_vertices === nothing
-        color_counts = zeros(Int, isempty(colors) ? 0 : maximum(colors))
-        @inbounds for v in 1:n
-            color_counts[colors[v]] += 1
-        end
-        bnd = Int[]
-        @inbounds for v in 1:n
-            if target_deg[v] == 1 && color_counts[colors[v]] == 1
-                push!(bnd, v)
-            end
-        end
-        return bnd
+    color_counts = zeros(Int, isempty(colors) ? 0 : maximum(colors))
+    @inbounds for v in 1:n
+        color_counts[colors[v]] += 1
     end
+    bnd = Int[]
+    @inbounds for v in 1:n
+        if target_deg[v] == 1 && color_counts[colors[v]] == 1
+            push!(bnd, v)
+        end
+    end
+    return bnd
+end
+
+function _resolve_boundary_vertices(
+    colors::Vector{Int},
+    ::Vector{Int},
+    kappa::Vector{Int},
+    num_kappa::Int,
+    boundary_vertices::AbstractVector{<:Integer},
+)::Vector{Int}
+    n = length(colors)
     is_bnd = fill(false, n)
     bnd = Int[]
     @inbounds for raw_v in boundary_vertices
@@ -205,11 +189,8 @@ struct _EdgeProblemSpec{D}
 end
 
 function _build_undirected_spec(
-    p::DegreeSequence,
-    c::GraphConstraints,
-    has_constraints::Bool,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
-)::_EdgeProblemSpec{false}
+    p::DegreeSequence, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
+)::_EdgeProblemSpec{false} where {B}
     n = length(p.degrees)
     total_deg = sum(p.degrees; init=0)
     total_edges = isodd(total_deg) ? -1 : (total_deg >> 1)
@@ -268,11 +249,8 @@ function _build_undirected_spec(
 end
 
 function _build_directed_spec(
-    p::PortMatching,
-    c::GraphConstraints,
-    has_constraints::Bool,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}},
-)::_EdgeProblemSpec{true}
+    p::PortMatching, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
+)::_EdgeProblemSpec{true} where {B}
     sources = p.problem.source_ports
     targets = p.problem.target_ports
     n = length(p.colors)
@@ -356,13 +334,10 @@ end
 @inline _has_edge_keep(::Any)::Bool = false
 @inline _has_edge_keep(::_PrunedPortEmitter)::Bool = true
 
-@inline _result_type(::_UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt,Nothing}
-@inline _result_type(::_PortMultEmitter) =
-    GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
-@inline _result_type(::_MatchingSignsEmitter) =
-    GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
-@inline _result_type(::_PrunedPortEmitter) =
-    GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}
+@inline _result_type(::_UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt}
+@inline _result_type(::_PortMultEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline _result_type(::_MatchingSignsEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline _result_type(::_PrunedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
 
 # --- Reusable task-local workspace for McKay edge-augmentation CCP ---
 
@@ -1713,7 +1688,7 @@ end
     canon_g::ColoredGraph,
     mult::BigInt,
 )
-    return GeneratedGraph{ColoredGraph,BigInt,Nothing}(canon_g, mult, nothing)
+    return GeneratedGraph{ColoredGraph,BigInt}(canon_g, mult, ColoredPortEdge[])
 end
 
 @inline function _build_leaf_result(
@@ -1723,7 +1698,7 @@ end
     canon_g::ColoredDiGraph,
     mult::BigInt,
 )
-    return GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
+    return GeneratedGraph{ColoredDiGraph,BigInt}(
         canon_g, mult, _materialize_port_edges(ws, spec)
     )
 end
@@ -1736,7 +1711,7 @@ end
     mult::BigInt,
 )
     sgn = _matching_sign_at_leaf(ws, spec, emitter)
-    return GeneratedGraph{ColoredDiGraph,BigInt,Vector{ColoredPortEdge}}(
+    return GeneratedGraph{ColoredDiGraph,BigInt}(
         canon_g, sgn < 0 ? -mult : mult, _materialize_port_edges(ws, spec)
     )
 end
@@ -2203,16 +2178,16 @@ Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::DegreeSequence,
     connectivity::Connectivity=Connected;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
     shard_res, shard_mod = _parse_shard(shard)
     resolved_c, has_c = _resolve_constraints(
@@ -2234,16 +2209,16 @@ Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::DegreeHistogram,
     connectivity::Connectivity=Connected;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
     return foreach_graph(
         f,
@@ -2349,16 +2324,16 @@ Base.@constprop :aggressive function foreach_graph(
     p::PortMatching,
     connectivity::Connectivity=Connected,
     transport::AbstractTransport=Multiplicities();
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
+    shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
     shard_res, shard_mod = _parse_shard(shard)
     resolved_c, has_c = _resolve_constraints(
@@ -2383,16 +2358,16 @@ end
         problem,
         connectivity=Connected[,
         transport=Multiplicities()];
-        constraints=nothing,
-        max_multiplicity=nothing,
-        allow_loops=nothing,
-        bridge_free=nothing,
-        min_edge_connectivity=nothing,
-        min_girth=nothing,
-        max_degree=nothing,
-        boundary_vertices=nothing,
+        constraints=GraphConstraints(; connectivity),
+        max_multiplicity=constraints.max_multiplicity,
+        allow_loops=constraints.allow_loops,
+        bridge_free=constraints.bridge_free,
+        min_edge_connectivity=constraints.min_edge_connectivity,
+        min_girth=constraints.min_girth,
+        max_degree=constraints.max_degree,
+        boundary_vertices=AutoBoundary(),
         threads=false,
-        shard=nothing,
+        shard=(0, 1),
     )
 
 Return one representative of every isomorphism class of graphs of `problem`, as a `Vector` of
@@ -2418,18 +2393,18 @@ julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected))
 Base.@constprop :aggressive function generate_graphs(
     p::DegreeSequence,
     connectivity::Connectivity=Connected;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Vector{GeneratedGraph{ColoredGraph,BigInt,Nothing}}
-    results = GeneratedGraph{ColoredGraph,BigInt,Nothing}[]
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Vector{GeneratedGraph{ColoredGraph,BigInt}}
+    results = GeneratedGraph{ColoredGraph,BigInt}[]
     foreach_graph(
         Base.Fix1(push!, results),
         p,
@@ -2451,17 +2426,17 @@ end
 Base.@constprop :aggressive function generate_graphs(
     p::DegreeHistogram,
     connectivity::Connectivity=Connected;
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Vector{GeneratedGraph{ColoredGraph,BigInt,Nothing}}
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Vector{GeneratedGraph{ColoredGraph,BigInt}}
     return generate_graphs(
         _sequence(p),
         connectivity;
@@ -2482,18 +2457,18 @@ Base.@constprop :aggressive function generate_graphs(
     p::PortMatching,
     connectivity::Connectivity=Connected,
     transport::AbstractTransport{W}=Multiplicities();
-    constraints::Union{Nothing,GraphConstraints}=nothing,
-    max_multiplicity::Union{Nothing,Integer}=nothing,
-    allow_loops::Union{Nothing,Bool}=nothing,
-    bridge_free::Union{Nothing,Bool}=nothing,
-    min_edge_connectivity::Union{Nothing,Integer}=nothing,
-    min_girth::Union{Nothing,Integer}=nothing,
-    max_degree::Union{Nothing,Integer}=nothing,
-    boundary_vertices::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+    constraints::GraphConstraints=GraphConstraints(; connectivity),
+    max_multiplicity::Integer=constraints.max_multiplicity,
+    allow_loops::Bool=constraints.allow_loops,
+    bridge_free::Bool=constraints.bridge_free,
+    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
+    min_girth::Integer=constraints.min_girth,
+    max_degree::Integer=constraints.max_degree,
+    boundary_vertices=AutoBoundary(),
     threads::Bool=false,
-    shard::Union{Nothing,Tuple{Integer,Integer}}=nothing,
-)::Vector{GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}} where {W}
-    results = GeneratedGraph{ColoredDiGraph,W,Vector{ColoredPortEdge}}[]
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Vector{GeneratedGraph{ColoredDiGraph,W}} where {W}
+    results = GeneratedGraph{ColoredDiGraph,W}[]
     foreach_graph(
         Base.Fix1(push!, results),
         p,

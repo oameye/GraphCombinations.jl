@@ -23,7 +23,7 @@ function _check_canonical(rng, g)
         @test canonical_form(h, ch) == form
         @test group_order(ch) == group_order(c)
         q = isomorphism(g, h)
-        @test q !== nothing && relabel(g, q) == h
+        @test !isempty(q) && relabel(g, q) == h
         @test is_isomorphic(g, h)
     end
     return c
@@ -83,7 +83,7 @@ end
     c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
     two_triangles = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 1, 4 => 5, 5 => 6, 6 => 4])
     @test !is_isomorphic(c6, two_triangles)
-    @test isomorphism(c6, two_triangles) === nothing
+    @test isempty(isomorphism(c6, two_triangles))
     @test canonical_form(c6) != canonical_form(two_triangles)
     # Swapping edge colors, or vertex colors, gives a different class.
     @test !is_isomorphic(
@@ -1078,7 +1078,7 @@ end
 
     @test canonical_hash128(rook4) != canonical_hash128(shrikhande)
     @test !is_isomorphic(rook4, shrikhande)
-    @test isomorphism(rook4, shrikhande) === nothing
+    @test isempty(isomorphism(rook4, shrikhande))
 
     # Relabeling invariance and witness correctness on Rook(4) and Shrikhande.
     ws = CanonicalizationWorkspace()
@@ -1094,7 +1094,7 @@ end
             @test canonical_hash128!(ws, gp, c) == h_ref
             @test is_isomorphic!(ws, g, gp)
             q = isomorphism!(ws, g, gp)
-            @test q !== nothing && relabel(g, q) == gp
+            @test !isempty(q) && relabel(g, q) == gp
             @test isomorphism!(out16, ws, g, gp)
             @test relabel(g, out16) == gp
         end
@@ -1131,7 +1131,7 @@ end
     noniso_a = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 3, 2 => 5])
     noniso_b = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 1 => 4, 2 => 4])
     @test !is_isomorphic!(ws, noniso_a, noniso_b)
-    @test isomorphism!(ws, noniso_a, noniso_b) === nothing
+    @test isempty(isomorphism!(ws, noniso_a, noniso_b))
 
     # Broad corpus for relabeling invariance + zero-allocation verification:
     # undirected, directed, colored, multi-edge, disconnected, n = 16, 100, 200.
