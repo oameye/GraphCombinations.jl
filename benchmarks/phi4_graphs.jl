@@ -6,16 +6,16 @@ function phi_4_theory!(SUITE)
     p4 = GC.DegreeHistogram([2, 0, 0, 4])
     p5 = GC.DegreeHistogram([2, 0, 0, 5])
     SUITE["Feynman graph generation"]["2 loops"]["production"] = @benchmarkable GC.generate_graphs(
-        $p2, GC.Connected
+        $p2; connectivity=GC.Connected
     ) seconds = 1.0 samples = 50
     SUITE["Feynman graph generation"]["3 loops"]["production"] = @benchmarkable GC.generate_graphs(
-        $p3, GC.Connected
+        $p3; connectivity=GC.Connected
     ) seconds = 1.0 samples = 50
     SUITE["Feynman graph generation"]["4 loops"]["production"] = @benchmarkable GC.generate_graphs(
-        $p4, GC.Connected
+        $p4; connectivity=GC.Connected
     ) seconds = 1.0 samples = 30
     SUITE["Feynman graph generation"]["5 loops"]["production"] = @benchmarkable GC.generate_graphs(
-        $p5, GC.Connected
+        $p5; connectivity=GC.Connected
     ) seconds = 1.5 samples = 20 evals = 1
 
     return nothing

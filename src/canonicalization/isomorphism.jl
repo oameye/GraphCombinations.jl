@@ -138,14 +138,13 @@ is_isomorphic(::ColoredMultigraph, ::ColoredMultigraph)::Bool = false
 
 """
     isomorphism!(out::Vector{Int}, ws, g, h) -> Bool
-    isomorphism!(ws, g, h) -> Vector{Int}
 
 Find an isomorphism `p` with `relabel(g, p) == h` using the reusable workspace `ws`.
 
-The four-argument form writes `p` into `out` and returns `true` when `g` and `h` are
-isomorphic, or returns `false` otherwise; after warmup with `length(out) == num_vertices(g)`,
-it allocates zero bytes. The three-argument form allocates and returns `p` on a match, or
-returns an empty `Vector{Int}` (`Int[]`) when `g` and `h` are not isomorphic.
+Writes `p` into `out` (resizing `out` to `num_vertices(g)`, including `0` for isomorphic empty
+graphs) and returns `true` when `g` and `h` are isomorphic; returns `false` and leaves `out`
+untouched otherwise. After warmup with `length(out) == num_vertices(g)`, repeated calls allocate
+zero bytes.
 
 See also [`isomorphism`](@ref), [`is_isomorphic!`](@ref), [`relabel`](@ref).
 """
@@ -171,34 +170,14 @@ function isomorphism!(
     return false
 end
 
-function extract_isomorphism(ws::CanonicalizationWorkspace, n::Int)::Vector{Int}
-    out = Vector{Int}(undef, n)
-    phi = ws.hash.colors_a
-    @inbounds for u in 1:n
-        out[phi[u]] = u
-    end
-    return out
-end
-
-function isomorphism!(
-    ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Vector{Int} where {D}
-    verify_isomorphic!(ws, g, h, true) || return Int[]
-    return extract_isomorphism(ws, num_vertices(g))
-end
-
-function isomorphism!(
-    ::CanonicalizationWorkspace, ::ColoredMultigraph, ::ColoredMultigraph
-)::Vector{Int}
-    return Int[]
-end
-
 """
-    isomorphism(g, h) -> Vector{Int}
+    isomorphism(g, h) -> Tuple{Bool,Vector{Int}}
 
-Return a permutation `p` with `relabel(g, p) == h`, or an empty `Vector{Int}` (`Int[]`) if
-the graphs `g` and `h` are not isomorphic.
+Return `(true, p)` where `p` satisfies `relabel(g, p) == h` if `g` and `h` are isomorphic, or
+`(false, Int[])` if they are not.
 
+Isomorphic empty (0-vertex) graphs of the same directedness return `(true, Int[])`, whereas
+non-isomorphic pairs (including mixed-directedness 0-vertex graphs) return `(false, Int[])`.
 Isomorphisms preserve vertex and edge colors. Loops use [`isomorphism!`](@ref) with a reusable
 [`CanonicalizationWorkspace`](@ref).
 
@@ -207,17 +186,19 @@ Isomorphisms preserve vertex and edge colors. Loops use [`isomorphism!`](@ref) w
 julia> g, h = ColoredGraph([1, 2], [1 => 2]), ColoredGraph([2, 1], [1 => 2]);
 
 julia> isomorphism(g, h)
-2-element Vector{Int64}:
- 2
- 1
+(true, [2, 1])
 ```
 
 See also [`isomorphism!`](@ref), [`is_isomorphic`](@ref), [`relabel`](@ref).
 """
 function isomorphism(
     g::ColoredMultigraph{D}, h::ColoredMultigraph{D}
-)::Vector{Int} where {D}
-    return isomorphism!(CanonicalizationWorkspace(), g, h)
+)::Tuple{Bool,Vector{Int}} where {D}
+    out = Int[]
+    ok = isomorphism!(out, CanonicalizationWorkspace(), g, h)
+    return (ok, out)
 end
 
-isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Vector{Int} = Int[]
+function isomorphism(::ColoredMultigraph, ::ColoredMultigraph)::Tuple{Bool,Vector{Int}}
+    return (false, Int[])
+end

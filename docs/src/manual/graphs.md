@@ -74,6 +74,9 @@ convert from `Graphs.AbstractGraph`, and `Graphs.SimpleGraph(g)` / `Graphs.Simpl
 convert simple graphs back. The canonicalization and symmetry verbs (`canonicalize`,
 `canonicalize!`, `canonical_form`, `canonical_hash128`, `canonical_hash128!`, `is_isomorphic`,
 `is_isomorphic!`, `isomorphism`, `isomorphism!`, `automorphism_group`, `automorphism_group!`,
-`canonicalize_with_group`, and `canonicalize_with_group!`) also accept `Graphs.SimpleGraph` and
+`canonicalize_with_group`, and `canonicalize_with_group!`) accept `Graphs.SimpleGraph` and
 `Graphs.SimpleDiGraph` directly (with optional vertex color vectors), loading their adjacency
 lists into a [`CanonicalizationWorkspace`](@ref) without allocating on warmed calls.
+`canonical_form` is specialized for `Graphs.SimpleGraph` and `Graphs.SimpleDiGraph`, while the
+other non-mutating verbs also provide fallback methods on any `Graphs.AbstractGraph` subtype
+via automatic conversion to `ColoredGraph`/`ColoredDiGraph`.

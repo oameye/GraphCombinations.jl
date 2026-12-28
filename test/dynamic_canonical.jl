@@ -133,6 +133,30 @@ end
     @test st.cache.canon_valid
     set_vertex_color!(st, 2, 9)
     @test vertex_color(st, 2) == 9 && vertex_colors(st) == [1, 9, 2, 2]
+
+    # vertex_colors(st) returns a detached copy; mutating it must not corrupt st.
+    vc = vertex_colors(st)
+    vc[1] = 999
+    @test vertex_color(st, 1) == 1
+    @test vertex_colors(st) == [1, 9, 2, 2]
+
+    # Symmetric ! vs non-! contract: detached canonicalize/automorphism_group/canonicalize_with_group
+    # survive subsequent mutations on st.
+    c_det = canonicalize(st)
+    c_det_perm = copy(canonical_permutation(c_det))
+    c_det_ord = group_order(c_det)
+    c_wg_det, G_wg_det = canonicalize_with_group(st)
+    c_wg_perm = copy(canonical_permutation(c_wg_det))
+    G_wg_orbs = copy(orbits(G_wg_det))
+    G_wg_ord = group_order(G_wg_det)
+    insert_edge!(st, 1, 4)
+    canonicalize!(st)
+    automorphism_group!(st)
+    @test canonical_permutation(c_det) == c_det_perm
+    @test group_order(c_det) == c_det_ord
+    @test canonical_permutation(c_wg_det) == c_wg_perm
+    @test orbits(G_wg_det) == G_wg_orbs
+    @test group_order(G_wg_det) == G_wg_ord
 end
 
 @testset "Checkpoint and O(1) rollback canonical restoration" begin
@@ -256,15 +280,23 @@ end
     )
         st = DynamicCanonicalState(g)
         G_before = automorphism_group(st)
+        order_before = group_order(G_before)
+        orbits_before = copy(orbits(G_before))
+        gens_before = [copy(p) for p in generators(G_before)]
         B_before = bsgs(G_before)
 
-        # Single edge addition.
+        # Single edge addition; detached G_before must survive subsequent edits + automorphism_group!(st).
         insert_edge!(st, edit_u, edit_v)
         g_after = current_graph(st)
         surv = surviving_automorphisms(st)
         for p in surv
             @test relabel(g_after, p) == g_after
         end
+        G_after_view = automorphism_group!(st)
+        @test group_order(G_after_view) == group_order(automorphism_group(g_after))
+        @test group_order(G_before) == order_before
+        @test orbits(G_before) == orbits_before
+        @test generators(G_before) == gens_before
 
         # Verify Single-Edge Stabilizer Invariance Theorem: Aut(G) ∩ Aut(G') == Aut(G)_e == Aut(G')_e.
         B_after = bsgs(automorphism_group(g_after))
@@ -466,7 +498,10 @@ end
 
     empty!(cache)
     @test length(cache) == 0
-    @test cache_stats(cache) == (hits=0, misses=0, wl1_shortcuts=0, full_canon_calls=0)
+    cs0 = cache_stats(cache)
+    @test cs0 isa GraphCombinations.CacheStats
+    @test cs0 == GraphCombinations.CacheStats(0, 0, 0, 0)
+    @test occursin("CacheStats(hits=0", sprint(show, cs0))
 
     # 1-WL-blind pair: Rook(4) vs Shrikhande (both 6-regular on 16 vertices).
     rook4 = _dyn_rook4()
@@ -561,7 +596,7 @@ end
     end
     @test length(mixed_cache) == length(mixed_ref)
 
-    # Directed CanonicalCache workload.
+    # Directed CanonicalCache workload (including relabeled isomorphic queries).
     dcache = CanonicalCache{true,Float64}()
     dref = Dict{ColoredDiGraph,Float64}()
     for i in 1:100
@@ -569,9 +604,42 @@ end
         vc = get!(() -> Float64(i), dcache, g)
         vr = get!(() -> Float64(i), dref, canonical_form(g))
         @test vc == vr
+        for _ in 1:3
+            p = Random.randperm(rng, num_vertices(g))
+            g_iso = relabel(g, p)
+            @test haskey(dcache, g_iso)
+            @test dcache[g_iso] == vr
+        end
     end
     @test length(dcache) == length(dref)
     @test cache_stats(dcache).wl1_shortcuts > 90
+
+    # Directed 1-WL-colliding promoted bucket lookup (exercises directed canonical_matches_graph).
+    rook_d = ColoredDiGraph(
+        ones(Int, 16),
+        vcat(
+            [(e.src => e.dst) for e in edge_entries(_dyn_rook4())],
+            [(e.dst => e.src) for e in edge_entries(_dyn_rook4())],
+        ),
+    )
+    shrik_d = ColoredDiGraph(
+        ones(Int, 16),
+        vcat(
+            [(e.src => e.dst) for e in edge_entries(_dyn_shrikhande())],
+            [(e.dst => e.src) for e in edge_entries(_dyn_shrikhande())],
+        ),
+    )
+    dcache_prom = CanonicalCache{true,Int}()
+    dcache_prom[rook_d] = 101
+    dcache_prom[shrik_d] = 202
+    for (g_d, val) in ((rook_d, 101), (shrik_d, 202))
+        for _ in 1:4
+            g_rel = relabel(g_d, Random.randperm(rng, 16))
+            @test haskey(dcache_prom, g_rel)
+            @test dcache_prom[g_rel] == val
+        end
+    end
+    @test cache_stats(dcache_prom).full_canon_calls >= 2
 end
 
 @testset "DynamicEdit 64-bit Int vertex and edge colors" begin
@@ -607,17 +675,28 @@ end
 end
 
 @testset "Zero-allocation warmed dynamic canonicalization and promoted cache lookup" begin
-    # DynamicCanonicalState dirty canonicalize! allocates 0 B after warmup.
+    # DynamicCanonicalState dirty canonicalize!, automorphism_group!, canonicalize_with_group! allocate 0 B.
     g_k30 = ColoredGraph(30, [i => j for i in 1:30 for j in (i + 1):30])
     st = DynamicCanonicalState(g_k30)
     for _ in 1:3
         insert_edge!(st, 1, 3, 2)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
         remove_edge!(st, 1, 3, 2)
         canonicalize!(st)
+        automorphism_group!(st)
+        canonicalize_with_group!(st)
     end
     insert_edge!(st, 1, 3, 2)
     @test (@allocated canonicalize!(st)) == 0
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    remove_edge!(st, 1, 3, 2)
+    @test (@allocated automorphism_group!(st)) == 0
+    @test (@allocated canonicalize_with_group!(st)) == 0
+    insert_edge!(st, 1, 3, 2)
+    @test (@allocated canonicalize_with_group!(st)) == 0
     remove_edge!(st, 1, 3, 2)
     @test (@allocated canonicalize!(st)) == 0
 

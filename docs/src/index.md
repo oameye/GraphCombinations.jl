@@ -62,7 +62,7 @@ The connected topologies of ``\phi^4`` theory at second order have two external 
 using GraphCombinations
 
 p = DegreeHistogram([2, 0, 0, 2])
-[(r.weight, symmetry_factor(p, r)) for r in generate_graphs(p, Connected)]
+[(r.weight, symmetry_factor(p, r)) for r in generate_graphs(p)]
 ```
 
 Each topology comes with its exact number of Wick contractions and its symmetry factor. The same canonical labeling is available for any colored graph:

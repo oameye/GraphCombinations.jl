@@ -3,7 +3,13 @@
 # Replaces `out` with `u_1^{-1} * ... * u_L^{-1} = (u_L * ... * u_1)^{-1}`, where each
 # coset representative `u_lvl` is sampled uniformly and independently along the stabilizer chain.
 # Since inversion is a bijection on `G`, `out` is uniformly distributed on `G` with 0 B allocations.
-function bsgs_random_permutation!(
+"""
+    sample_permutation!(out::Vector{Int}, G::PermutationBSGS, pick_fn) -> Vector{Int}
+
+Extension hook that samples a uniformly random permutation from `G` into `out` using
+`pick_fn(k)::Int` (returning an integer in `1:k`), with zero allocations.
+"""
+function sample_permutation!(
     out::Vector{Int}, G::PermutationBSGS, pick_fn::F
 )::Vector{Int} where {F}
     n = G.n
@@ -52,12 +58,12 @@ end
 
 function Base.rand(G::PermutationBSGS)::Vector{Int}
     out = Vector{Int}(undef, G.n)
-    return bsgs_random_permutation!(out, G, k -> Base.rand(1:k))
+    return sample_permutation!(out, G, k -> Base.rand(1:k))
 end
 
 # --- Differentiable Reynolds orbit-averaging projection ---
 
-function project_vector_by_orbits(orb::Vector{Int}, x::AbstractVector)
+function project_vector_by_orbits(orb::AbstractVector{Int}, x::AbstractVector)
     n = length(orb)
     length(x) == n || throw(
         DimensionMismatch(

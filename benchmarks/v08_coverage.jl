@@ -209,8 +209,8 @@ function v08_coverage!(SUITE)
         0.8 samples = 60
 
     s6_alt = GC.bsgs(6, [[2, 1, 3, 4, 5, 6], [2, 3, 4, 5, 6, 1]]; signs=Int8[-1, -1])
-    D_anti = GC.PairSymmetry([(1, 2), (3, 4), (5, 6)]; antisymmetric=true)
-    D_sym = GC.PairSymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=true)
+    D_anti = GC.PairSymmetry([(1, 2), (3, 4), (5, 6)], GC.AntisymmetricPair)
+    D_sym = GC.PairSymmetry([(1, 2), (3, 4), (5, 6)], GC.SymmetricPair)
     bsgs_group["double_coset_canonicalize"]["S_6 antisymmetric"] = @benchmarkable GC.double_coset_canonicalize(
         $s6_alt, $D_anti, $([2, 1, 4, 3, 6, 5])
     ) seconds = 0.8 samples = 60
@@ -233,7 +233,7 @@ function v08_coverage!(SUITE)
     ccp_group["BipartiteGraphs"]["4x4"] = @benchmarkable GC.generate_graphs($prob_bip) seconds =
         1.0 samples = 30 evals = 1
     ccp_group["Constrained"]["3-regular n=6 2-edge-connected"] = @benchmarkable GC.generate_graphs(
-        $prob_2ec; constraints=$cons_2ec
+        $prob_2ec, $cons_2ec
     ) seconds = 1.0 samples = 30 evals = 1
     ccp_group["Multigraphs"]["n=4 edges=5 mult<=2"] = @benchmarkable GC.generate_graphs(
         $prob_mg
@@ -258,7 +258,7 @@ function v08_coverage!(SUITE)
     prob_pm = GC.PortMatching(pm_src, pm_dst, [1, 2, 3, 3])
     transport_ms = GC.MatchingSigns(prob_pm)
     ccp_group["MatchingSigns"]["order 2 signed port matching"] = @benchmarkable GC.generate_graphs(
-        $prob_pm, GC.Connected, $transport_ms
+        $prob_pm; connectivity=GC.Connected, transport=$transport_ms
     ) seconds = 0.8 samples = 50
 
     # 6. Exact subgraph embedding counting

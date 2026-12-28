@@ -34,6 +34,38 @@ end
     @test _check_zero_alloc(() -> canonicalize!(ws, k80)) == 0
     @test _check_zero_alloc(() -> automorphism_group!(ws, k80)) == 0
 
+    # Sparse-queue graph (n = 300 chorded cycle)
+    c300 = ColoredGraph(
+        300,
+        vcat(
+            [i => mod1(i + 1, 300) for i in 1:300],
+            [i => mod1(i + 17, 300) for i in 1:2:300],
+        ),
+    )
+    out300 = zeros(Int, 300)
+    @test _check_zero_alloc(() -> canonicalize!(ws, c300)) == 0
+    @test _check_zero_alloc(() -> automorphism_group!(ws, c300)) == 0
+    @test _check_zero_alloc(() -> canonicalize_with_group!(ws, c300)) == 0
+    @test _check_zero_alloc(() -> canonical_hash128!(ws, c300)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, c300, c300)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out300, ws, c300, c300)) == 0
+
+    # 2-component disconnected graph
+    disc12 = ColoredGraph(
+        12,
+        vcat(
+            [i => mod1(i + 1, 6) for i in 1:6],
+            [(6 + i) => (6 + mod1(i + 1, 6)) for i in 1:6],
+        ),
+    )
+    out12 = zeros(Int, 12)
+    @test _check_zero_alloc(() -> canonicalize!(ws, disc12)) == 0
+    @test _check_zero_alloc(() -> automorphism_group!(ws, disc12)) == 0
+    @test _check_zero_alloc(() -> canonicalize_with_group!(ws, disc12)) == 0
+    @test _check_zero_alloc(() -> canonical_hash128!(ws, disc12)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, disc12, disc12)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out12, ws, disc12, disc12)) == 0
+
     # Mixed-directedness fast exit
     @test _check_zero_alloc(() -> is_isomorphic!(ws, g20, d20)) == 0
     @test _check_zero_alloc(() -> isomorphism!(out, ws, g20, d20)) == 0
@@ -52,33 +84,66 @@ end
     @test _check_zero_alloc(() -> canonicalize_with_group!(ws, b)) == 0
     @test _check_zero_alloc(() -> canonical_hash128!(ws, b)) == 0
 
-    # GraphsExt direct verbs
+    # GraphsExt direct verbs (undirected & directed, uncolored & colored, plus mixed)
     sg = SimpleGraph(16)
     sdg = SimpleDiGraph(16)
     for i in 1:16
         add_edge!(sg, i, mod1(i + 1, 16))
         add_edge!(sdg, i, mod1(i + 1, 16))
     end
+    cols16 = [mod1(i, 3) for i in 1:16]
     out16 = zeros(Int, 16)
-    @test _check_zero_alloc(() -> canonicalize!(ws, sg)) == 0
-    @test _check_zero_alloc(() -> canonical_hash128!(ws, sg)) == 0
-    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sg)) == 0
-    @test _check_zero_alloc(() -> isomorphism!(out16, ws, sg, sg)) == 0
-    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sdg)) == 0
+    for g_ext in (sg, sdg)
+        @test _check_zero_alloc(() -> canonicalize!(ws, g_ext)) == 0
+        @test _check_zero_alloc(() -> automorphism_group!(ws, g_ext)) == 0
+        @test _check_zero_alloc(() -> canonicalize_with_group!(ws, g_ext)) == 0
+        @test _check_zero_alloc(() -> canonical_hash128!(ws, g_ext)) == 0
+        @test _check_zero_alloc(() -> is_isomorphic!(ws, g_ext, g_ext)) == 0
+        @test _check_zero_alloc(() -> isomorphism!(out16, ws, g_ext, g_ext)) == 0
 
-    # DynamicCanonicalState dirty canonicalize!
-    g_dyn = ColoredGraph(ones(Int, 16), [i => mod1(i + 1, 16) for i in 1:16])
-    st = DynamicCanonicalState(g_dyn)
-    for _ in 1:3
-        insert_edge!(st, 1, 5)
-        canonicalize!(st)
-        remove_edge!(st, 1, 5)
-        canonicalize!(st)
+        @test _check_zero_alloc(() -> canonicalize!(ws, g_ext, cols16)) == 0
+        @test _check_zero_alloc(() -> automorphism_group!(ws, g_ext, cols16)) == 0
+        @test _check_zero_alloc(() -> canonicalize_with_group!(ws, g_ext, cols16)) == 0
+        @test _check_zero_alloc(() -> canonical_hash128!(ws, g_ext, cols16)) == 0
+        @test _check_zero_alloc(() -> is_isomorphic!(ws, g_ext, cols16, g_ext, cols16)) == 0
+        @test _check_zero_alloc(
+            () -> isomorphism!(out16, ws, g_ext, cols16, g_ext, cols16)
+        ) == 0
     end
-    insert_edge!(st, 1, 5)
-    @test (@allocated canonicalize!(st)) == 0
-    remove_edge!(st, 1, 5)
-    @test (@allocated canonicalize!(st)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sdg)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, cols16, sdg, cols16)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out16, ws, sg, sdg)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out16, ws, sg, cols16, sdg, cols16)) == 0
+
+    # DynamicCanonicalState dirty canonicalize!, automorphism_group!, canonicalize_with_group!
+    # (undirected and directed)
+    g_dyn = ColoredGraph(ones(Int, 16), [i => mod1(i + 1, 16) for i in 1:16])
+    d_dyn = ColoredDiGraph(ones(Int, 16), [i => mod1(i + 1, 16) for i in 1:16])
+    for g_init in (g_dyn, d_dyn)
+        st = DynamicCanonicalState(g_init)
+        for _ in 1:3
+            insert_edge!(st, 1, 5)
+            canonicalize!(st)
+            remove_edge!(st, 1, 5)
+            automorphism_group!(st)
+            canonicalize_with_group!(st)
+            insert_edge!(st, 1, 5)
+            canonicalize_with_group!(st)
+            remove_edge!(st, 1, 5)
+            canonicalize!(st)
+        end
+        insert_edge!(st, 1, 5)
+        @test (@allocated canonicalize!(st)) == 0
+        @test (@allocated automorphism_group!(st)) == 0
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        remove_edge!(st, 1, 5)
+        @test (@allocated automorphism_group!(st)) == 0
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        insert_edge!(st, 1, 5)
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        remove_edge!(st, 1, 5)
+        @test (@allocated canonicalize!(st)) == 0
+    end
 
     # CanonicalCache promoted 1-WL-colliding bucket lookup
     rook_e = Pair{Int,Int}[
@@ -101,6 +166,21 @@ end
     @test _check_zero_alloc(() -> haskey(cache, g_rook)) == 0
     @test _check_zero_alloc(() -> haskey(cache, g_shrik)) == 0
     @test _check_zero_alloc(() -> get(cache, g_shrik, 0)) == 0
+
+    # Directed CanonicalCache{true,Int} (promoted 1-WL-colliding directed pair)
+    d_rook = ColoredDiGraph(
+        ones(Int, 16), vcat(rook_e, [last(e) => first(e) for e in rook_e])
+    )
+    d_shrik = ColoredDiGraph(
+        ones(Int, 16), vcat(shrik_e, [last(e) => first(e) for e in shrik_e])
+    )
+    d_shrik_rel = relabel(d_shrik, collect(16:-1:1))
+    dcache = CanonicalCache{true,Int}()
+    dcache[d_rook] = 10
+    dcache[d_shrik] = 20
+    @test _check_zero_alloc(() -> haskey(dcache, d_rook)) == 0
+    @test _check_zero_alloc(() -> haskey(dcache, d_shrik_rel)) == 0
+    @test _check_zero_alloc(() -> dcache[d_shrik_rel]) == 0
 
     # Uniform BSGS random sampling
     B = bsgs(8, [[2, 1, 3, 4, 5, 6, 7, 8], [2, 3, 4, 5, 6, 7, 8, 1]])

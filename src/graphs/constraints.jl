@@ -12,18 +12,22 @@ vertices counts as connected.
 
 """
     GraphConstraints(;
-        connectivity=AnyConnectivity,
+        min_edge_connectivity=0,
+        connectivity=(min_edge_connectivity >= 1 ? Connected : AnyConnectivity),
         max_multiplicity=typemax(Int),
         allow_loops=true,
         bridge_free=false,
-        min_edge_connectivity=0,
         min_girth=0,
         max_degree=typemax(Int),
     )
+    GraphConstraints(connectivity::Connectivity; kwargs...)
 
-Structural graph constraints checked by [`satisfies_constraints`](@ref).
+Structural graph constraints checked by [`satisfies_constraints`](@ref) and accepted as a
+positional bundle by [`generate_graphs`](@ref) and [`foreach_graph`](@ref).
 
-- `connectivity`: `Connected` or `AnyConnectivity`.
+- `connectivity`: `Connected` or `AnyConnectivity`. Defaults to `Connected` when
+  `min_edge_connectivity >= 1`, and `AnyConnectivity` otherwise. Passing `AnyConnectivity` with
+  `min_edge_connectivity >= 1` throws `ArgumentError`.
 - `max_multiplicity`: maximum multiplicity allowed on any distinct edge entry.
 - `allow_loops`: whether self-loops are permitted.
 - `bridge_free`: whether to forbid self-loops and bridges isolating a component disjoint from
@@ -59,6 +63,9 @@ struct GraphConstraints
                 "min_edge_connectivity must be in 0:3; got $min_edge_connectivity."
             ),
         )
+        !(min_edge_connectivity >= 1 && connectivity == AnyConnectivity) || throw(
+            ArgumentError("min_edge_connectivity >= 1 requires connectivity = Connected."),
+        )
         min_girth >= 0 || throw(ArgumentError("min_girth must be non-negative."))
         max_degree >= 0 || throw(ArgumentError("max_degree must be non-negative."))
         return new(
@@ -74,7 +81,27 @@ struct GraphConstraints
 end
 
 function GraphConstraints(;
-    connectivity::Connectivity=AnyConnectivity,
+    min_edge_connectivity::Integer=0,
+    connectivity::Connectivity=(min_edge_connectivity >= 1 ? Connected : AnyConnectivity),
+    max_multiplicity::Integer=typemax(Int),
+    allow_loops::Bool=true,
+    bridge_free::Bool=false,
+    min_girth::Integer=0,
+    max_degree::Integer=typemax(Int),
+)
+    return GraphConstraints(
+        connectivity,
+        Int(max_multiplicity),
+        allow_loops,
+        bridge_free,
+        Int(min_edge_connectivity),
+        Int(min_girth),
+        Int(max_degree),
+    )
+end
+
+function GraphConstraints(
+    connectivity::Connectivity;
     max_multiplicity::Integer=typemax(Int),
     allow_loops::Bool=true,
     bridge_free::Bool=false,
@@ -91,6 +118,20 @@ function GraphConstraints(;
         Int(min_girth),
         Int(max_degree),
     )
+end
+
+function Base.show(io::IO, c::GraphConstraints)
+    print(io, "GraphConstraints(connectivity=", c.connectivity)
+    c.max_multiplicity < typemax(Int) &&
+        print(io, ", max_multiplicity=", c.max_multiplicity)
+    !c.allow_loops && print(io, ", allow_loops=false")
+    c.bridge_free && print(io, ", bridge_free=true")
+    c.min_edge_connectivity > 0 &&
+        print(io, ", min_edge_connectivity=", c.min_edge_connectivity)
+    c.min_girth > 0 && print(io, ", min_girth=", c.min_girth)
+    c.max_degree < typemax(Int) && print(io, ", max_degree=", c.max_degree)
+    print(io, ")")
+    return nothing
 end
 
 """

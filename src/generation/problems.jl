@@ -22,6 +22,14 @@ function check_problem_colors(colors::Vector{Int}, n::Int)::Int
 end
 
 """
+    AbstractDegreeProblem
+
+Abstract supertype of undirected degree-based generation problems ([`DegreeSequence`](@ref)
+and [`DegreeHistogram`](@ref)).
+"""
+abstract type AbstractDegreeProblem end
+
+"""
     DegreeSequence(degrees[, colors[, allowed]])
 
 Generation problem of all undirected multigraphs, loops included, in which vertex `v` has degree
@@ -36,11 +44,11 @@ used (default all 1); relabelings preserve colors, so a vertex with a color of i
 ```jldoctest
 julia> p = DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3]);
 
-julia> length(generate_graphs(p, Connected))
+julia> length(generate_graphs(p))
 3
 ```
 """
-struct DegreeSequence
+struct DegreeSequence <: AbstractDegreeProblem
     degrees::Vector{Int}
     colors::Vector{Int}
     allowed::BitMatrix
@@ -80,7 +88,7 @@ julia> vertex_degrees(p), vertex_colors(p)
 ([1, 1, 4, 4], [1, 2, 3, 3])
 ```
 """
-struct DegreeHistogram
+struct DegreeHistogram <: AbstractDegreeProblem
     counts::Vector{Int}
 end
 
@@ -89,6 +97,8 @@ function DegreeHistogram(counts::AbstractVector{<:Integer})
     any(<(0), c) && throw(ArgumentError("Vertex counts must be non-negative."))
     return DegreeHistogram(c)
 end
+
+to_degree_sequence(p::DegreeSequence)::DegreeSequence = p
 
 function to_degree_sequence(p::DegreeHistogram)::DegreeSequence
     degrees = Int[k for k in eachindex(p.counts) for _ in 1:p.counts[k]]
@@ -464,7 +474,7 @@ under the default [`Multiplicities`](@ref) transport.
 ```jldoctest
 julia> p = DegreeHistogram([2, 0, 0, 1]);
 
-julia> symmetry_factor(p, only(generate_graphs(p, Connected)))
+julia> symmetry_factor(p, only(generate_graphs(p)))
 2
 ```
 """
@@ -472,9 +482,7 @@ function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
     return symmetry_factor_from_canonicalization(g, canonicalize(g))
 end
 
-function symmetry_factor(
-    p::Union{DegreeSequence,DegreeHistogram}, r::GeneratedGraph
-)::BigInt
+function symmetry_factor(p::AbstractDegreeProblem, r::GeneratedGraph)::BigInt
     return div(combinatoric_factor(p), r.weight)
 end
 
@@ -581,14 +589,14 @@ function port_results(
 end
 
 """
-    generation_statistics(p::PortMatching, connectivity[, transport])
+    generation_statistics(p::PortMatching; connectivity=Connected, transport=Multiplicities())
 
 Return `(results, statistics)`: the results of [`generate_graphs`](@ref) and the traversal's
 [`PortGenerationStats`](@ref).
 """
 function generation_statistics(
-    p::PortMatching,
-    connectivity::Connectivity,
+    p::PortMatching;
+    connectivity::Connectivity=Connected,
     transport::AbstractTransport=Multiplicities(),
 )
     raw, stats = weighted_port_matchings_pruned_with_stats(p.problem, transport)

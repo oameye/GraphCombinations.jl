@@ -21,7 +21,7 @@ The three connected multigraphs of `DegreeHistogram([2, 0, 0, 2])` have symmetry
 using GraphCombinations
 
 p = DegreeHistogram([2, 0, 0, 2])
-[symmetry_factor(p, r) for r in generate_graphs(p, Connected)]
+[symmetry_factor(p, r) for r in generate_graphs(p)]
 ```
 
 ## Transports
@@ -47,7 +47,7 @@ GC.transport_weight(::SignedNoLoops, parent::Int, multiplicity::Int, _, _, _, _)
 GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
 
 m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-[(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, SignedNoLoops())]
+[(r.weight, r.graph) for r in generate_graphs(m; connectivity=AnyConnectivity, transport=SignedNoLoops())]
 ```
 
 A rule that only prunes keeps the faster traversal of `Multiplicities` through `PrunedMultiplicities`. The 3-cycle is again the only class without a loop, now with its two labeled matchings:
@@ -56,7 +56,7 @@ A rule that only prunes keeps the faster traversal of `Multiplicities` through `
 struct NoLoops end
 GC.keep(::NoLoops, _, edge) = edge.source != edge.target
 
-[(r.weight, r.graph) for r in generate_graphs(m, AnyConnectivity, GC.PrunedMultiplicities(NoLoops()))]
+[(r.weight, r.graph) for r in generate_graphs(m; connectivity=AnyConnectivity, transport=GC.PrunedMultiplicities(NoLoops()))]
 ```
 
 ## Signed matchings
@@ -71,7 +71,7 @@ The 2-cycle on two vertices and the pair of loops each consist of one labeled ma
 
 ```@example weights
 c = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
-[(r.weight, r.graph) for r in generate_graphs(c, AnyConnectivity, GC.MatchingSigns(c))]
+[(r.weight, r.graph) for r in generate_graphs(c; connectivity=AnyConnectivity, transport=GC.MatchingSigns(c))]
 ```
 
 ## Writing a transport
@@ -94,12 +94,12 @@ canonical_permutation(::PortRelabeling)
 When a transport prunes, it helps to see how much of the search it removed.
 
 ```@docs
-generation_statistics(::PortMatching, ::Connectivity)
+generation_statistics(::PortMatching)
 PortGenerationStats
 ```
 
 ```@example weights
-_, plain = GC.generation_statistics(m, AnyConnectivity)
-_, pruned = GC.generation_statistics(m, AnyConnectivity, SignedNoLoops())
+_, plain = GC.generation_statistics(m; connectivity=AnyConnectivity)
+_, pruned = GC.generation_statistics(m; connectivity=AnyConnectivity, transport=SignedNoLoops())
 plain.canonicalization_calls, pruned.canonicalization_calls, pruned.pruned_transitions
 ```

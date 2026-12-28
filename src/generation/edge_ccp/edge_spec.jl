@@ -5,46 +5,22 @@ const EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
 const EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
 const EMPTY_BIT_ARRAY3 = BitArray{3}(undef, 0, 0, 0)
 
-function resolve_constraints(
-    connectivity::Connectivity,
-    constraints::GraphConstraints,
-    max_multiplicity::Integer,
-    allow_loops::Bool,
-    bridge_free::Bool,
-    min_edge_connectivity::Integer,
-    min_girth::Integer,
-    max_degree::Integer,
-)::Tuple{GraphConstraints,Bool}
-    eff_min_ec = Int(min_edge_connectivity)
-    eff_conn =
-        if (
-            connectivity == Connected ||
-            constraints.connectivity == Connected ||
-            eff_min_ec >= 1
-        )
-            Connected
-        else
-            AnyConnectivity
-        end
-    resolved = GraphConstraints(;
-        connectivity=eff_conn,
-        max_multiplicity=Int(max_multiplicity),
-        allow_loops=allow_loops,
-        bridge_free=bridge_free,
-        min_edge_connectivity=eff_min_ec,
-        min_girth=Int(min_girth),
-        max_degree=Int(max_degree),
-    )
-    is_nontrivial =
-        resolved.max_multiplicity < typemax(Int) ||
-        !resolved.allow_loops ||
-        resolved.bridge_free ||
-        resolved.min_edge_connectivity >= 2 ||
-        resolved.min_girth > 1 ||
-        resolved.max_degree < typemax(Int)
-    return resolved, is_nontrivial
+@inline function has_nontrivial_constraints(c::GraphConstraints)::Bool
+    return c.max_multiplicity < typemax(Int) ||
+           !c.allow_loops ||
+           c.bridge_free ||
+           c.min_edge_connectivity >= 2 ||
+           c.min_girth > 1 ||
+           c.max_degree < typemax(Int)
 end
 
+"""
+    AutoBoundary()
+
+Sentinel value for `boundary_vertices` in [`generate_graphs`](@ref) and
+[`foreach_graph`](@ref) that automatically treats every degree-1 vertex with a unique vertex
+color as a boundary leaf.
+"""
 struct AutoBoundary end
 
 function resolve_boundary_vertices(

@@ -38,11 +38,12 @@ function _brute_force_dummy_group(n::Int, D::PairSymmetry)::Dict{Vector{Int},Int
     for k in 1:num_pairs
         a, b = D.pairs[k]
         c = D.pair_classes[k]
-        if D.class_symmetric[c] || D.class_antisymmetric[c]
+        flip = D.class_flips[c]
+        if flip != OrientedPair
             p = collect(1:n)
             p[a], p[b] = b, a
             push!(gens, p)
-            push!(signs, D.class_antisymmetric[c] ? -1 : 1)
+            push!(signs, flip == AntisymmetricPair ? -1 : 1)
         end
         for j in (k + 1):num_pairs
             D.pair_classes[j] == c || continue
@@ -97,10 +98,11 @@ end
     @test_throws ArgumentError PairSymmetry([(1, 1)])
     @test_throws ArgumentError PairSymmetry([(0, 2)])
     @test_throws ArgumentError PairSymmetry([(1, 2), (2, 3)])
-    @test_throws ArgumentError PairSymmetry([(1, 2)], [1], [true], [true])
-    @test_throws ArgumentError PairSymmetry([(1, 2)], [2], [true], [false])
-    @test_throws ArgumentError PairSymmetry([(1, 2)], [1, 1], [true], [false])
-    @test_throws ArgumentError PairSymmetry([(1, 2)], [1], [true, false], [false])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [2], [SymmetricPair])
+    @test_throws ArgumentError PairSymmetry([(1, 2)], [1, 1], [SymmetricPair])
+    @test Int8(SymmetricPair) == Int8(1)
+    @test Int8(AntisymmetricPair) == Int8(-1)
+    @test Int8(OrientedPair) == Int8(0)
 end
 
 @testset "Riemann tensor R_{abcd} (D_4 signed symmetries)" begin
@@ -109,7 +111,7 @@ end
         4, [[2, 1, 3, 4], [1, 2, 4, 3], [3, 4, 1, 2]]; known_order=8, signs=[-1, -1, 1]
     )
     @test group_order(S_riem) == 8
-    @test !S_riem.vanishes
+    @test !is_vanishing(S_riem)
 
     # Free indices (a=1, b=2, c=3, d=4): R_{abcd}, R_{bacd}, R_{cdab}, R_{dcba}.
     D_free = PairSymmetry()
@@ -181,7 +183,7 @@ end
     # Symplectic / antisymmetric metric epsilon_{AB}:
     # S^{AB} epsilon_{AB} -> 0.
     S_sym2 = bsgs(2, [[2, 1]]; known_order=2, signs=[1])
-    D_eps1 = PairSymmetry([(1, 2)]; antisymmetric=true)
+    D_eps1 = PairSymmetry([(1, 2)], AntisymmetricPair)
     _, s_seps = double_coset_canonicalize(S_sym2, D_eps1, [1, 2])
     @test s_seps == Int8(0)
 
@@ -194,7 +196,7 @@ end
 
     # Two symplectic pairs: A^{AB} B^{CD} epsilon_{AC} epsilon_{BD}.
     S_AB = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; known_order=4, signs=[-1, -1])
-    D_eps2 = PairSymmetry([(1, 2), (3, 4)]; antisymmetric=true)
+    D_eps2 = PairSymmetry([(1, 2), (3, 4)], AntisymmetricPair)
     c_e1, s_e1 = double_coset_canonicalize(S_AB, D_eps2, [1, 3, 2, 4])
     c_e2, s_e2 = double_coset_canonicalize(S_AB, D_eps2, [1, 3, 4, 2])
     @test s_e1 != Int8(0)
@@ -213,17 +215,17 @@ end
     d_specs = [
         PairSymmetry(),
         PairSymmetry([(1, 2), (3, 4)]),
-        PairSymmetry([(1, 2), (3, 4)]; antisymmetric=true),
-        PairSymmetry([(1, 2), (3, 4)]; symmetric=false),
-        PairSymmetry([(1, 2), (3, 4)], [1, 2], [true, false], [false, true]),
-        PairSymmetry([(1, 2)], [1], [false], [true]),
+        PairSymmetry([(1, 2), (3, 4)], AntisymmetricPair),
+        PairSymmetry([(1, 2), (3, 4)], OrientedPair),
+        PairSymmetry([(1, 2), (3, 4)], [1, 2], [SymmetricPair, AntisymmetricPair]),
+        PairSymmetry([(1, 2)], [1], [AntisymmetricPair]),
     ]
     test_gs = [[1, 2, 3, 4], [1, 3, 2, 4], [2, 1, 4, 3], [3, 1, 4, 2], [4, 2, 3, 1]]
 
     for (n, gens, signs) in s_specs
         S_elems, S_van = _brute_force_signed_group(n, gens, signs)
         B = bsgs(n, gens; signs=signs)
-        @test B.vanishes == S_van
+        @test is_vanishing(B) == S_van
         for D in d_specs
             D_elems = _brute_force_dummy_group(n, D)
             for g in test_gs
@@ -243,8 +245,8 @@ end
     S6_elems, S6_van = _brute_force_signed_group(6, gens6, signs6)
     B6 = bsgs(6, gens6; signs=signs6)
     D6_sym = PairSymmetry([(1, 2), (3, 4), (5, 6)])
-    D6_asym = PairSymmetry([(1, 2), (3, 4), (5, 6)]; antisymmetric=true)
-    D6_dir = PairSymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
+    D6_asym = PairSymmetry([(1, 2), (3, 4), (5, 6)], AntisymmetricPair)
+    D6_dir = PairSymmetry([(1, 2), (3, 4), (5, 6)], OrientedPair)
     for D6 in (D6_sym, D6_asym, D6_dir)
         D6_elems = _brute_force_dummy_group(6, D6)
         for g in ([1, 3, 2, 5, 4, 6], [1, 2, 3, 4, 5, 6], [6, 4, 2, 5, 3, 1])
@@ -263,14 +265,14 @@ end
     swap12[1], swap12[2] = 2, 1
     cyc10 = [collect(2:k); 1]
     S_asym10 = bsgs(k, [swap12, cyc10]; known_order=factorial(k), signs=[-1, -1])
-    @test !S_asym10.vanishes
+    @test !is_vanishing(S_asym10)
     g_rev = collect(k:-1:1)
     c_free, s_free = double_coset_canonicalize(S_asym10, PairSymmetry(), g_rev)
     @test c_free == collect(1:k)
     @test s_free == _perm_parity(g_rev)
 
     # 2. A_{a1..a10} contracted with symplectic metric eps^{a1 a2} ... eps^{a9 a10} (non-zero!).
-    D_eps5 = PairSymmetry([(2i - 1, 2i) for i in 1:5]; antisymmetric=true)
+    D_eps5 = PairSymmetry([(2i - 1, 2i) for i in 1:5], AntisymmetricPair)
     c_pf1, s_pf1 = double_coset_canonicalize(S_asym10, D_eps5, collect(1:k))
     g_swapped = collect(1:k)
     g_swapped[1], g_swapped[3] = g_swapped[3], g_swapped[1]
@@ -326,9 +328,13 @@ end
     # Each labeled matching pairs source i -> target sigma(i) with Wick sign = parity(sigma).
     # Swapping two vertices (source_i <-> source_j AND target_i <-> target_j) is an EVEN
     # permutation of all 6 fermionic operators (sign +1), while renaming directed edges is
-    # PairSymmetry([(1,2), (3,4), (5,6)]; symmetric=false).
+    # PairSymmetry([(1, 2), (3, 4), (5, 6)], OrientedPair).
+    @test_throws MethodError PairSymmetry([(1, 2)]; symmetric=true)
+    @test_throws MethodError PairSymmetry([(1, 2)]; antisymmetric=true)
     p3 = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-    ms_results = generate_graphs(p3, AnyConnectivity, GC.MatchingSigns(p3))
+    ms_results = generate_graphs(
+        p3; connectivity=AnyConnectivity, transport=GC.MatchingSigns(p3)
+    )
     ms_by_canon = Dict(
         canonical_form(ColoredDiGraph(p3, r.port_edges)) => r.weight for r in ms_results
     )
@@ -336,7 +342,7 @@ end
     # Slot ordering: slots 1,2,3 = sources (v1,v2,v3); slots 4,5,6 = targets (v1,v2,v3).
     # Vertex relabeling S_3 acts simultaneously on (1,2,3) and (4,5,6) with sign +1.
     S_v3 = bsgs(6, [[2, 1, 3, 5, 4, 6], [2, 3, 1, 5, 6, 4]]; known_order=6, signs=[1, 1])
-    D_dir3 = PairSymmetry([(1, 2), (3, 4), (5, 6)]; symmetric=false)
+    D_dir3 = PairSymmetry([(1, 2), (3, 4), (5, 6)], OrientedPair)
 
     # Group all 3! = 6 labeled matchings by their canonical digraph.
     sigma = [1, 2, 3]
@@ -370,29 +376,19 @@ end
     # and vertex 2 has 2 identical target ports -> swapping the two source ports has sign -1
     # (Grassmann), which cancels every contraction in both MatchingSigns AND double_coset!
     p_cancel = PortMatching(reshape([2, 0], 2, 1), reshape([0, 2], 2, 1))
-    @test isempty(generate_graphs(p_cancel, AnyConnectivity, GC.MatchingSigns(p_cancel)))
-    # Slots 1,2 = two interchangeable fermionic sources (swap sign -1);
-    # Slots 3,4 = two interchangeable fermionic targets (swap sign -1).
-    # Wait: swapping BOTH sources AND targets has sign (-1)*(-1) = +1 (doesn't cancel if both
-    # are antisymmetric!). In MatchingSigns, two interchangeable ports on ONE vertex with ONE
-    # fixed target set (say targets on two distinct vertices 2, 3) cancel!
+    @test isempty(
+        generate_graphs(
+            p_cancel; connectivity=AnyConnectivity, transport=GC.MatchingSigns(p_cancel)
+        ),
+    )
     p_cancel2 = PortMatching(reshape([2, 0, 0], 3, 1), reshape([0, 1, 1], 3, 1))
-    @test isempty(generate_graphs(p_cancel2, AnyConnectivity, GC.MatchingSigns(p_cancel2)))
-    # Slots 1,2 = two interchangeable sources on vertex 1 (sign -1);
-    # Slots 3,4 = targets on distinct vertices 2,3 (swapping vertices 2<->3 has sign +1 when
-    # vertices are bosonic, or -1 if single-fermion! Actually vertex 2 and vertex 3 each carry
-    # 1 target port, so swapping them is swapping 2 single-fermion vertices = sign -1? No, in
-    # MatchingSigns, port order is [(1,1),(1,1)] and [(2,1),(3,1)], so swapping the two source
-    # ports of vertex 1 flips sigma by a transposition -> sign -1, while vertices 2 and 3 are
-    # indistinguishable so swapping them gives the SAME unlabeled graph!).
-    # Wait: with two target ports of DIFFERENT colors on vertex 2 vs vertex 3 (distinguishable
-    # targets, so S only swaps slots 1<->2 with sign -1, D swaps directed edges (1,2)<->(3,4)
-    # with sign +1): slots 3,4 are NOT swapped, so g = [1, 3, 2, 4] is NOT fixed by (1,2)!
-    # With indistinguishable bosonic targets on slots 3,4 (sign +1) and antisymmetric sources
-    # on slots 1,2 (sign -1): (1,2)(3,4) in S has sign (-1)*(+1) = -1 and fixes g = [1,3,2,4]
-    # under D_dir2 = PairSymmetry([(1,2),(3,4)]; symmetric=false)!
+    @test isempty(
+        generate_graphs(
+            p_cancel2; connectivity=AnyConnectivity, transport=GC.MatchingSigns(p_cancel2)
+        ),
+    )
     S_cancel = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; known_order=4, signs=[-1, 1])
-    D_dir2 = PairSymmetry([(1, 2), (3, 4)]; symmetric=false)
+    D_dir2 = PairSymmetry([(1, 2), (3, 4)], OrientedPair)
     _, s_cancel = double_coset_canonicalize(S_cancel, D_dir2, [1, 3, 2, 4])
     @test s_cancel == Int8(0)
 end

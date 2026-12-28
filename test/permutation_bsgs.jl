@@ -85,6 +85,9 @@ end
 
 @testset "PermutationBSGS edge cases" begin
     B0 = bsgs(0, Vector{Int}[])
+    @test group_degree(B0) == 0
+    @test !has_character(B0)
+    @test !is_vanishing(B0)
     @test group_order(B0) == 1
     @test group_order(Int, B0) == 1
     @test has_trivial_automorphisms(B0)
@@ -339,30 +342,31 @@ end
 @testset "PermutationBSGS Z_2 signed characters" begin
     # Consistent parity sign on S4.
     B_s4 = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]; known_order=24, signs=[-1, -1])
-    @test B_s4.has_character
-    @test !B_s4.vanishes
+    @test group_degree(B_s4) == 4
+    @test has_character(B_s4)
+    @test !is_vanishing(B_s4)
     @test group_order(B_s4) == 24
     # Stabilizer preserves sign consistency.
     B_s3 = stabilizer(B_s4, 4)
-    @test B_s3.has_character && !B_s3.vanishes && group_order(B_s3) == 6
+    @test has_character(B_s3) && !is_vanishing(B_s3) && group_order(B_s3) == 6
 
     # Odd cycle with sign -1 must vanish (both known_order and unknown_order!).
     B_c3_det = bsgs(3, [[2, 3, 1]]; signs=[-1])
     B_c3_lv = bsgs(3, [[2, 3, 1]]; known_order=3, signs=[-1])
-    @test B_c3_det.vanishes
-    @test B_c3_lv.vanishes
+    @test is_vanishing(B_c3_det)
+    @test is_vanishing(B_c3_lv)
 
     # Even cycle with sign -1 is consistent.
     B_c4 = bsgs(4, [[2, 3, 4, 1]]; known_order=4, signs=[-1])
-    @test !B_c4.vanishes
+    @test !is_vanishing(B_c4)
 
     # Conjugate transpositions in S3 with opposite signs must vanish.
     B_bad_s3 = bsgs(3, [[2, 1, 3], [1, 3, 2]]; signs=[1, -1])
-    @test B_bad_s3.vanishes
+    @test is_vanishing(B_bad_s3)
 
     # Identity generator with sign -1 must vanish.
     B_bad_id = bsgs(3, [[1, 2, 3]]; signs=[-1])
-    @test B_bad_id.vanishes
+    @test is_vanishing(B_bad_id)
 end
 
 @testset "Uniform random sampling (rand / rand!)" begin
@@ -416,8 +420,11 @@ end
     expected_x = [sum(x_f64[g[i]] for g in exact) / length(exact) for i in 1:5]
     px_G = project_invariant(G, x_f64)
     px_B = project_invariant(B, x_f64)
+    ws_proj = CanonicalizationWorkspace()
+    px_G_view = project_invariant(automorphism_group!(ws_proj, g_house), x_f64)
     @test px_G ≈ expected_x
     @test px_B ≈ expected_x
+    @test px_G_view ≈ expected_x
     @test project_invariant(B, px_B) ≈ px_B
     for g in exact
         @test [px_B[g[i]] for i in 1:5] ≈ px_B
@@ -496,11 +503,11 @@ end
     end
     B10_sgn = bsgs(10, gens10; known_order=factorial(big(10)), signs=signs10)
     @test length(base_points(B10_sgn)) == 9
-    @test B10_sgn.has_character
+    @test has_character(B10_sgn)
 
     S10_stab = stabilizer(B10_sgn, [6, 7, 8, 9, 10])
     @test group_order(S10_stab) == factorial(big(5))
-    @test S10_stab.has_character
+    @test has_character(S10_stab)
     @test [2, 1, 3, 4, 5, 6, 7, 8, 9, 10] in S10_stab
     @test !([1, 2, 3, 4, 5, 7, 6, 8, 9, 10] in S10_stab)
 
@@ -510,14 +517,14 @@ end
     )
     pair_riem = setwise_pair_stabilizer(B_riem_s, 1, 2)
     @test group_order(pair_riem) == 4
-    @test pair_riem.has_character
+    @test has_character(pair_riem)
     @test [2, 1, 3, 4] in pair_riem
     @test [1, 2, 4, 3] in pair_riem
     @test !([3, 4, 1, 2] in pair_riem)
 
     pair_s10 = setwise_pair_stabilizer(B10_sgn, 2, 5)
     @test group_order(pair_s10) == 2 * factorial(big(8))
-    @test pair_s10.has_character
+    @test has_character(pair_s10)
     swap25 = collect(1:10)
     swap25[2], swap25[5] = swap25[5], swap25[2]
     @test swap25 in pair_s10
@@ -618,7 +625,7 @@ end
 
     # Vanishing signed character: _sift_membership_sign returns (true, Int8(0)) for members.
     B_van = bsgs(3, [[2, 3, 1]]; signs=[-1])
-    @test B_van.vanishes
+    @test is_vanishing(B_van)
     @test GraphCombinations.sift_membership_sign([2, 3, 1], B_van, 1) == (true, Int8(0))
     @test GraphCombinations.sift_membership_sign([1, 2, 3], B_van, 1) == (true, Int8(0))
     @test GraphCombinations.sift_membership_sign([2, 1, 3], B_van, 1) == (false, Int8(0))

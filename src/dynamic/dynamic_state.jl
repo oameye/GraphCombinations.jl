@@ -51,7 +51,12 @@ canonicalization and automorphism queries, surviving-automorphism filtering, orb
 proposals, and exact multigraph symmetry-factor ratios.
 
 Rolling back to a canonicalized checkpoint restores the cached canonical state in `O(1)` time
-without re-running canonicalization.
+without re-running canonicalization. Mutating query verbs ([`canonicalize!`](@ref),
+[`automorphism_group!`](@ref), and [`canonicalize_with_group!`](@ref)) update the cache in place
+and return `0 B` views backed by `st`'s internal cache buffers; non-mutating counterparts
+([`canonicalize`](@ref), [`automorphism_group`](@ref), and [`canonicalize_with_group`](@ref))
+return detached copies that survive subsequent edits to `st`. [`vertex_colors`](@ref)`(st)` also
+returns a detached copy of the current vertex colors.
 """
 mutable struct DynamicCanonicalState{D}
     n::Int
@@ -251,10 +256,43 @@ function state_graph_view!(st::DynamicCanonicalState{D})::ColoredMultigraph{D} w
     )
 end
 
+function copy_cache_state_into!(dst::CanonicalCacheState, src::CanonicalCacheState)::Nothing
+    dst.canon_valid = src.canon_valid
+    if src.canon_valid
+        copy_into!(dst.perm, src.perm)
+        copy_into!(dst.rank, src.rank)
+    else
+        empty!(dst.perm)
+        empty!(dst.rank)
+    end
+    dst.order = src.order
+    if (src.canon_valid || src.aut_valid) && iszero(src.order)
+        copy_into!(dst.factors, src.factors)
+    else
+        empty!(dst.factors)
+    end
+    dst.aut_valid = src.aut_valid
+    if src.aut_valid
+        copy_into!(dst.orbits, src.orbits)
+        copy_into!(dst.gen_offsets, src.gen_offsets)
+        copy_into!(dst.gen_domain, src.gen_domain)
+        copy_into!(dst.gen_images, src.gen_images)
+        copy_into!(dst.bsgs, src.bsgs)
+    else
+        empty!(dst.orbits)
+        resize!(dst.gen_offsets, 1)
+        @inbounds dst.gen_offsets[1] = 1
+        empty!(dst.gen_domain)
+        empty!(dst.gen_images)
+        empty!(dst.bsgs)
+    end
+    return nothing
+end
+
 function refresh_top_snapshot!(st::DynamicCanonicalState)::Nothing
     marks = st.checkpoint_marks
     if !isempty(marks) && (@inbounds marks[end]) == length(st.edits)
-        @inbounds st.checkpoint_snapshots[end] = make_snapshot(st)
+        copy_cache_state_into!(@inbounds(st.checkpoint_snapshots[end]), st.cache)
     end
     return nothing
 end
@@ -268,7 +306,7 @@ end
 
 num_vertices(st::DynamicCanonicalState)::Int = st.n
 num_edges(st::DynamicCanonicalState)::Int = st.num_edges
-vertex_colors(st::DynamicCanonicalState)::Vector{Int} = st.colors
+vertex_colors(st::DynamicCanonicalState)::Vector{Int} = copy(st.colors)
 vertex_color(st::DynamicCanonicalState, v::Integer)::Int = st.colors[v]
 
 """
@@ -512,6 +550,10 @@ function canonicalize!(
     return Canonicalization(c.perm, c.rank, c.order, c.factors)
 end
 
+function canonicalize(st::DynamicCanonicalState{D})::Canonicalization{Vector{Int}} where {D}
+    return copy(canonicalize!(st))
+end
+
 """
     canonical_form(st::DynamicCanonicalState{D}) -> ColoredMultigraph{D}
 
@@ -523,33 +565,62 @@ function canonical_form(st::DynamicCanonicalState)
     return relabel(state_graph_view!(st), canonical_permutation(c))
 end
 
-function automorphism_group(
+function automorphism_group!(
     st::DynamicCanonicalState{D}
 )::AutomorphismGroup{Vector{Int},Vector{Int32}} where {D}
     c = st.cache
-    if c.aut_valid
-        return AutomorphismGroup(
-            st.n,
-            c.order,
-            iszero(c.order) ? copy(c.factors) : Int[],
-            copy(c.orbits),
-            copy(c.gen_offsets),
-            copy(c.gen_domain),
-            copy(c.gen_images),
-        )
+    if !c.aut_valid
+        g = state_graph_view!(st)
+        G = automorphism_group!(st.ws, g)
+        store_order_cache!(st, G.order, G.factors)
+        store_automorphism_cache!(st, G)
+        refresh_top_snapshot!(st)
     end
-    g = state_graph_view!(st)
-    G = automorphism_group!(st.ws, g)
-    store_order_cache!(st, G.order, G.factors)
-    store_automorphism_cache!(st, G)
-    refresh_top_snapshot!(st)
-    return copy(G)
+    return AutomorphismGroup(
+        st.n, c.order, c.factors, c.orbits, c.gen_offsets, c.gen_domain, c.gen_images
+    )
+end
+
+function automorphism_group(
+    st::DynamicCanonicalState{D}
+)::AutomorphismGroup{Vector{Int},Vector{Int32}} where {D}
+    return copy(automorphism_group!(st))
+end
+
+function canonicalize_with_group!(
+    st::DynamicCanonicalState{D}
+)::Tuple{
+    Canonicalization{Vector{Int}},AutomorphismGroup{Vector{Int},Vector{Int32}}
+} where {D}
+    c = st.cache
+    if !(c.canon_valid && c.aut_valid)
+        g = state_graph_view!(st)
+        c_view, G = canonicalize_with_group!(st.ws, g)
+        store_canonicalization_cache!(st, c_view)
+        store_automorphism_cache!(st, G)
+        refresh_top_snapshot!(st)
+    end
+    return (
+        Canonicalization(c.perm, c.rank, c.order, c.factors),
+        AutomorphismGroup(
+            st.n, c.order, c.factors, c.orbits, c.gen_offsets, c.gen_domain, c.gen_images
+        ),
+    )
+end
+
+function canonicalize_with_group(
+    st::DynamicCanonicalState{D}
+)::Tuple{
+    Canonicalization{Vector{Int}},AutomorphismGroup{Vector{Int},Vector{Int32}}
+} where {D}
+    c, G = canonicalize_with_group!(st)
+    return (copy(c), copy(G))
 end
 
 function ensure_cached_bsgs!(st::DynamicCanonicalState)::PermutationBSGS
     c = st.cache
     if !c.aut_valid
-        automorphism_group(st)
+        automorphism_group!(st)
     end
     if isempty(c.bsgs)
         G = AutomorphismGroup(
@@ -798,7 +869,7 @@ function equivalent_edge_orbit(
     (1 <= ui <= n) || throw(ArgumentError("Vertex $ui is outside 1:$n."))
     (1 <= vi <= n) || throw(ArgumentError("Vertex $vi is outside 1:$n."))
     c = st.cache
-    c.aut_valid || automorphism_group(st)
+    c.aut_valid || automorphism_group!(st)
 
     start = normalize_endpoints(Val(D), ui, vi)
     offs = c.gen_offsets

@@ -39,7 +39,9 @@ function brute_matching_signs(problem, sources, targets)
 end
 
 function generated_matching_signs(problem, sources, targets)
-    results = generate_graphs(problem, AnyConnectivity, GC.MatchingSigns(sources, targets))
+    results = generate_graphs(
+        problem; connectivity=AnyConnectivity, transport=GC.MatchingSigns(sources, targets)
+    )
     return Dict(r.graph => r.weight for r in results)
 end
 
@@ -88,17 +90,25 @@ end
         brute_matching_signs(problem, transport.sources, transport.targets)
     # Two interchangeable target ports cancel every matching.
     twins = PortMatching(reshape([1, 1], 2, 1), reshape([2, 0], 2, 1))
-    @test isempty(generate_graphs(twins, AnyConnectivity, GC.MatchingSigns(twins)))
+    @test isempty(
+        generate_graphs(
+            twins; connectivity=AnyConnectivity, transport=GC.MatchingSigns(twins)
+        ),
+    )
     @test_throws ArgumentError generate_graphs(
-        problem, AnyConnectivity, GC.MatchingSigns([(1, 1)], [(1, 1)])
+        problem;
+        connectivity=AnyConnectivity,
+        transport=GC.MatchingSigns([(1, 1)], [(1, 1)]),
     )
 end
 
 @testset "loops restrict the ports of one vertex" begin
     ports = reshape([1, 1], 2, 1)
-    @test length(generate_graphs(PortMatching(ports, ports), AnyConnectivity)) == 2
+    @test length(
+        generate_graphs(PortMatching(ports, ports); connectivity=AnyConnectivity)
+    ) == 2
     no_loops = PortMatching(ports, ports, [1, 1], AllPairs(), falses(1, 1))
-    results = generate_graphs(no_loops, AnyConnectivity)
+    results = generate_graphs(no_loops; connectivity=AnyConnectivity)
     @test length(results) == 1
     @test all(e -> e.source != e.target, only(results).port_edges)
     @test GC.allowed_loops(no_loops) == falses(1, 1, 1)
@@ -107,7 +117,7 @@ end
     only_loops = PortMatching(ports, ports, [1, 1], falses(1, 1), trues(1, 1))
     @test all(
         e -> e.source == e.target,
-        only(generate_graphs(only_loops, AnyConnectivity)).port_edges,
+        only(generate_graphs(only_loops; connectivity=AnyConnectivity)).port_edges,
     )
     @test_throws ArgumentError PortMatching(ports, ports, [1, 1], AllPairs(), trues(2, 2))
     @test_throws ArgumentError ColoredDiGraph(

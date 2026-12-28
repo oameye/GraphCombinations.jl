@@ -37,7 +37,7 @@ With two degree-1 vertices and two degree-4 vertices, there are three connected 
 using GraphCombinations
 
 p = DegreeHistogram([2, 0, 0, 2])
-length(generate_graphs(p, Connected)), length(generate_graphs(p, AnyConnectivity))
+length(generate_graphs(p)), length(generate_graphs(p; connectivity=AnyConnectivity))
 ```
 
 ## Degree sequences
@@ -45,6 +45,7 @@ length(generate_graphs(p, Connected)), length(generate_graphs(p, AnyConnectivity
 When vertices of the same degree must stay apart, we give every vertex its degree and a color. Colors decide which vertices may be exchanged, and an admissibility matrix decides which colors may be joined.
 
 ```@docs
+AbstractDegreeProblem
 DegreeSequence
 AllPairs
 vertex_colors(::DegreeSequence)
@@ -58,7 +59,7 @@ A histogram is a degree sequence with a fixed coloring, so the two give the same
 
 ```@example gen
 q = DegreeSequence(vertex_degrees(p), vertex_colors(p))
-[r.graph for r in generate_graphs(q, Connected)] == [r.graph for r in generate_graphs(p, Connected)]
+[r.graph for r in generate_graphs(q)] == [r.graph for r in generate_graphs(p)]
 ```
 
 Forbidding an edge between the two degree-1 vertices, colors 1 and 2, removes the multigraphs in which they join directly. All of them are disconnected:
@@ -66,7 +67,7 @@ Forbidding an edge between the two degree-1 vertices, colors 1 and 2, removes th
 ```@example gen
 allowed = trues(3, 3)
 allowed[1, 2] = allowed[2, 1] = false
-length(generate_graphs(DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed), AnyConnectivity))
+length(generate_graphs(DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed); connectivity=AnyConnectivity))
 ```
 
 ## Port matchings
@@ -83,7 +84,7 @@ Three vertices, each with one source and one target port, give the directed grap
 
 ```@example gen
 m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-[r.weight for r in generate_graphs(m, AnyConnectivity)]
+[r.weight for r in generate_graphs(m; connectivity=AnyConnectivity)]
 ```
 
 The weights add up to ``3! = 6``, the number of labeled matchings. [Weights and transports](@ref) explains what the weights count and how to replace them.
@@ -94,6 +95,7 @@ Generated multigraphs can be constrained in-flight or checked in linear time by 
 
 ```@docs
 GraphConstraints
+AutoBoundary
 PruningScratch
 is_bridge_free
 is_2edge_connected

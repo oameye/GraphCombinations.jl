@@ -48,3 +48,13 @@ An engine that generates its diagrams usually knows a weight finer than the numb
 The rules of [`AbstractTransport`](@ref) and [`keep`](@ref) follow from how the generator works. It adds the contributions of all raw children that reach one canonical state, it shows the pruning rule only one raw labeling of each state, and it never extends a rejected state.
 
 The relabeling witness passed to [`transport_weight`](@ref) lets a weight depend on labels. A fermionic sign, for instance, depends on the order of the fields, and the witness tells the transport how the canonical state reorders the raw one.
+
+## Extension hooks
+
+Package extensions (`GraphsExt`, `RandomExt`) integrate with the core workspace and BSGS storage through sealed public hooks rather than private internals:
+
+```@docs
+run_simple_adjacency_list!
+run_pair_simple_adjacency_list!
+sample_permutation!
+```

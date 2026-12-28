@@ -25,7 +25,7 @@ end
     for counts in ([2, 0, 0, 2], [0, 0, 0, 2], [2, 1, 2], [4, 0, 0, 1], [0, 0, 2, 1])
         p = DegreeHistogram(counts)
         for connectivity in (Connected, AnyConnectivity)
-            results = generate_graphs(p, connectivity)
+            results = generate_graphs(p; connectivity)
             legacy = ReferenceGC.allgraphs_wick_reference(
                 counts; connected=connectivity == Connected
             )
@@ -40,7 +40,7 @@ end
             @test [symmetry_factor(p, r) for r in results] == [combinatoric_factor(p) ÷ r.weight for r in results]
         end
     end
-    weights = [w for (_, w) in generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected)]
+    weights = [w for (_, w) in generate_graphs(DegreeHistogram([2, 0, 0, 2]))]
     @test sort(weights) == [192, 288, 288]
     @test combinatoric_factor(DegreeHistogram([2, 0, 0, 2])) ==
         factorial(big(2)) * factorial(big(4))^2
@@ -49,7 +49,7 @@ end
 @testset "weights count labeled matchings" begin
     for counts in ([2, 0, 0, 2], [0, 0, 0, 3], [2, 2, 0, 1])
         p = DegreeHistogram(counts)
-        total = sum(r.weight for r in generate_graphs(p, AnyConnectivity))
+        total = sum(r.weight for r in generate_graphs(p; connectivity=AnyConnectivity))
         @test total == double_factorial(total_degree(p) - 1)
     end
     for (degrees, colors, allowed) in (
@@ -60,7 +60,9 @@ end
     )
         p = DegreeSequence(degrees, colors, allowed)
         matrix = allowed isa AllPairs ? trues(maximum(colors), maximum(colors)) : allowed
-        total = sum(r.weight for r in generate_graphs(p, AnyConnectivity); init=big(0))
+        total = sum(
+            r.weight for r in generate_graphs(p; connectivity=AnyConnectivity); init=big(0)
+        )
         @test total == admissible_matchings(degrees, colors, matrix)
     end
 end
@@ -69,8 +71,8 @@ end
     for (degrees, k) in (([1, 1, 3, 3], 2), ([1, 2, 2, 3], 1), ([2, 2, 2, 2], 2))
         colors = [v <= k ? v : k + 1 for v in eachindex(degrees)]
         p = DegreeSequence(degrees, colors)
-        any_res = generate_graphs(p, AnyConnectivity)
-        conn_res = generate_graphs(p, Connected)
+        any_res = generate_graphs(p; connectivity=AnyConnectivity)
+        conn_res = generate_graphs(p; connectivity=Connected)
         @test sum(r.weight for r in any_res) == double_factorial(sum(degrees) - 1)
         @test conn_res == filter(
             r -> satisfies_constraints(r.graph, GraphConstraints(; connectivity=Connected)),
@@ -91,14 +93,14 @@ end
 end
 
 @testset "edgeless problems and graphs of a problem" begin
-    @test isempty(generate_graphs(DegreeSequence([0, 0]), Connected))
-    only_graph = only(generate_graphs(DegreeSequence([0, 0]), AnyConnectivity))
+    @test isempty(generate_graphs(DegreeSequence([0, 0]); connectivity=Connected))
+    only_graph = only(generate_graphs(DegreeSequence([0, 0]); connectivity=AnyConnectivity))
     @test only_graph.weight == 1 && num_edges(only_graph.graph) == 0
-    @test only(generate_graphs(DegreeSequence(Int[]), Connected)).weight == 1
-    @test isempty(generate_graphs(DegreeSequence([1, 2]), AnyConnectivity))
+    @test only(generate_graphs(DegreeSequence(Int[]); connectivity=Connected)).weight == 1
+    @test isempty(generate_graphs(DegreeSequence([1, 2]); connectivity=AnyConnectivity))
 
     p = DegreeHistogram([2, 0, 0, 2])
-    weights = Dict(r.graph => r.weight for r in generate_graphs(p, Connected))
+    weights = Dict(r.graph => r.weight for r in generate_graphs(p))
     h = ColoredGraph(p, [1 => 3, 2 => 4, 3 => 4, 3 => 4, 3 => 4])
     @test weights[canonical_form(h)] == 192
     @test_throws ArgumentError ColoredGraph(p, [1 => 3, 2 => 3, 3 => 4, 4 => 4])
@@ -116,7 +118,7 @@ end
         (reshape([2, 1], 2, 1), reshape([1, 2], 2, 1), [1, 2]),
     )
         p = PortMatching(sources, targets, colors)
-        results = generate_graphs(p, AnyConnectivity)
+        results = generate_graphs(p; connectivity=AnyConnectivity)
         @test sum(r.weight for r in results) == factorial(big(sum(sources)))
         for r in results
             # Representatives keep every vertex's port counts (#242).
@@ -128,10 +130,13 @@ end
         @test issorted(results; by=r -> r.graph)
     end
     p = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
-    @test length(generate_graphs(p, AnyConnectivity)) == 2   # two loops, or a 2-cycle
-    @test length(generate_graphs(p, Connected)) == 1
-    results, statistics = generation_statistics(p, AnyConnectivity)
+    @test length(generate_graphs(p; connectivity=AnyConnectivity)) == 2   # two loops, or a 2-cycle
+    @test length(generate_graphs(p; connectivity=Connected)) == 1
+    results, statistics = GC.generation_statistics(p; connectivity=AnyConnectivity)
     @test length(results) == 2 && statistics.transitions > 0
+    results_default, stats_default = GC.generation_statistics(p)
+    @test length(results_default) == 1 && stats_default.transitions > 0
+    @test_throws MethodError GC.generation_statistics(p, Connected)
     @test source_ports(p) == reshape([1, 1], 2, 1) &&
         target_ports(p) == reshape([1, 1], 2, 1)
     @test_throws ArgumentError ColoredDiGraph(p, [GC.ColoredPortEdge(1, 1, 1, 1)])
@@ -145,8 +150,8 @@ GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
 
 @testset "custom transport with pruning" begin
     p = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
-    plain = generate_graphs(p, AnyConnectivity)
-    signed = generate_graphs(p, AnyConnectivity, SignedNoLoops())
+    plain = generate_graphs(p; connectivity=AnyConnectivity)
+    signed = generate_graphs(p; connectivity=AnyConnectivity, transport=SignedNoLoops())
     loop_free = [r for r in plain if all(e -> e.source != e.target, r.port_edges)]
     E = sum(source_ports(p))
     @test [(r.graph, r.weight) for r in signed] == [(r.graph, (-1)^E * Int(r.weight)) for r in loop_free]
@@ -190,16 +195,19 @@ end
 
 @testset "witness permutation inside a transport" begin
     p = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
-    plain = generate_graphs(p, AnyConnectivity)
-    checked = generate_graphs(p, AnyConnectivity, CheckedWitness())
+    plain = generate_graphs(p; connectivity=AnyConnectivity)
+    checked = generate_graphs(p; connectivity=AnyConnectivity, transport=CheckedWitness())
     @test [(r.graph, r.weight) for r in checked] == [(r.graph, Int(r.weight)) for r in plain]
 end
 
-@testset "GeneratedGraph equality/hash, GraphConstraints default, and boundary_vertices validation" begin
+@testset "GeneratedGraph equality/hash, GraphConstraints grammar, and boundary_vertices validation" begin
+    @test DegreeSequence <: GC.AbstractDegreeProblem
+    @test DegreeHistogram <: GC.AbstractDegreeProblem
+
     # GeneratedGraph ==, isequal, hash
     p_u = DegreeHistogram([2, 0, 0, 2])
-    res_u1 = generate_graphs(p_u, Connected)
-    res_u2 = generate_graphs(p_u, Connected)
+    res_u1 = generate_graphs(p_u)
+    res_u2 = generate_graphs(p_u; connectivity=Connected)
     @test res_u1 == res_u2
     for (r1, r2) in zip(res_u1, res_u2)
         @test r1 == r2
@@ -210,8 +218,8 @@ end
     @test Set(res_u1) == Set(res_u2)
 
     p_d = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
-    res_d1 = generate_graphs(p_d, AnyConnectivity)
-    res_d2 = generate_graphs(p_d, AnyConnectivity)
+    res_d1 = generate_graphs(p_d; connectivity=AnyConnectivity)
+    res_d2 = generate_graphs(p_d, GraphConstraints(; connectivity=AnyConnectivity))
     @test res_d1 == res_d2
     for (r1, r2) in zip(res_d1, res_d2)
         @test r1 == r2
@@ -219,24 +227,53 @@ end
         @test hash(r1) == hash(r2)
     end
 
-    # GraphConstraints(; allow_loops=false) defaults connectivity to AnyConnectivity,
-    # so it does not silently override positional AnyConnectivity.
+    # Positional GraphConstraints(; connectivity=AnyConnectivity) returns disconnected graphs verbatim!
     ds_disc = DegreeSequence([2, 2, 2, 2])
+    c_any = GraphConstraints(; connectivity=AnyConnectivity)
     c_noloop = GraphConstraints(; allow_loops=false)
     @test c_noloop.connectivity == AnyConnectivity
-    any_noloop = generate_graphs(ds_disc, AnyConnectivity; constraints=c_noloop)
-    conn_noloop = generate_graphs(ds_disc, Connected; constraints=c_noloop)
+    any_via_bundle = generate_graphs(ds_disc, c_any)
+    any_via_kw = generate_graphs(ds_disc; connectivity=AnyConnectivity)
+    conn_via_kw = generate_graphs(ds_disc; connectivity=Connected)
+    @test any_via_bundle == any_via_kw
+    @test length(any_via_bundle) > length(conn_via_kw)
+    any_noloop = generate_graphs(ds_disc, c_noloop)
+    conn_noloop = generate_graphs(ds_disc, GraphConstraints(Connected; allow_loops=false))
     @test length(any_noloop) > length(conn_noloop)
     disc_g = ColoredGraph(4, [1 => 2, 1 => 2, 3 => 4, 3 => 4])
     @test satisfies_constraints(disc_g, c_noloop)
     @test !satisfies_constraints(disc_g, GraphConstraints(; connectivity=Connected))
 
+    # Disjoint forms: mixing positional GraphConstraints with flat constraint kwargs throws MethodError.
+    @test_throws MethodError generate_graphs(ds_disc, c_noloop; allow_loops=true)
+    @test_throws MethodError generate_graphs(ds_disc, c_noloop; connectivity=Connected)
+    @test_throws MethodError generate_graphs(p_u, c_noloop; min_edge_connectivity=2)
+    @test_throws MethodError generate_graphs(p_d, c_noloop; allow_loops=true)
+    @test_throws MethodError foreach_graph(
+        _ -> nothing, ds_disc, c_noloop; allow_loops=true
+    )
+    @test_throws MethodError foreach_graph(_ -> nothing, p_d, c_noloop; min_girth=3)
+    @test_throws MethodError generate_graphs(ds_disc; constraints=c_noloop)
+    @test_throws MethodError generate_graphs(ds_disc, Connected)
+    @test_throws ArgumentError generate_graphs(
+        ds_disc; connectivity=AnyConnectivity, min_edge_connectivity=2
+    )
+    @test_throws ArgumentError generate_graphs(
+        p_d; connectivity=AnyConnectivity, min_edge_connectivity=2
+    )
+
     # Custom AbstractTransport validates boundary_vertices even without extra constraints.
     p_sym = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))
     @test_throws ArgumentError generate_graphs(
-        p_sym, AnyConnectivity, CheckedWitness(); boundary_vertices=[99]
+        p_sym;
+        connectivity=AnyConnectivity,
+        transport=CheckedWitness(),
+        boundary_vertices=[99],
     )
     @test_throws ArgumentError generate_graphs(
-        p_sym, AnyConnectivity, CheckedWitness(); boundary_vertices=[1]
+        p_sym;
+        connectivity=AnyConnectivity,
+        transport=CheckedWitness(),
+        boundary_vertices=[1],
     )
 end

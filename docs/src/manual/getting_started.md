@@ -18,10 +18,10 @@ using GraphCombinations
 p = DegreeHistogram([2, 0, 0, 1])
 ```
 
-[`generate_graphs`](@ref) returns one representative of every class. We ask only for connected diagrams:
+[`generate_graphs`](@ref) returns one representative of every class. Connected diagrams are the default (`connectivity=Connected`):
 
 ```@example start
-results = generate_graphs(p, Connected)
+results = generate_graphs(p)
 ```
 
 There is a single topology: both legs attach to the vertex, which closes a loop on itself. Its result carries the graph and the weight:

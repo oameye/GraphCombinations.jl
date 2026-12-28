@@ -38,7 +38,7 @@ Convert any `AutomorphismGroup` or signed generator set into a certified base an
 
 ```julia
 p = DegreeHistogram([2, 0, 0, 2])
-graphs = generate_graphs(p, Connected)
+graphs = generate_graphs(p)
 ```
 
 Each result `r` holds `r.graph`, the class's `canonical_form`, and `r.weight`, the exact number of labeled half-edge matchings in the class (`symmetry_factor(p, r)` returns the multigraph symmetry factor). Pass `min_edge_connectivity=2` or `3`, `bridge_free=true`, `min_girth`, `allow_loops=false`, or `GraphConstraints` for sound monotone in-flight pruning (`is_bridge_free`, `is_2edge_connected`, `is_3edge_connected`, `satisfies_constraints`), `MatchingSigns` for permutation-parity signed matchings, or any custom `AbstractTransport{W}` for algebraic weights and online pruning.

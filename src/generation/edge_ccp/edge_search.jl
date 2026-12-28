@@ -434,65 +434,47 @@ end
 
 Base.@constprop :aggressive function foreach_graph(
     f::F,
-    p::DegreeSequence,
-    connectivity::Connectivity=Connected;
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    p::AbstractDegreeProblem,
+    constraints::GraphConstraints;
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
     shard_res, shard_mod = parse_shard(shard)
-    resolved_c, has_c = resolve_constraints(
-        connectivity,
+    spec = build_undirected_spec(
+        to_degree_sequence(p),
         constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
+        has_nontrivial_constraints(constraints),
+        boundary_vertices,
     )
-    spec = build_undirected_spec(p, resolved_c, has_c, boundary_vertices)
     run_augmentation!(f, spec, UndirectedEmitter(), threads, shard_res, shard_mod)
     return nothing
 end
 
 Base.@constprop :aggressive function foreach_graph(
     f::F,
-    p::DegreeHistogram,
-    connectivity::Connectivity=Connected;
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    p::AbstractDegreeProblem;
+    connectivity::Connectivity=Connected,
+    max_multiplicity::Integer=typemax(Int),
+    allow_loops::Bool=true,
+    bridge_free::Bool=false,
+    min_edge_connectivity::Integer=0,
+    min_girth::Integer=0,
+    max_degree::Integer=typemax(Int),
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
-    return foreach_graph(
-        f,
-        to_degree_sequence(p),
-        connectivity;
-        constraints,
+    constraints = GraphConstraints(;
+        connectivity,
         max_multiplicity,
         allow_loops,
         bridge_free,
         min_edge_connectivity,
         min_girth,
         max_degree,
-        boundary_vertices,
-        threads,
-        shard,
     )
+    return foreach_graph(f, p, constraints; boundary_vertices, threads, shard)
 end
 
 Base.@constprop :aggressive function run_port_transport!(
@@ -587,23 +569,38 @@ end
 Base.@constprop :aggressive function foreach_graph(
     f::F,
     p::PortMatching,
-    connectivity::Connectivity=Connected,
-    transport::AbstractTransport=Multiplicities();
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    constraints::GraphConstraints;
+    transport::AbstractTransport=Multiplicities(),
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Nothing where {F}
     shard_res, shard_mod = parse_shard(shard)
-    resolved_c, has_c = resolve_constraints(
+    has_c = has_nontrivial_constraints(constraints)
+    spec = build_directed_spec(p, constraints, has_c, boundary_vertices)
+    run_port_transport!(
+        f, p, spec, constraints, has_c, transport, threads, shard_res, shard_mod
+    )
+    return nothing
+end
+
+Base.@constprop :aggressive function foreach_graph(
+    f::F,
+    p::PortMatching;
+    transport::AbstractTransport=Multiplicities(),
+    connectivity::Connectivity=Connected,
+    max_multiplicity::Integer=typemax(Int),
+    allow_loops::Bool=true,
+    bridge_free::Bool=false,
+    min_edge_connectivity::Integer=0,
+    min_girth::Integer=0,
+    max_degree::Integer=typemax(Int),
+    boundary_vertices=AutoBoundary(),
+    threads::Bool=false,
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Nothing where {F}
+    constraints = GraphConstraints(;
         connectivity,
-        constraints,
         max_multiplicity,
         allow_loops,
         bridge_free,
@@ -611,124 +608,117 @@ Base.@constprop :aggressive function foreach_graph(
         min_girth,
         max_degree,
     )
-    spec = build_directed_spec(p, resolved_c, has_c, boundary_vertices)
-    run_port_transport!(
-        f, p, spec, resolved_c, has_c, transport, threads, shard_res, shard_mod
-    )
-    return nothing
+    return foreach_graph(f, p, constraints; transport, boundary_vertices, threads, shard)
 end
 
 """
+    generate_graphs(problem; threads=false, shard=(0, 1))
     generate_graphs(
-        problem,
-        connectivity=Connected[,
-        transport=Multiplicities()];
-        constraints=GraphConstraints(; connectivity),
-        max_multiplicity=constraints.max_multiplicity,
-        allow_loops=constraints.allow_loops,
-        bridge_free=constraints.bridge_free,
-        min_edge_connectivity=constraints.min_edge_connectivity,
-        min_girth=constraints.min_girth,
-        max_degree=constraints.max_degree,
+        problem::AbstractDegreeProblem;
+        connectivity=Connected,
+        max_multiplicity=typemax(Int),
+        allow_loops=true,
+        bridge_free=false,
+        min_edge_connectivity=0,
+        min_girth=0,
+        max_degree=typemax(Int),
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    generate_graphs(
+        problem::AbstractDegreeProblem,
+        constraints::GraphConstraints;
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    generate_graphs(
+        problem::PortMatching;
+        transport=Multiplicities(),
+        connectivity=Connected,
+        max_multiplicity=typemax(Int),
+        allow_loops=true,
+        bridge_free=false,
+        min_edge_connectivity=0,
+        min_girth=0,
+        max_degree=typemax(Int),
+        boundary_vertices=AutoBoundary(),
+        threads=false,
+        shard=(0, 1),
+    )
+    generate_graphs(
+        problem::PortMatching,
+        constraints::GraphConstraints;
+        transport=Multiplicities(),
         boundary_vertices=AutoBoundary(),
         threads=false,
         shard=(0, 1),
     )
 
-Return one representative of every isomorphism class of graphs of `problem`, as a `Vector` of
-[`GeneratedGraph`](@ref)s sorted by `graph`.
+Return one representative of every isomorphism class of graphs of `problem`, sorted by graph.
 
-`problem` is a [`DegreeHistogram`](@ref), a [`DegreeSequence`](@ref) or a [`PortMatching`](@ref),
-and `connectivity` a [`Connectivity`](@ref). Isomorphisms preserve vertex colors. Representatives,
-their order and their weights are deterministic and exact. A `PortMatching` takes an
-[`AbstractTransport`](@ref) for custom weights and pruning, by default
-[`Multiplicities`](@ref)`()`.
+For [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref), returns a
+`Vector{ColoredGraph}`. For [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), and
+[`PortMatching`](@ref), returns a `Vector` of [`GeneratedGraph`](@ref)s.
 
-Optional structural constraints may be supplied via `constraints::GraphConstraints` or
-the keyword shortcuts `max_multiplicity`, `allow_loops`, `bridge_free`, `min_edge_connectivity`,
-`min_girth`, and `max_degree`. Pass `threads=true` for deterministic multithreaded traversal, or
-`shard=(res, mod)` for deterministic disjoint sharding.
+Isomorphisms preserve vertex colors. Representatives, their order, and their weights are
+deterministic and exact. Structural constraints may be passed either as flat keywords
+(`connectivity`, `max_multiplicity`, `allow_loops`, `bridge_free`, `min_edge_connectivity`,
+`min_girth`, `max_degree`) OR as a positional [`GraphConstraints`](@ref) bundle (the two forms
+are disjoint). A [`PortMatching`](@ref) accepts `transport` (an [`AbstractTransport`](@ref),
+by default [`Multiplicities`](@ref)`()`). Pass `threads=true` for deterministic multithreaded
+traversal, or `shard=(res, mod)` for deterministic disjoint sharding.
 
 # Examples
 ```jldoctest
-julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected))
+julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2])))
 3
 ```
 """
 Base.@constprop :aggressive function generate_graphs(
-    p::DegreeSequence,
-    connectivity::Connectivity=Connected;
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    p::AbstractDegreeProblem,
+    constraints::GraphConstraints;
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Vector{GeneratedGraph{ColoredGraph,BigInt}}
     results = GeneratedGraph{ColoredGraph,BigInt}[]
     foreach_graph(
-        Base.Fix1(push!, results),
-        p,
-        connectivity;
-        constraints,
-        max_multiplicity,
-        allow_loops,
-        bridge_free,
-        min_edge_connectivity,
-        min_girth,
-        max_degree,
-        boundary_vertices,
-        threads,
-        shard,
+        Base.Fix1(push!, results), p, constraints; boundary_vertices, threads, shard
     )
     return sort!(results; by=r -> r.graph)
 end
 
 Base.@constprop :aggressive function generate_graphs(
-    p::DegreeHistogram,
-    connectivity::Connectivity=Connected;
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    p::AbstractDegreeProblem;
+    connectivity::Connectivity=Connected,
+    max_multiplicity::Integer=typemax(Int),
+    allow_loops::Bool=true,
+    bridge_free::Bool=false,
+    min_edge_connectivity::Integer=0,
+    min_girth::Integer=0,
+    max_degree::Integer=typemax(Int),
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
 )::Vector{GeneratedGraph{ColoredGraph,BigInt}}
-    return generate_graphs(
-        to_degree_sequence(p),
-        connectivity;
-        constraints,
+    constraints = GraphConstraints(;
+        connectivity,
         max_multiplicity,
         allow_loops,
         bridge_free,
         min_edge_connectivity,
         min_girth,
         max_degree,
-        boundary_vertices,
-        threads,
-        shard,
     )
+    return generate_graphs(p, constraints; boundary_vertices, threads, shard)
 end
 
 Base.@constprop :aggressive function generate_graphs(
     p::PortMatching,
-    connectivity::Connectivity=Connected,
-    transport::AbstractTransport{W}=Multiplicities();
-    constraints::GraphConstraints=GraphConstraints(; connectivity),
-    max_multiplicity::Integer=constraints.max_multiplicity,
-    allow_loops::Bool=constraints.allow_loops,
-    bridge_free::Bool=constraints.bridge_free,
-    min_edge_connectivity::Integer=constraints.min_edge_connectivity,
-    min_girth::Integer=constraints.min_girth,
-    max_degree::Integer=constraints.max_degree,
+    constraints::GraphConstraints;
+    transport::AbstractTransport{W}=Multiplicities(),
     boundary_vertices=AutoBoundary(),
     threads::Bool=false,
     shard::Tuple{Integer,Integer}=(0, 1),
@@ -737,18 +727,37 @@ Base.@constprop :aggressive function generate_graphs(
     foreach_graph(
         Base.Fix1(push!, results),
         p,
+        constraints;
+        transport,
+        boundary_vertices,
+        threads,
+        shard,
+    )
+    return sort!(results; by=r -> r.graph)
+end
+
+Base.@constprop :aggressive function generate_graphs(
+    p::PortMatching;
+    transport::AbstractTransport{W}=Multiplicities(),
+    connectivity::Connectivity=Connected,
+    max_multiplicity::Integer=typemax(Int),
+    allow_loops::Bool=true,
+    bridge_free::Bool=false,
+    min_edge_connectivity::Integer=0,
+    min_girth::Integer=0,
+    max_degree::Integer=typemax(Int),
+    boundary_vertices=AutoBoundary(),
+    threads::Bool=false,
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Vector{GeneratedGraph{ColoredDiGraph,W}} where {W}
+    constraints = GraphConstraints(;
         connectivity,
-        transport;
-        constraints,
         max_multiplicity,
         allow_loops,
         bridge_free,
         min_edge_connectivity,
         min_girth,
         max_degree,
-        boundary_vertices,
-        threads,
-        shard,
     )
-    return sort!(results; by=r -> r.graph)
+    return generate_graphs(p, constraints; transport, boundary_vertices, threads, shard)
 end

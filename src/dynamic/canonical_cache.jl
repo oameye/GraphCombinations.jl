@@ -322,20 +322,46 @@ function Base.empty!(cache::CanonicalCache{D,V})::CanonicalCache{D,V} where {D,V
 end
 
 """
-    cache_stats(cache::CanonicalCache) -> @NamedTuple{hits::Int, misses::Int, wl1_shortcuts::Int, full_canon_calls::Int}
+    CacheStats
 
-Return lookup and canonicalization statistics for `cache`:
-`(hits, misses, wl1_shortcuts, full_canon_calls)`.
+Lookup and canonicalization statistics returned by [`cache_stats`](@ref).
+
+Fields:
+- `hits::Int`: number of cache hits.
+- `misses::Int`: number of cache misses.
+- `wl1_shortcuts::Int`: operations resolved by Tier-1 1-WL hashing without canonicalization.
+- `full_canon_calls::Int`: total exact canonicalization calls performed by the cache.
 """
-function cache_stats(
-    cache::CanonicalCache
-)::@NamedTuple{hits::Int, misses::Int, wl1_shortcuts::Int, full_canon_calls::Int}
-    return (;
-        hits=cache.hits,
-        misses=cache.misses,
-        wl1_shortcuts=cache.wl1_shortcuts,
-        full_canon_calls=cache.full_canon_calls,
+struct CacheStats
+    hits::Int
+    misses::Int
+    wl1_shortcuts::Int
+    full_canon_calls::Int
+end
+
+function Base.show(io::IO, s::CacheStats)
+    print(
+        io,
+        "CacheStats(hits=",
+        s.hits,
+        ", misses=",
+        s.misses,
+        ", wl1_shortcuts=",
+        s.wl1_shortcuts,
+        ", full_canon_calls=",
+        s.full_canon_calls,
+        ")",
     )
+    return nothing
+end
+
+"""
+    cache_stats(cache::CanonicalCache) -> CacheStats
+
+Return lookup and canonicalization statistics for `cache` as a [`CacheStats`](@ref).
+"""
+function cache_stats(cache::CanonicalCache)::CacheStats
+    return CacheStats(cache.hits, cache.misses, cache.wl1_shortcuts, cache.full_canon_calls)
 end
 
 # Two-tier lookup returning `(sig, bucket, idx, h128, tier1_miss)`.

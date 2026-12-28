@@ -1,8 +1,10 @@
 # Permanent codebase hygiene gate:
 # 1. Zero `Union{Nothing, ...}` / `Union{..., Nothing}` patterns across `src/`, `ext/`, `cabi/src/`.
 # 2. Zero leading-underscore (`_*`) top-level definitions or struct fields across `src/`, `ext/`, `cabi/src/`.
+# 3. Every `GraphCombinations` symbol referenced from `ext/*.jl` must be `export`ed or `public`.
 
 using Test
+using GraphCombinations
 
 const REPO_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
 const SCAN_DIRS = ("src", "ext", "cabi/src")
@@ -219,4 +221,140 @@ end
 
     @test isempty(union_nothing_violations)
     @test isempty(underscore_violations)
+end
+
+function is_gc_module_expr(ex)::Bool
+    return ex === :GraphCombinations || (
+        ex isa Expr &&
+        ex.head == :. &&
+        !isempty(ex.args) &&
+        ex.args[end] === :GraphCombinations
+    )
+end
+
+function collect_gc_aliases!(aliases::Set{Symbol}, ex)::Nothing
+    ex isa Expr || return nothing
+    if ex.head == :as && length(ex.args) == 2
+        if is_gc_module_expr(ex.args[1]) && ex.args[2] isa Symbol
+            push!(aliases, ex.args[2]::Symbol)
+        end
+    elseif ex.head == :(=) && length(ex.args) == 2
+        lhs, rhs = ex.args[1], ex.args[2]
+        if lhs isa Symbol && (is_gc_module_expr(rhs) || (rhs isa Symbol && rhs in aliases))
+            push!(aliases, lhs)
+        end
+    end
+    for arg in ex.args
+        collect_gc_aliases!(aliases, arg)
+    end
+    return nothing
+end
+
+function is_getfield_or_getproperty(fn)::Bool
+    if fn === :getfield || fn === :getproperty
+        return true
+    elseif fn isa Expr && fn.head == :. && length(fn.args) == 2
+        rhs = fn.args[2]
+        return rhs == QuoteNode(:getfield) || rhs == QuoteNode(:getproperty)
+    end
+    return false
+end
+
+function check_ext_public_boundary!(
+    violations::Vector{String}, relpath::String, ex, aliases::Set{Symbol}
+)::Nothing
+    ex isa Expr || return nothing
+    if ex.head == :. && length(ex.args) == 2
+        lhs, rhs = ex.args[1], ex.args[2]
+        if lhs isa Symbol && lhs in aliases && rhs isa QuoteNode && rhs.value isa Symbol
+            sym = rhs.value::Symbol
+            if !(
+                Base.isexported(GraphCombinations, sym) ||
+                Base.ispublic(GraphCombinations, sym)
+            )
+                push!(violations, "$relpath: non-public reference `$(lhs).$(sym)`")
+            end
+        end
+    elseif ex.head == :call &&
+        length(ex.args) >= 3 &&
+        is_getfield_or_getproperty(ex.args[1])
+        target = ex.args[2]
+        field = ex.args[3]
+        if target isa Symbol && target in aliases
+            if field isa QuoteNode && field.value isa Symbol
+                sym = field.value::Symbol
+                if !(
+                    Base.isexported(GraphCombinations, sym) ||
+                    Base.ispublic(GraphCombinations, sym)
+                )
+                    push!(
+                        violations,
+                        "$relpath: non-public reflective access `$(ex.args[1])($(target), :$(sym))`",
+                    )
+                end
+            else
+                push!(
+                    violations,
+                    "$relpath: dynamic reflective access `$(ex.args[1])($(target), $(field))`",
+                )
+            end
+        end
+    elseif ex.head == :(:) && length(ex.args) >= 2
+        mod_expr = ex.args[1]
+        if mod_expr isa Expr &&
+            mod_expr.head == :. &&
+            !isempty(mod_expr.args) &&
+            mod_expr.args[end] === :GraphCombinations
+            for item in ex.args[2:end]
+                sym = if item isa Expr && item.head == :. && length(item.args) == 1
+                    item.args[1]
+                elseif item isa Expr &&
+                    item.head == :as &&
+                    !isempty(item.args) &&
+                    item.args[1] isa Expr &&
+                    item.args[1].head == :. &&
+                    length(item.args[1].args) == 1
+                    item.args[1].args[1]
+                else
+                    nothing
+                end
+                if sym isa Symbol && !(
+                    Base.isexported(GraphCombinations, sym) ||
+                    Base.ispublic(GraphCombinations, sym)
+                )
+                    push!(
+                        violations,
+                        "$relpath: non-public import `GraphCombinations: $(sym)`",
+                    )
+                end
+            end
+        end
+    end
+    for arg in ex.args
+        check_ext_public_boundary!(violations, relpath, arg, aliases)
+    end
+    return nothing
+end
+
+@testset "Extension Public-Only Boundary" begin
+    ext_files = collect_julia_files(REPO_ROOT, ("ext",))
+    @test !isempty(ext_files)
+    ext_violations = String[]
+    for path in ext_files
+        rel = relpath(path, REPO_ROOT)
+        src = read(path, String)
+        ast = Meta.parseall(src; filename=rel)
+        aliases = Set{Symbol}([:GraphCombinations])
+        prev_len = 0
+        while length(aliases) != prev_len
+            prev_len = length(aliases)
+            collect_gc_aliases!(aliases, ast)
+        end
+        check_ext_public_boundary!(ext_violations, rel, ast, aliases)
+    end
+    if !isempty(ext_violations)
+        @error "Found non-public GraphCombinations references in ext/" violations =
+            ext_violations
+    end
+    @test isempty(ext_violations)
 end
