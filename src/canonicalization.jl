@@ -554,12 +554,12 @@ has_trivial_automorphisms(c::Canonicalization)::Bool = isone(c.order)
 # Returns the vertex count passed to the kernel (`b * n` for Tier 1, `n` for Tier 2).
 function _solve_bundles!(
     ws::CanonicalizationWorkspace,
-    ::Val{D},
+    directed::Bool,
     n::Int;
     record::Bool=false,
     find_canonical::Bool=true,
     twin_free::Bool=false,
-)::Int where {D}
+)::Int
     eb = ws.bundles
     L = eb.num_bundles
     b = L <= 1 ? 1 : 64 - leading_zeros(UInt64(L))
@@ -578,25 +578,25 @@ function _solve_bundles!(
         try
             if N_layered <= 64
                 p64 = _ensure_packed64!(kernel)
-                _pb_load_layered!(p64, eb, Val(D), n, b)
+                _pb_load_layered!(p64, eb, directed, n, b)
                 _canonicalize_directed_packed!(
                     buffer, general, p64, N_layered, eb.layered_colors
                 )
             elseif N_layered <= 128
                 p128 = _ensure_packed128!(kernel)
-                _pb_load_layered!(p128, eb, Val(D), n, b)
+                _pb_load_layered!(p128, eb, directed, n, b)
                 _canonicalize_directed_packed!(
                     buffer, general, p128, N_layered, eb.layered_colors
                 )
             elseif N_layered <= 256
                 p256 = _ensure_packed256!(kernel)
-                _pb_load_layered!(p256, eb, Val(D), n, b)
+                _pb_load_layered!(p256, eb, directed, n, b)
                 _canonicalize_directed_packed!(
                     buffer, general, p256, N_layered, eb.layered_colors
                 )
             else
                 p512 = _ensure_packed512!(kernel)
-                _pb_load_layered!(p512, eb, Val(D), n, b)
+                _pb_load_layered!(p512, eb, directed, n, b)
                 _canonicalize_directed_packed!(
                     buffer, general, p512, N_layered, eb.layered_colors
                 )
@@ -615,7 +615,7 @@ function _solve_bundles!(
         buffer = ws.buffers[1]
         general = kernel.general
         queue = _ensure_queue!(kernel)
-        _directed_rows_from_bundles!(queue.rows, queue.cursor, eb, Val(D), n)
+        _directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
         sparse = DirectedSparseGCGraph(n, queue.rows)
         if record
             general.recording = true
@@ -826,6 +826,306 @@ function _component_is_simple_uniform(
     return (simple_uniform, edge_count)
 end
 
+@noinline function _components_finalize_order_and_perm!(
+    cs::ComponentScratch,
+    aut::AutomorphismScratch,
+    gcolors::Vector{Int},
+    n::Int,
+    count::Int,
+    compute_canon::Bool,
+    compute_aut::Bool,
+)::Int
+    @inbounds cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
+    resize!(cs.order, count)
+    @inbounds for c in 1:count
+        cs.order[c] = c
+    end
+    _heapsort!(cs.order, count, _CertOrderLess(cs))
+
+    if compute_aut
+        ord = cs.order
+        voff = cs.vertex_offsets
+        canon = cs.canonical
+        i1 = 1
+        @inbounds while i1 <= count
+            c1 = ord[i1]
+            i2 = i1
+            while i2 < count && _certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
+                i2 += 1
+            end
+            m = i2 - i1 + 1
+            if m >= 2
+                for k in 2:m
+                    push!(cs.factors, k)
+                end
+                sz = voff[c1 + 1] - voff[c1]
+                c2 = ord[i1 + 1]
+                off1 = voff[c1]
+                off2 = voff[c2]
+                if sz == 1
+                    _aut_push_transposition!(aut, canon[off1], canon[off2])
+                else
+                    need = 2 * sz
+                    if length(aut.tmp_dom) < need
+                        resize!(aut.tmp_dom, need)
+                        resize!(aut.tmp_img, need)
+                    end
+                    pos = 0
+                    for r in 0:(sz - 1)
+                        a = Int32(canon[off1 + r])
+                        b = Int32(canon[off2 + r])
+                        pos += 1
+                        aut.tmp_dom[pos] = a
+                        aut.tmp_img[pos] = b
+                        pos += 1
+                        aut.tmp_dom[pos] = b
+                        aut.tmp_img[pos] = a
+                    end
+                    _aut_push_unsorted_gen!(aut, need)
+                end
+                if m >= 3
+                    need_c = m * sz
+                    if length(aut.tmp_dom) < need_c
+                        resize!(aut.tmp_dom, need_c)
+                        resize!(aut.tmp_img, need_c)
+                    end
+                    pos = 0
+                    for j in 0:(m - 1)
+                        ca = ord[i1 + j]
+                        cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
+                        oa = voff[ca]
+                        ob = voff[cb]
+                        for r in 0:(sz - 1)
+                            pos += 1
+                            aut.tmp_dom[pos] = Int32(canon[oa + r])
+                            aut.tmp_img[pos] = Int32(canon[ob + r])
+                        end
+                    end
+                    _aut_push_unsorted_gen!(aut, need_c)
+                end
+            end
+            i1 = i2 + 1
+        end
+    else
+        run = 1
+        for i in 2:count
+            run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
+            run > 1 && push!(cs.factors, run)
+        end
+    end
+
+    order = 1
+    for factor in cs.factors
+        order, overflowed = Base.mul_with_overflow(order, factor)
+        overflowed && (order=0; break)
+    end
+
+    if compute_aut
+        if iszero(order)
+            @inbounds for f in cs.factors
+                f > 1 && push!(aut.factors, f)
+            end
+        end
+        _aut_compute_orbits!(aut, n)
+    end
+
+    if compute_canon
+        resize!(cs.permutation, n)
+        resize!(cs.rank, n)
+        uniform_colors = true
+        first_c = @inbounds gcolors[1]
+        @inbounds for v in 2:n
+            if gcolors[v] != first_c
+                uniform_colors = false
+                break
+            end
+        end
+        if uniform_colors
+            k = 0
+            @inbounds for c in cs.order
+                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                    k += 1
+                    v = cs.canonical[i]
+                    cs.permutation[k] = v
+                    cs.rank[v] = k
+                end
+            end
+        else
+            resize!(cs.position, n)
+            k = 0
+            @inbounds for c in cs.order
+                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
+                    k += 1
+                    v = cs.canonical[i]
+                    cs.permutation[k] = v
+                    cs.position[v] = k
+                end
+            end
+            _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
+            @inbounds for i in 1:n
+                cs.rank[cs.permutation[i]] = i
+            end
+        end
+    end
+    return order
+end
+
+@noinline function _components_emit_cert_and_aut!(
+    ws::CanonicalizationWorkspace,
+    cs::ComponentScratch,
+    gcolors::Vector{Int},
+    offsets::Vector{Int},
+    targets::Vector{Int},
+    g_ec::Vector{Int},
+    mults::Vector{Int},
+    c::Int,
+    first_v::Int,
+    sz::Int,
+    is_uniform_g::Bool,
+    is_simple_g::Bool,
+    is_unique_size::Bool,
+    compute_aut::Bool,
+    was_structural::Bool,
+    struct_order::Int,
+    cert_mask::UInt64,
+    directed::Bool,
+)::Nothing
+    verts = cs.vertices
+    lidx = cs.local_index
+    certificates = cs.certificates
+    cert_start = length(certificates) + 1
+    @inbounds cs.certificate_offsets[c] = cert_start
+    push!(certificates, sz)
+    if !is_unique_size
+        if is_uniform_g && is_simple_g
+            if sz == 1
+                u = @inbounds cs.canonical[first_v]
+                push!(certificates, @inbounds gcolors[u])
+                lo = @inbounds offsets[u]
+                hi = @inbounds offsets[u + 1] - 1
+                if lo > hi
+                    push!(certificates, 0)
+                else
+                    cnt = 0
+                    @inbounds for idx in lo:hi
+                        cnt += mults[idx]
+                    end
+                    push!(certificates, cnt)
+                    for _ in 1:cnt
+                        push!(certificates, 1)
+                    end
+                end
+            else
+                @inbounds for i in 1:sz
+                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+                end
+                @inbounds for i in 1:sz
+                    lidx[cs.canonical[first_v + i - 1]] = i
+                end
+                count_slot = length(certificates) + 1
+                push!(certificates, 0)
+                first_edge = length(certificates) + 1
+                @inbounds for i in 1:sz
+                    u = verts[first_v + i - 1]
+                    cu = lidx[u]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        v = targets[idx]
+                        cv = lidx[v]
+                        m = mults[idx]
+                        code1 = (cu - 1) * sz + cv
+                        code2 = (cv - 1) * sz + cu
+                        for _ in 1:m
+                            push!(certificates, code1)
+                            (!directed && u != v) && push!(certificates, code2)
+                        end
+                    end
+                end
+                @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
+                _heapsort_range!(certificates, first_edge, length(certificates))
+            end
+        else
+            if sz == 1
+                u = @inbounds cs.canonical[first_v]
+                push!(certificates, @inbounds gcolors[u])
+                lo = @inbounds offsets[u]
+                hi = @inbounds offsets[u + 1] - 1
+                push!(certificates, hi - lo + 1)
+                @inbounds for idx in lo:hi
+                    push!(certificates, g_ec[idx])
+                    push!(certificates, mults[idx])
+                end
+            else
+                @inbounds for i in 1:sz
+                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
+                end
+                @inbounds for i in 1:sz
+                    lidx[cs.canonical[first_v + i - 1]] = i
+                end
+                ccodes = cs.cert_codes
+                cec = cs.cert_ec
+                cmult = cs.cert_mult
+                empty!(ccodes)
+                empty!(cec)
+                empty!(cmult)
+                @inbounds for i in 1:sz
+                    u = verts[first_v + i - 1]
+                    cu = lidx[u]
+                    for idx in offsets[u]:(offsets[u + 1] - 1)
+                        cv = lidx[targets[idx]]
+                        code = if directed || cu <= cv
+                            (cu - 1) * sz + cv
+                        else
+                            (cv - 1) * sz + cu
+                        end
+                        push!(ccodes, code)
+                        push!(cec, g_ec[idx])
+                        push!(cmult, mults[idx])
+                    end
+                end
+                ne = length(ccodes)
+                cidx = cs.cert_idx
+                resize!(cidx, ne)
+                @inbounds for k in 1:ne
+                    cidx[k] = k
+                end
+                _heapsort!(cidx, ne, _CertEdgeLess(ccodes, cec))
+                push!(certificates, ne)
+                @inbounds for k in 1:ne
+                    j = cidx[k]
+                    push!(certificates, ccodes[j])
+                    push!(certificates, cec[j])
+                    push!(certificates, cmult[j])
+                end
+            end
+        end
+    end
+    cert_end = length(certificates)
+    @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
+
+    if compute_aut && sz >= 2
+        need_gens = true
+        if !is_unique_size
+            h = UInt64(0xcbf29ce484222325)
+            @inbounds for idx in cert_start:cert_end
+                h = (h ⊻ reinterpret(UInt64, certificates[idx])) * UInt64(0x100000001b3)
+            end
+            need_gens = _cert_ht_insert_new!(cs, c, h, cert_mask)
+        end
+        if need_gens
+            if was_structural
+                if struct_order != 1
+                    _emit_structural_component_aut!(ws.structural, ws.aut, verts, first_v)
+                end
+            else
+                _aut_push_lifted_recorded!(
+                    ws.aut, ws.kernels[1].general, verts, first_v, sz
+                )
+            end
+        end
+    end
+    return nothing
+end
+
 # Unified component decomposition for arbitrary ColoredMultigraph{D} (uniform or multi-edge-
 # color, simple or multigraph, with or without self-loops). Emits exact canonical certificates
 # carrying original `(edge_color, multiplicity)` values whenever the graph has multiple edge
@@ -990,7 +1290,7 @@ function _components_core!(
             else
                 _bundle_load_component!(ws.bundles, g, verts, first_v, sz, lidx)
                 total_c = _solve_bundles!(
-                    ws, Val(D), sz; record=compute_aut, find_canonical=need_comp_canon
+                    ws, D, sz; record=compute_aut, find_canonical=need_comp_canon
                 )
             end
 
@@ -1008,277 +1308,30 @@ function _components_core!(
             end
         end
 
-        certificates = cs.certificates
-        cert_start = length(certificates) + 1
-        @inbounds cs.certificate_offsets[c] = cert_start
-        push!(certificates, sz)
-        if !is_unique_size
-            if is_uniform_g && is_simple_g
-                if sz == 1
-                    u = @inbounds cs.canonical[first_v]
-                    push!(certificates, @inbounds gcolors[u])
-                    lo = @inbounds offsets[u]
-                    hi = @inbounds offsets[u + 1] - 1
-                    if lo > hi
-                        push!(certificates, 0)
-                    else
-                        cnt = 0
-                        @inbounds for idx in lo:hi
-                            cnt += mults[idx]
-                        end
-                        push!(certificates, cnt)
-                        for _ in 1:cnt
-                            push!(certificates, 1)
-                        end
-                    end
-                else
-                    @inbounds for i in 1:sz
-                        push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-                    end
-                    @inbounds for i in 1:sz
-                        lidx[cs.canonical[first_v + i - 1]] = i
-                    end
-                    count_slot = length(certificates) + 1
-                    push!(certificates, 0)
-                    first_edge = length(certificates) + 1
-                    @inbounds for i in 1:sz
-                        u = verts[first_v + i - 1]
-                        cu = lidx[u]
-                        for idx in offsets[u]:(offsets[u + 1] - 1)
-                            v = targets[idx]
-                            cv = lidx[v]
-                            m = mults[idx]
-                            code1 = (cu - 1) * sz + cv
-                            code2 = (cv - 1) * sz + cu
-                            for _ in 1:m
-                                push!(certificates, code1)
-                                (!D && u != v) && push!(certificates, code2)
-                            end
-                        end
-                    end
-                    @inbounds certificates[count_slot] =
-                        length(certificates) - first_edge + 1
-                    sort!(
-                        view(certificates, first_edge:length(certificates)); alg=QuickSort
-                    )
-                end
-            else
-                if sz == 1
-                    u = @inbounds cs.canonical[first_v]
-                    push!(certificates, @inbounds gcolors[u])
-                    lo = @inbounds offsets[u]
-                    hi = @inbounds offsets[u + 1] - 1
-                    push!(certificates, hi - lo + 1)
-                    @inbounds for idx in lo:hi
-                        push!(certificates, g_ec[idx])
-                        push!(certificates, mults[idx])
-                    end
-                else
-                    @inbounds for i in 1:sz
-                        push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-                    end
-                    @inbounds for i in 1:sz
-                        lidx[cs.canonical[first_v + i - 1]] = i
-                    end
-                    ccodes = cs.cert_codes
-                    cec = cs.cert_ec
-                    cmult = cs.cert_mult
-                    empty!(ccodes)
-                    empty!(cec)
-                    empty!(cmult)
-                    @inbounds for i in 1:sz
-                        u = verts[first_v + i - 1]
-                        cu = lidx[u]
-                        for idx in offsets[u]:(offsets[u + 1] - 1)
-                            cv = lidx[targets[idx]]
-                            code = if D || cu <= cv
-                                (cu - 1) * sz + cv
-                            else
-                                (cv - 1) * sz + cu
-                            end
-                            push!(ccodes, code)
-                            push!(cec, g_ec[idx])
-                            push!(cmult, mults[idx])
-                        end
-                    end
-                    ne = length(ccodes)
-                    cidx = cs.cert_idx
-                    resize!(cidx, ne)
-                    @inbounds for k in 1:ne
-                        cidx[k] = k
-                    end
-                    _heapsort!(cidx, ne, _CertEdgeLess(ccodes, cec))
-                    push!(certificates, ne)
-                    @inbounds for k in 1:ne
-                        j = cidx[k]
-                        push!(certificates, ccodes[j])
-                        push!(certificates, cec[j])
-                        push!(certificates, cmult[j])
-                    end
-                end
-            end
-        end
-        cert_end = length(certificates)
-        @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
-
-        if compute_aut && sz >= 2
-            need_gens = true
-            if !is_unique_size
-                h = UInt64(0xcbf29ce484222325)
-                @inbounds for idx in cert_start:cert_end
-                    h = (h ⊻ reinterpret(UInt64, certificates[idx])) * UInt64(0x100000001b3)
-                end
-                need_gens = _cert_ht_insert_new!(cs, c, h, cert_mask)
-            end
-            if need_gens
-                if was_structural
-                    if struct_order != 1
-                        _emit_structural_component_aut!(
-                            ws.structural, ws.aut, verts, first_v
-                        )
-                    end
-                else
-                    _aut_push_lifted_recorded!(
-                        ws.aut, ws.kernels[1].general, verts, first_v, sz
-                    )
-                end
-            end
-        end
+        _components_emit_cert_and_aut!(
+            ws,
+            cs,
+            gcolors,
+            offsets,
+            targets,
+            g_ec,
+            mults,
+            c,
+            first_v,
+            sz,
+            is_uniform_g,
+            is_simple_g,
+            is_unique_size,
+            compute_aut,
+            was_structural,
+            struct_order,
+            cert_mask,
+            D,
+        )
     end
-    @inbounds cs.certificate_offsets[count + 1] = length(cs.certificates) + 1
-    resize!(cs.order, count)
-    @inbounds for c in 1:count
-        cs.order[c] = c
-    end
-    _heapsort!(cs.order, count, _CertOrderLess(cs))
-
-    if compute_aut
-        ord = cs.order
-        voff = cs.vertex_offsets
-        canon = cs.canonical
-        aut = ws.aut
-        i1 = 1
-        @inbounds while i1 <= count
-            c1 = ord[i1]
-            i2 = i1
-            while i2 < count && _certificate_equal_sized(cs, ord[i2], ord[i2 + 1])
-                i2 += 1
-            end
-            m = i2 - i1 + 1
-            if m >= 2
-                for k in 2:m
-                    push!(cs.factors, k)
-                end
-                sz = voff[c1 + 1] - voff[c1]
-                c2 = ord[i1 + 1]
-                off1 = voff[c1]
-                off2 = voff[c2]
-                if sz == 1
-                    _aut_push_transposition!(aut, canon[off1], canon[off2])
-                else
-                    need = 2 * sz
-                    if length(aut.tmp_dom) < need
-                        resize!(aut.tmp_dom, need)
-                        resize!(aut.tmp_img, need)
-                    end
-                    pos = 0
-                    for r in 0:(sz - 1)
-                        a = Int32(canon[off1 + r])
-                        b = Int32(canon[off2 + r])
-                        pos += 1
-                        aut.tmp_dom[pos] = a
-                        aut.tmp_img[pos] = b
-                        pos += 1
-                        aut.tmp_dom[pos] = b
-                        aut.tmp_img[pos] = a
-                    end
-                    _aut_push_unsorted_gen!(aut, need)
-                end
-                if m >= 3
-                    need_c = m * sz
-                    if length(aut.tmp_dom) < need_c
-                        resize!(aut.tmp_dom, need_c)
-                        resize!(aut.tmp_img, need_c)
-                    end
-                    pos = 0
-                    for j in 0:(m - 1)
-                        ca = ord[i1 + j]
-                        cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
-                        oa = voff[ca]
-                        ob = voff[cb]
-                        for r in 0:(sz - 1)
-                            pos += 1
-                            aut.tmp_dom[pos] = Int32(canon[oa + r])
-                            aut.tmp_img[pos] = Int32(canon[ob + r])
-                        end
-                    end
-                    _aut_push_unsorted_gen!(aut, need_c)
-                end
-            end
-            i1 = i2 + 1
-        end
-    else
-        run = 1
-        for i in 2:count
-            run = _certificate_equal_sized(cs, cs.order[i - 1], cs.order[i]) ? run + 1 : 1
-            run > 1 && push!(cs.factors, run)
-        end
-    end
-
-    order = 1
-    for factor in cs.factors
-        order, overflowed = Base.mul_with_overflow(order, factor)
-        overflowed && (order=0; break)
-    end
-
-    if compute_aut
-        if iszero(order)
-            @inbounds for f in cs.factors
-                f > 1 && push!(ws.aut.factors, f)
-            end
-        end
-        _aut_compute_orbits!(ws.aut, n)
-    end
-
-    if compute_canon
-        resize!(cs.permutation, n)
-        resize!(cs.rank, n)
-        uniform_colors = true
-        first_c = @inbounds gcolors[1]
-        @inbounds for v in 2:n
-            if gcolors[v] != first_c
-                uniform_colors = false
-                break
-            end
-        end
-        if uniform_colors
-            k = 0
-            @inbounds for c in cs.order
-                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-                    k += 1
-                    v = cs.canonical[i]
-                    cs.permutation[k] = v
-                    cs.rank[v] = k
-                end
-            end
-        else
-            resize!(cs.position, n)
-            k = 0
-            @inbounds for c in cs.order
-                for i in cs.vertex_offsets[c]:(cs.vertex_offsets[c + 1] - 1)
-                    k += 1
-                    v = cs.canonical[i]
-                    cs.permutation[k] = v
-                    cs.position[v] = k
-                end
-            end
-            _heapsort!(cs.permutation, n, _ColorPosLess(gcolors, cs.position))
-            @inbounds for i in 1:n
-                cs.rank[cs.permutation[i]] = i
-            end
-        end
-    end
-    return order
+    return _components_finalize_order_and_perm!(
+        cs, ws.aut, gcolors, n, count, compute_canon, compute_aut
+    )
 end
 
 const _FLAG_TWIN_FREE = UInt8(1)
@@ -1311,23 +1364,43 @@ function _canonicalize_twocore!(
     return nothing
 end
 
-function _canonicalize_connected_simple_uniform!(
-    ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
+@noinline function _solve_connected_simple_uniform!(
+    ws::CanonicalizationWorkspace,
+    frame::_GraphFrame,
+    depth::Int,
+    ::Val{D},
+    record::Bool,
+    find_canonical::Bool,
 )::Nothing where {D}
     g = _frame_graph(frame, Val(D))
     n = frame.n
     flags = frame.flags
-    ss = ws.structural
-    struct_order = _try_canonicalize_structural_connected!(ss, g, n)
-    if struct_order >= 0
-        _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
-        return nothing
+    if find_canonical
+        ss = ws.structural
+        struct_order = _try_canonicalize_structural_connected!(
+            ss, g, n; need_canon=true, save_aut=record
+        )
+        if struct_order >= 0
+            if record
+                _aut_from_structural!(ws, n, struct_order)
+                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
+            else
+                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+            end
+            return nothing
+        end
     end
     if !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
         n_core = _try_peel_twocore!(ws.twocore, g, n)
         if n_core > 0
             frame.aux = n_core
-            return _canonicalize_twocore!(ws, frame, depth)
+            if record && find_canonical
+                return _canonicalize_with_group_twocore!(ws, frame, depth)
+            elseif record
+                return _automorphism_group_twocore!(ws, frame, depth)
+            else
+                return _canonicalize_twocore!(ws, frame, depth)
+            end
         end
     end
     _reserve!(ws, n)
@@ -1345,46 +1418,107 @@ function _canonicalize_connected_simple_uniform!(
         _directed_queue_refine!(general, queue, queue.rows, n, 1, 0, true, false)
         n_R = _strip_count_nonsingletons(queue, n)
         if iszero(n_R)
-            copyto!(buffer.canonical_to_old, 1, queue.lab, 1, n)
-            @inbounds for p in 1:n
-                buffer.old_to_canonical[queue.lab[p]] = p
+            if find_canonical
+                copyto!(buffer.canonical_to_old, 1, queue.lab, 1, n)
+                @inbounds for p in 1:n
+                    buffer.old_to_canonical[queue.lab[p]] = p
+                end
+                buffer.automorphism_order = 1
+                buffer.num_vertices = n
             end
-            buffer.automorphism_order = 1
-            buffer.num_vertices = n
-            _set_res!(ws, _SLOT_BUFFER, 1, 0)
+            if record
+                _aut_reset!(ws.aut, n)
+                @inbounds for v in 1:n
+                    ws.aut.orbits[v] = v
+                end
+            end
+            if find_canonical
+                _set_res!(ws, _SLOT_BUFFER, 1, 0)
+            else
+                ws.res_order = 1
+            end
             return nothing
         end
         n_S = n - n_R
         if n_S > 0 && (n_R <= 512 || n_S >= max(32, n >> 2))
             st = ws.strip
-            gR = _strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=true)
+            gR = _strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=find_canonical)
             subframe = _load_frame!(
                 ws, depth + 1, gR, n_R, flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_STRIP)
             )
-            _canonicalize_dispatch!(ws, subframe, depth + 1, Val(D))
-            order = _strip_lift_canon!(
-                st,
-                n,
-                n_R,
-                view(_res_perm_vec(ws), 1:n_R),
-                ws.res_order,
-                view(_res_factors_vec(ws), 1:ws.res_fac_len),
-            )
-            _set_res!(ws, _SLOT_STRIP, order, length(st.factors))
+            if record && find_canonical
+                _canonicalize_with_group_dispatch!(ws, subframe, depth + 1, Val(D))
+                _strip_lift_canon!(
+                    st,
+                    n,
+                    n_R,
+                    view(_res_perm_vec(ws), 1:n_R),
+                    ws.res_order,
+                    view(ws.aut.factors, 1:length(ws.aut.factors)),
+                )
+                _strip_lift_aut!(st, ws.aut, n, n_R)
+                _set_res!(ws, _SLOT_STRIP, ws.res_order, length(ws.aut.factors))
+            elseif record
+                _automorphism_group_dispatch!(ws, subframe, depth + 1, Val(D))
+                _strip_lift_aut!(st, ws.aut, n, n_R)
+            else
+                _canonicalize_dispatch!(ws, subframe, depth + 1, Val(D))
+                order = _strip_lift_canon!(
+                    st,
+                    n,
+                    n_R,
+                    view(_res_perm_vec(ws), 1:n_R),
+                    ws.res_order,
+                    view(_res_factors_vec(ws), 1:ws.res_fac_len),
+                )
+                _set_res!(ws, _SLOT_STRIP, order, length(st.factors))
+            end
             return nothing
         end
         root_ready = true
     end
     sparse = DirectedSparseGCGraph(n, queue.rows)
+    if record
+        general.recording = true
+        general.find_canonical = find_canonical
+        _clear_recorded!(general)
+        if root_ready
+            @inbounds for level in 1:(n + 1)
+                general.order_factors[level] = 1
+            end
+            @inbounds for vertex in 1:n
+                general.orbit_parent[vertex] = vertex
+            end
+        end
+    end
     general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
     try
         _canonicalize_directed_queue!(
-            buffer, kernel, queue.rows, sparse, g.colors; root_ready=root_ready
+            buffer,
+            kernel,
+            queue.rows,
+            sparse,
+            g.colors;
+            compute_inverse=find_canonical,
+            root_ready=root_ready,
         )
     finally
+        if record
+            general.recording = false
+            general.find_canonical = true
+        end
         general.known_twin_free = false
     end
-    _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+    if record
+        order = _aut_from_general!(ws.aut, general, n, n)
+        if find_canonical
+            _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
+        else
+            ws.res_order = order
+        end
+    else
+        _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+    end
     return nothing
 end
 
@@ -1403,6 +1537,89 @@ end
     )
 end
 
+@noinline function _pb_has_twins_dir!(
+    tw::TwinScratch,
+    p::PackedRefinementScratch{N,W,I},
+    colors::Vector{Int},
+    n::Int,
+    ht_size::Int,
+    ht_mask::UInt64,
+)::Bool where {N,W,I<:Unsigned}
+    out_rows = p.out_rows
+    in_rows = p.in_rows
+    ht_head = tw.ht_head
+    ht_next = tw.ht_next
+
+    # Pass 1: false twins (identical open out/in neighborhoods, color, and self-loop bit).
+    @inbounds for s in 1:ht_size
+        ht_head[s] = 0
+    end
+    @inbounds for u in 1:n
+        bit_u = _pb_bit0(W, u - 1)
+        ru = out_rows[u]
+        lu = !_pb_iszero(_pb_and(ru, bit_u))
+        ou = _pb_andnot(ru, bit_u)
+        iu = _pb_andnot(in_rows[u], bit_u)
+        cu = colors[u]
+        h =
+            _splitmix64(
+                _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+                (lu ? (UInt64(1) << 63) : UInt64(0)),
+            ) ⊻ _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9)
+        slot = Int(h & ht_mask) + 1
+        w = ht_head[slot]
+        while !iszero(w)
+            if colors[w] == cu
+                bit_w = _pb_bit0(W, w - 1)
+                rw = out_rows[w]
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
+                    _pb_andnot(rw, bit_w) == ou &&
+                    _pb_andnot(in_rows[w], bit_w) == iu
+                    return true
+                end
+            end
+            w = ht_next[w]
+        end
+        ht_next[u] = ht_head[slot]
+        ht_head[slot] = u
+    end
+
+    # Pass 2: true twins (identical closed out/in neighborhoods, color, and self-loop bit).
+    @inbounds for s in 1:ht_size
+        ht_head[s] = 0
+    end
+    @inbounds for u in 1:n
+        bit_u = _pb_bit0(W, u - 1)
+        ru = out_rows[u]
+        lu = !_pb_iszero(_pb_and(ru, bit_u))
+        ou = _pb_or(ru, bit_u)
+        iu = _pb_or(in_rows[u], bit_u)
+        cu = colors[u]
+        h =
+            _splitmix64(
+                _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+                (lu ? (UInt64(1) << 63) : UInt64(0)),
+            ) ⊻ _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9)
+        slot = Int(h & ht_mask) + 1
+        w = ht_head[slot]
+        while !iszero(w)
+            if colors[w] == cu
+                bit_w = _pb_bit0(W, w - 1)
+                rw = out_rows[w]
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
+                    _pb_or(rw, bit_w) == ou &&
+                    _pb_or(in_rows[w], bit_w) == iu
+                    return true
+                end
+            end
+            w = ht_next[w]
+        end
+        ht_next[u] = ht_head[slot]
+        ht_head[slot] = u
+    end
+    return false
+end
+
 # Exact O(n * W) twin existence check directly on loaded packed rows (zero warmed allocations).
 # Returns `true` iff `p` has at least one pair of true or false twins matching vertex colors
 # and self-loop bits; returns `false` iff the graph is strictly twin-free.
@@ -1411,17 +1628,17 @@ function _pb_has_twins!(
     p::PackedRefinementScratch{N,W,I},
     colors::Vector{Int},
     n::Int,
-    ::Val{D},
-)::Bool where {N,W,I<:Unsigned,D}
-    out_rows = p.out_rows
-    in_rows = p.in_rows
+    directed::Bool,
+)::Bool where {N,W,I<:Unsigned}
     ht_size = 1 << (64 - leading_zeros(max(2 * n - 1, 1)))
     ht_mask = UInt64(ht_size - 1)
     ht_head = tw.ht_head
     ht_next = tw.ht_next
     length(ht_head) < ht_size && resize!(ht_head, ht_size)
     length(ht_next) < n && resize!(ht_next, n)
+    directed && return _pb_has_twins_dir!(tw, p, colors, n, ht_size, ht_mask)
 
+    out_rows = p.out_rows
     # Pass 1: false twins (identical open neighborhood, color, and self-loop bit).
     @inbounds for s in 1:ht_size
         ht_head[s] = 0
@@ -1431,22 +1648,18 @@ function _pb_has_twins!(
         ru = out_rows[u]
         lu = !_pb_iszero(_pb_and(ru, bit_u))
         ou = _pb_andnot(ru, bit_u)
-        iu = D ? _pb_andnot(in_rows[u], bit_u) : _pb_zero(W)
         cu = colors[u]
         h = _splitmix64(
             _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
             (lu ? (UInt64(1) << 63) : UInt64(0)),
         )
-        D && (h ⊻= _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
         slot = Int(h & ht_mask) + 1
         w = ht_head[slot]
         while !iszero(w)
             if colors[w] == cu
                 bit_w = _pb_bit0(W, w - 1)
                 rw = out_rows[w]
-                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
-                    _pb_andnot(rw, bit_w) == ou &&
-                    (!D || _pb_andnot(in_rows[w], bit_w) == iu)
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu && _pb_andnot(rw, bit_w) == ou
                     return true
                 end
             end
@@ -1465,22 +1678,18 @@ function _pb_has_twins!(
         ru = out_rows[u]
         lu = !_pb_iszero(_pb_and(ru, bit_u))
         ou = _pb_or(ru, bit_u)
-        iu = D ? _pb_or(in_rows[u], bit_u) : _pb_zero(W)
         cu = colors[u]
         h = _splitmix64(
             _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
             (lu ? (UInt64(1) << 63) : UInt64(0)),
         )
-        D && (h ⊻= _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
         slot = Int(h & ht_mask) + 1
         w = ht_head[slot]
         while !iszero(w)
             if colors[w] == cu
                 bit_w = _pb_bit0(W, w - 1)
                 rw = out_rows[w]
-                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
-                    _pb_or(rw, bit_w) == ou &&
-                    (!D || _pb_or(in_rows[w], bit_w) == iu)
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu && _pb_or(rw, bit_w) == ou
                     return true
                 end
             end
@@ -1492,34 +1701,75 @@ function _pb_has_twins!(
     return false
 end
 
-@inline function _run_packed_canonical!(
+@inline function _frame_uniform_simple(f::_GraphFrame)::Bool
+    ec = f.edge_colors
+    m = length(ec)
+    if m > 1
+        c0 = @inbounds ec[1]
+        @inbounds for i in 2:m
+            ec[i] == c0 || return false
+        end
+    end
+    return _all_unit_multiplicities(f.multiplicities)
+end
+
+@inline function _run_packed!(
     ws::CanonicalizationWorkspace,
     p::PackedRefinementScratch{N,W,I},
-    g::ColoredMultigraph{D},
+    frame::_GraphFrame,
     n::Int,
     flags::UInt8,
-)::Nothing where {N,W,I<:Unsigned,D}
-    if !D && (g.num_edges == n - 1 || g.num_edges == n)
+    directed::Bool,
+    record::Bool,
+    find_canonical::Bool,
+)::Nothing where {N,W,I<:Unsigned}
+    if find_canonical && !directed && (frame.num_edges == n - 1 || frame.num_edges == n)
         ss = ws.structural
-        struct_order = _try_canonicalize_structural_connected!(ss, g, n)
+        g_u = _frame_graph(frame, Val(false))
+        struct_order = _try_canonicalize_structural_connected!(
+            ss, g_u, n; need_canon=true, save_aut=record
+        )
         if struct_order >= 0
-            _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+            if record
+                _aut_from_structural!(ws, n, struct_order)
+                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
+            else
+                _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ss.factors))
+            end
             return nothing
         end
     end
     general = ws.kernels[1].general
     buffer = ws.buffers[1]
+    if record
+        general.recording = true
+        general.find_canonical = find_canonical
+        _clear_recorded!(general)
+    end
     general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
     try
-        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
+        _canonicalize_directed_packed!(buffer, general, p, n, frame.colors)
     finally
+        if record
+            general.recording = false
+            general.find_canonical = true
+        end
         general.known_twin_free = false
     end
-    _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+    if record
+        order = _aut_from_general!(ws.aut, general, n, n)
+        if find_canonical
+            _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
+        else
+            ws.res_order = order
+        end
+    else
+        _set_res!(ws, _SLOT_BUFFER, buffer.automorphism_order, n + 1)
+    end
     return nothing
 end
 
-# Packed-dispatch status codes returned by `_dispatch_packed_*!` so the parametric
+# Packed-dispatch status codes returned by `_dispatch_packed!` so the parametric
 # packed helper never participates in polymorphic recursion across `{N,W,I}` widths.
 const _PACKED_UNHANDLED = 0
 const _PACKED_SOLVED = 1
@@ -1527,42 +1777,47 @@ const _PACKED_DISCONNECTED = 2
 const _PACKED_TWINS = 3
 const _PACKED_TWOCORE = 4
 
-@noinline function _dispatch_packed_canonical!(
+@noinline function _dispatch_packed!(
     ws::CanonicalizationWorkspace,
     frame::_GraphFrame,
     p::PackedRefinementScratch{N,W,I},
-    ::Val{D},
-)::Int where {N,W,I<:Unsigned,D}
-    g = _frame_graph(frame, Val(D))
+    directed::Bool,
+    record::Bool,
+    find_canonical::Bool,
+    check_twins::Bool,
+)::Int where {N,W,I<:Unsigned}
     n = frame.n
     flags = frame.flags
-    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-    status = _pb_load_multigraph!(p, g, n)
-    if status == 1
-        if N > 1 && !iszero(flags & _FLAG_ALLOW_TWINS) && iszero(flags & _FLAG_TWIN_FREE)
-            if _pb_has_twins!(ws.twins, p, g.colors, n, Val(D))
-                q = _detect_twins!(ws.twins, g, n)
-                if n - q >= max(16, n >> 4)
-                    frame.aux = q
-                    return _PACKED_TWINS
-                end
-            else
-                flags |= _FLAG_TWIN_FREE
+    can_peel =
+        !directed && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && frame.num_edges >= n
+    _frame_uniform_simple(frame) || return _PACKED_UNHANDLED
+    _pb_load_rows!(p, frame.offsets, frame.targets, n, directed)
+    _pb_finalize_connected!(p, n, directed) || return _PACKED_DISCONNECTED
+    if check_twins &&
+        N > 1 &&
+        !iszero(flags & _FLAG_ALLOW_TWINS) &&
+        iszero(flags & _FLAG_TWIN_FREE)
+        if _pb_has_twins!(ws.twins, p, frame.colors, n, directed)
+            q = _detect_twins!(
+                ws.twins, frame.colors, frame.offsets, frame.targets, n, directed
+            )
+            if n - q >= max(16, n >> 4)
+                frame.aux = q
+                return _PACKED_TWINS
             end
+        else
+            flags |= _FLAG_TWIN_FREE
         end
-        if can_peel && _pb_has_deg1(p, n)
-            n_core = _try_peel_twocore!(ws.twocore, g, n)
-            if n_core > 0
-                frame.aux = n_core
-                return _PACKED_TWOCORE
-            end
-        end
-        _run_packed_canonical!(ws, p, g, n, flags)
-        return _PACKED_SOLVED
-    elseif status == 0
-        return _PACKED_DISCONNECTED
     end
-    return _PACKED_UNHANDLED
+    if can_peel && _pb_has_deg1(p, n)
+        n_core = _try_peel_twocore!(ws.twocore, _frame_graph(frame, Val(false)), n)
+        if n_core > 0
+            frame.aux = n_core
+            return _PACKED_TWOCORE
+        end
+    end
+    _run_packed!(ws, p, frame, n, flags, directed, record, find_canonical)
+    return _PACKED_SOLVED
 end
 
 function _canonicalize_no_twins!(
@@ -1576,13 +1831,13 @@ function _canonicalize_no_twins!(
         _reserve!(ws, n)
         kernel = ws.kernels[1]
         outcome = if n <= 64
-            _dispatch_packed_canonical!(ws, frame, _ensure_packed64!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed64!(kernel), D, false, true, true)
         elseif n <= 128
-            _dispatch_packed_canonical!(ws, frame, _ensure_packed128!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed128!(kernel), D, false, true, true)
         elseif n <= 256
-            _dispatch_packed_canonical!(ws, frame, _ensure_packed256!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed256!(kernel), D, false, true, true)
         else
-            _dispatch_packed_canonical!(ws, frame, _ensure_packed512!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed512!(kernel), D, false, true, true)
         end
         if outcome == _PACKED_SOLVED
             return nothing
@@ -1606,10 +1861,10 @@ function _canonicalize_no_twins!(
         return nothing
     end
     if _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
-        return _canonicalize_connected_simple_uniform!(ws, frame, depth, Val(D))
+        return _solve_connected_simple_uniform!(ws, frame, depth, Val(D), false, true)
     end
     _bundle_load_graph!(ws.bundles, g, n)
-    total = _solve_bundles!(ws, Val(D), n; record=false, find_canonical=true)
+    total = _solve_bundles!(ws, D, n; record=false, find_canonical=true)
     _set_res!(ws, _SLOT_BUFFER, ws.buffers[1].automorphism_order, total + 1)
     return nothing
 end
@@ -2059,57 +2314,6 @@ function _automorphism_group_twocore!(
     return nothing
 end
 
-@inline function _run_packed_automorphism_group!(
-    ws::CanonicalizationWorkspace,
-    p::PackedRefinementScratch{N,W,I},
-    g::ColoredMultigraph{D},
-    n::Int,
-    flags::UInt8,
-)::Nothing where {N,W,I<:Unsigned,D}
-    general = ws.kernels[1].general
-    buffer = ws.buffers[1]
-    general.recording = true
-    general.find_canonical = false
-    general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
-    _clear_recorded!(general)
-    try
-        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
-    finally
-        general.recording = false
-        general.find_canonical = true
-        general.known_twin_free = false
-    end
-    ws.res_order = _aut_from_general!(ws.aut, general, n, n)
-    return nothing
-end
-
-@noinline function _dispatch_packed_automorphism_group!(
-    ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
-    p::PackedRefinementScratch{N,W,I},
-    ::Val{D},
-)::Int where {N,W,I<:Unsigned,D}
-    g = _frame_graph(frame, Val(D))
-    n = frame.n
-    flags = frame.flags
-    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-    status = _pb_load_multigraph!(p, g, n)
-    if status == 1
-        if can_peel && _pb_has_deg1(p, n)
-            n_core = _try_peel_twocore!(ws.twocore, g, n)
-            if n_core > 0
-                frame.aux = n_core
-                return _PACKED_TWOCORE
-            end
-        end
-        _run_packed_automorphism_group!(ws, p, g, n, flags)
-        return _PACKED_SOLVED
-    elseif status == 0
-        return _PACKED_DISCONNECTED
-    end
-    return _PACKED_UNHANDLED
-end
-
 function _automorphism_group_no_twins!(
     ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
 )::Nothing where {D}
@@ -2134,21 +2338,13 @@ function _automorphism_group_no_twins!(
             _reserve!(ws, n)
             kernel = ws.kernels[1]
             outcome = if n <= 64
-                _dispatch_packed_automorphism_group!(
-                    ws, frame, _ensure_packed64!(kernel), Val(D)
-                )
+                _dispatch_packed!(ws, frame, _ensure_packed64!(kernel), D, true, false, false)
             elseif n <= 128
-                _dispatch_packed_automorphism_group!(
-                    ws, frame, _ensure_packed128!(kernel), Val(D)
-                )
+                _dispatch_packed!(ws, frame, _ensure_packed128!(kernel), D, true, false, false)
             elseif n <= 256
-                _dispatch_packed_automorphism_group!(
-                    ws, frame, _ensure_packed256!(kernel), Val(D)
-                )
+                _dispatch_packed!(ws, frame, _ensure_packed256!(kernel), D, true, false, false)
             else
-                _dispatch_packed_automorphism_group!(
-                    ws, frame, _ensure_packed512!(kernel), Val(D)
-                )
+                _dispatch_packed!(ws, frame, _ensure_packed512!(kernel), D, true, false, false)
             end
             if outcome == _PACKED_SOLVED
                 return nothing
@@ -2178,81 +2374,10 @@ function _automorphism_group_no_twins!(
         return nothing
     end
     if _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
-        if !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-            n_core = _try_peel_twocore!(ws.twocore, g, n)
-            if n_core > 0
-                frame.aux = n_core
-                return _automorphism_group_twocore!(ws, frame, depth)
-            end
-        end
-        _reserve!(ws, n)
-        kernel, buffer = ws.kernels[1], ws.buffers[1]
-        general = kernel.general
-        queue = _ensure_queue!(kernel)
-        _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
-        root_ready = false
-        if !iszero(flags & _FLAG_ALLOW_STRIP) && n > 512
-            @inbounds for v in 1:n
-                general.colors[v] = g.colors[v]
-            end
-            _start_directed_workspace_search!(general, n)
-            _directed_workspace_initialize_colors!(general, n)
-            _directed_queue_refine!(general, queue, queue.rows, n, 1, 0, true, false)
-            n_R = _strip_count_nonsingletons(queue, n)
-            if iszero(n_R)
-                _aut_reset!(ws.aut, n)
-                @inbounds for v in 1:n
-                    ws.aut.orbits[v] = v
-                end
-                ws.res_order = 1
-                return nothing
-            end
-            n_S = n - n_R
-            if n_S > 0 && (n_R <= 512 || n_S >= max(32, n >> 2))
-                st = ws.strip
-                gR = _strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=false)
-                subframe = _load_frame!(
-                    ws, depth + 1, gR, n_R, flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_STRIP)
-                )
-                _automorphism_group_dispatch!(ws, subframe, depth + 1, Val(D))
-                _strip_lift_aut!(st, ws.aut, n, n_R)
-                return nothing
-            end
-            root_ready = true
-        end
-        sparse = DirectedSparseGCGraph(n, queue.rows)
-        general.recording = true
-        general.find_canonical = false
-        general.known_twin_free = twin_free
-        _clear_recorded!(general)
-        if root_ready
-            @inbounds for level in 1:(n + 1)
-                general.order_factors[level] = 1
-            end
-            @inbounds for vertex in 1:n
-                general.orbit_parent[vertex] = vertex
-            end
-        end
-        try
-            _canonicalize_directed_queue!(
-                buffer,
-                kernel,
-                queue.rows,
-                sparse,
-                g.colors;
-                compute_inverse=false,
-                root_ready=root_ready,
-            )
-        finally
-            general.recording = false
-            general.find_canonical = true
-            general.known_twin_free = false
-        end
-        ws.res_order = _aut_from_general!(ws.aut, general, n, n)
-        return nothing
+        return _solve_connected_simple_uniform!(ws, frame, depth, Val(D), true, false)
     end
     _bundle_load_graph!(ws.bundles, g, n)
-    total = _solve_bundles!(ws, Val(D), n; record=true, find_canonical=false)
+    total = _solve_bundles!(ws, D, n; record=true, find_canonical=false)
     ws.res_order = _aut_from_general!(ws.aut, ws.kernels[1].general, n, total)
     return nothing
 end
@@ -2420,179 +2545,6 @@ function _canonicalize_with_group_twocore!(
     return nothing
 end
 
-@inline function _run_packed_with_group!(
-    ws::CanonicalizationWorkspace,
-    p::PackedRefinementScratch{N,W,I},
-    g::ColoredMultigraph{D},
-    n::Int,
-    flags::UInt8,
-)::Nothing where {N,W,I<:Unsigned,D}
-    if !D && (g.num_edges == n - 1 || g.num_edges == n)
-        ss = ws.structural
-        struct_order = _try_canonicalize_structural_connected!(
-            ss, g, n; need_canon=true, save_aut=true
-        )
-        if struct_order >= 0
-            _aut_from_structural!(ws, n, struct_order)
-            _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
-            return nothing
-        end
-    end
-    general = ws.kernels[1].general
-    buffer = ws.buffers[1]
-    general.recording = true
-    general.find_canonical = true
-    general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
-    _clear_recorded!(general)
-    try
-        _canonicalize_directed_packed!(buffer, general, p, n, g.colors)
-    finally
-        general.recording = false
-        general.find_canonical = true
-        general.known_twin_free = false
-    end
-    order = _aut_from_general!(ws.aut, general, n, n)
-    _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
-    return nothing
-end
-
-function _canonicalize_with_group_connected_simple_uniform!(
-    ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
-)::Nothing where {D}
-    g = _frame_graph(frame, Val(D))
-    n = frame.n
-    flags = frame.flags
-    ss = ws.structural
-    struct_order = _try_canonicalize_structural_connected!(
-        ss, g, n; need_canon=true, save_aut=true
-    )
-    if struct_order >= 0
-        _aut_from_structural!(ws, n, struct_order)
-        _set_res!(ws, _SLOT_STRUCTURAL, struct_order, length(ws.aut.factors))
-        return nothing
-    end
-    if !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-        n_core = _try_peel_twocore!(ws.twocore, g, n)
-        if n_core > 0
-            frame.aux = n_core
-            return _canonicalize_with_group_twocore!(ws, frame, depth)
-        end
-    end
-    _reserve!(ws, n)
-    kernel, buffer = ws.kernels[1], ws.buffers[1]
-    general = kernel.general
-    queue = _ensure_queue!(kernel)
-    _directed_rows_from_multigraph!(queue.rows, queue.cursor, g)
-    root_ready = false
-    if !iszero(flags & _FLAG_ALLOW_STRIP) && n > 512
-        @inbounds for v in 1:n
-            general.colors[v] = g.colors[v]
-        end
-        _start_directed_workspace_search!(general, n)
-        _directed_workspace_initialize_colors!(general, n)
-        _directed_queue_refine!(general, queue, queue.rows, n, 1, 0, true, false)
-        n_R = _strip_count_nonsingletons(queue, n)
-        if iszero(n_R)
-            copyto!(buffer.canonical_to_old, 1, queue.lab, 1, n)
-            @inbounds for p in 1:n
-                buffer.old_to_canonical[queue.lab[p]] = p
-            end
-            buffer.automorphism_order = 1
-            buffer.num_vertices = n
-            _aut_reset!(ws.aut, n)
-            @inbounds for v in 1:n
-                ws.aut.orbits[v] = v
-            end
-            _set_res!(ws, _SLOT_BUFFER, 1, 0)
-            return nothing
-        end
-        n_S = n - n_R
-        if n_S > 0 && (n_R <= 512 || n_S >= max(32, n >> 2))
-            st = ws.strip
-            gR = _strip_extract_subgraph!(st, queue, g, n, n_R; save_canon=true)
-            subframe = _load_frame!(
-                ws, depth + 1, gR, n_R, flags & ~(_FLAG_TWIN_FREE | _FLAG_ALLOW_STRIP)
-            )
-            _canonicalize_with_group_dispatch!(ws, subframe, depth + 1, Val(D))
-            _strip_lift_canon!(
-                st,
-                n,
-                n_R,
-                view(_res_perm_vec(ws), 1:n_R),
-                ws.res_order,
-                view(ws.aut.factors, 1:length(ws.aut.factors)),
-            )
-            _strip_lift_aut!(st, ws.aut, n, n_R)
-            _set_res!(ws, _SLOT_STRIP, ws.res_order, length(ws.aut.factors))
-            return nothing
-        end
-        root_ready = true
-    end
-    sparse = DirectedSparseGCGraph(n, queue.rows)
-    general.recording = true
-    general.find_canonical = true
-    general.known_twin_free = !iszero(flags & _FLAG_TWIN_FREE)
-    _clear_recorded!(general)
-    if root_ready
-        @inbounds for level in 1:(n + 1)
-            general.order_factors[level] = 1
-        end
-        @inbounds for vertex in 1:n
-            general.orbit_parent[vertex] = vertex
-        end
-    end
-    try
-        _canonicalize_directed_queue!(
-            buffer, kernel, queue.rows, sparse, g.colors; root_ready=root_ready
-        )
-    finally
-        general.recording = false
-        general.find_canonical = true
-        general.known_twin_free = false
-    end
-    order = _aut_from_general!(ws.aut, general, n, n)
-    _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
-    return nothing
-end
-
-@noinline function _dispatch_packed_with_group!(
-    ws::CanonicalizationWorkspace,
-    frame::_GraphFrame,
-    p::PackedRefinementScratch{N,W,I},
-    ::Val{D},
-)::Int where {N,W,I<:Unsigned,D}
-    g = _frame_graph(frame, Val(D))
-    n = frame.n
-    flags = frame.flags
-    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-    status = _pb_load_multigraph!(p, g, n)
-    if status == 1
-        if N > 1 && !iszero(flags & _FLAG_ALLOW_TWINS) && iszero(flags & _FLAG_TWIN_FREE)
-            if _pb_has_twins!(ws.twins, p, g.colors, n, Val(D))
-                q = _detect_twins!(ws.twins, g, n)
-                if n - q >= max(16, n >> 4)
-                    frame.aux = q
-                    return _PACKED_TWINS
-                end
-            else
-                flags |= _FLAG_TWIN_FREE
-            end
-        end
-        if can_peel && _pb_has_deg1(p, n)
-            n_core = _try_peel_twocore!(ws.twocore, g, n)
-            if n_core > 0
-                frame.aux = n_core
-                return _PACKED_TWOCORE
-            end
-        end
-        _run_packed_with_group!(ws, p, g, n, flags)
-        return _PACKED_SOLVED
-    elseif status == 0
-        return _PACKED_DISCONNECTED
-    end
-    return _PACKED_UNHANDLED
-end
-
 function _canonicalize_with_group_no_twins!(
     ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
 )::Nothing where {D}
@@ -2606,13 +2558,13 @@ function _canonicalize_with_group_no_twins!(
         _reserve!(ws, n)
         kernel = ws.kernels[1]
         outcome = if n <= 64
-            _dispatch_packed_with_group!(ws, frame, _ensure_packed64!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed64!(kernel), D, true, true, true)
         elseif n <= 128
-            _dispatch_packed_with_group!(ws, frame, _ensure_packed128!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed128!(kernel), D, true, true, true)
         elseif n <= 256
-            _dispatch_packed_with_group!(ws, frame, _ensure_packed256!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed256!(kernel), D, true, true, true)
         else
-            _dispatch_packed_with_group!(ws, frame, _ensure_packed512!(kernel), Val(D))
+            _dispatch_packed!(ws, frame, _ensure_packed512!(kernel), D, true, true, true)
         end
         if outcome == _PACKED_SOLVED
             return nothing
@@ -2638,10 +2590,10 @@ function _canonicalize_with_group_no_twins!(
         return nothing
     end
     if _uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)
-        return _canonicalize_with_group_connected_simple_uniform!(ws, frame, depth, Val(D))
+        return _solve_connected_simple_uniform!(ws, frame, depth, Val(D), true, true)
     end
     _bundle_load_graph!(ws.bundles, g, n)
-    total = _solve_bundles!(ws, Val(D), n; record=true, find_canonical=true)
+    total = _solve_bundles!(ws, D, n; record=true, find_canonical=true)
     order = _aut_from_general!(ws.aut, ws.kernels[1].general, n, total)
     _set_res!(ws, _SLOT_BUFFER, order, length(ws.aut.factors))
     return nothing

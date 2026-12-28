@@ -175,7 +175,7 @@ function _canonicalize_directed_queue!(
         p128 = _ensure_packed128!(kernel)
         _pb_prepare_sparse!(p128, rows, n)
         _search_directed_partition_workspace!(
-            _DirectedPackedRefine(p128), workspace, graph, 1, true, 0
+            _DirectedPackedRefine(p128), workspace, _PackedGraphRef(n), 1, true, 0
         )
     elseif !root_ready &&
         129 <= n <= 256 &&
@@ -184,7 +184,7 @@ function _canonicalize_directed_queue!(
         p256 = _ensure_packed256!(kernel)
         _pb_prepare_sparse!(p256, rows, n)
         _search_directed_partition_workspace!(
-            _DirectedPackedRefine(p256), workspace, graph, 1, true, 0
+            _DirectedPackedRefine(p256), workspace, _PackedGraphRef(n), 1, true, 0
         )
     elseif !root_ready &&
         257 <= n <= 512 &&
@@ -193,7 +193,7 @@ function _canonicalize_directed_queue!(
         p512 = _ensure_packed512!(kernel)
         _pb_prepare_sparse!(p512, rows, n)
         _search_directed_partition_workspace!(
-            _DirectedPackedRefine(p512), workspace, graph, 1, true, 0
+            _DirectedPackedRefine(p512), workspace, _PackedGraphRef(n), 1, true, 0
         )
     else
         workspace.skip_root_refine = root_ready

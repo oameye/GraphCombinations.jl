@@ -1,7 +1,53 @@
 # --- Native multi-edge-color bundle compression and zero-alloc GraphBuilder CSR ---
 
+# In-place O(n log n) worst-case, zero-allocation heapsort for a slice `v[lo:hi]`.
+function _heapsort_range!(v::Vector{Int}, lo::Int, hi::Int)::Nothing
+    n = hi - lo + 1
+    n <= 1 && return nothing
+    base = lo - 1
+    @inbounds for start in (n >> 1):-1:1
+        root = start
+        val = v[base + root]
+        while true
+            child = root << 1
+            child > n && break
+            if child < n && v[base + child] < v[base + child + 1]
+                child += 1
+            end
+            if val < v[base + child]
+                v[base + root] = v[base + child]
+                root = child
+            else
+                break
+            end
+        end
+        v[base + root] = val
+    end
+    @inbounds for last in n:-1:2
+        val = v[base + last]
+        v[base + last] = v[base + 1]
+        root = 1
+        lim = last - 1
+        while true
+            child = root << 1
+            child > lim && break
+            if child < lim && v[base + child] < v[base + child + 1]
+                child += 1
+            end
+            if val < v[base + child]
+                v[base + root] = v[base + child]
+                root = child
+            else
+                break
+            end
+        end
+        v[base + root] = val
+    end
+    return nothing
+end
+
 # In-place O(n log n) worst-case, zero-allocation heapsort for permutation indices.
-function _heapsort!(v::Vector{Int}, n::Int, lt::F)::Nothing where {F}
+function _heapsort!(v::Vector{T}, n::Int, lt::F)::Nothing where {T,F}
     n <= 1 && return nothing
     @inbounds for start in (n >> 1):-1:1
         root = start
@@ -514,8 +560,8 @@ end
 # Tier 1: Direct McKay-Piperno `b = ceil(log2(L + 1))` bit-layering from `EdgeBundleScratch`
 # into `PackedRefinementScratch{N,W,I}` with 0 B warmed allocations and overflow-safe colors.
 function _pb_load_layered!(
-    p::PackedRefinementScratch{N,W,I}, eb::EdgeBundleScratch, ::Val{D}, n::Int, b::Int
-)::Nothing where {N,W,I<:Unsigned,D}
+    p::PackedRefinementScratch{N,W,I}, eb::EdgeBundleScratch, directed::Bool, n::Int, b::Int
+)::Nothing where {N,W,I<:Unsigned}
     N_layered = b * n
     out_rows = p.out_rows
     in_rows = p.in_rows
@@ -523,7 +569,7 @@ function _pb_load_layered!(
     @inbounds for x in 1:N_layered
         out_rows[x] = z
     end
-    if D
+    if directed
         @inbounds for x in 1:N_layered
             in_rows[x] = z
         end
@@ -546,7 +592,7 @@ function _pb_load_layered!(
                     u2_t = u2_0 & 63
                     _pb_or_word_bit!(out_v, u1, u2_w, u2_t, Val(N))
                     _pb_or_word_bit!(out_v, u2, u1_w, u1_t, Val(N))
-                    if D
+                    if directed
                         _pb_or_word_bit!(in_v, u1, u2_w, u2_t, Val(N))
                         _pb_or_word_bit!(in_v, u2, u1_w, u1_t, Val(N))
                     end
@@ -572,7 +618,7 @@ function _pb_load_layered!(
             jv0 = jv - 1
             _pb_or_word_bit!(out_v, ju, jv0 >> 6, jv0 & 63, Val(N))
             ju0 = ju - 1
-            if !D
+            if !directed
                 _pb_or_word_bit!(out_v, jv, ju0 >> 6, ju0 & 63, Val(N))
             else
                 _pb_or_word_bit!(in_v, jv, ju0 >> 6, ju0 & 63, Val(N))
@@ -585,11 +631,11 @@ function _pb_load_layered!(
     @inbounds for x in 1:N_layered
         d = _pb_popcnt(out_rows[x])
         d > max_deg && (max_deg = d)
-        if D && sym && out_rows[x] != in_rows[x]
+        if directed && sym && out_rows[x] != in_rows[x]
             sym = false
         end
     end
-    p.symmetric = !D || sym
+    p.symmetric = !directed || sym
     p.max_out_degree = max_deg
     p.n = N_layered
 
@@ -611,15 +657,19 @@ end
 
 # Tier 2: Loads `DirectedSparseRows` directly from `EdgeBundleScratch` with zero vertex blowup.
 function _directed_rows_from_bundles!(
-    rows::DirectedSparseRows, cursor::Vector{Int}, eb::EdgeBundleScratch, ::Val{D}, n::Int
-)::Nothing where {D}
+    rows::DirectedSparseRows,
+    cursor::Vector{Int},
+    eb::EdgeBundleScratch,
+    directed::Bool,
+    n::Int,
+)::Nothing
     rows.num_vertices = n
     ne = eb.num_edges
     L = eb.num_bundles
     esrc = eb.edge_src
     edst = eb.edge_dst
     eid = eb.edge_id
-    if !D
+    if !directed
         out_offsets = rows.out_offsets
         @inbounds for v in 1:(n + 1)
             out_offsets[v] = 0
