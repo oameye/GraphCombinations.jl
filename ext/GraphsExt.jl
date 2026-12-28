@@ -14,12 +14,16 @@ function GC.ColoredGraph(
 )
     Graphs.is_directed(g) &&
         throw(ArgumentError("A directed Graphs.jl graph cannot become a ColoredGraph."))
+    length(colors) == Int(Graphs.nv(g)) ||
+        throw(ArgumentError("There must be one color per vertex."))
     return GC.ColoredGraph(colors, graph_edges(g))
 end
 
 function GC.ColoredDiGraph(
     g::Graphs.AbstractGraph, colors::AbstractVector{<:Integer}=ones(Int, Graphs.nv(g))
 )
+    length(colors) == Int(Graphs.nv(g)) ||
+        throw(ArgumentError("There must be one color per vertex."))
     edges = graph_edges(g)
     Graphs.is_directed(g) || append!(edges, [v => u for (u, v) in edges if u != v])
     return GC.ColoredDiGraph(colors, edges)

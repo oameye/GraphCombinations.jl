@@ -134,6 +134,9 @@ end
     @test length(generate_graphs(p; connectivity=Connected)) == 1
     results, statistics = GC.generation_statistics(p; connectivity=AnyConnectivity)
     @test length(results) == 2 && statistics.transitions > 0
+    results_default, stats_default = GC.generation_statistics(p)
+    @test length(results_default) == 1 && stats_default.transitions > 0
+    @test_throws MethodError GC.generation_statistics(p, Connected)
     @test source_ports(p) == reshape([1, 1], 2, 1) &&
         target_ports(p) == reshape([1, 1], 2, 1)
     @test_throws ArgumentError ColoredDiGraph(p, [GC.ColoredPortEdge(1, 1, 1, 1)])
@@ -252,6 +255,12 @@ end
     @test_throws MethodError foreach_graph(_ -> nothing, p_d, c_noloop; min_girth=3)
     @test_throws MethodError generate_graphs(ds_disc; constraints=c_noloop)
     @test_throws MethodError generate_graphs(ds_disc, Connected)
+    @test_throws ArgumentError generate_graphs(
+        ds_disc; connectivity=AnyConnectivity, min_edge_connectivity=2
+    )
+    @test_throws ArgumentError generate_graphs(
+        p_d; connectivity=AnyConnectivity, min_edge_connectivity=2
+    )
 
     # Custom AbstractTransport validates boundary_vertices even without extra constraints.
     p_sym = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))

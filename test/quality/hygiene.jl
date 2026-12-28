@@ -223,15 +223,50 @@ end
     @test isempty(underscore_violations)
 end
 
+function is_gc_module_expr(ex)::Bool
+    return ex === :GraphCombinations || (
+        ex isa Expr &&
+        ex.head == :. &&
+        !isempty(ex.args) &&
+        ex.args[end] === :GraphCombinations
+    )
+end
+
+function collect_gc_aliases!(aliases::Set{Symbol}, ex)::Nothing
+    ex isa Expr || return nothing
+    if ex.head == :as && length(ex.args) == 2
+        if is_gc_module_expr(ex.args[1]) && ex.args[2] isa Symbol
+            push!(aliases, ex.args[2]::Symbol)
+        end
+    elseif ex.head == :(=) && length(ex.args) == 2
+        lhs, rhs = ex.args[1], ex.args[2]
+        if lhs isa Symbol && (is_gc_module_expr(rhs) || (rhs isa Symbol && rhs in aliases))
+            push!(aliases, lhs)
+        end
+    end
+    for arg in ex.args
+        collect_gc_aliases!(aliases, arg)
+    end
+    return nothing
+end
+
+function is_getfield_or_getproperty(fn)::Bool
+    if fn === :getfield || fn === :getproperty
+        return true
+    elseif fn isa Expr && fn.head == :. && length(fn.args) == 2
+        rhs = fn.args[2]
+        return rhs == QuoteNode(:getfield) || rhs == QuoteNode(:getproperty)
+    end
+    return false
+end
+
 function check_ext_public_boundary!(
-    violations::Vector{String}, relpath::String, ex
+    violations::Vector{String}, relpath::String, ex, aliases::Set{Symbol}
 )::Nothing
     ex isa Expr || return nothing
     if ex.head == :. && length(ex.args) == 2
         lhs, rhs = ex.args[1], ex.args[2]
-        if (lhs === :GC || lhs === :GraphCombinations) &&
-            rhs isa QuoteNode &&
-            rhs.value isa Symbol
+        if lhs isa Symbol && lhs in aliases && rhs isa QuoteNode && rhs.value isa Symbol
             sym = rhs.value::Symbol
             if !(
                 Base.isexported(GraphCombinations, sym) ||
@@ -240,12 +275,36 @@ function check_ext_public_boundary!(
                 push!(violations, "$relpath: non-public reference `$(lhs).$(sym)`")
             end
         end
+    elseif ex.head == :call &&
+        length(ex.args) >= 3 &&
+        is_getfield_or_getproperty(ex.args[1])
+        target = ex.args[2]
+        field = ex.args[3]
+        if target isa Symbol && target in aliases
+            if field isa QuoteNode && field.value isa Symbol
+                sym = field.value::Symbol
+                if !(
+                    Base.isexported(GraphCombinations, sym) ||
+                    Base.ispublic(GraphCombinations, sym)
+                )
+                    push!(
+                        violations,
+                        "$relpath: non-public reflective access `$(ex.args[1])($(target), :$(sym))`",
+                    )
+                end
+            else
+                push!(
+                    violations,
+                    "$relpath: dynamic reflective access `$(ex.args[1])($(target), $(field))`",
+                )
+            end
+        end
     elseif ex.head == :(:) && length(ex.args) >= 2
         mod_expr = ex.args[1]
         if mod_expr isa Expr &&
             mod_expr.head == :. &&
-            length(mod_expr.args) == 1 &&
-            mod_expr.args[1] === :GraphCombinations
+            !isempty(mod_expr.args) &&
+            mod_expr.args[end] === :GraphCombinations
             for item in ex.args[2:end]
                 sym = if item isa Expr && item.head == :. && length(item.args) == 1
                     item.args[1]
@@ -272,7 +331,7 @@ function check_ext_public_boundary!(
         end
     end
     for arg in ex.args
-        check_ext_public_boundary!(violations, relpath, arg)
+        check_ext_public_boundary!(violations, relpath, arg, aliases)
     end
     return nothing
 end
@@ -285,7 +344,13 @@ end
         rel = relpath(path, REPO_ROOT)
         src = read(path, String)
         ast = Meta.parseall(src; filename=rel)
-        check_ext_public_boundary!(ext_violations, rel, ast)
+        aliases = Set{Symbol}([:GraphCombinations])
+        prev_len = 0
+        while length(aliases) != prev_len
+            prev_len = length(aliases)
+            collect_gc_aliases!(aliases, ast)
+        end
+        check_ext_public_boundary!(ext_violations, rel, ast, aliases)
     end
     if !isempty(ext_violations)
         @error "Found non-public GraphCombinations references in ext/" violations =

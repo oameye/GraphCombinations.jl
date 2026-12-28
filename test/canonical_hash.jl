@@ -51,6 +51,8 @@ using GraphCombinations
         @test out == out_orig
         @test !isomorphism!(out, ws, d, g)
         @test out == out_orig
+        @test_throws MethodError isomorphism!(ws, g, d)
+        @test_throws MethodError isomorphism!(ws, g, g)
 
         # Warmed zero-allocation checks for mixed directedness.
         if iszero(Base.JLOptions().code_coverage)

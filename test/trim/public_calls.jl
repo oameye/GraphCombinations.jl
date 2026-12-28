@@ -73,6 +73,34 @@ let gu = first(undirected),
     isomorphism!(out_mix, ws, gu, gd), isomorphism!(out_mix, ws, gd, gu)
 end
 
+# Direct public simple adjacency-list extension hooks
+let adj_u = [[2, 3], [1, 3], [1, 2]],
+    adj_d = [[2], [3], [1]],
+    cols3 = [1, 2, 1],
+    out3 = Vector{Int}(undef, 3)
+
+    GC.run_simple_adjacency_list!(canonicalize!, ws, adj_u, 3, 3, Val(false))
+    GC.run_simple_adjacency_list!(canonicalize!, ws, adj_u, 3, 3, cols3, Val(false))
+    GC.run_simple_adjacency_list!(canonicalize!, ws, adj_d, 3, 3, Val(true))
+    GC.run_simple_adjacency_list!(canonicalize!, ws, adj_d, 3, 3, cols3, Val(true))
+
+    GC.run_pair_simple_adjacency_list!(
+        is_isomorphic!, ws, adj_u, 3, 3, adj_u, 3, 3, Val(false)
+    )
+    GC.run_pair_simple_adjacency_list!(
+        is_isomorphic!, ws, adj_u, 3, 3, cols3, adj_u, 3, 3, cols3, Val(false)
+    )
+    GC.run_pair_simple_adjacency_list!(
+        is_isomorphic!, ws, adj_d, 3, 3, adj_d, 3, 3, Val(true)
+    )
+    GC.run_pair_simple_adjacency_list!(
+        is_isomorphic!, ws, adj_d, 3, 3, cols3, adj_d, 3, 3, cols3, Val(true)
+    )
+    GC.run_pair_simple_adjacency_list!(
+        (w, a, b) -> isomorphism!(out3, w, a, b), ws, adj_u, 3, 3, adj_u, 3, 3, Val(false)
+    )
+end
+
 for G in (ColoredGraph, ColoredDiGraph)
     b = GraphBuilder{G}()
     push_vertex!(b), push_vertex!(b, 2)
@@ -221,6 +249,7 @@ rand(rng_trim, B_aut, 3)
 buf_trim = Vector{Int}(undef, 6)
 Random.rand!(rng_trim, buf_trim, B_aut)
 Random.rand!(buf_trim, B_aut)
+GC.sample_permutation!(buf_trim, B_aut, k -> Random.rand(rng_trim, 1:k))
 project_invariant(G_aut, Float64[1, 2, 3, 4, 5, 6])
 project_invariant(B_aut, ComplexF64[1 + 0im, 2, 3, 4, 5, 6])
 project_invariant(G_aut, reshape(Float64.(1:36), 6, 6))
@@ -231,12 +260,14 @@ B_riem = bsgs(
 )
 B_unk = bsgs(4, [[2, 1, 3, 4], [1, 2, 4, 3]]; signs=[-1, -1])
 D_sym = PairSymmetry([(1, 2), (3, 4)])
+D_sym_explicit = PairSymmetry([(1, 2)], SymmetricPair)
 D_asym = PairSymmetry([(1, 2)], AntisymmetricPair)
 D_dir = PairSymmetry([(1, 2), (3, 4)], [1, 1], [OrientedPair])
 D_empty = PairSymmetry()
 show(devnull, D_sym)
 double_coset_canonicalize(B_riem, D_sym, [1, 3, 2, 4])
 double_coset_canonicalize(B_riem, D_empty, [2, 1, 3, 4])
+double_coset_canonicalize(B_unk, D_sym_explicit, [1, 2, 3, 4])
 double_coset_canonicalize(B_unk, D_asym, [1, 2, 3, 4])
 double_coset_canonicalize(B_unk, D_dir, [1, 3, 2, 4])
 # --- Graph constraints and edge-connectivity predicates ---

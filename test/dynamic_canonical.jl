@@ -280,15 +280,23 @@ end
     )
         st = DynamicCanonicalState(g)
         G_before = automorphism_group(st)
+        order_before = group_order(G_before)
+        orbits_before = copy(orbits(G_before))
+        gens_before = [copy(p) for p in generators(G_before)]
         B_before = bsgs(G_before)
 
-        # Single edge addition.
+        # Single edge addition; detached G_before must survive subsequent edits + automorphism_group!(st).
         insert_edge!(st, edit_u, edit_v)
         g_after = current_graph(st)
         surv = surviving_automorphisms(st)
         for p in surv
             @test relabel(g_after, p) == g_after
         end
+        G_after_view = automorphism_group!(st)
+        @test group_order(G_after_view) == group_order(automorphism_group(g_after))
+        @test group_order(G_before) == order_before
+        @test orbits(G_before) == orbits_before
+        @test generators(G_before) == gens_before
 
         # Verify Single-Edge Stabilizer Invariance Theorem: Aut(G) ∩ Aut(G') == Aut(G)_e == Aut(G')_e.
         B_after = bsgs(automorphism_group(g_after))
@@ -588,7 +596,7 @@ end
     end
     @test length(mixed_cache) == length(mixed_ref)
 
-    # Directed CanonicalCache workload.
+    # Directed CanonicalCache workload (including relabeled isomorphic queries).
     dcache = CanonicalCache{true,Float64}()
     dref = Dict{ColoredDiGraph,Float64}()
     for i in 1:100
@@ -596,9 +604,42 @@ end
         vc = get!(() -> Float64(i), dcache, g)
         vr = get!(() -> Float64(i), dref, canonical_form(g))
         @test vc == vr
+        for _ in 1:3
+            p = Random.randperm(rng, num_vertices(g))
+            g_iso = relabel(g, p)
+            @test haskey(dcache, g_iso)
+            @test dcache[g_iso] == vr
+        end
     end
     @test length(dcache) == length(dref)
     @test cache_stats(dcache).wl1_shortcuts > 90
+
+    # Directed 1-WL-colliding promoted bucket lookup (exercises directed canonical_matches_graph).
+    rook_d = ColoredDiGraph(
+        ones(Int, 16),
+        vcat(
+            [(e.src => e.dst) for e in edge_entries(_dyn_rook4())],
+            [(e.dst => e.src) for e in edge_entries(_dyn_rook4())],
+        ),
+    )
+    shrik_d = ColoredDiGraph(
+        ones(Int, 16),
+        vcat(
+            [(e.src => e.dst) for e in edge_entries(_dyn_shrikhande())],
+            [(e.dst => e.src) for e in edge_entries(_dyn_shrikhande())],
+        ),
+    )
+    dcache_prom = CanonicalCache{true,Int}()
+    dcache_prom[rook_d] = 101
+    dcache_prom[shrik_d] = 202
+    for (g_d, val) in ((rook_d, 101), (shrik_d, 202))
+        for _ in 1:4
+            g_rel = relabel(g_d, Random.randperm(rng, 16))
+            @test haskey(dcache_prom, g_rel)
+            @test dcache_prom[g_rel] == val
+        end
+    end
+    @test cache_stats(dcache_prom).full_canon_calls >= 2
 end
 
 @testset "DynamicEdit 64-bit Int vertex and edge colors" begin

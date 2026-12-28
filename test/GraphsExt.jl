@@ -129,8 +129,17 @@ end
     end
     @test canonical_form(Graphs.SimpleGraph(0)) == Graphs.SimpleGraph(0)
     @test canonical_form(Graphs.SimpleDiGraph(1)) == Graphs.SimpleDiGraph(1)
+    @test_throws ArgumentError ColoredGraph(pet, [1, 2])
+    @test_throws ArgumentError ColoredDiGraph(pet, [1, 2])
+    @test_throws ArgumentError ColoredDiGraph(dg10, [1, 2])
     @test_throws ArgumentError canonicalize(pet, [1, 2])
     @test_throws ArgumentError is_isomorphic(pet, [1, 2], pet, ones(Int, 10))
+    let ws_err = CanonicalizationWorkspace(), cols10 = ones(Int, 10)
+        @test_throws MethodError isomorphism!(ws_err, pet, pet)
+        @test_throws MethodError isomorphism!(ws_err, pet, cols10, pet, cols10)
+        @test_throws MethodError isomorphism!(ws_err, dg10, dg10)
+        @test_throws MethodError isomorphism!(ws_err, dg10, cols10, dg10, cols10)
+    end
 
     # Mixed-directedness SimpleGraph vs SimpleDiGraph returns false / (false, Int[]) with 0 B warmed.
     ws_mix = CanonicalizationWorkspace()
@@ -359,8 +368,26 @@ Graphs.is_directed(::Type{DummySimpleDiGraph}) = true
         @test ok && _relabel_simple(raw, q) == raw_perm
         ok_c, q_c = isomorphism(g, cols, h, cols_perm)
         @test ok_c && _relabel_simple(raw, q_c) == raw_perm && cols[q_c] == cols_perm
+
+        # Wrong-length colors throw ArgumentError on conversions and custom fallbacks.
+        bad_cols = [1, 2]
+        if !Graphs.is_directed(g)
+            @test_throws ArgumentError ColoredGraph(g, bad_cols)
+        end
+        @test_throws ArgumentError ColoredDiGraph(g, bad_cols)
+        @test_throws ArgumentError canonicalize(g, bad_cols)
+        @test_throws ArgumentError canonical_hash128(g, bad_cols)
+        @test_throws ArgumentError automorphism_group(g, bad_cols)
+        @test_throws ArgumentError canonicalize_with_group(g, bad_cols)
+        @test_throws ArgumentError is_isomorphic(g, bad_cols, h, cols_perm)
+        @test_throws ArgumentError is_isomorphic(g, cols, h, bad_cols)
+        @test_throws ArgumentError isomorphism(g, bad_cols, h, cols_perm)
+        @test_throws ArgumentError isomorphism(g, cols, h, bad_cols)
     end
 
     @test !is_isomorphic(DummySimpleGraph(sg), DummySimpleDiGraph(dg))
     @test isomorphism(DummySimpleGraph(sg), DummySimpleDiGraph(dg)) == (false, Int[])
+    @test !is_isomorphic(DummySimpleGraph(sg), cols, DummySimpleDiGraph(dg), cols)
+    @test isomorphism(DummySimpleGraph(sg), cols, DummySimpleDiGraph(dg), cols) ==
+        (false, Int[])
 end

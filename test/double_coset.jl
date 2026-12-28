@@ -328,7 +328,9 @@ end
     # Each labeled matching pairs source i -> target sigma(i) with Wick sign = parity(sigma).
     # Swapping two vertices (source_i <-> source_j AND target_i <-> target_j) is an EVEN
     # permutation of all 6 fermionic operators (sign +1), while renaming directed edges is
-    # PairSymmetry([(1,2), (3,4), (5,6)]; symmetric=false).
+    # PairSymmetry([(1, 2), (3, 4), (5, 6)], OrientedPair).
+    @test_throws MethodError PairSymmetry([(1, 2)]; symmetric=true)
+    @test_throws MethodError PairSymmetry([(1, 2)]; antisymmetric=true)
     p3 = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
     ms_results = generate_graphs(
         p3; connectivity=AnyConnectivity, transport=GC.MatchingSigns(p3)

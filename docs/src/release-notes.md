@@ -77,20 +77,25 @@
   `(false, Int[])` on mismatch, while `isomorphism!(out, ws, g, h)` is the single `0 B`
   workspace-reusing form (allocating 3-arg/5-arg `isomorphism!` methods removed);
   `generate_graphs` and `foreach_graph` use disjoint keyword-only vs positional
-  `GraphConstraints` forms (`connectivity` and `transport` are keywords, `AbstractDegreeProblem`
-  unifies `DegreeSequence` and `DegreeHistogram`, `GraphConstraints` forbids contradictory
-  `min_edge_connectivity >= 1` with `AnyConnectivity`, and `generation_statistics` takes
-  `connectivity` and `transport` as keywords); `PairSymmetry` uses the `PairFlip` enum
+  `GraphConstraints` forms (removing the `constraints=` keyword, moving `connectivity` and
+  `transport` to keywords, adding `GraphConstraints(connectivity; kwargs...)`, unifying
+  `DegreeSequence` and `DegreeHistogram` under `AbstractDegreeProblem`, forbidding contradictory
+  `min_edge_connectivity >= 1` with `AnyConnectivity`, and taking `connectivity` and `transport`
+  as keywords in `generation_statistics`); `PairSymmetry` uses the `PairFlip` enum
   (`SymmetricPair`, `AntisymmetricPair`, `OrientedPair`); `cache_stats` returns a concrete
   `CacheStats` struct; `DynamicCanonicalState` exposes full symmetric `!` vs detached non-`!`
   methods (`canonicalize`, `canonicalize!`, `automorphism_group`, `automorphism_group!`,
   `canonicalize_with_group`, `canonicalize_with_group!`, with detached `vertex_colors(st)`);
-  `PermutationBSGS` and `AutomorphismGroup` expose `group_degree`, `has_character`, and
-  `is_vanishing` alongside `generators`, `sparse_generators`, `num_generators`, `generator`,
-  and `vertex_orbits`; `GeneratedGraph.port_edges` is always a concrete
-  `Vector{ColoredPortEdge}`; `shard` defaults to `(0, 1)`; `GraphsExt` adds `AbstractGraph`
-  fallbacks on non-`!` verbs; and all package extensions (`ext/*.jl`) use only exported or
-  `public` symbols (enforced by `test/quality/hygiene.jl`).
+  `group_degree` is exposed on both `AutomorphismGroup` and `PermutationBSGS`, while
+  `PermutationBSGS` also exposes `has_character` and `is_vanishing` alongside `generators`,
+  `sparse_generators`, `num_generators`, `generator`, and `vertex_orbits`;
+  `GeneratedGraph.port_edges` is always a concrete `Vector{ColoredPortEdge}`; `shard` defaults
+  to `(0, 1)`; `GraphsExt` specializes `canonical_form` for `SimpleGraph` / `SimpleDiGraph`
+  while providing `Graphs.AbstractGraph` fallbacks on the other non-`!` verbs; newly `public`
+  sentinels (`NoKnownOrder`, `NoSigns`) and extension hooks (`run_simple_adjacency_list!`,
+  `run_pair_simple_adjacency_list!`, `sample_permutation!`) seal the extension boundary so all
+  package extensions (`ext/*.jl`) use only exported or `public` symbols (enforced by
+  `test/quality/hygiene.jl`).
 - **Canonical-safe sparse preprocessing and dynamic component recursion (#321):** added
   allocation-free iterative 2-core degree-1 tree appendage peeling (via exact AHU subtree
   signatures), root 1-WL singleton-cell stripping, and recursive dynamic component

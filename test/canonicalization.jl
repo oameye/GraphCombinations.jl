@@ -1083,7 +1083,12 @@ end
 
     # Relabeling invariance and witness correctness on Rook(4) and Shrikhande.
     ws = CanonicalizationWorkspace()
-    out16 = Vector{Int}(undef, 16)
+    out16 = collect(101:116)
+    out16_orig = copy(out16)
+    @test !isomorphism!(out16, ws, rook4, shrikhande)
+    @test out16 == out16_orig
+    @test_throws MethodError isomorphism!(ws, rook4, shrikhande)
+    @test_throws MethodError isomorphism!(ws, rook4, rook4)
     for g in (rook4, shrikhande)
         h_ref = canonical_hash128(g)
         for _ in 1:5
