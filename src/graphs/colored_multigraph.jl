@@ -297,10 +297,29 @@ Return the number of edges from `u` to `v` in the graph `g`, of one edge color o
 In a [`ColoredGraph`](@ref) the order of `u` and `v` does not matter.
 """
 function multiplicity(g::ColoredMultigraph, u::Integer, v::Integer)::Int
+    n = num_vertices(g)
     src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
+    1 <= src <= n || throw(BoundsError(1:n, src))
+    1 <= dst <= n || throw(BoundsError(1:n, dst))
+    lo = @inbounds g.offsets[src]
+    hi = @inbounds g.offsets[src + 1] - 1
+    lo > hi && return 0
+    targets = g.targets
+    l = lo
+    r = hi + 1
+    @inbounds while l < r
+        mid = (l + r) >>> 1
+        if targets[mid] < dst
+            l = mid + 1
+        else
+            r = mid
+        end
+    end
     total = 0
-    for index in g.offsets[src]:(g.offsets[src + 1] - 1)
-        g.targets[index] == dst && (total += g.multiplicities[index])
+    mults = g.multiplicities
+    @inbounds while l <= hi && targets[l] == dst
+        total += mults[l]
+        l += 1
     end
     return total
 end
@@ -308,7 +327,10 @@ end
 function multiplicity(
     g::ColoredMultigraph, u::Integer, v::Integer, edge_color::Integer
 )::Int
+    n = num_vertices(g)
     src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
+    1 <= src <= n || throw(BoundsError(1:n, src))
+    1 <= dst <= n || throw(BoundsError(1:n, dst))
     idx = find_edge_entry_index(g, src, dst, Int(edge_color))
     return iszero(idx) ? 0 : @inbounds(g.multiplicities[idx])
 end

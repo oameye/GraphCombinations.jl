@@ -1,12 +1,5 @@
 # --- Search engine hooks for DirectedQueueRefine ---
 
-struct DirectedQueueRefine
-    scratch::DirectedQueueRefinementScratch
-    rows::DirectedSparseRows
-end
-
-directed_node_codes(::DirectedQueueRefine)::Bool = true
-@inline directed_supports_walks(::DirectedQueueRefine)::Bool = true
 @inline directed_has_decoupled_components(refine::DirectedQueueRefine)::Bool =
     refine.scratch.comp_count[] >= 2
 
@@ -111,25 +104,13 @@ end
     ::Int,
     reference::Vector{Int},
 )::Bool where {G}
-    return directed_sparse_automorphism(refine, workspace, graph, 0, reference)
+    return directed_sparse_automorphism(refine, workspace, graph, reference)
 end
 
 @inline function directed_leaf_inverse!(
-    refine::DirectedQueueRefine, workspace::DirectedCanonicalizationWorkspace, n::Int, ::Int
+    refine::DirectedQueueRefine, workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Nothing
     iszero(n) || copyto!(workspace.inverse_mapping, 1, refine.scratch.lab, 1, n)
-    return nothing
-end
-
-@inline function directed_prepare_child!(
-    ::DirectedQueueRefine,
-    ::DirectedCanonicalizationWorkspace,
-    ::Int,
-    ::Int,
-    ::Int,
-    ::Int,
-    ::Int,
-)
     return nothing
 end
 
@@ -220,9 +201,7 @@ function directed_target_members!(
     return count
 end
 
-function directed_node_code(
-    refine::DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
-)::Int where {G}
+function directed_node_code(refine::DirectedQueueRefine)::Int
     return refine.scratch.code[]
 end
 
@@ -233,44 +212,6 @@ end
         workspace, refine.scratch, refine.rows, graph.num_vertices, depth, singleton_color
     )
     return nothing
-end
-
-@inline function directed_bit(bits::Vector{UInt64}, row::Int, words::Int, vertex::Int)::Bool
-    @inbounds return !iszero(
-        bits[(row - 1) * words + ((vertex - 1) >> 6) + 1] &
-        (UInt64(1) << ((vertex - 1) & 63)),
-    )
-end
-
-# Exact twins on a graph with neighbor bits: outside `left` and `right` their rows of bits
-# agree, and the four entries between them match under the swap.
-function directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::Bool
-    ensure_row_bits!(rows)
-    words = rows.words
-    directed_bit(rows.out_bits, left, words, left) ==
-    directed_bit(rows.out_bits, right, words, right) || return false
-    directed_bit(rows.out_bits, left, words, right) ==
-    directed_bit(rows.out_bits, right, words, left) || return false
-    left_word = ((left - 1) >> 6) + 1
-    right_word = ((right - 1) >> 6) + 1
-    left_bit = UInt64(1) << ((left - 1) & 63)
-    right_bit = UInt64(1) << ((right - 1) & 63)
-    left_offset = (left - 1) * words
-    right_offset = (right - 1) * words
-    symmetric = rows.symmetric
-    @inbounds for word in 1:words
-        mask = ~(
-            (word == left_word ? left_bit : UInt64(0)) |
-            (word == right_word ? right_bit : UInt64(0))
-        )
-        rows.out_bits[left_offset + word] & mask ==
-        rows.out_bits[right_offset + word] & mask || return false
-        symmetric ||
-            rows.in_bits[left_offset + word] & mask ==
-            rows.in_bits[right_offset + word] & mask ||
-            return false
-    end
-    return true
 end
 
 # Whether the map from the current leaf (`scratch.lab`) to `reference` is an automorphism,
@@ -362,9 +303,7 @@ function directed_bit_automorphism(
     return true
 end
 
-@inline function directed_target(
-    refine::DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
-)::Int where {G}
+@inline function directed_target(refine::DirectedQueueRefine)::Int
     return refine.scratch.target[]
 end
 
@@ -374,7 +313,6 @@ function directed_sparse_automorphism(
     refine::DirectedQueueRefine,
     ::DirectedCanonicalizationWorkspace,
     graph::G,
-    ::Int,
     reference::Vector{Int},
 )::Bool where {G}
     scratch = refine.scratch
@@ -475,10 +413,9 @@ function directed_leaf_compare(
     refine::DirectedQueueRefine,
     workspace::DirectedCanonicalizationWorkspace,
     graph::G,
-    depth::Int,
     reference::Vector{Int},
 )::Int where {G}
-    directed_sparse_automorphism(refine, workspace, graph, depth, reference) && return 0
+    directed_sparse_automorphism(refine, workspace, graph, reference) && return 0
     scratch = refine.scratch
     rows = refine.rows
     n = graph.num_vertices
@@ -558,62 +495,4 @@ function directed_leaf_hash(
         h = (h ⊻ s ⊻ (x << 1)) * 0x100000001b3
     end
     return iszero(h) ? UInt64(1) : h
-end
-
-function directed_twins(
-    refine::DirectedQueueRefine, graph::G, left::Int, right::Int
-)::Bool where {G}
-    rows = refine.rows
-    rows.bits && return directed_bit_twins(rows, left, right)
-    row = refine.scratch.row_current
-    left_out = rows.out_offsets[left]:(rows.out_offsets[left + 1] - 1)
-    right_out = rows.out_offsets[right]:(rows.out_offsets[right + 1] - 1)
-    length(left_out) == length(right_out) || return false
-    simple = rows.simple
-    @inbounds for edge in right_out
-        row[rows.out_targets[edge]] = simple ? 1 : rows.out_weights[edge]
-    end
-    twins = true
-    @inbounds for edge in left_out
-        target = rows.out_targets[edge]
-        swapped = if target == left
-            right
-        elseif target == right
-            left
-        else
-            target
-        end
-        if row[swapped] != (simple ? 1 : rows.out_weights[edge])
-            twins = false
-            break
-        end
-    end
-    @inbounds for edge in right_out
-        row[rows.out_targets[edge]] = 0
-    end
-    twins || return false
-    rows.symmetric && return true
-    # Columns from the other vertices: the weights into `left` and into `right` agree.
-    left_in = rows.in_offsets[left]:(rows.in_offsets[left + 1] - 1)
-    right_in = rows.in_offsets[right]:(rows.in_offsets[right + 1] - 1)
-    outside = 0
-    @inbounds for edge in right_in
-        source = rows.in_sources[edge]
-        (source == left || source == right) && continue
-        row[source] = simple ? 1 : rows.in_weights[edge]
-        outside += 1
-    end
-    @inbounds for edge in left_in
-        source = rows.in_sources[edge]
-        (source == left || source == right) && continue
-        if row[source] != (simple ? 1 : rows.in_weights[edge])
-            twins = false
-            break
-        end
-        outside -= 1
-    end
-    @inbounds for edge in right_in
-        row[rows.in_sources[edge]] = 0
-    end
-    return twins && iszero(outside)
 end

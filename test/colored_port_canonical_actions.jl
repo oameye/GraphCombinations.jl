@@ -4,9 +4,8 @@ using GraphCombinations
 const GCPortActions = GraphCombinations
 
 @testset "compiled colored-port canonical actions" begin
-    problem = @inferred GCPortActions.PortMatchingProblem(
-        [9, 1, 1], [0 0; 1 2; 1 2], reshape([0, 3, 3], 3, 1), trues(2, 1), 1
-    )
+    pm = PortMatching([0 0; 1 2; 1 2], reshape([0, 3, 3], 3, 1), [1, 2, 2], trues(2, 1))
+    problem = pm.problem
     state = GCPortActions.PortMatchingState(
         [GCPortActions.ColoredPortEdge(1, 3, 1, 1)],
         [0 0; 1 2; 1 1],
@@ -19,24 +18,19 @@ const GCPortActions = GraphCombinations
     @test actions[1].mapping === automorphisms[1]
     @test actions[2].mapping === automorphisms[2]
 
-    raw_workspace = GCPortActions.PortCanonicalizationWorkspace(state)
-    action_workspace = GCPortActions.PortCanonicalizationWorkspace(state)
-    raw_key, raw_state, raw_mapping = @inferred GCPortActions.canonicalize_port_state(
-        state, automorphisms, raw_workspace
-    )
-    action_key, action_state, action_mapping = @inferred GCPortActions.canonicalize_port_state(
-        state, actions, action_workspace
+    workspace = GCPortActions.PortCanonicalizationWorkspace(state)
+    action_key, action_state, action_mapping, action_inverse = @inferred GCPortActions.canonicalize_port_state(
+        state, actions, workspace
     )
 
-    @test action_key == raw_key
-    @test action_state.edges == raw_state.edges
-    @test action_state.source_ports == raw_state.source_ports
-    @test action_state.target_ports == raw_state.target_ports
-    @test action_mapping == raw_mapping
-
-    for (mapping, action) in zip(automorphisms, actions)
-        raw_key = @inferred GCPortActions.mapped_port_key(state, mapping)
-        action_key = @inferred GCPortActions.mapped_port_key(state, action)
-        @test action_key == raw_key
-    end
+    keys = [@inferred GCPortActions.mapped_port_key(state, action) for action in actions]
+    @test (action_key.edges, action_key.source_ports, action_key.target_ports) ==
+        minimum(k -> (k.edges, k.source_ports, k.target_ports), keys)
+    @test action_state.edges == action_key.edges
+    @test vec(action_state.source_ports) == action_key.source_ports
+    @test vec(action_state.target_ports) == action_key.target_ports
+    @test action_inverse == invperm(action_mapping)
+    @test action_key == GCPortActions.mapped_port_key(
+        state, actions[findfirst(a -> a.mapping == action_mapping, actions)]
+    )
 end

@@ -405,22 +405,22 @@ function apply_bsgs_coset_left!(
 )::Int8
     base_pt = Int(@inbounds S.base[lvl])
     pt == base_pt && return Int8(1)
-    n = S.n
-    off = (lvl - 1) * n
-    cur = pt
-    @inbounds while cur != base_pt
-        step = Int(S.schreier_gen[off + cur])
-        if step > 0
-            sparse_perm_apply_left!(
-                out, tmp, S.gen_offsets, S.gen_domain, S.gen_images, step
-            )
-        else
-            sparse_perm_apply_left!(
-                out, tmp, S.inv_offsets, S.inv_domain, S.inv_images, -step
-            )
-        end
-        cur = Int(S.schreier_prev[off + cur])
-    end
+    off = (lvl - 1) * S.n
+    apply_coset_left!(
+        out,
+        tmp,
+        S.gen_offsets,
+        S.gen_domain,
+        S.gen_images,
+        S.inv_offsets,
+        S.inv_domain,
+        S.inv_images,
+        S.schreier_gen,
+        S.schreier_prev,
+        off,
+        base_pt,
+        pt,
+    )
     return S.has_character ? (@inbounds S.schreier_sign[off + pt]) : Int8(1)
 end
 

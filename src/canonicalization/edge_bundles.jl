@@ -51,15 +51,8 @@ end
     return splitmix64(h)
 end
 
-function signature_rehash!(t::SignatureTable)::Nothing
-    new_cap = max(2 * length(t.ht_slots), 64)
-    mask = UInt64(new_cap - 1)
-    resize!(t.ht_slots, new_cap)
-    resize!(t.ht_hashes, new_cap)
-    fill!(t.ht_slots, 0)
-    empty!(t.ht_used)
-    t.ht_mask = mask
-    t.ht_active = true
+function signature_populate_hash_table!(t::SignatureTable)::Nothing
+    mask = t.ht_mask
     offsets = t.offsets
     colors = t.colors
     mults = t.mults
@@ -81,6 +74,18 @@ function signature_rehash!(t::SignatureTable)::Nothing
     return nothing
 end
 
+function signature_rehash!(t::SignatureTable)::Nothing
+    new_cap = max(2 * length(t.ht_slots), 64)
+    resize!(t.ht_slots, new_cap)
+    resize!(t.ht_hashes, new_cap)
+    fill!(t.ht_slots, 0)
+    empty!(t.ht_used)
+    t.ht_mask = UInt64(new_cap - 1)
+    t.ht_active = true
+    signature_populate_hash_table!(t)
+    return nothing
+end
+
 function signature_activate_hash_table!(t::SignatureTable)::Nothing
     if isempty(t.ht_slots)
         resize!(t.ht_slots, 64)
@@ -89,25 +94,7 @@ function signature_activate_hash_table!(t::SignatureTable)::Nothing
         t.ht_mask = UInt64(63)
     end
     t.ht_active = true
-    mask = t.ht_mask
-    offsets = t.offsets
-    colors = t.colors
-    mults = t.mults
-    slots = t.ht_slots
-    hashes = t.ht_hashes
-    used = t.ht_used
-    @inbounds for id in 1:(t.count)
-        lo = offsets[id]
-        hi = offsets[id + 1] - 1
-        h = signature_hash(colors, mults, lo, hi)
-        slot = Int(h & mask) + 1
-        while !iszero(slots[slot])
-            slot = (slot & Int(mask)) + 1
-        end
-        slots[slot] = id
-        hashes[slot] = h
-        push!(used, slot)
-    end
+    signature_populate_hash_table!(t)
     return nothing
 end
 
@@ -276,7 +263,6 @@ mutable struct EdgeBundleScratch
     v_order::Vector{Int}
     eff_colors::Vector{Int}
     layered_colors::Vector{Int}
-    num_vertices::Int
     num_edges::Int
     num_bundles::Int
     num_vcolors::Int
@@ -294,7 +280,6 @@ function EdgeBundleScratch()
         Int[],
         Int[],
         Int[],
-        0,
         0,
         0,
         0,
@@ -362,67 +347,14 @@ function bundle_finalize!(eb::EdgeBundleScratch, n::Int)::Nothing
         end
         eb.num_vcolors = rank
     end
-    eb.num_vertices = n
     eb.num_edges = ne
     eb.num_bundles = L
     return nothing
 end
 
-function bundle_load_graph!(
-    eb::EdgeBundleScratch, g::ColoredMultigraph{D}, n::Int
-)::Nothing where {D}
-    signature_reset!(eb.edge_sigs)
-    signature_reset!(eb.loop_sigs)
-    empty!(eb.edge_src)
-    empty!(eb.edge_dst)
-    empty!(eb.edge_id)
-    resize!(eb.vcolors, n)
-    resize!(eb.v_loop, n)
-    gcolors = g.colors
-    offsets = g.offsets
-    targets = g.targets
-    ec = g.edge_colors
-    mults = g.multiplicities
-    vcolors = eb.vcolors
-    v_loop = eb.v_loop
-    esrc = eb.edge_src
-    edst = eb.edge_dst
-    eid = eb.edge_id
-    @inbounds for u in 1:n
-        vcolors[u] = gcolors[u]
-        v_loop[u] = 0
-        lo = offsets[u]
-        hi = offsets[u + 1] - 1
-        idx = lo
-        while idx <= hi
-            v = targets[idx]
-            run_hi = idx
-            while run_hi < hi && targets[run_hi + 1] == v
-                run_hi += 1
-            end
-            if v == u
-                v_loop[u] = signature_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
-            else
-                raw_id = signature_intern!(eb.edge_sigs, ec, mults, idx, run_hi)
-                push!(esrc, u)
-                push!(edst, v)
-                push!(eid, raw_id)
-            end
-            idx = run_hi + 1
-        end
-    end
-    bundle_finalize!(eb, n)
-    return nothing
-end
-
-function bundle_load_component!(
-    eb::EdgeBundleScratch,
-    g::ColoredMultigraph{D},
-    verts::Vector{Int},
-    first_v::Int,
-    sz::Int,
-    local_index::Vector{Int},
-)::Nothing where {D}
+function bundle_load_core!(
+    eb::EdgeBundleScratch, g::ColoredMultigraph{D}, sz::Int, vmap::M
+)::Nothing where {D,M}
     signature_reset!(eb.edge_sigs)
     signature_reset!(eb.loop_sigs)
     empty!(eb.edge_src)
@@ -441,7 +373,7 @@ function bundle_load_component!(
     edst = eb.edge_dst
     eid = eb.edge_id
     @inbounds for i in 1:sz
-        u = verts[first_v + i - 1]
+        u = map_vertex(vmap, i)
         vcolors[i] = gcolors[u]
         v_loop[i] = 0
         lo = offsets[u]
@@ -453,7 +385,7 @@ function bundle_load_component!(
             while run_hi < hi && targets[run_hi + 1] == v
                 run_hi += 1
             end
-            lv = local_index[v]
+            lv = local_vertex(vmap, v)
             if lv == i
                 v_loop[i] = signature_intern!(eb.loop_sigs, ec, mults, idx, run_hi)
             else
@@ -467,6 +399,23 @@ function bundle_load_component!(
     end
     bundle_finalize!(eb, sz)
     return nothing
+end
+
+@inline function bundle_load_graph!(
+    eb::EdgeBundleScratch, g::ColoredMultigraph{D}, n::Int
+)::Nothing where {D}
+    return bundle_load_core!(eb, g, n, IdentityVertexMap())
+end
+
+@inline function bundle_load_component!(
+    eb::EdgeBundleScratch,
+    g::ColoredMultigraph{D},
+    verts::Vector{Int},
+    first_v::Int,
+    sz::Int,
+    local_index::Vector{Int},
+)::Nothing where {D}
+    return bundle_load_core!(eb, g, sz, ComponentVertexMap(verts, first_v, local_index))
 end
 
 # Tier 1: Direct McKay-Piperno `b = ceil(log2(L + 1))` bit-layering from `EdgeBundleScratch`
@@ -609,9 +558,7 @@ function directed_rows_from_bundles!(
                 out_targets[sv] = u
                 cursor[v] = sv + 1
             end
-            directed_rows_complete!(
-                rows, cursor, false, true; copy_in=false, known_simple=true
-            )
+            directed_rows_complete!(rows, cursor, false, true; known_simple=true)
         else
             length(rows.out_weights) < total && resize!(rows.out_weights, total)
             out_weights = rows.out_weights

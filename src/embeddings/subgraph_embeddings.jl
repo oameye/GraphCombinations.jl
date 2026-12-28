@@ -450,6 +450,71 @@ function ri_matching_order(
     return order, pos
 end
 
+function build_back_edge_tables(
+    pat_csr::EmbeddingGraphCSR,
+    order::Vector{Int},
+    ::Val{D},
+    ::Val{Induced},
+    ::Val{NeedPidx},
+) where {D,Induced,NeedPidx}
+    k = pat_csr.n
+    back_out_off = Vector{Int}(undef, k + 1)
+    back_out_step = Int[]
+    back_out_pidx = Int[]
+    back_in_off = Vector{Int}(undef, k + 1)
+    back_in_step = Int[]
+    back_in_pidx = Int[]
+    back_non_out_off = Vector{Int}(undef, k + 1)
+    back_non_out_step = Int[]
+    back_non_in_off = Vector{Int}(undef, k + 1)
+    back_non_in_step = Int[]
+
+    back_out_off[1] = 1
+    back_in_off[1] = 1
+    back_non_out_off[1] = 1
+    back_non_in_off[1] = 1
+    for step in 1:k
+        u = order[step]
+        for prev in 1:(step - 1)
+            w = order[prev]
+            pidx_out = find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u)
+            if pidx_out != 0
+                push!(back_out_step, prev)
+                NeedPidx && push!(back_out_pidx, pidx_out)
+            elseif Induced
+                push!(back_non_out_step, prev)
+            end
+            if D
+                pidx_in = find_neighbor_entry(
+                    pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w
+                )
+                if pidx_in != 0
+                    push!(back_in_step, prev)
+                    NeedPidx && push!(back_in_pidx, pidx_in)
+                elseif Induced
+                    push!(back_non_in_step, prev)
+                end
+            end
+        end
+        back_out_off[step + 1] = length(back_out_step) + 1
+        back_in_off[step + 1] = length(back_in_step) + 1
+        back_non_out_off[step + 1] = length(back_non_out_step) + 1
+        back_non_in_off[step + 1] = length(back_non_in_step) + 1
+    end
+    return (
+        back_out_off,
+        back_out_step,
+        back_out_pidx,
+        back_in_off,
+        back_in_step,
+        back_in_pidx,
+        back_non_out_off,
+        back_non_out_step,
+        back_non_in_off,
+        back_non_in_step,
+    )
+end
+
 # --- Fast UInt64 / UInt128 bitset search for simple single-edge-color hosts (n_host <= 128) ---
 
 struct BitsetPlan{U<:Unsigned}
@@ -592,46 +657,9 @@ function count_embeddings_bitset(
         domain_mask[step] = mask
     end
 
-    back_out_off = Vector{Int}(undef, k + 1)
-    back_out_step = Int[]
-    back_in_off = Vector{Int}(undef, k + 1)
-    back_in_step = Int[]
-    back_non_out_off = Vector{Int}(undef, k + 1)
-    back_non_out_step = Int[]
-    back_non_in_off = Vector{Int}(undef, k + 1)
-    back_non_in_step = Int[]
-
-    back_out_off[1] = 1
-    back_in_off[1] = 1
-    back_non_out_off[1] = 1
-    back_non_in_off[1] = 1
-    for step in 1:k
-        u = order[step]
-        for prev in 1:(step - 1)
-            w = order[prev]
-            has_w_to_u =
-                find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u) != 0
-            if has_w_to_u
-                push!(back_out_step, prev)
-            elseif Induced
-                push!(back_non_out_step, prev)
-            end
-            if D
-                has_u_to_w =
-                    find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w) !=
-                    0
-                if has_u_to_w
-                    push!(back_in_step, prev)
-                elseif Induced
-                    push!(back_non_in_step, prev)
-                end
-            end
-        end
-        back_out_off[step + 1] = length(back_out_step) + 1
-        back_in_off[step + 1] = length(back_in_step) + 1
-        back_non_out_off[step + 1] = length(back_non_out_step) + 1
-        back_non_in_off[step + 1] = length(back_non_in_step) + 1
-    end
+    back_out_off, back_out_step, _, back_in_off, back_in_step, _, back_non_out_off, back_non_out_step, back_non_in_off, back_non_in_step = build_back_edge_tables(
+        pat_csr, order, Val(D), Val(Induced), Val(false)
+    )
 
     plan = BitsetPlan{U}(
         k,
@@ -660,7 +688,6 @@ end
 
 struct GeneralPlan
     k::Int
-    n_host::Int
     pat::EmbeddingGraphCSR
     host::EmbeddingGraphCSR
     domain_lists::Vector{Vector{Int}}
@@ -870,53 +897,12 @@ function count_embeddings_general(
         domain_lists[step] = filtered
     end
 
-    back_out_off = Vector{Int}(undef, k + 1)
-    back_out_step = Int[]
-    back_out_pidx = Int[]
-    back_in_off = Vector{Int}(undef, k + 1)
-    back_in_step = Int[]
-    back_in_pidx = Int[]
-    back_non_out_off = Vector{Int}(undef, k + 1)
-    back_non_out_step = Int[]
-    back_non_in_off = Vector{Int}(undef, k + 1)
-    back_non_in_step = Int[]
-
-    back_out_off[1] = 1
-    back_in_off[1] = 1
-    back_non_out_off[1] = 1
-    back_non_in_off[1] = 1
-    for step in 1:k
-        u = order[step]
-        for prev in 1:(step - 1)
-            w = order[prev]
-            pidx_out = find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, w, u)
-            if pidx_out != 0
-                push!(back_out_step, prev)
-                push!(back_out_pidx, pidx_out)
-            elseif Induced
-                push!(back_non_out_step, prev)
-            end
-            if D
-                pidx_in = find_neighbor_entry(
-                    pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u, w
-                )
-                if pidx_in != 0
-                    push!(back_in_step, prev)
-                    push!(back_in_pidx, pidx_in)
-                elseif Induced
-                    push!(back_non_in_step, prev)
-                end
-            end
-        end
-        back_out_off[step + 1] = length(back_out_step) + 1
-        back_in_off[step + 1] = length(back_in_step) + 1
-        back_non_out_off[step + 1] = length(back_non_out_step) + 1
-        back_non_in_off[step + 1] = length(back_non_in_step) + 1
-    end
+    back_out_off, back_out_step, back_out_pidx, back_in_off, back_in_step, back_in_pidx, back_non_out_off, back_non_out_step, back_non_in_off, back_non_in_step = build_back_edge_tables(
+        pat_csr, order, Val(D), Val(Induced), Val(true)
+    )
 
     plan = GeneralPlan(
         k,
-        n_host,
         pat_csr,
         host_csr,
         domain_lists,

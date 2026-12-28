@@ -441,22 +441,66 @@ end
 
 # --- Orbit-pruned candidate edge generation at parent X ---
 
+@inline function pair_is_admissible(
+    ::Val{false}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, u::Int, v::Int
+)::Bool
+    if u == v
+        spec.eff_allow_loops || return false
+        @inbounds ws.rem_deg[u] >= 2 || return false
+    else
+        @inbounds (ws.rem_deg[u] >= 1 && ws.rem_deg[v] >= 1) || return false
+    end
+    @inbounds spec.allowed_undir[spec.problem_colors[u], spec.problem_colors[v]] ||
+        return false
+    if spec.eff_max_mult < typemax(Int)
+        src, dst = u <= v ? (u, v) : (v, u)
+        idx = lookup_edge(ws, src, dst, 1)
+        idx > 0 && @inbounds(ws.e_mult[idx] >= spec.eff_max_mult) && return false
+    end
+    return true
+end
+
+@inline function pair_is_admissible(
+    ::Val{true}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, u::Int, v::Int
+)::Bool
+    if u == v
+        spec.eff_allow_loops || return false
+        @inbounds ws.rem_deg[u] >= 2 || return false
+    else
+        @inbounds (ws.rem_deg[u] >= 1 && ws.rem_deg[v] >= 1) || return false
+        if spec.forbid_parallel_pairs && has_any_pair_edge(ws, u, v)
+            return false
+        end
+    end
+    cu = @inbounds spec.problem_colors[u]
+    cv = @inbounds spec.problem_colors[v]
+    ns = spec.ns
+    nt = spec.nt
+    rem_src = ws.rem_src
+    rem_tgt = ws.rem_tgt
+    is_loop = u == v
+    @inbounds for sc in 1:ns
+        rem_src[u, sc] > 0 || continue
+        for tc in 1:nt
+            rem_tgt[v, tc] > 0 || continue
+            ok = is_loop ? spec.loops_dir[cu, sc, tc] : spec.allowed_dir[cu, sc, cv, tc]
+            ok || continue
+            if spec.eff_max_mult < typemax(Int)
+                gamma = sc + (tc - 1) * ns
+                idx = lookup_edge(ws, u, v, gamma)
+                idx > 0 && ws.e_mult[idx] >= spec.eff_max_mult && continue
+            end
+            return true
+        end
+    end
+    return false
+end
+
 @inline function emit_admissible_edges!(
     ::Val{false}, ws::AugmentationWorkspace, spec::EdgeProblemSpec, u::Int, v::Int
 )::Nothing
-    if u == v
-        spec.eff_allow_loops || return nothing
-        @inbounds ws.rem_deg[u] >= 2 || return nothing
-    else
-        @inbounds (ws.rem_deg[u] >= 1 && ws.rem_deg[v] >= 1) || return nothing
-    end
-    @inbounds spec.allowed_undir[spec.problem_colors[u], spec.problem_colors[v]] ||
-        return nothing
+    pair_is_admissible(Val(false), ws, spec, u, v) || return nothing
     src, dst = u <= v ? (u, v) : (v, u)
-    if spec.eff_max_mult < typemax(Int)
-        idx = lookup_edge(ws, src, dst, 1)
-        idx > 0 && @inbounds(ws.e_mult[idx] >= spec.eff_max_mult) && return nothing
-    end
     push!(ws.cand_u, src)
     push!(ws.cand_v, dst)
     push!(ws.cand_c, 1)
@@ -582,6 +626,9 @@ function generate_candidates!(
                     ws.rem_deg[v] > 0 || continue
                     code0 = (au - 1) * na + av
                     pair_seen[code0] == stamp && continue
+                    # G_x preserves vertex colors, remaining degrees/ports, multiplicities,
+                    # and loop/parallel status, so an entire orbit is admissible or not.
+                    pair_is_admissible(Val(D), ws, spec, u, v) || continue
 
                     # Mark entire G_x-orbit of pair (au, av) in pair_seen.
                     pair_seen[code0] = stamp
@@ -607,7 +654,14 @@ function generate_candidates!(
                             end
                         end
                     end
-                    emit_admissible_edges!(Val(D), ws, spec, u, v)
+                    if !D
+                        src, dst = u <= v ? (u, v) : (v, u)
+                        push!(ws.cand_u, src)
+                        push!(ws.cand_v, dst)
+                        push!(ws.cand_c, 1)
+                    else
+                        emit_admissible_edges!(Val(true), ws, spec, u, v)
+                    end
                 end
             end
         end

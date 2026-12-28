@@ -493,7 +493,6 @@ function is_3_edge_connected!(scratch::PruningScratch, m::Int)::Bool
     order = scratch.order
     disc = scratch.disc
     finish = scratch.finish
-    parent = scratch.parent
     parent_eid = scratch.parent_eid
     cover_count = scratch.cover_count
     xor1 = scratch.xor1

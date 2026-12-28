@@ -256,31 +256,16 @@ function try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::I
         lo > hi && continue
         empty!(sig_data)
         for idx in lo:hi
-            u = level_nodes[idx]
-            c_lo = child_off[u]
-            c_hi = child_off[u + 1] - 1
-            k = c_hi - c_lo + 1
-            if k > 1
-                sort_children_by_id!(children, c_lo, c_hi, node_id)
-                run = 1
-                prev = node_id[children[c_lo]]
-                for j in (c_lo + 1):c_hi
-                    cur = node_id[children[j]]
-                    if cur == prev
-                        run += 1
-                        push!(tc.tree_factors, run)
-                    else
-                        prev = cur
-                        run = 1
-                    end
-                end
-            end
-            sig_off[u] = length(sig_data) + 1
-            push!(sig_data, colors[u])
-            push!(sig_data, k)
-            for j in c_lo:c_hi
-                push!(sig_data, node_id[children[j]])
-            end
+            encode_ahu_node!(
+                sig_off,
+                sig_data,
+                tc.tree_factors,
+                child_off,
+                children,
+                node_id,
+                colors,
+                level_nodes[idx],
+            )
         end
         hi > lo && sort_tree_nodes!(level_nodes, lo, hi, sig_off, sig_data)
         next_id += 1
@@ -310,30 +295,9 @@ function try_peel_twocore!(tc::TwoCoreScratch, g::ColoredMultigraph{false}, n::I
             core_verts[ci] = v
             core_idx[v] = ci
             core_order[ci] = v
-            c_lo = child_off[v]
-            c_hi = child_off[v + 1] - 1
-            k = c_hi - c_lo + 1
-            if k > 1
-                sort_children_by_id!(children, c_lo, c_hi, node_id)
-                run = 1
-                prev = node_id[children[c_lo]]
-                for j in (c_lo + 1):c_hi
-                    cur = node_id[children[j]]
-                    if cur == prev
-                        run += 1
-                        push!(tc.tree_factors, run)
-                    else
-                        prev = cur
-                        run = 1
-                    end
-                end
-            end
-            sig_off[v] = length(sig_data) + 1
-            push!(sig_data, colors[v])
-            push!(sig_data, k)
-            for j in c_lo:c_hi
-                push!(sig_data, node_id[children[j]])
-            end
+            encode_ahu_node!(
+                sig_off, sig_data, tc.tree_factors, child_off, children, node_id, colors, v
+            )
         else
             core_idx[v] = 0
         end

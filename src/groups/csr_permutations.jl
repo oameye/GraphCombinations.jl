@@ -48,47 +48,11 @@ function Base.show(io::IO, G::PermutationBSGS)
     return nothing
 end
 
-# --- CSR sparse permutation evaluation and composition ---
-
-@inline function sparse_perm_eval(
-    offsets::Vector{Int},
-    domain::Vector{Int32},
-    images::Vector{Int32},
-    n::Int,
-    gen_id::Int,
-    point::Int,
-)::Int
-    @inbounds lo = offsets[gen_id]
-    @inbounds hi = offsets[gen_id + 1] - 1
-    lo > hi && return point
-    if hi - lo + 1 == n
-        @inbounds return Int(images[lo + point - 1])
-    end
-    pt32 = Int32(point)
-    @inbounds if pt32 < domain[lo] || pt32 > domain[hi]
-        return point
-    end
-    if hi - lo <= 12
-        @inbounds for idx in lo:hi
-            dom_pt = domain[idx]
-            dom_pt == pt32 && return Int(images[idx])
-            dom_pt > pt32 && return point
-        end
-        return point
-    end
-    while lo <= hi
-        mid = (lo + hi) >>> 1
-        @inbounds dom_pt = domain[mid]
-        if dom_pt == pt32
-            @inbounds return Int(images[mid])
-        elseif dom_pt < pt32
-            lo = mid + 1
-        else
-            hi = mid - 1
-        end
-    end
-    return point
+@inline function bsgs_level_orbit_size(G::PermutationBSGS, lvl::Int)::Int
+    return @inbounds G.orbit_offsets[lvl + 1] - G.orbit_offsets[lvl]
 end
+
+# --- CSR sparse permutation evaluation and composition ---
 
 @inline function sparse_perm_eval_signed(
     gen_offsets::Vector{Int},
@@ -227,6 +191,40 @@ end
         sparse_perm_apply_left!(out, tmp, gen_offsets, gen_domain, gen_images, step)
     else
         sparse_perm_apply_left!(out, tmp, inv_offsets, inv_domain, inv_images, -step)
+    end
+    return nothing
+end
+
+# Walks the Schreier tree from `target_pt` back to `base_pt`, applying each edge on the left of `out`.
+@inline function apply_coset_left!(
+    out::Vector{T},
+    tmp::Vector{T},
+    gen_offsets::Vector{Int},
+    gen_domain::Vector{Int32},
+    gen_images::Vector{Int32},
+    inv_offsets::Vector{Int},
+    inv_domain::Vector{Int32},
+    inv_images::Vector{Int32},
+    sgen::Vector{Int32},
+    sprev::Vector{Int32},
+    off::Int,
+    base_pt::Int,
+    target_pt::Int,
+)::Nothing where {T<:Integer}
+    cur = target_pt
+    @inbounds while cur != base_pt
+        sparse_perm_apply_left_step!(
+            out,
+            tmp,
+            gen_offsets,
+            gen_domain,
+            gen_images,
+            inv_offsets,
+            inv_domain,
+            inv_images,
+            Int(sgen[off + cur]),
+        )
+        cur = Int(sprev[off + cur])
     end
     return nothing
 end

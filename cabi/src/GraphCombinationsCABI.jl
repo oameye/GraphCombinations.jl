@@ -596,6 +596,12 @@ end
 
 # --- C-callable exported entrypoints ---
 
+@inline function dispatch_directed(
+    f::F, first_arg, directed::Bool, args::Vararg{Any,N}
+) where {F,N}
+    return directed ? f(first_arg, Val(true), args...) : f(first_arg, Val(false), args...)
+end
+
 Base.@ccallable function gc_workspace_create(initial_capacity::Int32)::Ptr{Cvoid}
     try
         initial_capacity < Int32(0) && return C_NULL
@@ -648,43 +654,24 @@ Base.@ccallable function gc_canonicalize_csr(
         ws == C_NULL && return GC_ERR_NULL
         found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
-        if directed != UInt8(0)
-            return canonicalize_typed!(
-                h,
-                Val(true),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                perm_out,
-                rank_out,
-                order_u64_out,
-                order_log10_out,
-                factors_out,
-                factors_cap,
-                factors_len_out,
-            )
-        else
-            return canonicalize_typed!(
-                h,
-                Val(false),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                perm_out,
-                rank_out,
-                order_u64_out,
-                order_log10_out,
-                factors_out,
-                factors_cap,
-                factors_len_out,
-            )
-        end
+        return dispatch_directed(
+            canonicalize_typed!,
+            h,
+            directed != UInt8(0),
+            n,
+            offsets,
+            targets,
+            vcolors,
+            ecolors,
+            mults,
+            perm_out,
+            rank_out,
+            order_u64_out,
+            order_log10_out,
+            factors_out,
+            factors_cap,
+            factors_len_out,
+        )
     catch
         return GC_ERR_INTERNAL
     end
@@ -707,33 +694,19 @@ Base.@ccallable function gc_canonical_hash128_csr(
             return GC_ERR_NULL
         found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
-        if directed != UInt8(0)
-            return canonical_hash128_typed!(
-                h,
-                Val(true),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                hash_lo_out,
-                hash_hi_out,
-            )
-        else
-            return canonical_hash128_typed!(
-                h,
-                Val(false),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                hash_lo_out,
-                hash_hi_out,
-            )
-        end
+        return dispatch_directed(
+            canonical_hash128_typed!,
+            h,
+            directed != UInt8(0),
+            n,
+            offsets,
+            targets,
+            vcolors,
+            ecolors,
+            mults,
+            hash_lo_out,
+            hash_hi_out,
+        )
     catch
         return GC_ERR_INTERNAL
     end
@@ -763,49 +736,27 @@ Base.@ccallable function gc_automorphism_group_csr(
         ws == C_NULL && return GC_ERR_NULL
         found, h = lookup_workspace(ws)
         found || return GC_ERR_INVALID_ARG
-        if directed != UInt8(0)
-            return automorphism_group_typed!(
-                h,
-                Val(true),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                orbits_out,
-                order_u64_out,
-                order_log10_out,
-                num_gens_out,
-                total_support_out,
-                gen_offsets_out,
-                gen_offsets_cap,
-                gen_domain_out,
-                gen_images_out,
-                gen_support_cap,
-            )
-        else
-            return automorphism_group_typed!(
-                h,
-                Val(false),
-                n,
-                offsets,
-                targets,
-                vcolors,
-                ecolors,
-                mults,
-                orbits_out,
-                order_u64_out,
-                order_log10_out,
-                num_gens_out,
-                total_support_out,
-                gen_offsets_out,
-                gen_offsets_cap,
-                gen_domain_out,
-                gen_images_out,
-                gen_support_cap,
-            )
-        end
+        return dispatch_directed(
+            automorphism_group_typed!,
+            h,
+            directed != UInt8(0),
+            n,
+            offsets,
+            targets,
+            vcolors,
+            ecolors,
+            mults,
+            orbits_out,
+            order_u64_out,
+            order_log10_out,
+            num_gens_out,
+            total_support_out,
+            gen_offsets_out,
+            gen_offsets_cap,
+            gen_domain_out,
+            gen_images_out,
+            gen_support_cap,
+        )
     catch
         return GC_ERR_INTERNAL
     end
@@ -878,95 +829,36 @@ Base.@ccallable function gc_is_isomorphic_csr(
         d2 = directed2 != UInt8(0)
         if d1 != d2 || n1 != n2
             # Still validate both inputs so malformed calls report errors consistently.
-            s1, _ = if d1
-                stage_csr!(
-                    h.stage1,
-                    Val(true),
-                    n1,
-                    offsets1,
-                    targets1,
-                    vcolors1,
-                    ecolors1,
-                    mults1,
-                )
-            else
-                stage_csr!(
-                    h.stage1,
-                    Val(false),
-                    n1,
-                    offsets1,
-                    targets1,
-                    vcolors1,
-                    ecolors1,
-                    mults1,
-                )
-            end
+            s1, _ = dispatch_directed(
+                stage_csr!, h.stage1, d1, n1, offsets1, targets1, vcolors1, ecolors1, mults1
+            )
             s1 == GC_OK || return s1
-            s2, _ = if d2
-                stage_csr!(
-                    h.stage2,
-                    Val(true),
-                    n2,
-                    offsets2,
-                    targets2,
-                    vcolors2,
-                    ecolors2,
-                    mults2,
-                )
-            else
-                stage_csr!(
-                    h.stage2,
-                    Val(false),
-                    n2,
-                    offsets2,
-                    targets2,
-                    vcolors2,
-                    ecolors2,
-                    mults2,
-                )
-            end
+            s2, _ = dispatch_directed(
+                stage_csr!, h.stage2, d2, n2, offsets2, targets2, vcolors2, ecolors2, mults2
+            )
             s2 == GC_OK || return s2
             unsafe_store!(isomorphic_out, UInt8(0), 1)
             return GC_OK
         end
 
-        if d1
-            return is_isomorphic_typed!(
-                h,
-                Val(true),
-                n1,
-                offsets1,
-                targets1,
-                vcolors1,
-                ecolors1,
-                mults1,
-                offsets2,
-                targets2,
-                vcolors2,
-                ecolors2,
-                mults2,
-                isomorphic_out,
-                iso_out,
-            )
-        else
-            return is_isomorphic_typed!(
-                h,
-                Val(false),
-                n1,
-                offsets1,
-                targets1,
-                vcolors1,
-                ecolors1,
-                mults1,
-                offsets2,
-                targets2,
-                vcolors2,
-                ecolors2,
-                mults2,
-                isomorphic_out,
-                iso_out,
-            )
-        end
+        return dispatch_directed(
+            is_isomorphic_typed!,
+            h,
+            d1,
+            n1,
+            offsets1,
+            targets1,
+            vcolors1,
+            ecolors1,
+            mults1,
+            offsets2,
+            targets2,
+            vcolors2,
+            ecolors2,
+            mults2,
+            isomorphic_out,
+            iso_out,
+        )
     catch
         return GC_ERR_INTERNAL
     end

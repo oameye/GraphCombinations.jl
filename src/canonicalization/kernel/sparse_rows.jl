@@ -171,7 +171,6 @@ function directed_rows_complete!(
     cursor::Vector{Int},
     out_bits_ready::Bool,
     known_symmetric::Bool;
-    copy_in::Bool=true,
     known_simple::Bool=false,
 )::Nothing
     n = rows.num_vertices
@@ -183,11 +182,6 @@ function directed_rows_complete!(
     want_bits = rows.edges_per_vertex >= 2 * words
     simple = true
     if known_symmetric
-        if copy_in
-            copyto!(rows.in_offsets, 1, rows.out_offsets, 1, n + 1)
-            copyto!(rows.in_sources, 1, rows.out_targets, 1, count)
-            known_simple || copyto!(rows.in_weights, 1, rows.out_weights, 1, count)
-        end
         if !known_simple
             @inbounds for edge in 1:count
                 simple &= rows.out_weights[edge] == 1
@@ -197,7 +191,6 @@ function directed_rows_complete!(
     else
         simple = directed_rows_build_in_rows!(rows, cursor, n, count, known_simple)
     end
-    max_degree = 0
     max_out_degree = 0
     max_out_weight = 0
     max_in_weight = 0
@@ -208,8 +201,6 @@ function directed_rows_complete!(
         else
             rows.in_offsets[vertex + 1] - rows.in_offsets[vertex]
         end
-        degree = out_deg + in_deg
-        max_degree = max(max_degree, degree)
         max_out_degree = max(max_out_degree, out_deg)
         if simple
             out_weight = out_deg
@@ -281,19 +272,6 @@ end
     return iszero(acc)
 end
 
-struct RowsIdentityMap end
-@inline rows_original_vertex(::RowsIdentityMap, i::Int)::Int = i
-@inline rows_local_vertex(::RowsIdentityMap, v::Int)::Int = v
-
-struct RowsComponentMap
-    verts::Vector{Int}
-    first_v::Int
-    local_index::Vector{Int}
-end
-@inline rows_original_vertex(m::RowsComponentMap, i::Int)::Int =
-    @inbounds m.verts[m.first_v + i - 1]
-@inline rows_local_vertex(m::RowsComponentMap, v::Int)::Int = @inbounds m.local_index[v]
-
 function directed_rows_expand_undirected!(
     rows::DirectedSparseRows,
     cursor::Vector{Int},
@@ -310,12 +288,12 @@ function directed_rows_expand_undirected!(
     g_offsets = g.offsets
     g_targets = g.targets
     @inbounds for i in 1:sz
-        u = rows_original_vertex(vmap, i)
+        u = map_vertex(vmap, i)
         lo = g_offsets[u]
         hi = g_offsets[u + 1] - 1
         out_offsets[i + 1] += hi - lo + 1
         for idx in lo:hi
-            lv = rows_local_vertex(vmap, g_targets[idx])
+            lv = local_vertex(vmap, g_targets[idx])
             i != lv && (out_offsets[lv + 1] += 1)
         end
     end
@@ -337,7 +315,7 @@ function directed_rows_expand_undirected!(
             out_bits = rows.out_bits
             fill!(view(out_bits, 1:needed_bits), UInt64(0))
             @inbounds for i in 1:sz
-                u = rows_original_vertex(vmap, i)
+                u = map_vertex(vmap, i)
                 lo = g_offsets[u]
                 hi = g_offsets[u + 1] - 1
                 lo > hi && continue
@@ -349,7 +327,7 @@ function directed_rows_expand_undirected!(
                 cur_w = 0
                 cur_mask = UInt64(0)
                 for idx in lo:hi
-                    lv = rows_local_vertex(vmap, g_targets[idx])
+                    lv = local_vertex(vmap, g_targets[idx])
                     out_targets[su] = lv
                     su += 1
                     v0 = lv - 1
@@ -374,13 +352,13 @@ function directed_rows_expand_undirected!(
             end
         else
             @inbounds for i in 1:sz
-                u = rows_original_vertex(vmap, i)
+                u = map_vertex(vmap, i)
                 lo = g_offsets[u]
                 hi = g_offsets[u + 1] - 1
                 lo > hi && continue
                 su = cursor[i]
                 for idx in lo:hi
-                    lv = rows_local_vertex(vmap, g_targets[idx])
+                    lv = local_vertex(vmap, g_targets[idx])
                     out_targets[su] = lv
                     su += 1
                     if i != lv
@@ -397,9 +375,9 @@ function directed_rows_expand_undirected!(
         out_weights = rows.out_weights
         g_mults = g.multiplicities
         @inbounds for i in 1:sz
-            u = rows_original_vertex(vmap, i)
+            u = map_vertex(vmap, i)
             for idx in g_offsets[u]:(g_offsets[u + 1] - 1)
-                lv = rows_local_vertex(vmap, g_targets[idx])
+                lv = local_vertex(vmap, g_targets[idx])
                 w = g_mults[idx]
                 su = cursor[i]
                 out_targets[su] = lv
@@ -414,9 +392,7 @@ function directed_rows_expand_undirected!(
             end
         end
     end
-    directed_rows_complete!(
-        rows, cursor, fuse_bits, true; copy_in=false, known_simple=simple
-    )
+    directed_rows_complete!(rows, cursor, fuse_bits, true; known_simple=simple)
     return nothing
 end
 
@@ -430,7 +406,7 @@ function directed_rows_from_multigraph!(
     simple = all_unit_multiplicities(g.multiplicities)
     if !D
         directed_rows_expand_undirected!(
-            rows, cursor, g, n, simple, RowsIdentityMap(), true
+            rows, cursor, g, n, simple, IdentityVertexMap(), true
         )
     else
         total = @inbounds g.offsets[n + 1] - 1
@@ -479,7 +455,7 @@ function directed_rows_from_component!(
             g,
             sz,
             simple,
-            RowsComponentMap(comp_vertices, first_v, local_index),
+            ComponentVertexMap(comp_vertices, first_v, local_index),
             false,
         )
     else

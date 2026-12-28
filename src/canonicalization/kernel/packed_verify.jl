@@ -282,9 +282,6 @@ end
 
 # --- Search engine hooks for `DirectedPackedRefine` ---
 
-directed_node_codes(::DirectedPackedRefine)::Bool = true
-@inline directed_supports_walks(::DirectedPackedRefine)::Bool = true
-
 @inline function directed_walk_step!(
     refine::DirectedPackedRefine{N,W,I},
     workspace::DirectedCanonicalizationWorkspace,
@@ -364,41 +361,22 @@ end
     return nothing
 end
 
-@inline function directed_target(
-    refine::DirectedPackedRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
-)::Int where {G}
+@inline function directed_target(refine::DirectedPackedRefine)::Int
     return refine.p.target
 end
 
-@inline function directed_node_code(
-    refine::DirectedPackedRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
-)::Int where {G}
+@inline function directed_node_code(refine::DirectedPackedRefine)::Int
     return refine.p.code
 end
 
 @inline function directed_leaf_inverse!(
-    refine::DirectedPackedRefine,
-    workspace::DirectedCanonicalizationWorkspace,
-    n::Int,
-    ::Int,
+    refine::DirectedPackedRefine, workspace::DirectedCanonicalizationWorkspace, n::Int
 )::Nothing
     masks = refine.p.start_masks
     inv = workspace.inverse_mapping
     @inbounds for pos in 1:n
         inv[pos] = packed_first_bit(masks[pos])
     end
-    return nothing
-end
-
-@inline function directed_prepare_child!(
-    ::DirectedPackedRefine,
-    ::DirectedCanonicalizationWorkspace,
-    ::Int,
-    ::Int,
-    ::Int,
-    ::Int,
-    ::Int,
-)::Nothing
     return nothing
 end
 
@@ -482,8 +460,8 @@ function directed_leaf_hash(
 end
 
 @inline function directed_twins(
-    refine::DirectedPackedRefine{N,W,I}, ::G, left::Int, right::Int
-)::Bool where {N,W,I<:Unsigned,G}
+    refine::DirectedPackedRefine{N,W,I}, left::Int, right::Int
+)::Bool where {N,W,I<:Unsigned}
     left == right && return true
     p = refine.p
     lb = packed_bit(W, left)
@@ -510,7 +488,6 @@ function directed_leaf_compare(
     refine::DirectedPackedRefine,
     workspace::DirectedCanonicalizationWorkspace,
     graph::G,
-    ::Int,
     reference::Vector{Int},
 )::Int where {G}
     p = refine.p

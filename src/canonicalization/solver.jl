@@ -1,3 +1,177 @@
+# --- Kernel search-flag helper and packed64 symmetric solver seam ---
+
+@inline function enter_kernel_search_flags!(
+    general::DirectedCanonicalizationWorkspace,
+    record::Bool,
+    find_canonical::Bool,
+    known_twin_free::Bool,
+)::Nothing
+    general.find_canonical = find_canonical
+    if record
+        general.recording = true
+        clear_recorded!(general)
+    end
+    general.known_twin_free = known_twin_free
+    return nothing
+end
+
+@inline function exit_kernel_search_flags!(
+    general::DirectedCanonicalizationWorkspace, record::Bool
+)::Nothing
+    if record
+        general.recording = false
+    end
+    general.find_canonical = true
+    general.known_twin_free = false
+    return nothing
+end
+
+function solve_bundles_packed!(
+    buffer::DirectedCanonicalizationBuffer,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    general::DirectedCanonicalizationWorkspace,
+    eb::EdgeBundleScratch,
+    directed::Bool,
+    n::Int,
+    b::Int,
+    N_layered::Int,
+)::Nothing
+    if N_layered <= 64
+        p64 = ensure_packed64!(kernel)
+        packed_load_layered!(p64, eb, directed, n, b)
+        canonicalize_directed_packed!(buffer, general, p64, N_layered, eb.layered_colors)
+    elseif N_layered <= 128
+        p128 = ensure_packed128!(kernel)
+        packed_load_layered!(p128, eb, directed, n, b)
+        canonicalize_directed_packed!(buffer, general, p128, N_layered, eb.layered_colors)
+    elseif N_layered <= 256
+        p256 = ensure_packed256!(kernel)
+        packed_load_layered!(p256, eb, directed, n, b)
+        canonicalize_directed_packed!(buffer, general, p256, N_layered, eb.layered_colors)
+    else
+        p512 = ensure_packed512!(kernel)
+        packed_load_layered!(p512, eb, directed, n, b)
+        canonicalize_directed_packed!(buffer, general, p512, N_layered, eb.layered_colors)
+    end
+    return nothing
+end
+
+function solve_component_simple_kernel!(
+    buffer::DirectedCanonicalizationBuffer,
+    kernel::DirectedSimpleCanonicalizationWorkspace,
+    general::DirectedCanonicalizationWorkspace,
+    g::ColoredMultigraph{D},
+    verts::Vector{Int},
+    first_v::Int,
+    sz::Int,
+    lidx::Vector{Int},
+    colors::Vector{Int},
+    comp_edges::Int,
+    ::Val{D},
+)::Nothing where {D}
+    if should_use_packed(sz, comp_edges, Val(D))
+        if sz <= 64
+            p64 = ensure_packed64!(kernel)
+            packed_load_component!(p64, g, verts, first_v, sz, lidx)
+            canonicalize_directed_packed!(buffer, general, p64, sz, colors)
+        elseif sz <= 128
+            p128 = ensure_packed128!(kernel)
+            packed_load_component!(p128, g, verts, first_v, sz, lidx)
+            canonicalize_directed_packed!(buffer, general, p128, sz, colors)
+        elseif sz <= 256
+            p256 = ensure_packed256!(kernel)
+            packed_load_component!(p256, g, verts, first_v, sz, lidx)
+            canonicalize_directed_packed!(buffer, general, p256, sz, colors)
+        else
+            p512 = ensure_packed512!(kernel)
+            packed_load_component!(p512, g, verts, first_v, sz, lidx)
+            canonicalize_directed_packed!(buffer, general, p512, sz, colors)
+        end
+    else
+        queue = ensure_queue!(kernel)
+        directed_rows_from_component!(queue.rows, queue.cursor, g, verts, first_v, sz, lidx)
+        canonicalize_directed_queue!(
+            buffer, kernel, queue.rows, colors; compute_inverse=false
+        )
+    end
+    return nothing
+end
+
+# Internal seam for symmetric n <= 64 bitset graphs (used by vertex_ccp_64.jl).
+function solve_packed64_symmetric!(
+    ws::CanonicalizationWorkspace,
+    adj::Vector{UInt64},
+    deg::Vector{Int},
+    k::Int,
+    colors::AbstractVector{Int};
+    find_canonical::Bool=true,
+    record_gens::Bool=true,
+)::Int
+    k > ws.capacity && reserve!(ws, k)
+    kernel = ws.kernels[1]
+    buffer = ws.buffers[1]
+    general = kernel.general
+    p64 = ensure_packed64!(kernel)
+    out_rows = p64.out_rows
+    max_deg = 0
+    @inbounds for v in 1:k
+        out_rows[v] = adj[v]
+        dv = deg[v]
+        dv > max_deg && (max_deg = dv)
+    end
+    p64.symmetric = true
+    p64.max_out_degree = max_deg
+    p64.n = k
+
+    enter_kernel_search_flags!(general, record_gens, find_canonical, false)
+    try
+        canonicalize_directed_packed!(buffer, general, p64, k, colors)
+    finally
+        exit_kernel_search_flags!(general, record_gens)
+    end
+    return buffer.automorphism_order
+end
+
+@inline function packed64_canonical_rank(ws::CanonicalizationWorkspace, v::Int)::Int
+    return @inbounds ws.buffers[1].old_to_canonical[v]
+end
+
+@inline function packed64_same_orbit(ws::CanonicalizationWorkspace, u::Int, v::Int)::Bool
+    general = ws.kernels[1].general
+    return directed_orbit_root(general, u) == directed_orbit_root(general, v)
+end
+
+function extract_recorded_dense_generators(
+    ws::CanonicalizationWorkspace, k::Int, order::Int
+)::Vector{Vector{Int}}
+    isone(order) && return Vector{Vector{Int}}()
+    general = ws.kernels[1].general
+    rec_off = general.recorded_offsets
+    rec_dom = general.recorded_domain
+    rec_img = general.recorded_images
+    ngens = length(rec_off) - 1
+    ngens <= 0 && return Vector{Vector{Int}}()
+    out = Vector{Vector{Int}}()
+    sizehint!(out, ngens)
+    @inbounds for gidx in 1:ngens
+        lo = rec_off[gidx]
+        hi = rec_off[gidx + 1] - 1
+        hi < lo && continue
+        p = collect(1:k)
+        moved = false
+        for idx in lo:hi
+            u = Int(rec_dom[idx])
+            v = Int(rec_img[idx])
+            if 1 <= u <= k && u != v
+                p[u] = v
+                moved = true
+            end
+        end
+        moved && push!(out, p)
+    end
+    return out
+end
+
 # --- Native two-tier solver for edge-colored / multigraph connected graphs ---
 
 # Solves the connected graph currently compressed in `ws.bundles` (on `1:n`, with self-loops
@@ -12,7 +186,6 @@ function solve_bundles!(
     n::Int;
     record::Bool=false,
     find_canonical::Bool=true,
-    twin_free::Bool=false,
 )::Int
     eb = ws.bundles
     L = eb.num_bundles
@@ -23,44 +196,11 @@ function solve_bundles!(
         kernel = ws.kernels[1]
         buffer = ws.buffers[1]
         general = kernel.general
-        if record
-            general.recording = true
-            general.find_canonical = find_canonical
-            clear_recorded!(general)
-        end
-        general.known_twin_free = twin_free && b == 1
+        enter_kernel_search_flags!(general, record, find_canonical, false)
         try
-            if N_layered <= 64
-                p64 = ensure_packed64!(kernel)
-                packed_load_layered!(p64, eb, directed, n, b)
-                canonicalize_directed_packed!(
-                    buffer, general, p64, N_layered, eb.layered_colors
-                )
-            elseif N_layered <= 128
-                p128 = ensure_packed128!(kernel)
-                packed_load_layered!(p128, eb, directed, n, b)
-                canonicalize_directed_packed!(
-                    buffer, general, p128, N_layered, eb.layered_colors
-                )
-            elseif N_layered <= 256
-                p256 = ensure_packed256!(kernel)
-                packed_load_layered!(p256, eb, directed, n, b)
-                canonicalize_directed_packed!(
-                    buffer, general, p256, N_layered, eb.layered_colors
-                )
-            else
-                p512 = ensure_packed512!(kernel)
-                packed_load_layered!(p512, eb, directed, n, b)
-                canonicalize_directed_packed!(
-                    buffer, general, p512, N_layered, eb.layered_colors
-                )
-            end
+            solve_bundles_packed!(buffer, kernel, general, eb, directed, n, b, N_layered)
         finally
-            if record
-                general.recording = false
-                general.find_canonical = true
-            end
-            general.known_twin_free = false
+            exit_kernel_search_flags!(general, record)
         end
         return N_layered
     else
@@ -70,22 +210,18 @@ function solve_bundles!(
         general = kernel.general
         queue = ensure_queue!(kernel)
         directed_rows_from_bundles!(queue.rows, queue.cursor, eb, directed, n)
-        if record
-            general.recording = true
-            general.find_canonical = find_canonical
-            clear_recorded!(general)
-        end
-        general.known_twin_free = twin_free
+        enter_kernel_search_flags!(general, record, find_canonical, false)
         try
             canonicalize_directed_queue!(
-                buffer, kernel, queue.rows, eb.eff_colors; compute_inverse=find_canonical
+                buffer,
+                kernel,
+                queue.rows,
+                eb.eff_colors;
+                compute_inverse=find_canonical,
+                root_ready=false,
             )
         finally
-            if record
-                general.recording = false
-                general.find_canonical = true
-            end
-            general.known_twin_free = false
+            exit_kernel_search_flags!(general, record)
         end
         return n
     end
@@ -347,54 +483,25 @@ function components_core!(
                 if struct_order >= 0
                     was_structural = true
                 else
-                    if compute_aut
-                        general.recording = true
-                        general.find_canonical = need_comp_canon
-                        clear_recorded!(general)
-                    end
-                    general.known_twin_free = twin_free
+                    enter_kernel_search_flags!(
+                        general, compute_aut, need_comp_canon, twin_free
+                    )
                     try
-                        if should_use_packed(sz, comp_edges, Val(D))
-                            if sz <= 64
-                                p64 = ensure_packed64!(kernel)
-                                packed_load_component!(p64, g, verts, first_v, sz, lidx)
-                                canonicalize_directed_packed!(
-                                    buffer, general, p64, sz, cs.colors
-                                )
-                            elseif sz <= 128
-                                p128 = ensure_packed128!(kernel)
-                                packed_load_component!(p128, g, verts, first_v, sz, lidx)
-                                canonicalize_directed_packed!(
-                                    buffer, general, p128, sz, cs.colors
-                                )
-                            elseif sz <= 256
-                                p256 = ensure_packed256!(kernel)
-                                packed_load_component!(p256, g, verts, first_v, sz, lidx)
-                                canonicalize_directed_packed!(
-                                    buffer, general, p256, sz, cs.colors
-                                )
-                            else
-                                p512 = ensure_packed512!(kernel)
-                                packed_load_component!(p512, g, verts, first_v, sz, lidx)
-                                canonicalize_directed_packed!(
-                                    buffer, general, p512, sz, cs.colors
-                                )
-                            end
-                        else
-                            queue = ensure_queue!(kernel)
-                            directed_rows_from_component!(
-                                queue.rows, queue.cursor, g, verts, first_v, sz, lidx
-                            )
-                            canonicalize_directed_queue!(
-                                buffer, kernel, queue.rows, cs.colors; compute_inverse=false
-                            )
-                        end
+                        solve_component_simple_kernel!(
+                            buffer,
+                            kernel,
+                            general,
+                            g,
+                            verts,
+                            first_v,
+                            sz,
+                            lidx,
+                            cs.colors,
+                            comp_edges,
+                            Val(D),
+                        )
                     finally
-                        if compute_aut
-                            general.recording = false
-                            general.find_canonical = true
-                        end
-                        general.known_twin_free = false
+                        exit_kernel_search_flags!(general, compute_aut)
                     end
                 end
             else
@@ -564,7 +671,6 @@ end
                     buffer.old_to_canonical[queue.lab[p]] = p
                 end
                 buffer.automorphism_order = 1
-                buffer.num_vertices = n
             end
             if NEED_AUT
                 automorphism_reset!(ws.aut, n)
@@ -615,20 +721,17 @@ end
         end
         root_ready = true
     end
-    if NEED_AUT
-        general.recording = true
-        general.find_canonical = NEED_CANON
-        clear_recorded!(general)
-        if root_ready
-            @inbounds for level in 1:(n + 1)
-                general.order_factors[level] = 1
-            end
-            @inbounds for vertex in 1:n
-                general.orbit_parent[vertex] = vertex
-            end
+    if NEED_AUT && root_ready
+        @inbounds for level in 1:(n + 1)
+            general.order_factors[level] = 1
+        end
+        @inbounds for vertex in 1:n
+            general.orbit_parent[vertex] = vertex
         end
     end
-    general.known_twin_free = !iszero(flags & FLAG_TWIN_FREE)
+    enter_kernel_search_flags!(
+        general, NEED_AUT, NEED_CANON, !iszero(flags & FLAG_TWIN_FREE)
+    )
     try
         canonicalize_directed_queue!(
             buffer,
@@ -639,11 +742,7 @@ end
             root_ready=root_ready,
         )
     finally
-        if NEED_AUT
-            general.recording = false
-            general.find_canonical = true
-        end
-        general.known_twin_free = false
+        exit_kernel_search_flags!(general, NEED_AUT)
     end
     finish_kernel_result!(ws, n, n, NEED_AUT, NEED_CANON)
     return nothing
@@ -689,20 +788,13 @@ end
     end
     general = ws.kernels[1].general
     buffer = ws.buffers[1]
-    if record
-        general.recording = true
-        general.find_canonical = find_canonical
-        clear_recorded!(general)
-    end
-    general.known_twin_free = !iszero(flags & FLAG_TWIN_FREE)
+    enter_kernel_search_flags!(
+        general, record, find_canonical, !iszero(flags & FLAG_TWIN_FREE)
+    )
     try
         canonicalize_directed_packed!(buffer, general, p, n, frame.colors)
     finally
-        if record
-            general.recording = false
-            general.find_canonical = true
-        end
-        general.known_twin_free = false
+        exit_kernel_search_flags!(general, record)
     end
     finish_kernel_result!(ws, n, n, record, find_canonical)
     return nothing
@@ -865,8 +957,9 @@ function solve_twin_quotient!(
         return nothing
     end
 
-    level = NEED_AUT ? ensure_twin_level!(tw, tw_depth) : ensure_twin_level!(tw, 1)
-    NEED_AUT && twin_save_partition!(level, tw, n, q)
+    if NEED_AUT
+        twin_save_partition!(ensure_twin_level!(tw, tw_depth), tw, n, q)
+    end
     qgraph = build_twin_quotient!(tw, Val(D), q)
     sub_flags = frame.flags & ~(FLAG_TWIN_FREE | FLAG_ALLOW_TWINS)
     if !NEED_CANON && NEED_AUT && q >= 65
@@ -888,8 +981,8 @@ function solve_twin_quotient!(
 
     if NEED_CANON
         q_perm = result_permutation_vector(ws)
-        coff = NEED_AUT ? level.class_offsets : tw.class_offsets
-        cmem = NEED_AUT ? level.class_members : tw.class_members
+        coff = NEED_AUT ? (@inbounds tw.levels[tw_depth].class_offsets) : tw.class_offsets
+        cmem = NEED_AUT ? (@inbounds tw.levels[tw_depth].class_members) : tw.class_members
         pos = 0
         @inbounds for qp in 1:q
             c = q_perm[qp]
@@ -903,7 +996,9 @@ function solve_twin_quotient!(
     end
 
     if NEED_AUT
-        order = twin_lift_automorphisms!(ws.aut, ws.twins, n, q, level, ws.res_order)
+        order = twin_lift_automorphisms!(
+            ws.aut, ws.twins, n, q, @inbounds(tw.levels[tw_depth]), ws.res_order
+        )
         if NEED_CANON
             set_result!(ws, SLOT_TWINS, order, length(ws.aut.factors))
         else

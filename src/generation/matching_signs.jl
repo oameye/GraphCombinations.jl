@@ -117,3 +117,98 @@ function transport_weight(
         relabeling_sign(targets, witness)
     return sign * parent_weight
 end
+
+# --- Edge-CCP algebraic character fast path ---
+
+struct MatchingSignsEmitter
+    src_slot::Matrix{Int}
+    tgt_slot::Matrix{Int}
+end
+
+@inline result_type(::MatchingSignsEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+
+# Validates `t` against `p`. Returns `(nonzero::Bool, emitter::MatchingSignsEmitter)`.
+# If any vertex has >1 port of the same color, or any interchangeable vertex class of size >= 2
+# has odd total port count, the character on H_prob is non-trivial and every class cancels to 0.
+function prepare_matching_signs(
+    p::PortMatching, t::MatchingSigns, spec::EdgeProblemSpec{true}
+)::Tuple{Bool,MatchingSignsEmitter}
+    sources = p.problem.source_ports
+    targets = p.problem.target_ports
+    check_port_cells(t.sources, sources, "sources")
+    check_port_cells(t.targets, targets, "targets")
+
+    n = spec.n
+    ns = spec.ns
+    nt = spec.nt
+    empty_emitter = MatchingSignsEmitter(EMPTY_INT_MATRIX, EMPTY_INT_MATRIX)
+
+    # Criterion 1: any vertex with >= 2 identical source or target ports cancels every matching.
+    @inbounds for v in 1:n
+        for sc in 1:ns
+            sources[v, sc] > 1 && return (false, empty_emitter)
+        end
+        for tc in 1:nt
+            targets[v, tc] > 1 && return (false, empty_emitter)
+        end
+    end
+
+    # Criterion 2: any interchangeable kappa-class of size >= 2 with odd total port count cancels.
+    koff = spec.kappa_offsets
+    kmem = spec.kappa_members
+    @inbounds for k in 1:spec.num_kappa
+        sz = koff[k + 1] - koff[k]
+        if sz >= 2
+            rep_v = kmem[koff[k]]
+            isodd(spec.target_deg[rep_v]) && return (false, empty_emitter)
+        end
+    end
+
+    # Otherwise chi === +1 on H_prob: record unique slot indices for O(E) leaf sign computation.
+    src_slot = zeros(Int, n, ns)
+    tgt_slot = zeros(Int, n, nt)
+    @inbounds for (slot, (v, sc)) in enumerate(t.sources)
+        src_slot[v, sc] = slot
+    end
+    @inbounds for (slot, (v, tc)) in enumerate(t.targets)
+        tgt_slot[v, tc] = slot
+    end
+    return (true, MatchingSignsEmitter(src_slot, tgt_slot))
+end
+
+function matching_sign_at_leaf(
+    ws::AugmentationWorkspace{true},
+    spec::EdgeProblemSpec{true},
+    emitter::MatchingSignsEmitter,
+)::Int
+    total_e = spec.total_edges
+    total_e == 0 && return 1
+    perm = ws.sign_perm
+    seen = ws.sign_seen
+    ns = spec.ns
+    src_slot = emitter.src_slot
+    tgt_slot = emitter.tgt_slot
+    e_src = ws.e_src
+    e_dst = ws.e_dst
+    e_col = ws.e_col
+    @inbounds for i in 1:ws.num_dist
+        u = e_src[i]
+        v = e_dst[i]
+        gamma = e_col[i]
+        sc = mod1(gamma, ns)
+        tc = div(gamma - 1, ns) + 1
+        perm[src_slot[u, sc]] = tgt_slot[v, tc]
+    end
+    fill!(seen, false)
+    cycles = 0
+    @inbounds for i in 1:total_e
+        seen[i] && continue
+        cycles += 1
+        cur = i
+        while !seen[cur]
+            seen[cur] = true
+            cur = perm[cur]
+        end
+    end
+    return iseven(total_e - cycles) ? 1 : -1
+end

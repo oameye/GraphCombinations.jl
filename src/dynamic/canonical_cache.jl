@@ -239,11 +239,33 @@ end
     )
 end
 
-@inline function cache_hash128!(
-    cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}
-)::UInt128 where {D,V}
-    cache.full_canon_calls += 1
-    return canonical_hash128!(cache.ws, g)
+function canonical_matches_graph(
+    g::ColoredMultigraph{D}, rank::AbstractVector{Int}, canon_g::ColoredMultigraph{D}
+)::Bool where {D}
+    n = num_vertices(g)
+    num_vertices(canon_g) == n || return false
+    g.num_edges == canon_g.num_edges || return false
+    length(g.targets) == length(canon_g.targets) || return false
+    gcolors = g.colors
+    ccolors = canon_g.colors
+    @inbounds for u in 1:n
+        gcolors[u] == ccolors[rank[u]] || return false
+    end
+    goff = g.offsets
+    gtgt = g.targets
+    gec = g.edge_colors
+    gmult = g.multiplicities
+    cmult = canon_g.multiplicities
+    @inbounds for u in 1:n
+        ru = rank[u]
+        for idx in goff[u]:(goff[u + 1] - 1)
+            rv = rank[gtgt[idx]]
+            a, b = (D || ru <= rv) ? (ru, rv) : (rv, ru)
+            found = find_edge_entry_index(canon_g, a, b, gec[idx])
+            (iszero(found) || cmult[found] != gmult[idx]) && return false
+        end
+    end
+    return true
 end
 
 function promote_bucket!(
@@ -251,21 +273,36 @@ function promote_bucket!(
 )::Nothing where {D,V}
     bucket.promoted && return nothing
     entry = @inbounds bucket.entries[1]
-    h0 = cache_hash128!(cache, entry.graph)
-    @inbounds bucket.entries[1] = CacheEntry{D,V}(h0, entry.graph, entry.val)
+    c = canonicalize!(cache.ws, entry.graph)
+    cache.full_canon_calls += 1
+    h0 = canonical_hash128!(cache.ws, entry.graph, c)
+    canon0 = canonical_form(entry.graph, c)
+    @inbounds bucket.entries[1] = CacheEntry{D,V}(h0, canon0, entry.val)
     bucket.promoted = true
     return nothing
 end
 
-function find_in_entries!(
-    cache::CanonicalCache{D,V},
+function find_in_entries_by_rank(
     entries::Vector{CacheEntry{D,V}},
     h128::UInt128,
     g::ColoredMultigraph{D},
+    rank::AbstractVector{Int},
 )::Int where {D,V}
     @inbounds for idx in eachindex(entries)
         entry = entries[idx]
-        if entry.hash128 == h128 && is_isomorphic!(cache.ws, g, entry.graph)
+        if entry.hash128 == h128 && canonical_matches_graph(g, rank, entry.graph)
+            return idx
+        end
+    end
+    return 0
+end
+
+function find_in_entries_canonical(
+    entries::Vector{CacheEntry{D,V}}, h128::UInt128, canon_g::ColoredMultigraph{D}
+)::Int where {D,V}
+    @inbounds for idx in eachindex(entries)
+        entry = entries[idx]
+        if entry.hash128 == h128 && entry.graph == canon_g
             return idx
         end
     end
@@ -303,7 +340,8 @@ end
 
 # Two-tier lookup returning `(sig, bucket, idx, h128, tier1_miss)`.
 # `idx > 0` means hit at `bucket.entries[idx]`; `idx == 0` means miss (`tier1_miss == true` when
-# no bucket exists for `sig`, otherwise `h128` is already computed and `bucket` is promoted).
+# no bucket exists for `sig`, otherwise `h128` is computed, `bucket` is promoted, and
+# `result_canonical_view(cache.ws, num_vertices(g))` holds `g`'s canonicalization).
 @inline function cache_lookup!(
     cache::CanonicalCache{D,V}, g::ColoredMultigraph{D}
 )::Tuple{UInt64,CacheBucket{D,V},Int,UInt128,Bool} where {D,V}
@@ -323,8 +361,10 @@ end
         end
         promote_bucket!(cache, bucket)
     end
-    h128 = cache_hash128!(cache, g)
-    idx = find_in_entries!(cache, bucket.entries, h128, g)
+    c = canonicalize!(cache.ws, g)
+    cache.full_canon_calls += 1
+    h128 = canonical_hash128!(cache.ws, g, c)
+    idx = find_in_entries_by_rank(bucket.entries, h128, g, c.rank)
     if idx > 0
         cache.hits += 1
     else
@@ -333,40 +373,71 @@ end
     return sig, bucket, idx, h128, false
 end
 
-function cache_upsert!(
+function cache_upsert_raw!(
     cache::CanonicalCache{D,V},
     sig::UInt64,
     g::ColoredMultigraph{D},
     v_conv::V,
-    has_h128::Bool,
-    h128::UInt128,
     count_shortcut::Bool,
 )::Nothing where {D,V}
     empty_b = cache.empty_bucket
     bucket = get(cache.buckets, sig, empty_b)
     if bucket === empty_b
         cache.buckets[sig] = CacheBucket{D,V}(
-            has_h128, CacheEntry{D,V}[CacheEntry{D,V}(h128, g, v_conv)]
+            false, CacheEntry{D,V}[CacheEntry{D,V}(UInt128(0), g, v_conv)]
         )
         cache.count += 1
         count_shortcut && (cache.wl1_shortcuts += 1)
         return nothing
     end
     if !bucket.promoted
-        if !has_h128 && (@inbounds bucket.entries[1].graph) == g
+        if (@inbounds bucket.entries[1].graph) == g
             @inbounds bucket.entries[1] = CacheEntry{D,V}(UInt128(0), g, v_conv)
             count_shortcut && (cache.wl1_shortcuts += 1)
             return nothing
         end
         promote_bucket!(cache, bucket)
     end
-    h_use = has_h128 ? h128 : cache_hash128!(cache, g)
-    idx = find_in_entries!(cache, bucket.entries, h_use, g)
+    c = canonicalize!(cache.ws, g)
+    cache.full_canon_calls += 1
+    h128 = canonical_hash128!(cache.ws, g, c)
+    idx = find_in_entries_by_rank(bucket.entries, h128, g, c.rank)
     if idx > 0
         existing = @inbounds bucket.entries[idx]
-        @inbounds bucket.entries[idx] = CacheEntry{D,V}(h_use, existing.graph, v_conv)
+        @inbounds bucket.entries[idx] = CacheEntry{D,V}(h128, existing.graph, v_conv)
     else
-        push!(bucket.entries, CacheEntry{D,V}(h_use, g, v_conv))
+        canon_g = canonical_form(g, c)
+        push!(bucket.entries, CacheEntry{D,V}(h128, canon_g, v_conv))
+        cache.count += 1
+    end
+    return nothing
+end
+
+function cache_upsert_canonical!(
+    cache::CanonicalCache{D,V},
+    sig::UInt64,
+    canon_g::ColoredMultigraph{D},
+    h128::UInt128,
+    v_conv::V,
+)::Nothing where {D,V}
+    empty_b = cache.empty_bucket
+    bucket = get(cache.buckets, sig, empty_b)
+    if bucket === empty_b
+        cache.buckets[sig] = CacheBucket{D,V}(
+            true, CacheEntry{D,V}[CacheEntry{D,V}(h128, canon_g, v_conv)]
+        )
+        cache.count += 1
+        return nothing
+    end
+    if !bucket.promoted
+        promote_bucket!(cache, bucket)
+    end
+    idx = find_in_entries_canonical(bucket.entries, h128, canon_g)
+    if idx > 0
+        existing = @inbounds bucket.entries[idx]
+        @inbounds bucket.entries[idx] = CacheEntry{D,V}(h128, existing.graph, v_conv)
+    else
+        push!(bucket.entries, CacheEntry{D,V}(h128, canon_g, v_conv))
         cache.count += 1
     end
     return nothing
@@ -388,7 +459,7 @@ function Base.setindex!(
 )::CanonicalCache{D,V} where {D,V}
     v_conv = convert(V, val)
     sig = cache_wl1_hash!(cache, g)
-    cache_upsert!(cache, sig, g, v_conv, false, UInt128(0), true)
+    cache_upsert_raw!(cache, sig, g, v_conv, true)
     return cache
 end
 
@@ -411,8 +482,16 @@ function Base.get!(
 )::V where {F<:Union{Function,Type},D,V}
     sig, bucket, idx, h128, tier1_miss = cache_lookup!(cache, g)
     idx > 0 && return @inbounds bucket.entries[idx].val
+    if tier1_miss
+        v_conv = convert(V, f())
+        cache_upsert_raw!(cache, sig, g, v_conv, false)
+        return v_conv
+    end
+    # Materialize canonical_form before calling `f()`, as `f()` may re-enter `cache`
+    # and overwrite `cache.ws`.
+    canon_g = canonical_form(g, result_canonical_view(cache.ws, num_vertices(g)))
     v_conv = convert(V, f())
-    cache_upsert!(cache, sig, g, v_conv, !tier1_miss, h128, false)
+    cache_upsert_canonical!(cache, sig, canon_g, h128, v_conv)
     return v_conv
 end
 
@@ -427,7 +506,8 @@ function Base.get!(
             false, CacheEntry{D,V}[CacheEntry{D,V}(UInt128(0), g, v_conv)]
         )
     else
-        push!(bucket.entries, CacheEntry{D,V}(h128, g, v_conv))
+        canon_g = canonical_form(g, result_canonical_view(cache.ws, num_vertices(g)))
+        push!(bucket.entries, CacheEntry{D,V}(h128, canon_g, v_conv))
     end
     cache.count += 1
     return v_conv

@@ -312,11 +312,6 @@ end
 struct UndirectedEmitter end
 struct PortMultiplicityEmitter end
 
-struct MatchingSignsEmitter
-    src_slot::Matrix{Int}
-    tgt_slot::Matrix{Int}
-end
-
 struct PrunedPortEmitter{R}
     rule::R
 end
@@ -326,5 +321,4 @@ end
 
 @inline result_type(::UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt}
 @inline result_type(::PortMultiplicityEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
-@inline result_type(::MatchingSignsEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
 @inline result_type(::PrunedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}

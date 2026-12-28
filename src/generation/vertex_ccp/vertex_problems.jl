@@ -384,3 +384,11 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
     end
     return (feasible, plan)
 end
+
+struct PushGraph
+    out::Vector{ColoredGraph}
+end
+@inline function (p::PushGraph)(g::ColoredGraph)::Nothing
+    push!(p.out, g)
+    return nothing
+end
