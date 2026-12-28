@@ -115,4 +115,4 @@ package:
   builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, `dejavu`, `sassy+Traces`,
   `sassy+nauty`, and `sassy+bliss`, cross-verifies exact `log10(|Aut|)` agreement and `0 B`
   allocations across core, extreme-frontier, and external DIMACS corpora, and generates
-  Dolan-More performance profiles. See [Comparison with nauty, Traces, bliss, and dejavu](@ref).
+  Dolan-More performance profiles. See [Comparison with nauty, Traces, bliss, dejavu, and sassy](@ref).
