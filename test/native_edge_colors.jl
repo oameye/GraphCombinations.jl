@@ -547,15 +547,29 @@ end
         c_g = copy(canonicalize!(ws, g))
         form_g = canonical_form(g, c_g)
         h_g = canonical_hash128!(ws, g)
+        G_g = copy(automorphism_group!(ws, g))
         c_b = copy(canonicalize!(ws, b))
         @testset "$label" begin
+            @test canonical_form(b) == form_g
             @test canonical_form(b, c_b) == form_g
             @test group_order(c_b) == group_order(c_g)
             @test canonical_hash128(b) == h_g
             @test canonical_hash128!(ws, b) == h_g
             @test canonical_hash128!(ws, b, c_b) == h_g
+            G_b = automorphism_group(b)
+            @test group_order(G_b) == group_order(G_g)
+            @test orbits(G_b) == orbits(G_g)
+            cw_b, Gw_b = canonicalize_with_group(b)
+            @test canonical_form(b, cw_b) == form_g
+            @test group_order(cw_b) == group_order(c_g)
+            @test group_order(Gw_b) == group_order(G_g)
+            @test orbits(Gw_b) == orbits(G_g)
             canonicalize!(ws, b)
             @test_allocated_zero canonicalize!(ws, b)
+            canonicalize_with_group!(ws, b)
+            @test_allocated_zero canonicalize_with_group!(ws, b)
+            automorphism_group!(ws, b)
+            @test_allocated_zero automorphism_group!(ws, b)
             canonical_hash128!(ws, b)
             @test_allocated_zero canonical_hash128!(ws, b)
             canonical_hash128!(ws, b, c_b)

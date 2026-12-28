@@ -595,3 +595,36 @@ end
     @test current_graph(st) == g0
     @test canonical_form(st) == canonical_form(g0)
 end
+
+@testset "Zero-allocation warmed dynamic canonicalization and promoted cache lookup" begin
+    # DynamicCanonicalState dirty canonicalize! allocates 0 B after warmup.
+    g_k30 = ColoredGraph(30, [i => j for i in 1:30 for j in (i + 1):30])
+    st = DynamicCanonicalState(g_k30)
+    for _ in 1:3
+        insert_edge!(st, 1, 3, 2)
+        canonicalize!(st)
+        remove_edge!(st, 1, 3, 2)
+        canonicalize!(st)
+    end
+    insert_edge!(st, 1, 3, 2)
+    @test (@allocated canonicalize!(st)) == 0
+    remove_edge!(st, 1, 3, 2)
+    @test (@allocated canonicalize!(st)) == 0
+
+    # CanonicalCache promoted bucket lookups allocate 0 B (including 1-WL-colliding pair).
+    rook4 = _dyn_rook4()
+    shrik = _dyn_shrikhande()
+    rook4_rel = relabel(rook4, collect(16:-1:1))
+    shrik_rel = relabel(shrik, collect(16:-1:1))
+    cache = CanonicalCache{false,Int}()
+    cache[rook4] = 1
+    cache[shrik] = 2
+    for gq in (rook4_rel, shrik_rel)
+        haskey(cache, gq)
+        get(cache, gq, 0)
+        cache[gq]
+        @test (@allocated haskey(cache, gq)) == 0
+        @test (@allocated get(cache, gq, 0)) == 0
+        @test (@allocated cache[gq]) == 0
+    end
+end

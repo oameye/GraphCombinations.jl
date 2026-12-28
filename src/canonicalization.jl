@@ -483,10 +483,6 @@ struct Canonicalization{V<:AbstractVector{Int}}
 end
 
 const _CanonView = Canonicalization{SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true}}
-const _AutView = AutomorphismGroup{
-    SubArray{Int,1,Vector{Int},Tuple{UnitRange{Int}},true},
-    SubArray{Int32,1,Vector{Int32},Tuple{UnitRange{Int}},true},
-}
 
 function Base.copy(c::Canonicalization)
     factors = iszero(c.order) ? collect(c.factors) : Int[]
@@ -1392,6 +1388,110 @@ function _canonicalize_connected_simple_uniform!(
     return nothing
 end
 
+@inline _pb_row_hash(x::UInt64)::UInt64 = _splitmix64(x)
+@inline _pb_row_hash(x::UInt128)::UInt64 =
+    _splitmix64((x % UInt64) ⊻ _splitmix64((x >> 64) % UInt64))
+@inline function _pb_row_hash(x::Bit256)::UInt64
+    @inbounds return _splitmix64(
+        x[1] ⊻ _splitmix64(x[2] ⊻ _splitmix64(x[3] ⊻ _splitmix64(x[4])))
+    )
+end
+@inline function _pb_row_hash(x::Bit512)::UInt64
+    @inbounds return _splitmix64(
+        (x[1] ⊻ _splitmix64(x[2] ⊻ _splitmix64(x[3] ⊻ _splitmix64(x[4])))) ⊻
+        _splitmix64(x[5] ⊻ _splitmix64(x[6] ⊻ _splitmix64(x[7] ⊻ _splitmix64(x[8])))),
+    )
+end
+
+# Exact O(n * W) twin existence check directly on loaded packed rows (zero warmed allocations).
+# Returns `true` iff `p` has at least one pair of true or false twins matching vertex colors
+# and self-loop bits; returns `false` iff the graph is strictly twin-free.
+function _pb_has_twins!(
+    tw::TwinScratch,
+    p::PackedRefinementScratch{N,W,I},
+    colors::Vector{Int},
+    n::Int,
+    ::Val{D},
+)::Bool where {N,W,I<:Unsigned,D}
+    out_rows = p.out_rows
+    in_rows = p.in_rows
+    ht_size = 1 << (64 - leading_zeros(max(2 * n - 1, 1)))
+    ht_mask = UInt64(ht_size - 1)
+    ht_head = tw.ht_head
+    ht_next = tw.ht_next
+    length(ht_head) < ht_size && resize!(ht_head, ht_size)
+    length(ht_next) < n && resize!(ht_next, n)
+
+    # Pass 1: false twins (identical open neighborhood, color, and self-loop bit).
+    @inbounds for s in 1:ht_size
+        ht_head[s] = 0
+    end
+    @inbounds for u in 1:n
+        bit_u = _pb_bit0(W, u - 1)
+        ru = out_rows[u]
+        lu = !_pb_iszero(_pb_and(ru, bit_u))
+        ou = _pb_andnot(ru, bit_u)
+        iu = D ? _pb_andnot(in_rows[u], bit_u) : _pb_zero(W)
+        cu = colors[u]
+        h = _splitmix64(
+            _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+            (lu ? (UInt64(1) << 63) : UInt64(0)),
+        )
+        D && (h ⊻= _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
+        slot = Int(h & ht_mask) + 1
+        w = ht_head[slot]
+        while !iszero(w)
+            if colors[w] == cu
+                bit_w = _pb_bit0(W, w - 1)
+                rw = out_rows[w]
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
+                    _pb_andnot(rw, bit_w) == ou &&
+                    (!D || _pb_andnot(in_rows[w], bit_w) == iu)
+                    return true
+                end
+            end
+            w = ht_next[w]
+        end
+        ht_next[u] = ht_head[slot]
+        ht_head[slot] = u
+    end
+
+    # Pass 2: true twins (identical closed neighborhood, color, and self-loop bit).
+    @inbounds for s in 1:ht_size
+        ht_head[s] = 0
+    end
+    @inbounds for u in 1:n
+        bit_u = _pb_bit0(W, u - 1)
+        ru = out_rows[u]
+        lu = !_pb_iszero(_pb_and(ru, bit_u))
+        ou = _pb_or(ru, bit_u)
+        iu = D ? _pb_or(in_rows[u], bit_u) : _pb_zero(W)
+        cu = colors[u]
+        h = _splitmix64(
+            _pb_row_hash(ou) ⊻ (reinterpret(UInt64, cu) * 0x9e3779b97f4a7c15) ⊻
+            (lu ? (UInt64(1) << 63) : UInt64(0)),
+        )
+        D && (h ⊻= _splitmix64(_pb_row_hash(iu) ⊻ 0xbf58476d1ce4e5b9))
+        slot = Int(h & ht_mask) + 1
+        w = ht_head[slot]
+        while !iszero(w)
+            if colors[w] == cu
+                bit_w = _pb_bit0(W, w - 1)
+                rw = out_rows[w]
+                if (!_pb_iszero(_pb_and(rw, bit_w))) == lu &&
+                    _pb_or(rw, bit_w) == ou &&
+                    (!D || _pb_or(in_rows[w], bit_w) == iu)
+                    return true
+                end
+            end
+            w = ht_next[w]
+        end
+        ht_next[u] = ht_head[slot]
+        ht_head[slot] = u
+    end
+    return false
+end
+
 @inline function _run_packed_canonical!(
     ws::CanonicalizationWorkspace,
     p::PackedRefinementScratch{N,W,I},
@@ -1419,98 +1519,84 @@ end
     return nothing
 end
 
+# Packed-dispatch status codes returned by `_dispatch_packed_*!` so the parametric
+# packed helper never participates in polymorphic recursion across `{N,W,I}` widths.
+const _PACKED_UNHANDLED = 0
+const _PACKED_SOLVED = 1
+const _PACKED_DISCONNECTED = 2
+const _PACKED_TWINS = 3
+const _PACKED_TWOCORE = 4
+
+@noinline function _dispatch_packed_canonical!(
+    ws::CanonicalizationWorkspace,
+    frame::_GraphFrame,
+    p::PackedRefinementScratch{N,W,I},
+    ::Val{D},
+)::Int where {N,W,I<:Unsigned,D}
+    g = _frame_graph(frame, Val(D))
+    n = frame.n
+    flags = frame.flags
+    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
+    status = _pb_load_multigraph!(p, g, n)
+    if status == 1
+        if N > 1 && !iszero(flags & _FLAG_ALLOW_TWINS) && iszero(flags & _FLAG_TWIN_FREE)
+            if _pb_has_twins!(ws.twins, p, g.colors, n, Val(D))
+                q = _detect_twins!(ws.twins, g, n)
+                if n - q >= max(16, n >> 4)
+                    frame.aux = q
+                    return _PACKED_TWINS
+                end
+            else
+                flags |= _FLAG_TWIN_FREE
+            end
+        end
+        if can_peel && _pb_has_deg1(p, n)
+            n_core = _try_peel_twocore!(ws.twocore, g, n)
+            if n_core > 0
+                frame.aux = n_core
+                return _PACKED_TWOCORE
+            end
+        end
+        _run_packed_canonical!(ws, p, g, n, flags)
+        return _PACKED_SOLVED
+    elseif status == 0
+        return _PACKED_DISCONNECTED
+    end
+    return _PACKED_UNHANDLED
+end
+
 function _canonicalize_no_twins!(
     ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
 )::Nothing where {D}
     g = _frame_graph(frame, Val(D))
     n = frame.n
-    flags = frame.flags
     if n <= 128 ||
         (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
         (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
         _reserve!(ws, n)
         kernel = ws.kernels[1]
-        can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-        if n <= 64
-            p64 = _ensure_packed64!(kernel)
-            status = _pb_load_multigraph!(p64, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p64, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_canonical!(ws, p64, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws, g, n, count; compute_canon=true, compute_aut=false
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.components.factors))
-                return nothing
-            end
+        outcome = if n <= 64
+            _dispatch_packed_canonical!(ws, frame, _ensure_packed64!(kernel), Val(D))
         elseif n <= 128
-            p128 = _ensure_packed128!(kernel)
-            status = _pb_load_multigraph!(p128, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p128, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_canonical!(ws, p128, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws, g, n, count; compute_canon=true, compute_aut=false
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.components.factors))
-                return nothing
-            end
+            _dispatch_packed_canonical!(ws, frame, _ensure_packed128!(kernel), Val(D))
         elseif n <= 256
-            p256 = _ensure_packed256!(kernel)
-            status = _pb_load_multigraph!(p256, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p256, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_canonical!(ws, p256, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws, g, n, count; compute_canon=true, compute_aut=false
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.components.factors))
-                return nothing
-            end
+            _dispatch_packed_canonical!(ws, frame, _ensure_packed256!(kernel), Val(D))
         else
-            p512 = _ensure_packed512!(kernel)
-            status = _pb_load_multigraph!(p512, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p512, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_canonical!(ws, p512, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws, g, n, count; compute_canon=true, compute_aut=false
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.components.factors))
-                return nothing
-            end
+            _dispatch_packed_canonical!(ws, frame, _ensure_packed512!(kernel), Val(D))
+        end
+        if outcome == _PACKED_SOLVED
+            return nothing
+        elseif outcome == _PACKED_TWINS
+            return _canonicalize_twin_quotient!(ws, frame, depth, Val(D))
+        elseif outcome == _PACKED_TWOCORE
+            return _canonicalize_twocore!(ws, frame, depth)
+        elseif outcome == _PACKED_DISCONNECTED
+            count = _weak_components_multigraph!(ws.components, g)
+            order = _components_core!(
+                ws, g, n, count; compute_canon=true, compute_aut=false
+            )
+            _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.components.factors))
+            return nothing
         end
     end
     count = _weak_components_multigraph!(ws.components, g)
@@ -1625,9 +1711,13 @@ function _canonicalize_dispatch!(
     end
     g = _frame_graph(frame, Val(D))
     flags = frame.flags
+    enters_packed =
+        n <= 128 ||
+        (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
+        (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
     if !iszero(flags & _FLAG_ALLOW_TWINS) &&
+        !enters_packed &&
         129 <= n <= 8192 &&
-        (D ? g.num_edges <= 36 * n : 2 * g.num_edges <= 72 * n) &&
         _uniform_edge_colors(g) &&
         _all_unit_multiplicities(g.multiplicities)
         if !D && (g.num_edges == n - 1 || g.num_edges == n)
@@ -1993,6 +2083,33 @@ end
     return nothing
 end
 
+@noinline function _dispatch_packed_automorphism_group!(
+    ws::CanonicalizationWorkspace,
+    frame::_GraphFrame,
+    p::PackedRefinementScratch{N,W,I},
+    ::Val{D},
+)::Int where {N,W,I<:Unsigned,D}
+    g = _frame_graph(frame, Val(D))
+    n = frame.n
+    flags = frame.flags
+    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
+    status = _pb_load_multigraph!(p, g, n)
+    if status == 1
+        if can_peel && _pb_has_deg1(p, n)
+            n_core = _try_peel_twocore!(ws.twocore, g, n)
+            if n_core > 0
+                frame.aux = n_core
+                return _PACKED_TWOCORE
+            end
+        end
+        _run_packed_automorphism_group!(ws, p, g, n, flags)
+        return _PACKED_SOLVED
+    elseif status == 0
+        return _PACKED_DISCONNECTED
+    end
+    return _PACKED_UNHANDLED
+end
+
 function _automorphism_group_no_twins!(
     ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
 )::Nothing where {D}
@@ -2016,108 +2133,39 @@ function _automorphism_group_no_twins!(
             (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
             _reserve!(ws, n)
             kernel = ws.kernels[1]
-            can_peel =
-                !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-            if n <= 64
-                p64 = _ensure_packed64!(kernel)
-                status = _pb_load_multigraph!(p64, g, n)
-                if status == 1
-                    if can_peel && _pb_has_deg1(p64, n)
-                        n_core = _try_peel_twocore!(ws.twocore, g, n)
-                        if n_core > 0
-                            frame.aux = n_core
-                            return _automorphism_group_twocore!(ws, frame, depth)
-                        end
-                    end
-                    return _run_packed_automorphism_group!(ws, p64, g, n, flags)
-                elseif status == 0
-                    count = _weak_components_multigraph!(ws.components, g)
-                    ws.res_order = _components_core!(
-                        ws,
-                        g,
-                        n,
-                        count;
-                        compute_canon=false,
-                        compute_aut=true,
-                        twin_free=twin_free,
-                    )
-                    return nothing
-                end
+            outcome = if n <= 64
+                _dispatch_packed_automorphism_group!(
+                    ws, frame, _ensure_packed64!(kernel), Val(D)
+                )
             elseif n <= 128
-                p128 = _ensure_packed128!(kernel)
-                status = _pb_load_multigraph!(p128, g, n)
-                if status == 1
-                    if can_peel && _pb_has_deg1(p128, n)
-                        n_core = _try_peel_twocore!(ws.twocore, g, n)
-                        if n_core > 0
-                            frame.aux = n_core
-                            return _automorphism_group_twocore!(ws, frame, depth)
-                        end
-                    end
-                    return _run_packed_automorphism_group!(ws, p128, g, n, flags)
-                elseif status == 0
-                    count = _weak_components_multigraph!(ws.components, g)
-                    ws.res_order = _components_core!(
-                        ws,
-                        g,
-                        n,
-                        count;
-                        compute_canon=false,
-                        compute_aut=true,
-                        twin_free=twin_free,
-                    )
-                    return nothing
-                end
+                _dispatch_packed_automorphism_group!(
+                    ws, frame, _ensure_packed128!(kernel), Val(D)
+                )
             elseif n <= 256
-                p256 = _ensure_packed256!(kernel)
-                status = _pb_load_multigraph!(p256, g, n)
-                if status == 1
-                    if can_peel && _pb_has_deg1(p256, n)
-                        n_core = _try_peel_twocore!(ws.twocore, g, n)
-                        if n_core > 0
-                            frame.aux = n_core
-                            return _automorphism_group_twocore!(ws, frame, depth)
-                        end
-                    end
-                    return _run_packed_automorphism_group!(ws, p256, g, n, flags)
-                elseif status == 0
-                    count = _weak_components_multigraph!(ws.components, g)
-                    ws.res_order = _components_core!(
-                        ws,
-                        g,
-                        n,
-                        count;
-                        compute_canon=false,
-                        compute_aut=true,
-                        twin_free=twin_free,
-                    )
-                    return nothing
-                end
+                _dispatch_packed_automorphism_group!(
+                    ws, frame, _ensure_packed256!(kernel), Val(D)
+                )
             else
-                p512 = _ensure_packed512!(kernel)
-                status = _pb_load_multigraph!(p512, g, n)
-                if status == 1
-                    if can_peel && _pb_has_deg1(p512, n)
-                        n_core = _try_peel_twocore!(ws.twocore, g, n)
-                        if n_core > 0
-                            frame.aux = n_core
-                            return _automorphism_group_twocore!(ws, frame, depth)
-                        end
-                    end
-                    return _run_packed_automorphism_group!(ws, p512, g, n, flags)
-                elseif status == 0
-                    count = _weak_components_multigraph!(ws.components, g)
-                    ws.res_order = _components_core!(
-                        ws,
-                        g,
-                        n,
-                        count;
-                        compute_canon=false,
-                        compute_aut=true,
-                        twin_free=twin_free,
-                    )
-                    return nothing
-                end
+                _dispatch_packed_automorphism_group!(
+                    ws, frame, _ensure_packed512!(kernel), Val(D)
+                )
+            end
+            if outcome == _PACKED_SOLVED
+                return nothing
+            elseif outcome == _PACKED_TWOCORE
+                return _automorphism_group_twocore!(ws, frame, depth)
+            elseif outcome == _PACKED_DISCONNECTED
+                count = _weak_components_multigraph!(ws.components, g)
+                ws.res_order = _components_core!(
+                    ws,
+                    g,
+                    n,
+                    count;
+                    compute_canon=false,
+                    compute_aut=true,
+                    twin_free=twin_free,
+                )
+                return nothing
             end
         end
     end
@@ -2306,11 +2354,19 @@ function automorphism_group!(
     return _aut_view(ws.aut, n, ws.res_order)
 end
 
+function automorphism_group!(
+    ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
+) where {D}
+    g_view = _materialize_builder_csr!(ws.builder, b)
+    return automorphism_group!(ws, g_view)
+end
+
 """
     automorphism_group(g)
 
 Return the automorphism group of the graph `g` as an [`AutomorphismGroup`](@ref).
 
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated.
 Automorphisms preserve vertex and edge colors. The group holds its exact order, the orbits of the
 vertices and a sparse-support generating set. Loops use [`automorphism_group!`](@ref) with a
 reusable [`CanonicalizationWorkspace`](@ref).
@@ -2328,6 +2384,13 @@ function automorphism_group(g::ColoredMultigraph)
     n == 0 && return AutomorphismGroup(0, 1, Int[], Int[], Int[1], Int32[], Int32[])
     n == 1 && return AutomorphismGroup(1, 1, Int[], Int[1], Int[1], Int32[], Int32[])
     return copy(automorphism_group!(CanonicalizationWorkspace(), g))
+end
+
+function automorphism_group(b::GraphBuilder{ColoredMultigraph{D}}) where {D}
+    n = length(b.colors)
+    n == 0 && return AutomorphismGroup(0, 1, Int[], Int[], Int[1], Int32[], Int32[])
+    n == 1 && return AutomorphismGroup(1, 1, Int[], Int[1], Int[1], Int32[], Int32[])
+    return copy(automorphism_group!(CanonicalizationWorkspace(), b))
 end
 
 # --- Single-pass canonicalize_with_group! ---
@@ -2492,6 +2555,44 @@ function _canonicalize_with_group_connected_simple_uniform!(
     return nothing
 end
 
+@noinline function _dispatch_packed_with_group!(
+    ws::CanonicalizationWorkspace,
+    frame::_GraphFrame,
+    p::PackedRefinementScratch{N,W,I},
+    ::Val{D},
+)::Int where {N,W,I<:Unsigned,D}
+    g = _frame_graph(frame, Val(D))
+    n = frame.n
+    flags = frame.flags
+    can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
+    status = _pb_load_multigraph!(p, g, n)
+    if status == 1
+        if N > 1 && !iszero(flags & _FLAG_ALLOW_TWINS) && iszero(flags & _FLAG_TWIN_FREE)
+            if _pb_has_twins!(ws.twins, p, g.colors, n, Val(D))
+                q = _detect_twins!(ws.twins, g, n)
+                if n - q >= max(16, n >> 4)
+                    frame.aux = q
+                    return _PACKED_TWINS
+                end
+            else
+                flags |= _FLAG_TWIN_FREE
+            end
+        end
+        if can_peel && _pb_has_deg1(p, n)
+            n_core = _try_peel_twocore!(ws.twocore, g, n)
+            if n_core > 0
+                frame.aux = n_core
+                return _PACKED_TWOCORE
+            end
+        end
+        _run_packed_with_group!(ws, p, g, n, flags)
+        return _PACKED_SOLVED
+    elseif status == 0
+        return _PACKED_DISCONNECTED
+    end
+    return _PACKED_UNHANDLED
+end
+
 function _canonicalize_with_group_no_twins!(
     ws::CanonicalizationWorkspace, frame::_GraphFrame, depth::Int, ::Val{D}
 )::Nothing where {D}
@@ -2504,111 +2605,28 @@ function _canonicalize_with_group_no_twins!(
         (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
         _reserve!(ws, n)
         kernel = ws.kernels[1]
-        can_peel = !D && !iszero(flags & _FLAG_ALLOW_PEEL) && n >= 19 && g.num_edges >= n
-        if n <= 64
-            p64 = _ensure_packed64!(kernel)
-            status = _pb_load_multigraph!(p64, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p64, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_with_group_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_with_group!(ws, p64, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws,
-                    g,
-                    n,
-                    count;
-                    compute_canon=true,
-                    compute_aut=true,
-                    twin_free=twin_free,
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.aut.factors))
-                return nothing
-            end
+        outcome = if n <= 64
+            _dispatch_packed_with_group!(ws, frame, _ensure_packed64!(kernel), Val(D))
         elseif n <= 128
-            p128 = _ensure_packed128!(kernel)
-            status = _pb_load_multigraph!(p128, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p128, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_with_group_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_with_group!(ws, p128, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws,
-                    g,
-                    n,
-                    count;
-                    compute_canon=true,
-                    compute_aut=true,
-                    twin_free=twin_free,
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.aut.factors))
-                return nothing
-            end
+            _dispatch_packed_with_group!(ws, frame, _ensure_packed128!(kernel), Val(D))
         elseif n <= 256
-            p256 = _ensure_packed256!(kernel)
-            status = _pb_load_multigraph!(p256, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p256, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_with_group_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_with_group!(ws, p256, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws,
-                    g,
-                    n,
-                    count;
-                    compute_canon=true,
-                    compute_aut=true,
-                    twin_free=twin_free,
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.aut.factors))
-                return nothing
-            end
+            _dispatch_packed_with_group!(ws, frame, _ensure_packed256!(kernel), Val(D))
         else
-            p512 = _ensure_packed512!(kernel)
-            status = _pb_load_multigraph!(p512, g, n)
-            if status == 1
-                if can_peel && _pb_has_deg1(p512, n)
-                    n_core = _try_peel_twocore!(ws.twocore, g, n)
-                    if n_core > 0
-                        frame.aux = n_core
-                        return _canonicalize_with_group_twocore!(ws, frame, depth)
-                    end
-                end
-                return _run_packed_with_group!(ws, p512, g, n, flags)
-            elseif status == 0
-                count = _weak_components_multigraph!(ws.components, g)
-                order = _components_core!(
-                    ws,
-                    g,
-                    n,
-                    count;
-                    compute_canon=true,
-                    compute_aut=true,
-                    twin_free=twin_free,
-                )
-                _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.aut.factors))
-                return nothing
-            end
+            _dispatch_packed_with_group!(ws, frame, _ensure_packed512!(kernel), Val(D))
+        end
+        if outcome == _PACKED_SOLVED
+            return nothing
+        elseif outcome == _PACKED_TWINS
+            return _canonicalize_with_group_twin_quotient!(ws, frame, depth, Val(D))
+        elseif outcome == _PACKED_TWOCORE
+            return _canonicalize_with_group_twocore!(ws, frame, depth)
+        elseif outcome == _PACKED_DISCONNECTED
+            count = _weak_components_multigraph!(ws.components, g)
+            order = _components_core!(
+                ws, g, n, count; compute_canon=true, compute_aut=true, twin_free=twin_free
+            )
+            _set_res!(ws, _SLOT_COMPONENTS, order, length(ws.aut.factors))
+            return nothing
         end
     end
     count = _weak_components_multigraph!(ws.components, g)
@@ -2694,9 +2712,13 @@ function _canonicalize_with_group_dispatch!(
     end
     g = _frame_graph(frame, Val(D))
     flags = frame.flags
+    enters_packed =
+        n <= 128 ||
+        (n <= 256 && (D || 2 * g.num_edges > 4 * n)) ||
+        (n <= 512 && (D ? g.num_edges > 8 * n : 2 * g.num_edges > 12 * n))
     if !iszero(flags & _FLAG_ALLOW_TWINS) &&
+        !enters_packed &&
         129 <= n <= 8192 &&
-        (D ? g.num_edges <= 36 * n : 2 * g.num_edges <= 72 * n) &&
         _uniform_edge_colors(g) &&
         _all_unit_multiplicities(g.multiplicities)
         if !D && (g.num_edges == n - 1 || g.num_edges == n)
@@ -2754,12 +2776,20 @@ function canonicalize_with_group!(
     return (c, G)
 end
 
+function canonicalize_with_group!(
+    ws::CanonicalizationWorkspace, b::GraphBuilder{ColoredMultigraph{D}}
+) where {D}
+    g_view = _materialize_builder_csr!(ws.builder, b)
+    return canonicalize_with_group!(ws, g_view)
+end
+
 """
     canonicalize_with_group(g) -> Tuple{Canonicalization, AutomorphismGroup}
 
 Return `(c, G)`, the canonical labeling and the automorphism group of `g`, computed in a
 single search pass.
 
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated.
 Each call allocates its own workspace and returns detached copies; loops use
 [`canonicalize_with_group!`](@ref).
 
@@ -2773,7 +2803,7 @@ julia> group_order(c) == group_order(G) == 8
 true
 ```
 """
-function canonicalize_with_group(g::ColoredMultigraph)
+function canonicalize_with_group(g::Union{ColoredMultigraph,GraphBuilder})
     c, G = canonicalize_with_group!(CanonicalizationWorkspace(), g)
     return (copy(c), copy(G))
 end
