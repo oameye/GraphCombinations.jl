@@ -106,24 +106,9 @@ end
 
 # Redelmeier's algorithm [Redelmeier1981](@cite) visits each rooted connected subgraph once.
 # To deduplicate isomorphic clusters without allocating on hits, we reuse a single
-# [`CanonicalizationWorkspace`](@ref) and [`GraphBuilder`](@ref), hash the canonical edge
-# list from [`canonicalize!`](@ref), and materialize [`canonical_form`](@ref) only when a
+# [`CanonicalizationWorkspace`](@ref) and [`GraphBuilder`](@ref), hash each candidate directly
+# with [`canonical_hash128!`](@ref), and materialize [`canonical_form`](@ref) only when a
 # new topological class is first discovered.
-
-function _matches_canon(
-    g::ColoredGraph, nv::Int, ne::Int, canon_edges::Vector{NTuple{3,Int}}
-)
-    num_vertices(g) == nv && num_edges(g) == ne || return false
-    pos = 1
-    for e in edge_entries(g)
-        for _ in 1:(e.multiplicity)
-            pos <= ne || return false
-            canon_edges[pos] == (e.src, e.dst, e.color) || return false
-            pos += 1
-        end
-    end
-    return pos == ne + 1
-end
 
 function enumerate_clusters(lat::PeriodicLattice2D, max_size::Int)
     adj, roots = build_lattice_ball(lat, max(0, max_size - 1))
@@ -131,11 +116,10 @@ function enumerate_clusters(lat::PeriodicLattice2D, max_size::Int)
 
     ws = CanonicalizationWorkspace()
     builder = GraphBuilder{ColoredGraph}()
-    canon_edges = NTuple{3,Int}[]
     graphs = ColoredGraph[]
     counts = BigInt[]
     aut_orders = BigInt[]
-    buckets = Dict{UInt64,Vector{Int}}()
+    class_of_hash = Dict{UInt128,Int}()
 
     local_id = zeros(Int, n)
     selected = Int[]
@@ -154,41 +138,16 @@ function enumerate_clusters(lat::PeriodicLattice2D, max_size::Int)
             end
         end
 
-        c = canonicalize!(ws, builder)
-        ne = length(builder.sources)
-        resize!(canon_edges, ne)
-        for idx in 1:ne
-            ru = canonical_rank(c, builder.sources[idx])
-            rv = canonical_rank(c, builder.targets[idx])
-            u, v = ru <= rv ? (ru, rv) : (rv, ru)
-            canon_edges[idx] = (u, v, builder.edge_colors[idx])
-        end
-        ne > 1 && sort!(canon_edges)
-
-        h = UInt64(0xcbf29ce484222325)
-        mix(x, v) = (x ⊻ reinterpret(UInt64, Int64(v))) * UInt64(0x100000001b3)
-        h = mix(mix(h, k), ne)
-        for (eu, ev, ec) in canon_edges
-            h = mix(mix(mix(h, eu), ev), ec)
-        end
-
-        bucket = get(buckets, h, nothing)
-        if bucket !== nothing
-            for cid in bucket
-                if _matches_canon(graphs[cid], k, ne, canon_edges)
-                    counts[cid] += 1
-                    return nothing
-                end
-            end
-            push!(graphs, canonical_form(builder, c))
-            push!(counts, BigInt(1))
-            push!(aut_orders, group_order(c))
-            push!(bucket, length(graphs))
+        h = canonical_hash128!(ws, builder)
+        cid = get(class_of_hash, h, 0)
+        if cid != 0
+            counts[cid] += 1
         else
+            c = canonicalize!(ws, builder)
             push!(graphs, canonical_form(builder, c))
             push!(counts, BigInt(1))
             push!(aut_orders, group_order(c))
-            buckets[h] = Int[length(graphs)]
+            class_of_hash[h] = length(graphs)
         end
         return nothing
     end

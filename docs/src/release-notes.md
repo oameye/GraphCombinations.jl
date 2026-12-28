@@ -60,6 +60,19 @@
 
 ### Changed
 
+- **Canonical-safe sparse preprocessing and dynamic component recursion (#321):** added
+  allocation-free iterative 2-core degree-1 tree appendage peeling (via exact AHU subtree
+  signatures), root 1-WL singleton-cell stripping, and recursive dynamic component
+  decomposition inside the 2-queue sparse solver (delivering `0.67x` geomean vs the fastest
+  canonicalizer on `mz-aug-20/30/50` with `0 B` warmed allocations).
+- **Package-wide audit fixes across core kernels, C-ABI, extensions, and benchmarks (#319,
+  #320):** gated sparse queue `bestcell` selection away from weighted multigraphs, enforced
+  pairwise girth checks on mandatory neighbors in `SimpleGraphs` (`n > 64`), fixed directed
+  twin mutual-neighbor stamping, widened `DynamicEdit` vertex fields to `Int`, added compact
+  certificates for disconnected uniform-color multigraphs, unified `cabi/` hashing and
+  isomorphism with core `canonical_hash128!`/`is_isomorphic!`/`isomorphism!`, added `0 B`
+  `canonical_hash128!(ws, ::GraphBuilder)`, `0 B` `rand!(rng, out, ::PermutationBSGS)`,
+  `PermGroup(::PermutationBSGS)`, full `ChainRulesCoreExt` rules, and a `C-ABI` CI workflow.
 - **Unified parametric `PackedRefinementScratch{N,W,I}` and dead-kernel cleanup (#299, #300):**
   consolidated the 64-, 128-, 256-, and 512-bit packed refinement workspaces into a single
   parametric `PackedRefinementScratch{N,W,I}` kernel and removed obsolete legacy directed
