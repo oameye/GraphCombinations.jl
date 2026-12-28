@@ -32,25 +32,15 @@ function public_colored_port_problem(order::Int)
 end
 
 function colored_port_generation!(SUITE)
-    order4 = colored_port_problem(4)
-    order5 = colored_port_problem(5)
     public_order4 = public_colored_port_problem(4)
+    order5 = colored_port_problem(5)
 
-    SUITE["Colored port generation"]["order 4"]["generic"] = @benchmarkable GC._weighted_port_matchings(
-        $order4
-    ) seconds = 5
-    SUITE["Colored port generation"]["order 5"]["generic"] = @benchmarkable GC._weighted_port_matchings(
-        $order5
-    ) seconds = 5
-    SUITE["Colored port generation"]["order 4"]["compact"] = @benchmarkable GC._weighted_port_matchings_compact_with_stats(
-        $order4
-    ) seconds = 5
-    SUITE["Colored port generation"]["order 5"]["compact"] = @benchmarkable GC._weighted_port_matchings_compact_with_stats(
-        $order5
-    ) seconds = 5
     SUITE["Colored port generation"]["order 4"]["production"] = @benchmarkable GC.generate_weighted(
         $public_order4
-    ) seconds = 5
+    ) seconds = 1.0 samples = 50
+    SUITE["Colored port generation"]["order 5"]["compact"] = @benchmarkable GC._weighted_port_matchings_compact_with_stats(
+        $order5
+    ) seconds = 1.5 samples = 20 evals = 1
 
     return nothing
 end
