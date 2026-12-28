@@ -243,6 +243,19 @@ function automorphism_from_structural!(ws::CanonicalizationWorkspace, n::Int, or
     return automorphism_view(aut, n, order)
 end
 
+"""
+    automorphism_group!(ws, g)
+
+Compute the automorphism group of `g` using the reusable workspace `ws` and return an
+[`AutomorphismGroup`](@ref) viewing `ws`.
+
+The result equals that of [`automorphism_group`](@ref) and is valid until the next call on
+`ws`; `copy` detaches it. After warmup, repeated calls allocate zero bytes across connected,
+structural, twin-rich, disconnected, directed, multi-edge-color and large graphs.
+
+See also [`CanonicalizationWorkspace`](@ref), [`automorphism_group`](@ref),
+[`canonicalize_with_group!`](@ref).
+"""
 function automorphism_group!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
 ) where {D}

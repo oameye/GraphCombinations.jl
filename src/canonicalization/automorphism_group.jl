@@ -551,24 +551,6 @@ end
 
 # --- Vertex orbits, edge orbits, and subgroup restriction ---
 
-"""
-    vertex_orbits(G::AutomorphismGroup) -> Vector{Vector{Int}}
-
-Partition the vertices `1:n` into the orbits of `G`.
-
-Each orbit is sorted in ascending vertex order, and the orbits are ordered by their smallest
-vertex.
-
-# Examples
-```jldoctest
-julia> G = automorphism_group(ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]));
-
-julia> vertex_orbits(G)
-2-element Vector{Vector{Int64}}:
- [1, 3]
- [2]
-```
-"""
 function partition_vertex_orbits(n::Int, orbs::AbstractVector{Int})::Vector{Vector{Int}}
     n == 0 && return Vector{Int}[]
     rep_to_idx = zeros(Int, n)
@@ -598,6 +580,25 @@ function partition_vertex_orbits(n::Int, orbs::AbstractVector{Int})::Vector{Vect
     return result
 end
 
+"""
+    vertex_orbits(G::AutomorphismGroup) -> Vector{Vector{Int}}
+    vertex_orbits(G::PermutationBSGS) -> Vector{Vector{Int}}
+
+Partition the vertices `1:n` into the orbits of `G`.
+
+Each orbit is sorted in ascending vertex order, and the orbits are ordered by their smallest
+vertex.
+
+# Examples
+```jldoctest
+julia> G = automorphism_group(ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]));
+
+julia> vertex_orbits(G)
+2-element Vector{Vector{Int64}}:
+ [1, 3]
+ [2]
+```
+"""
 function vertex_orbits(G::AutomorphismGroup)::Vector{Vector{Int}}
     return partition_vertex_orbits(G.num_vertices, G.orbits)
 end
