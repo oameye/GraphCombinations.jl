@@ -8,6 +8,7 @@ using GraphCombinations:
     canonical_permutation,
     canonical_rank,
     canonicalize!,
+    heapsort_range!,
     is_isomorphic!,
     isomorphism!,
     num_generators
@@ -88,63 +89,20 @@ const MISSING_WORKSPACE = CWorkspaceHandle(0)
     end
 end
 
-# --- Zero-allocation in-place heapsorts ---
-
-@inline function edge_triple_less(
-    src::Vector{Int}, dst::Vector{Int}, ec::Vector{Int}, a::Int, b::Int
-)::Bool
-    @inbounds begin
-        sa, sb = src[a], src[b]
-        sa != sb && return sa < sb
-        da, db = dst[a], dst[b]
-        da != db && return da < db
-        return ec[a] < ec[b]
-    end
+struct EdgeTripleLess
+    src::Vector{Int}
+    dst::Vector{Int}
+    ec::Vector{Int}
 end
 
-function heapsort_edge_indices!(
-    ord::Vector{Int}, src::Vector{Int}, dst::Vector{Int}, ec::Vector{Int}, count::Int
-)::Nothing
-    count <= 1 && return nothing
-    @inbounds for start in (count >> 1):-1:1
-        root = start
-        val = ord[root]
-        while true
-            child = root << 1
-            child > count && break
-            if child < count && edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
-                child += 1
-            end
-            if edge_triple_less(src, dst, ec, val, ord[child])
-                ord[root] = ord[child]
-                root = child
-            else
-                break
-            end
-        end
-        ord[root] = val
+@inline function (lt::EdgeTripleLess)(a::Int, b::Int)::Bool
+    @inbounds begin
+        sa, sb = lt.src[a], lt.src[b]
+        sa != sb && return sa < sb
+        da, db = lt.dst[a], lt.dst[b]
+        da != db && return da < db
+        return lt.ec[a] < lt.ec[b]
     end
-    @inbounds for last in count:-1:2
-        val = ord[last]
-        ord[last] = ord[1]
-        root = 1
-        lim = last - 1
-        while true
-            child = root << 1
-            child > lim && break
-            if child < lim && edge_triple_less(src, dst, ec, ord[child], ord[child + 1])
-                child += 1
-            end
-            if edge_triple_less(src, dst, ec, val, ord[child])
-                ord[root] = ord[child]
-                root = child
-            else
-                break
-            end
-        end
-        ord[root] = val
-    end
-    return nothing
 end
 
 # --- CSR validation and zero-alloc staging into ColoredMultigraph{D} ---
@@ -281,7 +239,7 @@ function stage_csr!(
         end
     end
 
-    heapsort_edge_indices!(tmp_ord, tmp_src, tmp_dst, tmp_ec, kept)
+    heapsort_range!(tmp_ord, 1, kept, EdgeTripleLess(tmp_src, tmp_dst, tmp_ec))
 
     @inbounds for i in 1:(n + 1)
         offsets[i] = 0
@@ -419,20 +377,25 @@ function canonicalize_typed!(
         end
     end
 
-    order_u64, order_log10, num_factors = compute_order_stats(c.order, c.factors)
-    num_factors > Int(typemax(Int32)) && return GC_ERR_OVERFLOW
-    if order_u64_out != C_NULL
-        unsafe_store!(order_u64_out, order_u64, 1)
-    end
-    if order_log10_out != C_NULL
-        unsafe_store!(order_log10_out, order_log10, 1)
-    end
-    if factors_len_out != C_NULL
-        unsafe_store!(factors_len_out, Int32(num_factors), 1)
-    end
-    if factors_out != C_NULL
-        Int(factors_cap) < num_factors && return GC_ERR_BUFFER_TOO_SMALL
-        write_factors!(factors_out, c.order, c.factors)
+    if order_u64_out != C_NULL ||
+        order_log10_out != C_NULL ||
+        factors_len_out != C_NULL ||
+        factors_out != C_NULL
+        order_u64, order_log10, num_factors = compute_order_stats(c.order, c.factors)
+        num_factors > Int(typemax(Int32)) && return GC_ERR_OVERFLOW
+        if order_u64_out != C_NULL
+            unsafe_store!(order_u64_out, order_u64, 1)
+        end
+        if order_log10_out != C_NULL
+            unsafe_store!(order_log10_out, order_log10, 1)
+        end
+        if factors_len_out != C_NULL
+            unsafe_store!(factors_len_out, Int32(num_factors), 1)
+        end
+        if factors_out != C_NULL
+            Int(factors_cap) < num_factors && return GC_ERR_BUFFER_TOO_SMALL
+            write_factors!(factors_out, c.order, c.factors)
+        end
     end
     return GC_OK
 end
@@ -559,12 +522,14 @@ function automorphism_group_typed!(
         end
     end
 
-    order_u64, order_log10, _ = compute_order_stats(G.order, G.factors)
-    if order_u64_out != C_NULL
-        unsafe_store!(order_u64_out, order_u64, 1)
-    end
-    if order_log10_out != C_NULL
-        unsafe_store!(order_log10_out, order_log10, 1)
+    if order_u64_out != C_NULL || order_log10_out != C_NULL
+        order_u64, order_log10, _ = compute_order_stats(G.order, G.factors)
+        if order_u64_out != C_NULL
+            unsafe_store!(order_u64_out, order_u64, 1)
+        end
+        if order_log10_out != C_NULL
+            unsafe_store!(order_log10_out, order_log10, 1)
+        end
     end
     if num_gens_out != C_NULL
         unsafe_store!(num_gens_out, Int32(ng), 1)

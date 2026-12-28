@@ -16,6 +16,36 @@ end
     return v
 end
 
+@inline function find_root_offset(parent::Vector{Int}, off::Int, v::Int)::Int
+    r = v
+    @inbounds while parent[off + r] != r
+        r = parent[off + r]
+    end
+    @inbounds while parent[off + v] != r
+        nxt = parent[off + v]
+        parent[off + v] = r
+        v = nxt
+    end
+    return r
+end
+
+@inline function union_min_root!(parent::Vector{Int}, a::Int, b::Int)::Nothing
+    @inbounds parent[a] == parent[b] && return nothing
+    ra = find_root(parent, a)
+    rb = find_root(parent, b)
+    @inbounds if ra < rb
+        parent[rb] = ra
+    elseif rb < ra
+        parent[ra] = rb
+    end
+    return nothing
+end
+
+struct KeyVectorLess
+    keys::Vector{Int}
+end
+@inline (lt::KeyVectorLess)(a::Int, b::Int)::Bool = @inbounds lt.keys[a] < lt.keys[b]
+
 @inline function lexless_int_vectors(a::Vector{Int}, b::Vector{Int})::Bool
     @inbounds for i in eachindex(a, b)
         ai = a[i]
@@ -159,4 +189,53 @@ end
 
 @inline function pair_key_less(x, y)::Bool
     return x[1] < y[1] || (x[1] == y[1] && x[2] < y[2])
+end
+
+@inline function append_inverse_coset_word!(
+    word_ids::Vector{Int32},
+    sgen::Vector{Int32},
+    sprev::Vector{Int32},
+    off::Int,
+    target_pt::Int,
+    base_pt::Int,
+    wlen::Int,
+)::Int
+    cur = target_pt
+    @inbounds while cur != base_pt
+        step = -sgen[off + cur]
+        if wlen > 0 && word_ids[wlen] == -step
+            wlen -= 1
+        else
+            wlen += 1
+            if wlen > length(word_ids)
+                resize!(word_ids, max(16, 2 * length(word_ids)))
+            end
+            word_ids[wlen] = step
+        end
+        cur = Int(sprev[off + cur])
+    end
+    return wlen
+end
+
+@inline function seed_order_factors!(
+    factors::Vector{Int}, order::Int, prev_factors::AbstractVector{Int}
+)::Nothing
+    if iszero(order)
+        @inbounds for f in prev_factors
+            f > 1 && push!(factors, f)
+        end
+    elseif order > 1
+        push!(factors, order)
+    end
+    return nothing
+end
+
+@inline function multiply_order_factor!(factors::Vector{Int}, order::Int, f::Int)::Int
+    f > 1 || return order
+    push!(factors, f)
+    if !iszero(order)
+        order, overflowed = Base.mul_with_overflow(order, f)
+        overflowed && (order = 0)
+    end
+    return order
 end

@@ -150,7 +150,15 @@ function certificate_less_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
 end
 
 function certificate_equal_sized(cs::ComponentScratch, a::Int, b::Int)::Bool
-    return !certificate_less_sized(cs, a, b) && !certificate_less_sized(cs, b, a)
+    ra, rb = certificate_range(cs, a), certificate_range(cs, b)
+    length(ra) == length(rb) || return false
+    certs = cs.certificates
+    off_a = first(ra) - 1
+    off_b = first(rb) - 1
+    @inbounds for k in 1:length(ra)
+        certs[off_a + k] == certs[off_b + k] || return false
+    end
+    return true
 end
 
 @inline function uniform_edge_colors(g::ColoredMultigraph)::Bool
@@ -391,162 +399,4 @@ end
         end
     end
     return order
-end
-
-@noinline function components_emit_certificate_and_automorphisms!(
-    structural::StructuralScratch,
-    aut::AutomorphismScratch,
-    general::DirectedCanonicalizationWorkspace,
-    cs::ComponentScratch,
-    gcolors::Vector{Int},
-    offsets::Vector{Int},
-    targets::Vector{Int},
-    g_ec::Vector{Int},
-    mults::Vector{Int},
-    c::Int,
-    first_v::Int,
-    sz::Int,
-    is_uniform_g::Bool,
-    is_simple_g::Bool,
-    is_unique_size::Bool,
-    compute_aut::Bool,
-    was_structural::Bool,
-    struct_order::Int,
-    cert_mask::UInt64,
-    directed::Bool,
-)::Nothing
-    verts = cs.vertices
-    lidx = cs.local_index
-    certificates = cs.certificates
-    cert_start = length(certificates) + 1
-    @inbounds cs.certificate_offsets[c] = cert_start
-    push!(certificates, sz)
-    if !is_unique_size
-        if is_uniform_g && is_simple_g
-            if sz == 1
-                u = @inbounds cs.canonical[first_v]
-                push!(certificates, @inbounds gcolors[u])
-                lo = @inbounds offsets[u]
-                hi = @inbounds offsets[u + 1] - 1
-                if lo > hi
-                    push!(certificates, 0)
-                else
-                    cnt = 0
-                    @inbounds for idx in lo:hi
-                        cnt += mults[idx]
-                    end
-                    push!(certificates, cnt)
-                    for _ in 1:cnt
-                        push!(certificates, 1)
-                    end
-                end
-            else
-                @inbounds for i in 1:sz
-                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-                end
-                @inbounds for i in 1:sz
-                    lidx[cs.canonical[first_v + i - 1]] = i
-                end
-                count_slot = length(certificates) + 1
-                push!(certificates, 0)
-                first_edge = length(certificates) + 1
-                @inbounds for i in 1:sz
-                    u = verts[first_v + i - 1]
-                    cu = lidx[u]
-                    for idx in offsets[u]:(offsets[u + 1] - 1)
-                        v = targets[idx]
-                        cv = lidx[v]
-                        m = mults[idx]
-                        code1 = (cu - 1) * sz + cv
-                        code2 = (cv - 1) * sz + cu
-                        for _ in 1:m
-                            push!(certificates, code1)
-                            (!directed && u != v) && push!(certificates, code2)
-                        end
-                    end
-                end
-                @inbounds certificates[count_slot] = length(certificates) - first_edge + 1
-                heapsort_range!(certificates, first_edge, length(certificates))
-            end
-        else
-            if sz == 1
-                u = @inbounds cs.canonical[first_v]
-                push!(certificates, @inbounds gcolors[u])
-                lo = @inbounds offsets[u]
-                hi = @inbounds offsets[u + 1] - 1
-                push!(certificates, hi - lo + 1)
-                @inbounds for idx in lo:hi
-                    push!(certificates, g_ec[idx])
-                    push!(certificates, mults[idx])
-                end
-            else
-                @inbounds for i in 1:sz
-                    push!(certificates, gcolors[cs.canonical[first_v + i - 1]])
-                end
-                @inbounds for i in 1:sz
-                    lidx[cs.canonical[first_v + i - 1]] = i
-                end
-                ccodes = cs.cert_codes
-                cec = cs.cert_ec
-                cmult = cs.cert_mult
-                empty!(ccodes)
-                empty!(cec)
-                empty!(cmult)
-                @inbounds for i in 1:sz
-                    u = verts[first_v + i - 1]
-                    cu = lidx[u]
-                    for idx in offsets[u]:(offsets[u + 1] - 1)
-                        cv = lidx[targets[idx]]
-                        code = if directed || cu <= cv
-                            (cu - 1) * sz + cv
-                        else
-                            (cv - 1) * sz + cu
-                        end
-                        push!(ccodes, code)
-                        push!(cec, g_ec[idx])
-                        push!(cmult, mults[idx])
-                    end
-                end
-                ne = length(ccodes)
-                cidx = cs.cert_idx
-                resize!(cidx, ne)
-                @inbounds for k in 1:ne
-                    cidx[k] = k
-                end
-                heapsort_range!(cidx, 1, ne, CertificateEdgeLess(ccodes, cec))
-                push!(certificates, ne)
-                @inbounds for k in 1:ne
-                    j = cidx[k]
-                    push!(certificates, ccodes[j])
-                    push!(certificates, cec[j])
-                    push!(certificates, cmult[j])
-                end
-            end
-        end
-    end
-    cert_end = length(certificates)
-    @inbounds cs.certificate_offsets[c + 1] = cert_end + 1
-
-    if compute_aut && sz >= 2
-        need_gens = true
-        if !is_unique_size
-            h = UInt64(0xcbf29ce484222325)
-            @inbounds for idx in cert_start:cert_end
-                h = (h ⊻ reinterpret(UInt64, certificates[idx])) * UInt64(0x100000001b3)
-            end
-            need_gens = certificate_hash_table_insert_new!(cs, c, h, cert_mask)
-        end
-        if need_gens
-            if was_structural
-                if struct_order != 1
-                    emit_structural_component_automorphisms!(
-                        structural, aut, verts, first_v
-                    )
-                end
-            else
-                automorphism_push_lifted_recorded!(aut, general, verts, first_v, sz)
-            end
-        end
-    end
-    return nothing
 end

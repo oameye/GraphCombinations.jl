@@ -153,8 +153,8 @@ function is_lex_min_decoration(
                 vi = start[i]
                 bi != vi && (bi < vi && return false; break)
             end
-            nxt = copy(buf)
-            if !(nxt in seen)
+            if !(buf in seen)
+                nxt = copy(buf)
                 push!(seen, nxt)
                 push!(queue, nxt)
             end

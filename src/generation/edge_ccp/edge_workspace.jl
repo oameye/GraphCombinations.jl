@@ -407,99 +407,122 @@ function compute_removable_edges!(
         return nothing
     end
 
-    # Collect (pair_key = (a - 1) * na + b, edge_idx) for non-loop entries and sort to merge parallel colors/directions.
-    pair_key = ws.pair_key
-    pair_edge_id = ws.pair_edge_id
-    resize!(pair_key, num_nonloop)
-    resize!(pair_edge_id, num_nonloop)
-    pos = 0
-    @inbounds for i in 1:num_dist
-        u = e_src[i]
-        v = e_dst[i]
-        u == v && continue
-        au = active_pos[u]
-        av = active_pos[v]
-        a, b = au < av ? (au, av) : (av, au)
-        pos += 1
-        pair_key[pos] = (a - 1) * na + b
-        pair_edge_id[pos] = i
-    end
-    # Insertion sort on small num_nonloop (typical <= 25), fallback to paired quicksort via simple heapsort if larger.
-    @inbounds if num_nonloop > 1
-        for i in 2:num_nonloop
-            k = pair_key[i]
-            eid = pair_edge_id[i]
-            j = i - 1
-            while j >= 1 && pair_key[j] > k
-                pair_key[j + 1] = pair_key[j]
-                pair_edge_id[j + 1] = pair_edge_id[j]
-                j -= 1
-            end
-            pair_key[j + 1] = k
-            pair_edge_id[j + 1] = eid
-        end
-    end
-
-    # Count unique unordered pairs and build undirected CSR over 1:na.
-    num_pairs = 0
-    prev_k = -1
-    @inbounds for idx in 1:num_nonloop
-        k = pair_key[idx]
-        if k != prev_k
-            num_pairs += 1
-            prev_k = k
-            a = div(k - 1, na) + 1
-            b = k - (a - 1) * na
-            head[a + 1] += 1
-            head[b + 1] += 1
-        end
-    end
-    @inbounds head[1] = 1
-    @inbounds for a in 1:na
-        head[a + 1] += head[a]
-    end
-    total_half = @inbounds head[na + 1] - 1
     to = ws.tarjan_to
     tmult = ws.tarjan_mult
     teid = ws.tarjan_eid
-    resize!(to, total_half)
-    resize!(tmult, total_half)
-    resize!(teid, total_half)
-    resize!(cur, na)
-    @inbounds for a in 1:na
-        cur[a] = head[a]
-    end
-
-    # Track bridge flag per unique pair (1:num_pairs) and map each edge entry back to its pair_id.
     edge_is_bridge = ws.edge_is_bridge
     resize!(edge_is_bridge, num_dist)
     fill!(edge_is_bridge, false)
 
-    pair_id = 0
-    idx = 1
-    @inbounds while idx <= num_nonloop
-        k = pair_key[idx]
-        a = div(k - 1, na) + 1
-        b = k - (a - 1) * na
-        tot_m = 0
-        first_eid = pair_edge_id[idx]
-        while idx <= num_nonloop && pair_key[idx] == k
-            tot_m += e_mult[pair_edge_id[idx]]
-            idx += 1
+    if !D && spec.num_edge_colors == 1
+        # Undirected single-color: every non-loop entry is already a unique unordered pair.
+        @inbounds for i in 1:num_dist
+            u = e_src[i]
+            v = e_dst[i]
+            u == v && continue
+            head[active_pos[u] + 1] += 1
+            head[active_pos[v] + 1] += 1
         end
-        pair_id += 1
-        # Store unique edge entry index if tot_m == 1, else 0 (multi-edge is never a bridge).
-        eff_eid = tot_m == 1 ? first_eid : 0
-        pa = cur[a]
-        to[pa] = b
-        tmult[pa] = tot_m
-        teid[pa] = eff_eid
-        cur[a] = pa + 1
-        pb = cur[b]
-        to[pb] = a
-        tmult[pb] = tot_m
-        teid[pb] = eff_eid
-        cur[b] = pb + 1
+        @inbounds head[1] = 1
+        @inbounds for a in 1:na
+            head[a + 1] += head[a]
+        end
+        total_half = @inbounds head[na + 1] - 1
+        resize!(to, total_half)
+        resize!(tmult, total_half)
+        resize!(teid, total_half)
+        resize!(cur, na)
+        @inbounds for a in 1:na
+            cur[a] = head[a]
+        end
+        @inbounds for i in 1:num_dist
+            u = e_src[i]
+            v = e_dst[i]
+            u == v && continue
+            a = active_pos[u]
+            b = active_pos[v]
+            tot_m = e_mult[i]
+            eff_eid = tot_m == 1 ? i : 0
+            pa = cur[a]
+            to[pa] = b
+            tmult[pa] = tot_m
+            teid[pa] = eff_eid
+            cur[a] = pa + 1
+            pb = cur[b]
+            to[pb] = a
+            tmult[pb] = tot_m
+            teid[pb] = eff_eid
+            cur[b] = pb + 1
+        end
+    else
+        # Collect (pair_key = (a - 1) * na + b, edge_idx) for non-loop entries and sort to merge parallel colors/directions.
+        pair_key = ws.pair_key
+        pair_edge_id = ws.pair_edge_id
+        resize!(pair_key, num_nonloop)
+        resize!(pair_edge_id, num_nonloop)
+        pos = 0
+        @inbounds for i in 1:num_dist
+            u = e_src[i]
+            v = e_dst[i]
+            u == v && continue
+            au = active_pos[u]
+            av = active_pos[v]
+            a, b = au < av ? (au, av) : (av, au)
+            pos += 1
+            pair_key[pos] = (a - 1) * na + b
+            pair_edge_id[pos] = i
+        end
+        heapsort_range!(PairedSlice(pair_key, pair_edge_id), 1, num_nonloop, first_less)
+
+        # Count unique unordered pairs and build undirected CSR over 1:na.
+        prev_k = -1
+        @inbounds for idx in 1:num_nonloop
+            k = pair_key[idx]
+            if k != prev_k
+                prev_k = k
+                a = div(k - 1, na) + 1
+                b = k - (a - 1) * na
+                head[a + 1] += 1
+                head[b + 1] += 1
+            end
+        end
+        @inbounds head[1] = 1
+        @inbounds for a in 1:na
+            head[a + 1] += head[a]
+        end
+        total_half = @inbounds head[na + 1] - 1
+        resize!(to, total_half)
+        resize!(tmult, total_half)
+        resize!(teid, total_half)
+        resize!(cur, na)
+        @inbounds for a in 1:na
+            cur[a] = head[a]
+        end
+
+        idx = 1
+        @inbounds while idx <= num_nonloop
+            k = pair_key[idx]
+            a = div(k - 1, na) + 1
+            b = k - (a - 1) * na
+            tot_m = 0
+            first_eid = pair_edge_id[idx]
+            while idx <= num_nonloop && pair_key[idx] == k
+                tot_m += e_mult[pair_edge_id[idx]]
+                idx += 1
+            end
+            # Store unique edge entry index if tot_m == 1, else 0 (multi-edge is never a bridge).
+            eff_eid = tot_m == 1 ? first_eid : 0
+            pa = cur[a]
+            to[pa] = b
+            tmult[pa] = tot_m
+            teid[pa] = eff_eid
+            cur[a] = pa + 1
+            pb = cur[b]
+            to[pb] = a
+            tmult[pb] = tot_m
+            teid[pb] = eff_eid
+            cur[b] = pb + 1
+        end
     end
 
     # Iterative Tarjan bridge-finding DFS starting at active vertex 1.

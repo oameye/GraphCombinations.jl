@@ -40,8 +40,11 @@ function base_points(G::PermutationBSGS)::Vector{Int}
 end
 
 # Point-lazy sift testing membership of `p` in `G` and returning `(in_group, sign)`.
-function sift_membership_sign(
-    p::AbstractVector{<:Integer}, G::PermutationBSGS, start_level::Int=1
+function sift_membership_sign!(
+    word_ids::Vector{Int32},
+    p::AbstractVector{<:Integer},
+    G::PermutationBSGS,
+    start_level::Int=1,
 )::Tuple{Bool,Int8}
     n = G.n
     length(p) == n || return false, Int8(0)
@@ -57,7 +60,6 @@ function sift_membership_sign(
     ssign = G.schreier_sign
     has_char = G.has_character
 
-    word_ids = Int32[]
     wlen = 0
     sgn = Int8(1)
 
@@ -72,21 +74,7 @@ function sift_membership_sign(
         off = (lvl - 1) * n
         iszero(sgen[off + img]) && return false, Int8(0)
         has_char && (sgn = Int8(sgn * ssign[off + img]))
-        cur = img
-        while cur != base_pt
-            step = -sgen[off + cur]
-            if wlen > 0 && word_ids[wlen] == -step
-                wlen -= 1
-            else
-                wlen += 1
-                if wlen > length(word_ids)
-                    push!(word_ids, step)
-                else
-                    word_ids[wlen] = step
-                end
-            end
-            cur = Int(sprev[off + cur])
-        end
+        wlen = append_inverse_coset_word!(word_ids, sgen, sprev, off, img, base_pt, wlen)
     end
 
     @inbounds for v in 1:n
@@ -98,6 +86,12 @@ function sift_membership_sign(
         img == v || return false, Int8(0)
     end
     return true, G.vanishes ? Int8(0) : sgn
+end
+
+function sift_membership_sign(
+    p::AbstractVector{<:Integer}, G::PermutationBSGS, start_level::Int=1
+)::Tuple{Bool,Int8}
+    return sift_membership_sign!(Int32[], p, G, start_level)
 end
 
 function Base.in(p::AbstractVector{<:Integer}, G::PermutationBSGS)::Bool
@@ -156,11 +150,7 @@ function orbits(G::PermutationBSGS)::Vector{Int}
     gdom = G.gen_domain
     gimg = G.gen_images
     @inbounds for idx in eachindex(gdom)
-        a = find_root(parent, Int(gdom[idx]))
-        b = find_root(parent, Int(gimg[idx]))
-        if a != b
-            parent[max(a, b)] = min(a, b)
-        end
+        union_min_root!(parent, Int(gdom[idx]), Int(gimg[idx]))
     end
     @inbounds for v in 1:n
         parent[v] = find_root(parent, v)

@@ -140,7 +140,8 @@ end
     st = DynamicCanonicalState(g)
     c0 = canonicalize!(st)
     @test st.cache.canon_valid
-    h0 = st.cache.canon_hash
+    perm0 = copy(st.cache.perm)
+    cf0 = canonical_form(st)
 
     m0 = checkpoint!(st)
     insert_edge!(st, 1, 3)
@@ -166,7 +167,8 @@ end
     rollback!(st, m0)
     @test st.cache.canon_valid
     @test st.cache.aut_valid
-    @test st.cache.canon_hash == h0
+    @test st.cache.perm == perm0
+    @test canonical_form(st) == cf0
     @test current_graph(st) == g
     @test group_order(canonicalize!(st)) == 120
 

@@ -284,7 +284,7 @@ function twin_build_full_adjacency!(
     return nothing
 end
 
-@inline function twin_next_stamp_block!(tw::TwinScratch, n::Int, count::Int)::Int
+@inline function twin_next_stamp_block!(tw::TwinScratch, count::Int=1)::Int
     s = tw.stamp_val + 1
     if s <= 0 || s > typemax(Int) - count - 8
         fill!(tw.stamp, 0)
@@ -292,10 +292,6 @@ end
     end
     tw.stamp_val = s + count - 1
     return s
-end
-
-@inline function twin_next_stamp!(tw::TwinScratch, n::Int)::Int
-    return twin_next_stamp_block!(tw, n, 1)
 end
 
 @inline function twin_verify_adjacency_list(
@@ -497,7 +493,7 @@ function detect_twins_pass!(
                     w = ht_next[w]
                 end
                 if any_match
-                    s_out = twin_next_stamp_block!(tw, n, directed ? 3 : 1)
+                    s_out = twin_next_stamp_block!(tw, directed ? 3 : 1)
                     lo = out_off[u]
                     hi = out_off[u + 1] - 1
                     deg_u_out = hi - lo + 1
@@ -727,7 +723,7 @@ function build_twin_quotient!(
     @inbounds for c in 1:q
         q_offsets[c] = length(q_targets) + 1
         u = tw.class_rep[c]
-        s = twin_next_stamp!(tw, q)
+        s = twin_next_stamp_block!(tw)
         stamp[c] = s
         row_start = length(q_targets) + 1
         for idx in out_off[u]:(out_off[u + 1] - 1)
@@ -969,22 +965,12 @@ function twin_lift_automorphisms!(
     end
 
     order = Gq_order
-    if iszero(order)
-        @inbounds for f in level.q_factors
-            f > 1 && push!(aut.factors, f)
-        end
-    elseif order > 1
-        push!(aut.factors, order)
-    end
+    seed_order_factors!(aut.factors, order, level.q_factors)
     @inbounds for c in 1:q
         sz = csize[c]
         sz >= 2 || continue
         for k in 2:sz
-            push!(aut.factors, k)
-            if !iszero(order)
-                order, overflowed = Base.mul_with_overflow(order, k)
-                overflowed && (order = 0)
-            end
+            order = multiply_order_factor!(aut.factors, order, k)
         end
     end
     iszero(order) || empty!(aut.factors)
@@ -1012,26 +998,8 @@ function twin_fill_symmetric_group!(aut::AutomorphismScratch, n::Int)::Int
     end
     order = 1
     for k in 2:n
-        push!(aut.factors, k)
-        if !iszero(order)
-            order, overflowed = Base.mul_with_overflow(order, k)
-            overflowed && (order = 0)
-        end
+        order = multiply_order_factor!(aut.factors, order, k)
     end
     iszero(order) || empty!(aut.factors)
     return order
 end
-
-"""
-    automorphism_group!(ws, g)
-
-Compute the automorphism group of `g` using the reusable workspace `ws` and return an
-[`AutomorphismGroup`](@ref) viewing `ws`.
-
-The result equals that of [`automorphism_group`](@ref) and is valid until the next call on
-`ws`; `copy` detaches it. After warmup, repeated calls allocate zero bytes across connected,
-structural, twin-rich, disconnected, directed, multi-edge-color and large graphs.
-
-See also [`CanonicalizationWorkspace`](@ref), [`automorphism_group`](@ref),
-[`canonicalize_with_group!`](@ref).
-"""

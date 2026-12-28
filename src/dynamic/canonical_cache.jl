@@ -112,9 +112,7 @@ function wl1_signature_hash!(
                 splitmix64(wl_xor[v] + UInt64(wl_deg[v]) * UInt64(0x9e3779b97f4a7c15)),
             )
         end
-        for v in 1:n
-            wl_cur[v] = wl_nxt[v]
-        end
+        wl_cur, wl_nxt = wl_nxt, wl_cur
     end
 
     agg_sum = UInt64(0)

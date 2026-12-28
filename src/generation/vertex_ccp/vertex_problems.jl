@@ -23,14 +23,6 @@ function validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int)
     return matrix
 end
 
-function validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
-    res = Int(shard[1])
-    modulus = Int(shard[2])
-    modulus >= 1 || throw(ArgumentError("shard modulus must be at least 1."))
-    0 <= res < modulus || throw(ArgumentError("shard residue must satisfy 0 <= res < mod."))
-    return (modulus > 1, res, modulus)
-end
-
 # --- Problem types ---
 
 """

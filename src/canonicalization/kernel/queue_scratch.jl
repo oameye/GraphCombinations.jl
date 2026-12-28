@@ -78,8 +78,7 @@ end
 
 """
 Scratch for `canonicalize_directed_queue!` on graphs with at most `capacity` vertices: sparse
-rows for dense input, the ordered partition as positions and cells, splitter keys and the
-queue.
+rows, the ordered partition as positions and cells, splitter keys, and the splitter queue.
 """
 struct DirectedQueueRefinementScratch
     rows::DirectedSparseRows
@@ -121,7 +120,7 @@ struct DirectedQueueRefinementScratch
     row_current::Vector{Int}
     row_reference::Vector{Int}
     reference_position::Vector{Int}
-    # The target cell of the last refined partition, as `_directed_workspace_target_color!`.
+    # The target cell of the last refined partition (first non-singleton cell start, or 0).
     target::Base.RefValue{Int}
     # The node code of the last refined partition: its trace and cell sizes, hashed.
     code::Base.RefValue{Int}
@@ -150,7 +149,7 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
     words = cld(n, 64)
-    # The rows serve only dense input; their edge storage grows when that first needs it.
+    # Edge storage in `rows` grows lazily on demand.
     return DirectedQueueRefinementScratch(
         DirectedSparseRows(n, 0),
         allocate_zeros(Int, n),
@@ -203,28 +202,6 @@ function DirectedQueueRefinementScratch(capacity::Integer)
         allocate_zeros(Bool, n),
         ComponentSearchFrame[],
     )
-end
-
-# `_write_directed_buffer!` from the sparse out-rows: the canonical image is cleared and its
-# edges are scattered.
-function queue_write_buffer!(
-    buffer::DirectedCanonicalizationBuffer,
-    rows::DirectedSparseRows,
-    n::Int,
-    best_inverse_mapping::Vector{Int},
-    automorphism_order::Int,
-    compute_inverse::Bool=true,
-)::Nothing
-    iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
-    if compute_inverse
-        @inbounds for canonical_vertex in 1:n
-            buffer.old_to_canonical[best_inverse_mapping[canonical_vertex]] =
-                canonical_vertex
-        end
-    end
-    buffer.automorphism_order = automorphism_order
-    buffer.num_vertices = n
-    return nothing
 end
 
 @inline function queue_is_queued(scratch::DirectedQueueRefinementScratch, start::Int)::Bool
@@ -351,16 +328,11 @@ end
     return nothing
 end
 
-struct QueueKeyLess
-    keys::Vector{Int}
-end
-@inline (lt::QueueKeyLess)(a::Int, b::Int)::Bool = @inbounds lt.keys[a] < lt.keys[b]
-
 # Sorts `lab[start:stop]` by `scratch.keys`.
 function queue_sort_cell!(
     scratch::DirectedQueueRefinementScratch, start::Int, stop::Int
 )::Nothing
-    return heapsort_range!(scratch.lab, start, stop, QueueKeyLess(scratch.keys))
+    return heapsort_range!(scratch.lab, start, stop, KeyVectorLess(scratch.keys))
 end
 
 # Orders `lab[start:stop]` by `scratch.keys`, given `min_key < max_key`: 2-way linear

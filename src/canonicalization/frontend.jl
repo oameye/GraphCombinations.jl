@@ -104,7 +104,6 @@ function solve_dispatch!(
             end
         end
     end
-    frame.flags = flags & ~FLAG_TWIN_FREE
     return solve_no_twins!(ws, frame, depth, Val(D), Val(NEED_CANON), Val(NEED_AUT))
 end
 

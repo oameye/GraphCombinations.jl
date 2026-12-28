@@ -246,7 +246,7 @@ end
     )
     @test _generated_port_matchings(problem) == _brute_port_matchings(problem)
     @test sum(last, results) == factorial(big(3))
-    @test stats.automorphisms == factorial(3)
+    @test stats.relabeling_count == factorial(3)
     @test stats.canonicalization_calls == stats.transitions + 1
     @test stats.merged_transitions > 0
     @test stats.pruned_transitions == 0

@@ -541,13 +541,17 @@ function is_3_edge_connected!(scratch::PruningScratch, m::Int)::Bool
 end
 
 # Marks interior neighbors of stripped degree-1 boundary leaves (`vmap[v] == 0`) and assigns
-# dense indices `1:m` to remaining interior vertices.
-function finalize_interior_vertex_map!(scratch::PruningScratch, g::ColoredMultigraph)::Int
+# dense indices `1:m` to remaining interior vertices. Returns `(m, has_bnd_bnd)` where
+# `has_bnd_bnd` is true if any edge connects two stripped boundary leaves.
+function finalize_interior_vertex_map!(
+    scratch::PruningScratch, g::ColoredMultigraph
+)::Tuple{Int,Bool}
     n = num_vertices(g)
     vmap = scratch.vmap
     is_attached = scratch.is_attached
     offsets = g.offsets
     targets = g.targets
+    has_bnd_bnd = false
     @inbounds for u in 1:n
         for idx in offsets[u]:(offsets[u + 1] - 1)
             v = targets[idx]
@@ -555,6 +559,8 @@ function finalize_interior_vertex_map!(scratch::PruningScratch, g::ColoredMultig
                 is_attached[v] = true
             elseif vmap[v] == 0 && vmap[u] != 0
                 is_attached[u] = true
+            elseif vmap[u] == 0 && vmap[v] == 0
+                has_bnd_bnd = true
             end
         end
     end
@@ -565,7 +571,7 @@ function finalize_interior_vertex_map!(scratch::PruningScratch, g::ColoredMultig
             vmap[v] = m
         end
     end
-    return m
+    return m, has_bnd_bnd
 end
 
 # Contracts interior vertices (`vmap[v] != 0`) matching `mode` into supervertex `1`, renumbering
@@ -619,12 +625,12 @@ end
 
 # Populates `vmap[1:n]` for the interior subgraph (stripping degree-1 boundary leaves)
 # and `is_attached[1:n]` marking interior vertices adjacent to a boundary leaf (or non-degree-1
-# boundary vertices). Returns the number of interior vertices `m`.
+# boundary vertices). Returns `(m, has_bnd_bnd)`.
 function prepare_interior_vertices!(
     scratch::PruningScratch,
     g::ColoredMultigraph,
     boundary_vertices::AbstractVector{<:Integer},
-)::Int
+)::Tuple{Int,Bool}
     n = num_vertices(g)
     mark_boundary!(scratch, n, boundary_vertices)
     compute_degrees!(scratch, g)
@@ -678,7 +684,7 @@ function is_bridge_free(
     validate_boundary_vertices(n, boundary_vertices)
     has_self_loop(g) && return false
     n <= 1 && return true
-    m = prepare_interior_vertices!(scratch, g, boundary_vertices)
+    m, _ = prepare_interior_vertices!(scratch, g, boundary_vertices)
     m <= 1 && return true
     build_mapped_undirected_csr!(scratch, g, m)
     dfs_cover_analysis!(scratch, m; all_components=true)
@@ -748,9 +754,19 @@ function is_2edge_connected(
     n = num_vertices(g)
     validate_boundary_vertices(n, boundary_vertices)
     n <= 1 && return true
-    is_weakly_connected!(scratch, g) || return false
-    m = prepare_interior_vertices!(scratch, g, boundary_vertices)
-    m <= 1 && return true
+    if isempty(boundary_vertices)
+        vmap = scratch.vmap
+        resize!(vmap, n)
+        @inbounds for v in 1:n
+            vmap[v] = v
+        end
+        build_mapped_undirected_csr!(scratch, g, n)
+        return dfs_is_bridgeless!(scratch, n)
+    end
+    m, has_bnd_bnd = prepare_interior_vertices!(scratch, g, boundary_vertices)
+    m == 0 && return n == 2
+    has_bnd_bnd && return false
+    m == 1 && return true
     build_mapped_undirected_csr!(scratch, g, m)
     return dfs_is_bridgeless!(scratch, m)
 end
@@ -778,16 +794,40 @@ function is_3edge_connected(
     g::ColoredMultigraph;
     boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    is_2edge_connected(scratch, g; boundary_vertices) || return false
     n = num_vertices(g)
+    validate_boundary_vertices(n, boundary_vertices)
     n <= 1 && return true
-
-    # `prepare_interior_vertices!` was already run by `is_2edge_connected`; rebuild contracted
-    # map over `vmap` and `is_attached`.
-    _, m = contract_supervertex!(Val(:attached), scratch, n)
-    m <= 1 && return true
+    if isempty(boundary_vertices)
+        vmap = scratch.vmap
+        resize!(vmap, n)
+        @inbounds for v in 1:n
+            vmap[v] = v
+        end
+        build_mapped_undirected_csr!(scratch, g, n)
+        return is_3_edge_connected!(scratch, n)
+    end
+    m, has_bnd_bnd = prepare_interior_vertices!(scratch, g, boundary_vertices)
+    m == 0 && return n == 2
+    has_bnd_bnd && return false
+    m == 1 && return true
+    num_attached = 0
+    vmap = scratch.vmap
+    is_attached = scratch.is_attached
+    @inbounds for v in 1:n
+        if vmap[v] != 0 && is_attached[v]
+            num_attached += 1
+        end
+    end
+    if num_attached <= 1
+        build_mapped_undirected_csr!(scratch, g, m)
+        return is_3_edge_connected!(scratch, m)
+    end
     build_mapped_undirected_csr!(scratch, g, m)
-    return is_3_edge_connected!(scratch, m)
+    dfs_is_bridgeless!(scratch, m) || return false
+    _, m_c = contract_supervertex!(Val(:attached), scratch, n)
+    m_c <= 1 && return true
+    build_mapped_undirected_csr!(scratch, g, m_c)
+    return is_3_edge_connected!(scratch, m_c)
 end
 
 function is_3edge_connected(
@@ -897,12 +937,18 @@ function satisfies_constraints(
             deg[v] > c.max_degree && return false
         end
     end
-    if (c.connectivity == Connected || c.min_edge_connectivity >= 1) &&
+    if c.min_edge_connectivity < 2 &&
+        (c.connectivity == Connected || c.min_edge_connectivity == 1) &&
         !is_weakly_connected!(scratch, g)
         return false
     end
-    if c.bridge_free && !is_bridge_free(scratch, g; boundary_vertices)
-        return false
+    if c.bridge_free
+        if c.min_edge_connectivity >= 2
+            validate_boundary_vertices(num_vertices(g), boundary_vertices)
+            has_self_loop(g) && return false
+        else
+            is_bridge_free(scratch, g; boundary_vertices) || return false
+        end
     end
     if c.min_edge_connectivity == 2
         is_2edge_connected(scratch, g; boundary_vertices) || return false
@@ -1016,26 +1062,24 @@ function prepare_partial_interior!(
             is_bnd[v] && (is_attached[v] = true)
         end
     end
-    return finalize_interior_vertex_map!(scratch, g), rem_bnd_leaves
+    m, _ = finalize_interior_vertex_map!(scratch, g)
+    return m, rem_bnd_leaves
 end
 
-# Returns `true` if no completion of the partial graph `g` using `remaining_degrees` open
-# half-edges can be 2-edge-connected on its interior subgraph. Uses open-supervertex contraction
-# and the Eswaran-Tarjan augmentation budget.
-function prune_partial_2edge_connected(
+function prune_partial_2edge_connected_core!(
     scratch::PruningScratch,
     g::ColoredMultigraph,
-    remaining_degrees::AbstractVector{Int};
-    boundary_vertices::AbstractVector{<:Integer}=1:0,
-)::Bool
-    prune_partial_connectivity(scratch, g, remaining_degrees) && return true
+    remaining_degrees::AbstractVector{Int},
+    boundary_vertices::AbstractVector{<:Integer},
+)::Tuple{Bool,Int,Int}
+    prune_partial_connectivity(scratch, g, remaining_degrees) && return (true, 0, 0)
     n = num_vertices(g)
-    n <= 1 && return false
+    n <= 1 && return (false, 0, 0)
 
     m, rem_bnd_leaves = prepare_partial_interior!(
         scratch, g, remaining_degrees, boundary_vertices
     )
-    m <= 1 && return false
+    m <= 1 && return (false, m, rem_bnd_leaves)
 
     vmap = scratch.vmap
     # 1. Eswaran-Tarjan 2-edge-connectivity augmentation budget on the interior graph.
@@ -1082,7 +1126,7 @@ function prune_partial_2edge_connected(
             block_rem[comp[mv]] += rv
         end
         rem_int_half -= rem_bnd_leaves
-        rem_int_half < 0 && return true
+        rem_int_half < 0 && return (true, m, rem_bnd_leaves)
         rem_int_edges = rem_int_half >> 1
 
         leaves = 0
@@ -1092,23 +1136,38 @@ function prune_partial_2edge_connected(
             if d == 0
                 isolated += 1
                 # An isolated bridge-block needs at least 2 open half-edges to avoid bridges.
-                block_rem[b] < 2 && return true
+                block_rem[b] < 2 && return (true, m, rem_bnd_leaves)
             elseif d == 1
                 leaves += 1
                 # A leaf bridge-block needs at least 1 open half-edge to cover its bridge.
-                block_rem[b] < 1 && return true
+                block_rem[b] < 1 && return (true, m, rem_bnd_leaves)
             end
         end
         min_needed = cld(leaves, 2) + isolated
-        rem_int_edges < min_needed && return true
+        rem_int_edges < min_needed && return (true, m, rem_bnd_leaves)
     end
 
     # 2. Open-supervertex contraction: fuse all open interior vertices into one supervertex.
     has_open, m_open = contract_supervertex!(Val(:open), scratch, n, remaining_degrees)
-    has_open || return num_blocks > 1
-    m_open <= 1 && return false
+    has_open || return (num_blocks > 1, m, rem_bnd_leaves)
+    m_open <= 1 && return (false, m, rem_bnd_leaves)
     build_mapped_undirected_csr!(scratch, g, m_open)
-    return !dfs_is_bridgeless!(scratch, m_open)
+    return (!dfs_is_bridgeless!(scratch, m_open), m, rem_bnd_leaves)
+end
+
+# Returns `true` if no completion of the partial graph `g` using `remaining_degrees` open
+# half-edges can be 2-edge-connected on its interior subgraph. Uses open-supervertex contraction
+# and the Eswaran-Tarjan augmentation budget.
+function prune_partial_2edge_connected(
+    scratch::PruningScratch,
+    g::ColoredMultigraph,
+    remaining_degrees::AbstractVector{Int};
+    boundary_vertices::AbstractVector{<:Integer}=1:0,
+)::Bool
+    pruned, _, _ = prune_partial_2edge_connected_core!(
+        scratch, g, remaining_degrees, boundary_vertices
+    )
+    return pruned
 end
 
 # Returns `true` if no completion of the partial graph `g` using `remaining_degrees` open
@@ -1120,15 +1179,12 @@ function prune_partial_3edge_connected(
     remaining_degrees::AbstractVector{Int};
     boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    prune_partial_2edge_connected(scratch, g, remaining_degrees; boundary_vertices) &&
-        return true
-    n = num_vertices(g)
-    n <= 1 && return false
-
-    m, rem_bnd_leaves = prepare_partial_interior!(
+    pruned, m, rem_bnd_leaves = prune_partial_2edge_connected_core!(
         scratch, g, remaining_degrees, boundary_vertices
     )
-    m <= 1 && return false
+    pruned && return true
+    n = num_vertices(g)
+    (n <= 1 || m <= 1) && return false
 
     vmap = scratch.vmap
     is_attached = scratch.is_attached
