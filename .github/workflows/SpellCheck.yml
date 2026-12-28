@@ -1,6 +1,6 @@
 name: Spell Check
 
-on: 
+on:
   pull_request:
     types:
       - opened
@@ -8,12 +8,19 @@ on:
       - synchronize
       - ready_for_review
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   typos-check:
     name: Spell Check with Typos
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Actions Repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Check spelling
         uses: crate-ci/typos@v1.53.0

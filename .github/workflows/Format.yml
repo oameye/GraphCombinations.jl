@@ -2,33 +2,44 @@ name: format-check
 
 on:
   pull_request:
+    paths:
+      - '.github/workflows/Format.yml'
+      - '.JuliaFormatter.toml'
+      - '**.jl'
     types:
       - opened
       - reopened
       - synchronize
       - ready_for_review
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        julia-version: [1]
-        julia-arch: [x64]
-        os: [ubuntu-latest]
+    name: JuliaFormatter
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
-          version: ${{ matrix.julia-version }}
-
-      - uses: actions/checkout@v7
+          version: '1'
+          arch: x64
+      - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-formatter-cache
       - name: Install JuliaFormatter and format
-        # This will use the latest version by default but you can set the version like so:
-        #
-        # julia  -e 'using Pkg; Pkg.add(PackageSpec(name="JuliaFormatter", version="0.13.0"))'
         run: |
-          julia  -e 'using Pkg; Pkg.add(PackageSpec(name="JuliaFormatter"))'
-          julia  -e 'using JuliaFormatter; format(".", verbose=true)'
+          julia --project=@juliaformatter -e 'using Pkg; Pkg.add("JuliaFormatter")'
+          julia --project=@juliaformatter -e 'using JuliaFormatter; format(".", verbose=true)'
       - name: Format check
         run: |
           julia -e '
@@ -36,7 +47,7 @@ jobs:
           if out == ""
               exit(0)
           else
-              @error "Some files have not been formatted !!!"
+              @error "Some files have not been formatted!"
               write(stdout, out)
               exit(1)
           end'

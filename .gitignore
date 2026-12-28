@@ -24,5 +24,6 @@ docs/site/
 Manifest.toml
 .vscode/settings.json
 benchmarks_output.json
+benchmarks/results/
 build/
 verification/lean/.lake/

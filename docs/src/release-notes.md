@@ -50,8 +50,7 @@
   zero-dependency Lean 4 proof suite formalizing 57 audited theorems (`0 sorry`) across
   canonicalization, 1-WL singleton stripping, 2-core leaf peeling, twin-module quotienting,
   monotone constraint pruning, BSGS sifting, Butler-Portugal double-coset canonicalization,
-  McKay CCP enumeration, and dynamic symmetry-factor identities, verified in CI via
-  `.github/workflows/Lean.yml`.
+  McKay CCP enumeration, and dynamic symmetry-factor identities (runnable via `make lean`).
 - **Standalone `--trim=safe` C-ABI library in `cabi/` (#311):** added `make cabi` to compile a
   standalone `libgraphcombinations.so` bundle with 0-based CSR entrypoints and per-thread
   workspaces for C, C++, Python, and Rust callers.
@@ -83,7 +82,7 @@
 - **Audit correctness, C-ABI, coverage, and API hardening (#327, #328):** hardened core
   correctness, C-ABI, and test coverage, added `0 B` mixed-directedness
   `is_isomorphic`/`isomorphism` fallbacks on `ColoredMultigraph` and `GraphsExt`, wired
-  `CheckConcreteStructs` concrete-field verification into `test/runtests.jl`, removed unused
+  `CheckConcreteStructs` concrete-field verification into `test/quality/`, removed unused
   internal struct fields and legacy files, and documented `PrunedMultiplicities`
   hereditary/invariance preconditions.
 - **Package-wide audit fixes across core kernels, C-ABI, extensions, and benchmarks (#319,
@@ -93,7 +92,7 @@
   certificates for disconnected uniform-color multigraphs, unified `cabi/` hashing and
   isomorphism with core `canonical_hash128!`/`is_isomorphic!`/`isomorphism!`, added `0 B`
   `canonical_hash128!(ws, ::GraphBuilder)`, `0 B` `rand!(rng, out, ::PermutationBSGS)`,
-  `PermGroup(::PermutationBSGS)`, full `ChainRulesCoreExt` rules, and a `C-ABI` CI workflow.
+  `PermGroup(::PermutationBSGS)`, and full `ChainRulesCoreExt` rules.
 - **Unified parametric `PackedRefinementScratch{N,W,I}` and dead-kernel cleanup (#299, #300):**
   consolidated the 64-, 128-, 256-, and 512-bit packed refinement workspaces into a single
   parametric `PackedRefinementScratch{N,W,I}` kernel and removed obsolete legacy directed
