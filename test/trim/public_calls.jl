@@ -71,6 +71,7 @@ for G in (ColoredGraph, ColoredDiGraph)
     c = canonicalize(b)
     canonical_form(b, c), G(b)
     canonicalize!(ws, b)
+    canonical_hash128(b), canonical_hash128!(ws, b), canonical_hash128!(ws, b, c)
     empty!(b)
 end
 
@@ -115,6 +116,30 @@ end
 struct TrimNoLoops end
 GC.keep(::TrimNoLoops, state, edge) = edge.source != edge.target
 
+struct TrimCustomTransport <: GC.AbstractTransport{Int} end
+GC.initial_weight(::TrimCustomTransport, state::GC.ColoredPortState) = 1
+function GC.keep(
+    ::TrimCustomTransport, state::GC.ColoredPortState, edge::GC.ColoredPortEdge
+)
+    return edge.source != edge.target
+end
+function GC.transport_weight(
+    ::TrimCustomTransport,
+    parent::Int,
+    multiplicity::Int,
+    ::GC.ColoredPortEdge,
+    raw_state::GC.ColoredPortState,
+    ::GC.ColoredPortState,
+    witness::GC.PortRelabeling,
+)
+    _ = length(GC.port_edges(raw_state))
+    _ = sum(GC.source_port_counts(raw_state))
+    _ = sum(GC.target_port_counts(raw_state))
+    p = canonical_permutation(witness)
+    _ = canonical_rank(witness, first(p))
+    return parent * multiplicity
+end
+
 signed = PortMatching([1 1; 1 0; 0 1], [1 0; 0 1; 1 1])
 looped = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1), [1, 1], AllPairs(), falses(1, 1))
 for connectivity in (Connected, AnyConnectivity)
@@ -128,6 +153,8 @@ for connectivity in (Connected, AnyConnectivity)
     )
     generate_graphs(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
     GC.generation_statistics(looped, connectivity, GC.PrunedMultiplicities(TrimNoLoops()))
+    generate_graphs(signed, connectivity, TrimCustomTransport())
+    foreach_graph(_ -> nothing, signed, connectivity, TrimCustomTransport())
 end
 allowed_loops(looped), allowed_loops(signed)
 
@@ -166,6 +193,8 @@ setwise_pair_stabilizer(B_aut, 1, 2)
 rand(B_aut)
 rng_trim = Random.MersenneTwister(1)
 rand(rng_trim, B_aut)
+rand(B_aut, 3)
+rand(rng_trim, B_aut, 3)
 buf_trim = Vector{Int}(undef, 6)
 Random.rand!(rng_trim, buf_trim, B_aut)
 Random.rand!(buf_trim, B_aut)

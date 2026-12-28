@@ -178,7 +178,6 @@ mutable struct DirectedCanonicalizationWorkspace
     best_trace::Matrix{UInt64}
     cur_trace::Matrix{UInt64}
     first_trace_len::Vector{Int}
-    best_trace_len::Vector{Int}
     cur_trace_len::Vector{Int}
     trace_active::Bool
     trace_aborted::Bool
@@ -259,7 +258,6 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
         zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
         zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
         zeros(UInt64, _TRACE_MAX_STEPS, _TRACE_MAX_DEPTH),
-        zeros(Int, _TRACE_MAX_DEPTH),
         zeros(Int, _TRACE_MAX_DEPTH),
         zeros(Int, _TRACE_MAX_DEPTH),
         false,
@@ -886,7 +884,6 @@ function _record_directed_workspace_leaf!(
         @inbounds for level in 2:max_td
             tlen = workspace.cur_trace_len[level]
             workspace.first_trace_len[level] = tlen
-            workspace.best_trace_len[level] = tlen
             for s in 1:tlen
                 v = workspace.cur_trace[s, level]
                 workspace.first_trace[s, level] = v
@@ -975,7 +972,6 @@ function _record_directed_workspace_leaf!(
         max_td = min(depth, _TRACE_MAX_DEPTH)
         @inbounds for level in 2:max_td
             tlen = workspace.cur_trace_len[level]
-            workspace.best_trace_len[level] = tlen
             for s in 1:tlen
                 workspace.best_trace[s, level] = workspace.cur_trace[s, level]
             end
@@ -1416,7 +1412,6 @@ function _search_directed_partition_workspace!(
                     if iszero(best_gen) || workspace.trace_vs_best < 0
                         !iszero(best_gen) && (saw_diff = true)
                         best_gen += 1
-                        workspace.best_trace_len[child_depth] = tlen
                         for s in 1:tlen
                             best_trace[s, child_depth] = cur_trace[s, child_depth]
                         end
@@ -1591,7 +1586,6 @@ function _reset_directed_workspace_search!(
     workspace.trace_aborted = false
     @inbounds for d in 1:_TRACE_MAX_DEPTH
         workspace.first_trace_len[d] = 0
-        workspace.best_trace_len[d] = 0
         workspace.cur_trace_len[d] = 0
     end
     return nothing

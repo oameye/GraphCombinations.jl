@@ -541,17 +541,25 @@ end
     rng = Random.Xoshiro(8081)
     ws = CanonicalizationWorkspace()
 
-    # Helper: verify exact bit-for-bit canonical_form equivalence and 0 B warmed allocs.
+    # Helper: verify exact bit-for-bit canonical_form equivalence, canonical_hash128!, and 0 B warmed allocs.
     function check_builder(b::GraphBuilder{G}, label::String) where {G}
         g = G(b)
         c_g = copy(canonicalize!(ws, g))
         form_g = canonical_form(g, c_g)
+        h_g = canonical_hash128!(ws, g)
         c_b = copy(canonicalize!(ws, b))
         @testset "$label" begin
             @test canonical_form(b, c_b) == form_g
             @test group_order(c_b) == group_order(c_g)
+            @test canonical_hash128(b) == h_g
+            @test canonical_hash128!(ws, b) == h_g
+            @test canonical_hash128!(ws, b, c_b) == h_g
             canonicalize!(ws, b)
             @test_allocated_zero canonicalize!(ws, b)
+            canonical_hash128!(ws, b)
+            @test_allocated_zero canonical_hash128!(ws, b)
+            canonical_hash128!(ws, b, c_b)
+            @test_allocated_zero canonical_hash128!(ws, b, c_b)
         end
     end
 

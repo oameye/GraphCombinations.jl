@@ -11,7 +11,7 @@ import PermutationGroups as PG
 
 @test !isnothing(Base.get_extension(GraphCombinations, :PermutationGroupsExt))
 
-function _petersen_graph()
+function _pgext_petersen_graph()
     return ColoredGraph(
         10,
         [
@@ -34,7 +34,7 @@ function _petersen_graph()
     )
 end
 
-function _hypercube_graph(d::Int)
+function _pgext_hypercube_graph(d::Int)
     n = 1 << d
     edges = Pair{Int,Int}[]
     for u in 0:(n - 1), bit in 0:(d - 1)
@@ -55,6 +55,13 @@ function _check_perm_group_ext(rng, g, expected_order::Integer)
     @test PG.order(BigInt, P) == group_order(G)
     @test relabel(g, one(P)) == g
 
+    B = bsgs(G)
+    P_bsgs = PG.PermGroup(B)
+    @test P_bsgs isa PG.PermGroup
+    @test PG.order(BigInt, P_bsgs) == group_order(G)
+    @test all(gen -> relabel(g, gen) == g, PG.gens(P_bsgs))
+    @test relabel(g, one(P_bsgs)) == g
+
     if expected_order == 1
         elems = collect(P)
         @test length(elems) == 1
@@ -63,6 +70,8 @@ function _check_perm_group_ext(rng, g, expected_order::Integer)
         for _ in 1:10
             p = rand(rng, P)
             @test relabel(g, p) == g
+            pb = rand(rng, P_bsgs)
+            @test relabel(g, pb) == g
         end
     end
 
@@ -83,10 +92,10 @@ end
     rng = Random.Xoshiro(42)
 
     @testset "classic symmetric graphs" begin
-        _check_perm_group_ext(rng, _petersen_graph(), 120)
+        _check_perm_group_ext(rng, _pgext_petersen_graph(), 120)
         k6 = ColoredGraph(6, [i => j for i in 1:6 for j in (i + 1):6])
         _check_perm_group_ext(rng, k6, 720)
-        _check_perm_group_ext(rng, _hypercube_graph(5), 3840)
+        _check_perm_group_ext(rng, _pgext_hypercube_graph(5), 3840)
     end
 
     @testset "trivial asymmetric graph" begin

@@ -3,7 +3,18 @@ module RandomExt
 using Random: Random
 import GraphCombinations as GC
 
-function Random.rand(rng::Random.AbstractRNG, G::GC.PermutationBSGS)::Vector{Int}
+Random.gentype(::Type{GC.PermutationBSGS}) = Vector{Int}
+
+function Random.Sampler(
+    ::Type{<:Random.AbstractRNG}, G::GC.PermutationBSGS, ::Random.Repetition
+)
+    return Random.SamplerTrivial(G)
+end
+
+function Random.rand(
+    rng::Random.AbstractRNG, sp::Random.SamplerTrivial{GC.PermutationBSGS}
+)::Vector{Int}
+    G = sp[]
     out = Vector{Int}(undef, G.n)
     return GC._bsgs_rand_perm!(out, G, k -> Random.rand(rng, 1:k))
 end

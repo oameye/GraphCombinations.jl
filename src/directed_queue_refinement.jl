@@ -17,9 +17,6 @@ mutable struct DirectedSparseRows
     symmetric::Bool
     # Every edge has multiplicity 1.
     simple::Bool
-    # Every vertex has at most `num_vertices / 16` edges in and out: splits then handle only
-    # the touched members of a cell.
-    low_degree::Bool
     # On a simple graph, `words` words per vertex hold its out- and in-neighbors as bits, and
     # `edges_per_vertex` is the average number of edges into a vertex, rounded up.
     bits::Bool
@@ -49,7 +46,6 @@ function DirectedSparseRows(capacity::Integer, edge_capacity::Integer)
         ones(Int, n + 1),
         zeros(Int, m),
         zeros(Int, m),
-        true,
         true,
         true,
         false,
@@ -384,7 +380,6 @@ function _directed_rows_complete!(
     rows.edge_colored = false
     rows.max_label = 0
     rows.max_out_degree = max_out_degree
-    rows.low_degree = 16 * max_degree <= n
     rows.bits = want_bits && simple
     rows.bits_ready = rows.bits && out_bits_ready && rows.symmetric
     return nothing
@@ -457,7 +452,6 @@ function _directed_rows_complete_colored!(
     rows.edge_colored = true
     rows.max_label = max_label
     rows.max_out_degree = max_out_degree
-    rows.low_degree = 16 * max_degree <= n
     rows.bits = false
     rows.bits_ready = false
     return nothing
@@ -793,12 +787,6 @@ end
     scratch::DirectedQueueRefinementScratch, left::Int, right::Int
 )::Bool
     @inbounds return scratch.keys[left] < scratch.keys[right]
-end
-
-@inline function _directed_queue_key_equal(
-    scratch::DirectedQueueRefinementScratch, left::Int, right::Int
-)::Bool
-    @inbounds return scratch.keys[left] == scratch.keys[right]
 end
 
 @inline function _directed_queue_is_queued(
@@ -3334,9 +3322,11 @@ function _directed_queue_refine!(
             end
             depth == 2 && (ss.bp_len = 0)
             if length(ss.bp_level_off) < depth + 1
+                old_len = length(ss.bp_active)
                 new_cap = max(depth + 1, 64, 2 * length(ss.bp_level_off))
                 resize!(ss.bp_level_off, new_cap)
                 resize!(ss.bp_active, new_cap)
+                fill!(view(ss.bp_active, (old_len + 1):new_cap), false)
             end
             bp_start = ss.bp_len
             @inbounds ss.bp_level_off[depth] = bp_start
@@ -3467,7 +3457,15 @@ function _directed_queue_refine!(
             end
             pos = stop + 1
         end
-        if target != 0 && depth <= 100 && ns_count > 1
+        if target != 0 &&
+            depth <= 100 &&
+            ns_count > 1 &&
+            (
+                rows.simple || (
+                    rows.edge_colored &&
+                    (rows.symmetric ? rows.max_label <= 4 : rows.max_label <= 2)
+                )
+            )
             target = _directed_queue_best_cell(scratch, rows, ns_count)
         end
         scratch.target[] = target

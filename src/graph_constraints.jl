@@ -2,7 +2,7 @@
 
 """
     GraphConstraints(;
-        connectivity=Connected,
+        connectivity=AnyConnectivity,
         max_multiplicity=typemax(Int),
         allow_loops=true,
         bridge_free=false,
@@ -64,7 +64,7 @@ struct GraphConstraints
 end
 
 function GraphConstraints(;
-    connectivity::Connectivity=Connected,
+    connectivity::Connectivity=AnyConnectivity,
     max_multiplicity::Integer=typemax(Int),
     allow_loops::Bool=true,
     bridge_free::Bool=false,

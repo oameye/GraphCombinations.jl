@@ -94,52 +94,6 @@ function _directed_counting_order(
     return sorted
 end
 
-# Fills `rows` in place from parallel `sources` and `targets` edge lists without allocating
-# once `rows` and scratch buffers have been sized.
-function _directed_rows_from_edgelist!(
-    rows::DirectedSparseRows,
-    cursor::Vector{Int},
-    starts::Vector{Int},
-    by_target::Vector{Int},
-    order::Vector{Int},
-    sources::Vector{Int},
-    targets::Vector{Int},
-    n::Int,
-)::Nothing
-    m = length(sources)
-    if length(rows.out_targets) < m
-        for edges in (rows.out_targets, rows.out_weights, rows.in_sources, rows.in_weights)
-            resize!(edges, m)
-        end
-    end
-    _directed_counting_order!(by_target, starts, targets, 1:m, n)
-    _directed_counting_order!(order, starts, sources, by_target, n)
-    rows.num_vertices = n
-    @inbounds for vertex in 1:(n + 1)
-        rows.in_offsets[vertex] = 0
-    end
-    count = 0
-    position = 1
-    @inbounds for source in 1:n
-        rows.out_offsets[source] = count + 1
-        while position <= m && sources[order[position]] == source
-            target = targets[order[position]]
-            if count >= rows.out_offsets[source] && rows.out_targets[count] == target
-                rows.out_weights[count] += 1
-            else
-                count += 1
-                rows.out_targets[count] = target
-                rows.out_weights[count] = 1
-                rows.in_offsets[target + 1] += 1
-            end
-            position += 1
-        end
-    end
-    @inbounds rows.out_offsets[n + 1] = count + 1
-    _directed_rows_complete!(rows, cursor, false, false)
-    return nothing
-end
-
 # Whether every edge of `graph` has multiplicity one.
 function _directed_sparse_simple(graph::DirectedSparseGCGraph)::Bool
     rows = graph.rows

@@ -8,9 +8,9 @@ struct DynamicEdit
     kind::UInt8
     u::Int32
     v::Int32
-    edge_color::Int32
-    old_val::Int32
-    new_val::Int32
+    edge_color::Int
+    old_val::Int
+    new_val::Int
 end
 
 struct _CanonSnapshot
@@ -301,15 +301,7 @@ function insert_edge!(
     old_m = _adj_increment!(@inbounds(st.adj[src]), dst, ec)
     st.num_edges += 1
     push!(
-        st.edits,
-        DynamicEdit(
-            _EDIT_ADD_EDGE,
-            Int32(src),
-            Int32(dst),
-            Int32(ec),
-            Int32(old_m),
-            Int32(old_m + 1),
-        ),
+        st.edits, DynamicEdit(_EDIT_ADD_EDGE, Int32(src), Int32(dst), ec, old_m, old_m + 1)
     )
     st.canon_valid = false
     st.aut_valid = false
@@ -340,14 +332,7 @@ function remove_edge!(
     st.num_edges -= 1
     push!(
         st.edits,
-        DynamicEdit(
-            _EDIT_REMOVE_EDGE,
-            Int32(src),
-            Int32(dst),
-            Int32(ec),
-            Int32(old_m),
-            Int32(old_m - 1),
-        ),
+        DynamicEdit(_EDIT_REMOVE_EDGE, Int32(src), Int32(dst), ec, old_m, old_m - 1),
     )
     st.canon_valid = false
     st.aut_valid = false
@@ -364,12 +349,7 @@ function set_vertex_color!(
     old_c = @inbounds st.colors[vi]
     old_c == new_c && return st
     @inbounds st.colors[vi] = new_c
-    push!(
-        st.edits,
-        DynamicEdit(
-            _EDIT_SET_COLOR, Int32(vi), Int32(0), Int32(0), Int32(old_c), Int32(new_c)
-        ),
-    )
+    push!(st.edits, DynamicEdit(_EDIT_SET_COLOR, Int32(vi), Int32(0), 0, old_c, new_c))
     st.canon_valid = false
     st.aut_valid = false
     return st
