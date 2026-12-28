@@ -12,8 +12,15 @@ if STATIC_ANALYSIS
 
     @testset "ExplicitImports" begin
         using ExplicitImports
+        using Graphs, PermutationGroups, Random, ChainRulesCore
         @test check_no_stale_explicit_imports(GraphCombinations) == nothing
         @test check_all_explicit_imports_via_owners(GraphCombinations) == nothing
+        for ext_name in (:GraphsExt, :PermutationGroupsExt, :RandomExt, :ChainRulesCoreExt)
+            ext = Base.get_extension(GraphCombinations, ext_name)
+            @test ext !== nothing
+            @test check_no_implicit_imports(ext) === nothing
+            @test check_no_stale_explicit_imports(ext) === nothing
+        end
     end
 else
     @testset "best practices" begin

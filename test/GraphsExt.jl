@@ -44,6 +44,7 @@ end
 
     mixed = build_graph([1 => 2, 1 => 2, 2 => 3, 2 => 3, 2 => 3])
     @test sort(inneighbors(mixed, 2)) == [1, 3]
+    @test sort(outneighbors(mixed, 2)) == [1, 3]
     dists = GC.gen_distances(mixed; inc=0.25)
     @test length(dists) == 5
     @test count(x -> isapprox(x, -0.25), dists) == 2
@@ -226,6 +227,8 @@ end
         @test is_isomorphic(sg, sg_perm)
         q = isomorphism(sg, sg_perm)
         @test q !== nothing && _relabel_simple(sg, q) == sg_perm
+        q_ws = isomorphism!(ws, sg, sg_perm)
+        @test q_ws !== nothing && _relabel_simple(sg, q_ws) == sg_perm
 
         # Colored correctness.
         c_col = canonicalize(sg, colors)
@@ -237,21 +240,30 @@ end
         @test canonical_form(sg, colors) == canonical_form(sg_perm, colors_perm)
         @test group_order(automorphism_group(sg, colors)) ==
             group_order(automorphism_group(cg_col_ref))
+        cw_col, Gw_col = canonicalize_with_group(sg, colors)
+        @test group_order(cw_col) == group_order(c_col_ref)
+        @test group_order(Gw_col) == group_order(automorphism_group(cg_col_ref))
+        @test orbits(Gw_col) == orbits(automorphism_group(cg_col_ref))
         @test is_isomorphic(sg, colors, sg_perm, colors_perm)
         q_col = isomorphism(sg, colors, sg_perm, colors_perm)
         @test q_col !== nothing && _relabel_simple(sg, q_col) == sg_perm
         @test colors[q_col] == colors_perm
+        q_col_ws = isomorphism!(ws, sg, colors, sg_perm, colors_perm)
+        @test q_col_ws !== nothing && _relabel_simple(sg, q_col_ws) == sg_perm
+        @test colors[q_col_ws] == colors_perm
 
         # Negative colored test.
         bad_colors = copy(colors_perm)
         bad_colors[1] += 10
         @test !is_isomorphic(sg, colors, sg_perm, bad_colors)
         @test isomorphism(sg, colors, sg_perm, bad_colors) === nothing
+        @test isomorphism!(ws, sg, colors, sg_perm, bad_colors) === nothing
 
         # Zero-allocation verification after warmup on workspace verbs.
         out = Vector{Int}(undef, n)
         canonicalize!(ws, sg, colors)
         automorphism_group!(ws, sg, colors)
+        canonicalize_with_group!(ws, sg, colors)
         canonical_hash128!(ws, sg, colors)
         is_isomorphic!(ws, sg, colors, sg_perm, colors_perm)
         isomorphism!(out, ws, sg, colors, sg_perm, colors_perm)
@@ -272,6 +284,7 @@ end
 
         a_can_c = @allocated canonicalize!(ws, sg, colors)
         a_aut_c = @allocated automorphism_group!(ws, sg, colors)
+        a_cwg_c = @allocated canonicalize_with_group!(ws, sg, colors)
         a_hsh_c = @allocated canonical_hash128!(ws, sg, colors)
         a_iso_c = @allocated is_isomorphic!(ws, sg, colors, sg_perm, colors_perm)
         a_map_c = @allocated isomorphism!(out, ws, sg, colors, sg_perm, colors_perm)
@@ -285,6 +298,7 @@ end
             @test a_map == 0
             @test a_can_c == 0
             @test a_aut_c == 0
+            @test a_cwg_c == 0
             @test a_hsh_c == 0
             @test a_iso_c == 0
             @test a_map_c == 0

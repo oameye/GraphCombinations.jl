@@ -13,7 +13,10 @@ extern "C" {
  *
  * A workspace is single-threaded: do not share one handle concurrently across
  * threads without external synchronization. Create one workspace per worker
- * thread for parallel workloads.
+ * thread for parallel workloads. Foreign C worker threads (e.g., pthreads)
+ * calling into the shared library must be adopted by the Julia runtime via
+ * jl_adopt_thread() before invoking any gc_* function, or run on Julia-owned
+ * threads.
  */
 typedef struct gc_workspace gc_workspace_t;
 

@@ -155,6 +155,16 @@ function PruningScratch()
     )
 end
 
+function _validate_boundary_vertices(
+    n::Int, boundary_vertices::AbstractVector{<:Integer}
+)::Nothing
+    @inbounds for raw_v in boundary_vertices
+        v = Int(raw_v)
+        1 <= v <= n || throw(ArgumentError("Boundary vertex $v is outside 1:$n."))
+    end
+    return nothing
+end
+
 function _mark_boundary!(
     scratch::PruningScratch, n::Int, boundary_vertices::AbstractVector{<:Integer}
 )::Nothing
@@ -588,8 +598,9 @@ function is_bridge_free(
     g::ColoredMultigraph;
     boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
-    _has_self_loop(g) && return false
     n = num_vertices(g)
+    _validate_boundary_vertices(n, boundary_vertices)
+    _has_self_loop(g) && return false
     n <= 1 && return true
     m = _prepare_interior_vertices!(scratch, g, boundary_vertices)
     m <= 1 && return true
@@ -659,6 +670,7 @@ function is_2edge_connected(
     boundary_vertices::AbstractVector{<:Integer}=1:0,
 )::Bool
     n = num_vertices(g)
+    _validate_boundary_vertices(n, boundary_vertices)
     n <= 1 && return true
     _is_weakly_connected!(scratch, g) || return false
     m = _prepare_interior_vertices!(scratch, g, boundary_vertices)

@@ -229,4 +229,25 @@ end
         @test generate_multigraphs(a; connected=false) ==
             generate_multigraphs(b; connected=false)
     end
+
+    @testset "unrestricted heterogeneous degrees preserve prescribed degrees" begin
+        problem = TypedMultigraphProblem([1, 3, 4], [1, 1, 1])
+        @test !GCTyped._typed_is_unrestricted(problem)
+        got = generate_multigraphs(problem)
+        row_ref = GCTyped._generate_typed_row_reduced(problem)
+        @test got == row_ref
+        @test got == filter(
+            pair -> GCTyped._is_connected_graph_rep(pair[1], 3),
+            _brute_typed_results(problem),
+        )
+        expected_deg = vertex_degrees(problem)
+        for (graph, _) in got
+            deg = zeros(Int, 3)
+            for e in graph
+                deg[e.first] += 1
+                deg[e.second] += 1
+            end
+            @test deg == expected_deg
+        end
+    end
 end

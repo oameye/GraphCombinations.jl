@@ -4269,7 +4269,7 @@ end
     end
 end
 
-# Collects sorted members of `target_start` into `f.target_members`.
+# Collects members of `target_start` sorted by `comp_in[v]` ascending into `f.target_members`.
 function _comp_target_members!(
     scratch::DirectedQueueRefinementScratch,
     f::ComponentSearchFrame,
@@ -4285,10 +4285,12 @@ function _comp_target_members!(
     end
     members = f.target_members
     lab = scratch.lab
+    comp_in = scratch.comp_in
     @inbounds for k in 1:sz
         v = lab[target_start + k - 1]
+        lv = comp_in[v]
         j = k - 1
-        while j >= 1 && v < members[base + j]
+        while j >= 1 && lv < comp_in[members[base + j]]
             members[base + j + 1] = members[base + j]
             j -= 1
         end
@@ -4401,12 +4403,14 @@ function _comp_dfs!(
     refine_ref = _DirectedQueueRefine(scratch, rows)
 
     if on_first_c && record_to_parent && workspace.recording && !workspace.known_twin_free
-        @inbounds for m in 2:member_count, e in 1:(m - 1)
-            a = members[base + e]
+        @inbounds for m in 2:member_count
             b = members[base + m]
-            if _directed_twins(refine_ref, DirectedSparseGCGraph(n, rows), a, b)
-                _directed_record_transposition!(workspace, n, a, b)
-                break
+            for e in 1:(m - 1)
+                a = members[base + e]
+                if _directed_twins(refine_ref, DirectedSparseGCGraph(n, rows), a, b)
+                    _directed_record_transposition!(workspace, n, a, b)
+                    break
+                end
             end
         end
     end

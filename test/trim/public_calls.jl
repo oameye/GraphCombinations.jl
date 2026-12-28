@@ -117,7 +117,11 @@ struct TrimNoLoops end
 GC.keep(::TrimNoLoops, state, edge) = edge.source != edge.target
 
 struct TrimCustomTransport <: GC.AbstractTransport{Int} end
-GC.initial_weight(::TrimCustomTransport, state::GC.ColoredPortState) = 1
+function GC.initial_weight(
+    ::TrimCustomTransport, ::GC.ColoredPortState, ::GC.ColoredPortState, ::GC.PortRelabeling
+)
+    return 1
+end
 function GC.keep(
     ::TrimCustomTransport, state::GC.ColoredPortState, edge::GC.ColoredPortEdge
 )

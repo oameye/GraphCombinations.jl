@@ -473,6 +473,45 @@ end
     @test cache_srg[relabel(rook4, collect(16:-1:1))] == 1
     @test cache_srg[relabel(shrik, collect(16:-1:1))] == 2
 
+    # Re-entrant get!(f, cache, g) on a 1-WL collision (Rook(4) vs Shrikhande):
+    # inserting Shrikhande inside f() while get! is computing Rook(4) must not overwrite the
+    # bucket or miscount length(cache).
+    re_cache = CanonicalCache{false,Int}()
+    val_rook = get!(re_cache, rook4) do
+        re_cache[shrik] = 200
+        return 100
+    end
+    @test val_rook == 100
+    @test length(re_cache) == 2
+    @test haskey(re_cache, rook4)
+    @test haskey(re_cache, shrik)
+    @test re_cache[rook4] == 100
+    @test re_cache[shrik] == 200
+
+    # Re-entrant get!(f, cache, g) inserting an isomorphic copy of g inside f() must not
+    # double-increment length(cache).
+    re_cache2 = CanonicalCache{false,Int}()
+    c4_re = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+    c4_re_rot = relabel(c4_re, [2, 3, 4, 1])
+    v_re2 = get!(re_cache2, c4_re) do
+        re_cache2[c4_re_rot] = 10
+        return 20
+    end
+    @test v_re2 == 20
+    @test length(re_cache2) == 1
+    @test re_cache2[c4_re] == 20
+
+    # Re-entrant get!(f, cache, g) calling empty!(cache) on a bucket collision miss.
+    re_cache3 = CanonicalCache{false,Int}()
+    re_cache3[rook4] = 1
+    v_re3 = get!(re_cache3, shrik) do
+        empty!(re_cache3)
+        return 2
+    end
+    @test v_re3 == 2
+    @test length(re_cache3) == 1
+    @test re_cache3[shrik] == 2
+
     # 500 random + isomorphic + 1-WL-blind workload verifying exact canonical deduplication
     # AND >95% full-canonicalization bypass rate on unique random graphs!
     rng = Random.Xoshiro(12345)

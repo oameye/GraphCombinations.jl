@@ -416,9 +416,16 @@ end
 
 function _typed_is_unrestricted(problem::TypedMultigraphProblem)::Bool
     all(problem._allowed) || return false
-    isempty(problem._vertex_colors) && return true
-    first_color = first(problem._vertex_colors)
-    return all(==(first_color), problem._vertex_colors)
+    n = length(problem._degrees)
+    first_nonfixed = problem.num_fixed + 1
+    first_nonfixed > n && return true
+    first_color = @inbounds problem._vertex_colors[first_nonfixed]
+    first_degree = @inbounds problem._degrees[first_nonfixed]
+    @inbounds for v in (first_nonfixed + 1):n
+        problem._vertex_colors[v] == first_color || return false
+        problem._degrees[v] == first_degree || return false
+    end
+    return true
 end
 
 const _TYPED_NATIVE_MIN_RELABELINGS = 4

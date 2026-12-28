@@ -420,6 +420,7 @@ function _canonicalize_typed!(
     end
 
     order_u64, order_log10, num_factors = _compute_order_stats(c.order, c.factors)
+    num_factors > Int(typemax(Int32)) && return GC_ERR_OVERFLOW
     if order_u64_out != C_NULL
         unsafe_store!(order_u64_out, order_u64, 1)
     end
@@ -515,6 +516,11 @@ function _automorphism_group_typed!(
     gen_images_out::Ptr{Int32},
     gen_support_cap::Int32,
 )::Int32 where {D}
+    if gen_offsets_out != C_NULL
+        (gen_offsets_cap < Int32(0) || gen_support_cap < Int32(0)) &&
+            return GC_ERR_INVALID_ARG
+    end
+
     status, total_edges = _stage_csr!(
         h.stage1, Val(D), n, offsets, targets, vcolors, ecolors, mults
     )
@@ -526,6 +532,7 @@ function _automorphism_group_typed!(
     n_int = Int(n)
     ng = num_generators(G)
     total_supp = length(G.gen_domain)
+    (ng > Int(typemax(Int32)) || total_supp > Int(typemax(Int32))) && return GC_ERR_OVERFLOW
 
     # Cache 0-based sparse generator CSR in workspace handle.
     coff = h.cached_gen_offsets
@@ -851,6 +858,9 @@ Base.@ccallable function gc_workspace_copy_last_generators(
 )::Int32
     try
         ws == C_NULL && return GC_ERR_NULL
+        gen_offsets_out == C_NULL && return GC_ERR_NULL
+        (gen_offsets_cap < Int32(0) || gen_support_cap < Int32(0)) &&
+            return GC_ERR_INVALID_ARG
         h = _lookup_workspace(ws)
         h === nothing && return GC_ERR_INVALID_ARG
         h.has_cached_gens || return GC_ERR_INVALID_ARG
@@ -861,7 +871,6 @@ Base.@ccallable function gc_workspace_copy_last_generators(
         if total_support_out != C_NULL
             unsafe_store!(total_support_out, Int32(h.cached_total_support), 1)
         end
-        gen_offsets_out == C_NULL && return GC_ERR_NULL
 
         return _copy_cached_gens_to_c(
             h,
