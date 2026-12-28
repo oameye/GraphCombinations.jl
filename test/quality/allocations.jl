@@ -1,0 +1,110 @@
+# Steady-state 0 B allocation contracts across workspace-reusing `!` verbs,
+# GraphBuilder, GraphsExt, DynamicCanonicalState, CanonicalCache, and BSGS sampling.
+
+using Test
+using GraphCombinations
+using Graphs: SimpleGraph, SimpleDiGraph, add_edge!
+using Random: Xoshiro, rand!
+
+function _check_zero_alloc(f::F) where {F}
+    f()
+    f()
+    return @allocated f()
+end
+
+@testset "0 B warmed allocations" begin
+    ws = CanonicalizationWorkspace()
+
+    # Undirected & directed simple graphs (Packed64, Packed128, sparse queue)
+    g20 = ColoredGraph(20, vcat([i => mod1(i + 1, 20) for i in 1:20], [1 => 6, 3 => 12]))
+    d20 = ColoredDiGraph(20, vcat([i => mod1(i + 1, 20) for i in 1:20], [1 => 6, 3 => 12]))
+    k80 = ColoredGraph(80, [u => v for u in 1:80 for v in (u + 1):80])
+    out = zeros(Int, 20)
+
+    for g in (g20, d20)
+        @test _check_zero_alloc(() -> canonicalize!(ws, g)) == 0
+        @test _check_zero_alloc(() -> automorphism_group!(ws, g)) == 0
+        @test _check_zero_alloc(() -> canonicalize_with_group!(ws, g)) == 0
+        @test _check_zero_alloc(() -> canonical_hash128!(ws, g)) == 0
+        @test _check_zero_alloc(() -> is_isomorphic!(ws, g, g)) == 0
+        @test _check_zero_alloc(() -> isomorphism!(out, ws, g, g)) == 0
+    end
+
+    # Dense twin-rich graph (Packed128)
+    @test _check_zero_alloc(() -> canonicalize!(ws, k80)) == 0
+    @test _check_zero_alloc(() -> automorphism_group!(ws, k80)) == 0
+
+    # Mixed-directedness fast exit
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, g20, d20)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out, ws, g20, d20)) == 0
+
+    # GraphBuilder fast paths
+    b = GraphBuilder{ColoredGraph}()
+    for i in 1:24
+        push_vertex!(b, mod(i, 3))
+    end
+    for i in 1:24
+        push!(b, (i, mod1(i + 1, 24), 1))
+        push!(b, (i, mod1(i + 5, 24), 2))
+    end
+    @test _check_zero_alloc(() -> canonicalize!(ws, b)) == 0
+    @test _check_zero_alloc(() -> automorphism_group!(ws, b)) == 0
+    @test _check_zero_alloc(() -> canonicalize_with_group!(ws, b)) == 0
+    @test _check_zero_alloc(() -> canonical_hash128!(ws, b)) == 0
+
+    # GraphsExt direct verbs
+    sg = SimpleGraph(16)
+    sdg = SimpleDiGraph(16)
+    for i in 1:16
+        add_edge!(sg, i, mod1(i + 1, 16))
+        add_edge!(sdg, i, mod1(i + 1, 16))
+    end
+    out16 = zeros(Int, 16)
+    @test _check_zero_alloc(() -> canonicalize!(ws, sg)) == 0
+    @test _check_zero_alloc(() -> canonical_hash128!(ws, sg)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sg)) == 0
+    @test _check_zero_alloc(() -> isomorphism!(out16, ws, sg, sg)) == 0
+    @test _check_zero_alloc(() -> is_isomorphic!(ws, sg, sdg)) == 0
+
+    # DynamicCanonicalState dirty canonicalize!
+    g_dyn = ColoredGraph(ones(Int, 16), [i => mod1(i + 1, 16) for i in 1:16])
+    st = DynamicCanonicalState(g_dyn)
+    for _ in 1:3
+        insert_edge!(st, 1, 5)
+        canonicalize!(st)
+        remove_edge!(st, 1, 5)
+        canonicalize!(st)
+    end
+    insert_edge!(st, 1, 5)
+    @test (@allocated canonicalize!(st)) == 0
+    remove_edge!(st, 1, 5)
+    @test (@allocated canonicalize!(st)) == 0
+
+    # CanonicalCache promoted 1-WL-colliding bucket lookup
+    rook_e = Pair{Int,Int}[
+        4 * r1 + c1 + 1 => 4 * r2 + c2 + 1 for r1 in 0:3 for c1 in 0:3 for r2 in 0:3 for
+        c2 in 0:3 if (4 * r1 + c1 < 4 * r2 + c2) && (r1 == r2 || c1 == c2)
+    ]
+    shrik_e = Pair{Int,Int}[]
+    for r in 0:3, c in 0:3
+        u = 4 * r + c + 1
+        for (dr, dc) in ((0, 1), (0, 3), (1, 0), (3, 0), (1, 1), (3, 3))
+            v = 4 * mod(r + dr, 4) + mod(c + dc, 4) + 1
+            u < v && push!(shrik_e, u => v)
+        end
+    end
+    g_rook = ColoredGraph(ones(Int, 16), rook_e)
+    g_shrik = ColoredGraph(ones(Int, 16), shrik_e)
+    cache = CanonicalCache{false,Int}()
+    cache[g_rook] = 1
+    cache[g_shrik] = 2
+    @test _check_zero_alloc(() -> haskey(cache, g_rook)) == 0
+    @test _check_zero_alloc(() -> haskey(cache, g_shrik)) == 0
+    @test _check_zero_alloc(() -> get(cache, g_shrik, 0)) == 0
+
+    # Uniform BSGS random sampling
+    B = bsgs(8, [[2, 1, 3, 4, 5, 6, 7, 8], [2, 3, 4, 5, 6, 7, 8, 1]])
+    rng = Xoshiro(42)
+    perm_buf = zeros(Int, 8)
+    @test _check_zero_alloc(() -> rand!(rng, perm_buf, B)) == 0
+end

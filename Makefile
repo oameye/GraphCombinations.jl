@@ -1,4 +1,14 @@
-JULIA:=julia
+JULIA ?= julia
+SHELL := /bin/bash
+comma := ,
+empty :=
+space := $(empty) $(empty)
+
+# Every file in test/quality/ is a CI quality gate.
+QUALITY := $(basename $(notdir $(wildcard test/quality/*.jl)))
+ifeq ($(QUALITY),)
+$(error no gate files found in test/quality/)
+endif
 
 default: help
 
@@ -14,6 +24,18 @@ servedocs:
 test:
 	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
 
+# One gate: `make quality/jet`. CI runs each gate this way.
+quality/%:
+	@echo "== $*"
+	${JULIA} --project=test/quality -e 'using Pkg; Pkg.instantiate()'
+	${JULIA} --project=test/quality test/quality/$*.jl
+
+quality:
+	@set -e; for f in $(QUALITY); do $(MAKE) --no-print-directory quality/$$f; done
+
+gates:
+	@echo 'quality=[$(subst $(space),$(comma),$(patsubst %,"%",$(QUALITY)))]'
+
 docs:
 	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
 	${JULIA} --project=docs docs/make.jl
@@ -21,6 +43,10 @@ docs:
 benchmarks:
 	${JULIA} --project=benchmarks -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
 	${JULIA} --project=benchmarks benchmarks/runbenchmarks.jl
+
+benchmark:
+	${JULIA} --project=benchmarks -e 'using Pkg; Pkg.instantiate()'
+	${JULIA} --project=benchmarks --threads=2 --gcthreads=1 benchmarks/run.jl
 
 # TrimTrace develops this checkout into its own environment, so parallel worktrees do not
 # trace each other's package.
@@ -43,17 +69,24 @@ cabi:
 	cc -O2 -Wall -Werror -Icabi/include cabi/test/smoke.c -Lbuild/cabi/lib -lgraphcombinations -Wl,-rpath,'$$ORIGIN/lib' -lm -o build/cabi/smoke
 	./build/cabi/smoke
 
-all: setup format test docs 
+lean:
+	cd verification/lean && lake build && lake env leanchecker && lake env lean CheckAxioms.lean
+
+all: setup format test quality docs
 
 help:
 	@echo "The following make commands are available:"
 	@echo " - make setup: install the dependencies for make command"
 	@echo " - make format: format codes with JuliaFormatter"
 	@echo " - make test: run the tests"
+	@echo " - make quality: run all quality gates in test/quality/ (one: make quality/<name>)"
+	@echo " - make gates: print quality gates as a JSON array for CI"
+	@echo " - make benchmark: run benchmarks and compare against the previous saved run"
 	@echo " - make trim: compile the public calls of test/trim/public_calls.jl with --trim=safe"
 	@echo " - make cabi: build libgraphcombinations.so with --trim=safe and run cabi/test/smoke.c"
+	@echo " - make lean: build and audit the Lean 4 verification suite in verification/lean/"
 	@echo " - make docs: instantiate and build the documentation"
 	@echo " - make servedocs: serve the documentation locally"
 	@echo " - make all: run every commands in the above order"
 
-.PHONY: default setup format test trim cabi docs servedocs benchmarks all help
+.PHONY: default setup format test quality gates trim cabi lean docs servedocs benchmark benchmarks all help

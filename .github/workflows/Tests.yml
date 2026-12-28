@@ -1,4 +1,7 @@
 name: Tests
+# Functional test suite, doctests, and StrictMode compiled type-stability proof.
+# Pull requests run without coverage instrumentation for speed and exact `@allocated`
+# checks; coverage is collected in a separate job on `main`.
 
 on:
   push:
@@ -24,22 +27,28 @@ on:
       - reopened
       - synchronize
       - ready_for_review
+  workflow_dispatch:
 
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # One group per PR (newer push cancels stale run); one group per commit on main so
+  # merged commits never block or cancel each other.
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/pull/') && github.ref || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 env:
   JULIA_NUM_THREADS: 4
+  OPENBLAS_NUM_THREADS: 1
+  OMP_NUM_THREADS: 1
+  # Portable x86_64 target so pkgimages cached across Intel/AMD ubuntu-latest runners
+  # load without recompiling dependencies.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
 
 jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 300
-    permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
+    timeout-minutes: 180
+    permissions:
       actions: write
       contents: read
     strategy:
@@ -62,23 +71,43 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache-portable;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
-      - name: Run directed allocation contracts without coverage
-        if: ${{ matrix.version == '1.13' }}
-        run: >-
-          julia --project=. -e 'using Test, GraphCombinations;
-          include("test/internal_names.jl");
-          include("test/directed_canonicalization.jl");
-          include("test/directed_workspace.jl");
-          include("test/directed_witness_buffer.jl")'
-      - name: Run static analysis
-        run: julia --project=. -e 'using Pkg; Pkg.test(; test_args=["static"])'
+        with:
+          coverage: false
+
+  coverage:
+    name: Coverage
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          show-versioninfo: true
+          version: '1.12'
+          arch: x64
+      - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache-portable;workflow=${{ github.workflow }};job=${{ github.job }}
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
       - uses: julia-actions/julia-processcoverage@v1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov
+          path: lcov.info
       - uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          file: lcov.info
+          files: lcov.info
           name: codecov-umbrella
           fail_ci_if_error: false
-        if: ${{ matrix.version == '1.12' }}

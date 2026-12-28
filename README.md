@@ -2,7 +2,7 @@
 
 [![docs](https://img.shields.io/badge/docs-online-blue.svg)](https://oameye.github.io/GraphCombinations.jl/)
 [![codecov](https://codecov.io/gh/oameye/GraphCombinations.jl/branch/main/graph/badge.svg)](https://app.codecov.io/gh/oameye/GraphCombinations.jl)
-[![Benchmarks](https://github.com/oameye/GraphCombinations.jl/actions/workflows/Benchmarks.yaml/badge.svg?branch=main)](https://oameye.github.io/GraphCombinations.jl/benchmarks/)
+[![Benchmarks](https://github.com/oameye/GraphCombinations.jl/actions/workflows/BenchmarkTracking.yml/badge.svg?branch=main)](https://oameye.github.io/GraphCombinations.jl/benchmarks/)
 
 [![Code Style: Blue](https://img.shields.io/badge/blue%20style%20-%20blue-4495d1.svg)](https://github.com/JuliaDiff/BlueStyle)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
@@ -49,7 +49,7 @@ Each result `r` holds `r.graph`, the class's `canonical_form`, and `r.weight`, t
 
 ## Formal verification, standalone C-ABI, and 8-solver benchmark harness
 
-- **`verification/lean/`:** machine-checked Lean `4.37.1` formal verification suite covering the core mathematical invariants and soundness theorems across canonicalization, 1-WL singleton stripping, 2-core leaf peeling, twin-module quotienting, monotone constraint pruning, BSGS sifting, Butler-Portugal double-coset canonicalization, McKay CCP enumeration, and dynamic symmetry-factor ratios (57 audited theorems, `0 sorry`, zero external dependencies, verified in CI via `.github/workflows/Lean.yml`).
+- **`verification/lean/`:** machine-checked Lean `4.37.1` formal verification suite covering the core mathematical invariants and soundness theorems across canonicalization, 1-WL singleton stripping, 2-core leaf peeling, twin-module quotienting, monotone constraint pruning, BSGS sifting, Butler-Portugal double-coset canonicalization, McKay CCP enumeration, and dynamic symmetry-factor ratios (57 audited theorems, `0 sorry`, zero external dependencies, runnable locally via `make lean`).
 - **`cabi/`:** compiles a standalone `--trim=safe` shared library (`libgraphcombinations.so`, `make cabi`) with 0-based CSR entrypoints and per-thread workspaces for C, C++, Python (`ctypes`), and Rust callers.
 - **`benchmarks/solver_suite/`:** reproducible benchmark and cross-verification harness against pinned native `-O3` builds of `densenauty`, `sparsenauty`, `Traces`, `bliss`, `dejavu`, `sassy+Traces`, `sassy+nauty`, and `sassy+bliss` across core, frontier, and DIMACS corpora.
 
