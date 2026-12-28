@@ -154,6 +154,7 @@ function _canonicalize_directed_queue!(
     graph::G,
     vertex_colors::AbstractVector{<:Integer};
     compute_inverse::Bool=true,
+    root_ready::Bool=false,
 )::DirectedCanonicalizationBuffer where {G}
     workspace = kernel.general
     scratch = _ensure_queue!(kernel)
@@ -163,24 +164,30 @@ function _canonicalize_directed_queue!(
     _check_directed_workspace_capacity(buffer, workspace, graph)
     length(scratch.lab) >= n ||
         throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
-    @inbounds for vertex in 1:n
-        workspace.colors[vertex] = Int(vertex_colors[vertex])
+    if !root_ready
+        @inbounds for vertex in 1:n
+            workspace.colors[vertex] = Int(vertex_colors[vertex])
+        end
+        _start_directed_workspace_search!(workspace, n)
+        _directed_workspace_initialize_colors!(workspace, n)
     end
-    _start_directed_workspace_search!(workspace, n)
-    _directed_workspace_initialize_colors!(workspace, n)
-    if 65 <= n <= 128 && rows.simple
+    if !root_ready && 65 <= n <= 128 && rows.simple
         p128 = _ensure_packed128!(kernel)
         _pb_prepare_sparse!(p128, rows, n)
         _search_directed_partition_workspace!(
             _DirectedPackedRefine(p128), workspace, graph, 1, true, 0
         )
-    elseif 129 <= n <= 256 && rows.simple && (!rows.symmetric || rows.edges_per_vertex > 4)
+    elseif !root_ready &&
+        129 <= n <= 256 &&
+        rows.simple &&
+        (!rows.symmetric || rows.edges_per_vertex > 4)
         p256 = _ensure_packed256!(kernel)
         _pb_prepare_sparse!(p256, rows, n)
         _search_directed_partition_workspace!(
             _DirectedPackedRefine(p256), workspace, graph, 1, true, 0
         )
-    elseif 257 <= n <= 512 &&
+    elseif !root_ready &&
+        257 <= n <= 512 &&
         rows.simple &&
         (!rows.symmetric ? rows.edges_per_vertex > 8 : rows.edges_per_vertex > 12)
         p512 = _ensure_packed512!(kernel)
@@ -189,9 +196,14 @@ function _canonicalize_directed_queue!(
             _DirectedPackedRefine(p512), workspace, graph, 1, true, 0
         )
     else
-        _search_directed_partition_workspace!(
-            _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
-        )
+        workspace.skip_root_refine = root_ready
+        try
+            _search_directed_partition_workspace!(
+                _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
+            )
+        finally
+            workspace.skip_root_refine = false
+        end
     end
     workspace.has_best ||
         error("Internal error: directed canonical search produced no candidate.")

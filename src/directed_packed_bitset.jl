@@ -156,6 +156,17 @@ end
 @inline _pb_issingle_nz(a::Bit256)::Bool = _pb_popcnt(a) == 1
 @inline _pb_issingle_nz(a::Bit512)::Bool = _pb_popcnt(a) == 1
 
+@inline function _pb_has_deg1(p::PackedRefinementScratch{N,W,I}, n::Int)::Bool where {N,W,I}
+    rows = p.out_rows
+    @inbounds for v in 1:n
+        r = rows[v]
+        if !_pb_iszero(r) && _pb_issingle_nz(r)
+            return true
+        end
+    end
+    return false
+end
+
 # Single-bit mask for 0-based `idx`.
 @inline _pb_bit0(::Type{UInt64}, idx::Int)::UInt64 = UInt64(1) << (idx & 63)
 
