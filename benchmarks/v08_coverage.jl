@@ -63,8 +63,15 @@ function v08_coverage!(SUITE)
     k64_64 = _biclique_graph(64, 64)
     rook_12 = _to_colored_graph(_g_rook(12, :dense))
     hadamard_64 = _to_colored_graph(_g_hadamard_sylvester(6, :dense))
+    latin_brk_12 = _to_colored_graph(_g_latin_square(12; perturb=true))
+    sts_21 = _to_colored_graph(_g_sts_bose(3))
     paley_313 = _to_colored_graph(_g_paley(313, :dense))
     k512 = _complete_graph(512)
+    paley_733 = _to_colored_graph(_g_paley(733, :dense))
+    rand_di_200 = _to_colored_graph(
+        _g_random_dir("random-di-200", 200, 0.25, 42, :directed)
+    )
+    bintree_4095 = _to_colored_graph(_g_bintree(12))
     mz_20 = _to_colored_graph(_g_miyazaki_true(20))
     mz_aug_20 = _to_colored_graph(_g_miyazaki_aug(20))
     cfi_p20 = _to_colored_graph(_g_cfi_prism_frontier(20; rigid=true))
@@ -88,10 +95,15 @@ function v08_coverage!(SUITE)
         ("Packed128", "paley-101", paley_101),
         ("Packed128", "K_128 (dense twins)", k128),
         ("Packed128", "K_64_64 (dense twins)", k64_64),
+        ("Packed128", "sts-21 (trace-abort SRG)", sts_21),
         ("Packed256", "rook-12 (n=144)", rook_12),
+        ("Packed256", "latin-brk-12 (trace-abort SRG)", latin_brk_12),
         ("Packed256", "hadamard-64 (n=256)", hadamard_64),
+        ("Packed256", "random-di-200 (directed)", rand_di_200),
         ("Packed512", "paley-313", paley_313),
         ("Packed512", "K_512 (dense twins)", k512),
+        ("Dense (>512)", "paley-733", paley_733),
+        ("Structural O(n)", "bintree-4095", bintree_4095),
         ("Sparse", "mz-20 (n=400)", mz_20),
         ("Sparse", "mz-aug-20 (2-core peel)", mz_aug_20),
         ("Sparse", "cfi-rigid-p20 (n=280)", cfi_p20),
@@ -110,6 +122,7 @@ function v08_coverage!(SUITE)
         ("hadamard-64", hadamard_64),
         ("mz-20", mz_20),
         ("K_256 (dense twins)", k256),
+        ("bintree-4095 (O(n) tree)", bintree_4095),
     )
         GC.automorphism_group!(ws, obj)
         aut_group["automorphism_group!"][name] = @benchmarkable GC.automorphism_group!(
@@ -184,6 +197,14 @@ function v08_coverage!(SUITE)
         1.5 samples = 20 evals = 1
     bsgs_group["stabilizer"]["S_5 wr S_12 pt=1"] = @benchmarkable GC.stabilizer($B_w12, 1) seconds =
         0.8 samples = 50
+    bsgs_group["setwise_pair_stabilizer"]["S_5 wr S_12 (1,2)"] = @benchmarkable GC.setwise_pair_stabilizer(
+        $B_w12, 1, 2
+    ) seconds = 0.8 samples = 50
+    B_pet = GC.bsgs(10, pet_gens)
+    pet_mat = [Float64(mod(i * 7 + j * 3, 11)) for i in 1:10, j in 1:10]
+    bsgs_group["project_invariant"]["Aut(Petersen) 10x10 matrix"] = @benchmarkable GC.project_invariant(
+        $B_pet, $pet_mat
+    ) seconds = 0.8 samples = 60
     bsgs_group["rand!"]["S_5 wr S_12"] = @benchmarkable rand!($rng_bsgs, $perm_buf, $B_w12) seconds =
         0.8 samples = 60
 
@@ -217,6 +238,28 @@ function v08_coverage!(SUITE)
     ccp_group["Multigraphs"]["n=4 edges=5 mult<=2"] = @benchmarkable GC.generate_graphs(
         $prob_mg
     ) seconds = 1.0 samples = 40
+    ccp_group["Streaming (threaded)"]["foreach_graph SimpleGraphs(7)"] = @benchmarkable begin
+        cnt = Threads.Atomic{Int}(0)
+        GC.foreach_graph(_ -> Threads.atomic_add!(cnt, 1), $prob_s7; threads=true)
+        cnt[]
+    end seconds = 1.5 samples = 20 evals = 1
+    prob_dseq = GC.DegreeSequence([2, 2, 2, 2, 2, 2])
+    ccp_group["DegreeSequence"]["2-regular n=6"] = @benchmarkable GC.generate_graphs(
+        $prob_dseq
+    ) seconds = 0.8 samples = 50
+    pm_src = zeros(Int, 4, 1)
+    pm_dst = zeros(Int, 4, 1)
+    pm_src[1, 1] = 1
+    pm_dst[2, 1] = 1
+    for v in 3:4
+        pm_src[v, 1] = 2
+        pm_dst[v, 1] = 2
+    end
+    prob_pm = GC.PortMatching(pm_src, pm_dst, [1, 2, 3, 3])
+    transport_ms = GC.MatchingSigns(prob_pm)
+    ccp_group["MatchingSigns"]["order 2 signed port matching"] = @benchmarkable GC.generate_graphs(
+        $prob_pm, GC.Connected, $transport_ms
+    ) seconds = 0.8 samples = 50
 
     # 6. Exact subgraph embedding counting
     emb_group = SUITE["Subgraph embeddings"]
@@ -236,6 +279,13 @@ function v08_coverage!(SUITE)
     ) seconds = 0.8 samples = 50
     emb_group["edge-monomorphic"]["K_3 in K_10"] = @benchmarkable GC.count_embeddings(
         $k3, $k10; induced=false
+    ) seconds = 0.8 samples = 50
+    d_c3 = GC.ColoredDiGraph(3, [1 => 2, 2 => 3, 3 => 1])
+    d_circ20 = GC.ColoredDiGraph(
+        20, vcat([i => mod1(i + 1, 20) for i in 1:20], [i => mod1(i + 2, 20) for i in 1:20])
+    )
+    emb_group["directed induced"]["C_3 in circulant-20"] = @benchmarkable GC.count_embeddings(
+        $d_c3, $d_circ20; induced=true
     ) seconds = 0.8 samples = 50
 
     # 7. Dynamic canonicalization & CanonicalCache

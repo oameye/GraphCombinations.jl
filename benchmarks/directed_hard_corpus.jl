@@ -1,5 +1,9 @@
 include(joinpath(@__DIR__, "..", "test", "hard_corpus_fixtures.jl"))
 
+const _HARD_CORPUS_KEEP = Set([
+    "hypercube-5", "directed-c7x4", "cycle-31", "asymmetric-24", "k6-6", "triangular-6"
+])
+
 function _hard_corpus_colored_digraph(
     graph::GC.DirectedGCGraph, colors::Vector{Int}
 )::GC.ColoredDiGraph
@@ -16,6 +20,7 @@ end
 
 function directed_hard_corpus!(SUITE)
     for (name, graph, colors, _) in hard_corpus()
+        name in _HARD_CORPUS_KEEP || continue
         digraph = _hard_corpus_colored_digraph(graph, colors)
         ws = GC.CanonicalizationWorkspace()
         GC.canonicalize!(ws, digraph)
