@@ -501,3 +501,39 @@ end
     @test swap25 in pair_s10
     @test !([2, 1, 3, 4, 5, 6, 7, 8, 9, 10] in pair_s10)
 end
+
+@testset "Deterministic BSGS wreath-product scaling and vanishing sign guard" begin
+    for k in (12, 20)
+        n = 5 * k
+        p1 = collect(1:n)
+        p1[1], p1[2] = 2, 1
+        p2 = collect(1:n)
+        p2[1], p2[2], p2[3], p2[4], p2[5] = 2, 3, 4, 5, 1
+        q1 = collect(1:n)
+        for i in 1:5
+            q1[i] = 5 + i
+            q1[5 + i] = i
+        end
+        q2 = collect(1:n)
+        for b in 0:(k - 1)
+            nb = mod(b + 1, k)
+            for i in 1:5
+                q2[5 * b + i] = 5 * nb + i
+            end
+        end
+        B = bsgs(n, [p1, p2, q1, q2])
+        @test group_order(B) == BigInt(120)^k * factorial(big(k))
+        @test length(base_points(B)) == 4 * k
+        rng = Random.Xoshiro(100 + k)
+        for _ in 1:8
+            @test rand(rng, B) in B
+        end
+    end
+
+    # Vanishing signed character: _sift_membership_sign returns (true, Int8(0)) for members.
+    B_van = bsgs(3, [[2, 3, 1]]; signs=[-1])
+    @test B_van.vanishes
+    @test GraphCombinations._sift_membership_sign([2, 3, 1], B_van, 1) == (true, Int8(0))
+    @test GraphCombinations._sift_membership_sign([1, 2, 3], B_van, 1) == (true, Int8(0))
+    @test GraphCombinations._sift_membership_sign([2, 1, 3], B_van, 1) == (false, Int8(0))
+end

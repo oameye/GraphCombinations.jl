@@ -161,4 +161,23 @@ public ColoredPortState,
     keep,
     generation_statistics
 
+if ccall(:jl_generating_output, Cint, ()) == 1
+    let ws = CanonicalizationWorkspace()
+        g_u = ColoredGraph(
+            6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1, 1 => 4, 2 => 5]
+        )
+        g_d = ColoredDiGraph(
+            6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1, 1 => 4, 2 => 5]
+        )
+        for g in (g_u, g_d)
+            c = canonicalize!(ws, g)
+            canonical_form(g, c)
+            automorphism_group!(ws, g)
+            canonicalize_with_group!(ws, g)
+            canonical_hash128!(ws, g)
+            is_isomorphic!(ws, g, g)
+        end
+    end
+end
+
 end # module GraphCombinations

@@ -1491,4 +1491,35 @@ end
         @test G_ovf_res.order == 0
         @test group_order(G_ovf_res) == expected_lcm
     end
+
+    @testset "Dense twin-rich canonicalization and with-group parity (n >= 65)" begin
+        ws = CanonicalizationWorkspace()
+        rng = Random.Xoshiro(20261228)
+        for (g, expected_ord) in (
+            (
+                ColoredGraph(128, [i => j for i in 1:128 for j in (i + 1):128]),
+                factorial(big(128)),
+            ),
+            (
+                ColoredGraph(128, [i => (64 + j) for i in 1:64 for j in 1:64]),
+                2 * factorial(big(64))^2,
+            ),
+            (
+                ColoredDiGraph(80, [i => j for i in 1:40 for j in 41:80]),
+                factorial(big(40))^2,
+            ),
+        )
+            h = relabel(g, Random.randperm(rng, num_vertices(g)))
+            c1 = copy(canonicalize!(ws, g))
+            c2 = copy(canonicalize!(ws, h))
+            @test group_order(c1) == expected_ord
+            @test canonical_form(g, c1) == canonical_form(h, c2)
+            cw1, Gw1 = canonicalize_with_group!(ws, g)
+            @test group_order(cw1) == expected_ord
+            @test group_order(Gw1) == expected_ord
+            @test canonical_form(g, cw1) == canonical_form(g, c1)
+            @test (@allocated canonicalize!(ws, g)) == 0
+            @test (@allocated canonicalize_with_group!(ws, g)) == 0
+        end
+    end
 end
