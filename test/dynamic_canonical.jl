@@ -461,8 +461,8 @@ end
     # 1-WL-blind pair: Rook(4) vs Shrikhande (both 6-regular on 16 vertices).
     rook4 = _dyn_rook4()
     shrik = _dyn_shrikhande()
-    @test GraphCombinations._wl1_signature_hash(rook4) ==
-        GraphCombinations._wl1_signature_hash(shrik)
+    @test GraphCombinations.wl1_signature_hash(rook4) ==
+        GraphCombinations.wl1_signature_hash(shrik)
     @test !is_isomorphic(rook4, shrik)
 
     cache_srg = CanonicalCache{false,Int}()

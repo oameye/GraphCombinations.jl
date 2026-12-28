@@ -5,7 +5,7 @@ Statistics for the pruned colored-port traversal.
 predicate is required to be invariant under admissibility-preserving vertex relabelings and
 monotone under extension: once a state is rejected, no completion may become admissible again.
 """
-struct _PrunedPortGenerationStats
+struct PrunedPortGenerationStats
     automorphisms::Int
     layer_states::Vector{Int}
     transitions::Int
@@ -21,25 +21,25 @@ canonicalization.
 `keep_child` must define an automorphism-invariant, extension-monotone property. The generic
 GraphCombinations backend does not assign any domain-specific meaning to the predicate.
 """
-function _weighted_port_matchings_pruned_with_stats(
-    problem::_PortMatchingProblem, keep_child::F, transport::T
+function weighted_port_matchings_pruned_with_stats(
+    problem::PortMatchingProblem, keep_child::F, transport::T
 )::Tuple{
-    Vector{Tuple{Vector{ColoredPortEdge},_port_weight_type(T)}},_PrunedPortGenerationStats
+    Vector{Tuple{Vector{ColoredPortEdge},port_weight_type(T)}},PrunedPortGenerationStats
 } where {F,T}
-    W = _port_weight_type(T)
-    automorphisms = _port_automorphisms(problem)
-    actions = _port_canonicalization_actions(problem, automorphisms)
-    initial = _PortMatchingState(
+    W = port_weight_type(T)
+    automorphisms = port_automorphisms(problem)
+    actions = port_canonicalization_actions(problem, automorphisms)
+    initial = PortMatchingState(
         ColoredPortEdge[], copy(problem.source_ports), copy(problem.target_ports)
     )
-    workspace = _PortCanonicalizationWorkspace(initial)
-    initial_key, initial_state, initial_mapping, initial_inverse = _canonicalize_port_state(
+    workspace = PortCanonicalizationWorkspace(initial)
+    initial_key, initial_state, initial_mapping, initial_inverse = canonicalize_port_state(
         initial, actions, workspace
     )
-    initial_weight = _initial_port_weight(
+    initial_weight = initial_port_weight(
         transport, initial, initial_state, initial_mapping, initial_inverse
     )
-    states = Dict(initial_key => _WeightedPortState{W}(initial_state, initial_weight))
+    states = Dict(initial_key => WeightedPortState{W}(initial_state, initial_weight))
     layer_states = Int[1]
     transitions = 0
     canonicalization_calls = 1
@@ -48,13 +48,13 @@ function _weighted_port_matchings_pruned_with_stats(
 
     while true
         first_state = first(values(states)).state
-        first_source = _first_remaining_source(first_state)
+        first_source = first_remaining_source(first_state)
         first_source.found || break
 
-        next_states = Dict{_PortStateKey,_WeightedPortState{W}}()
+        next_states = Dict{PortStateKey,WeightedPortState{W}}()
         for weighted in values(states)
             state = weighted.state
-            source = _first_remaining_source(state)
+            source = first_remaining_source(state)
             source.found || error("Internal error: port-matching layers are inconsistent.")
             source_vertex = source.vertex
             source_color = source.color
@@ -79,17 +79,17 @@ function _weighted_port_matchings_pruned_with_stats(
                             source_vertex, target_vertex, source_color, target_color
                         ),
                     )
-                    child = _PortMatchingState(child_edges, child_sources, child_targets)
+                    child = PortMatchingState(child_edges, child_sources, child_targets)
                     if !keep_child(child)
                         pruned_transitions += 1
                         continue
                     end
 
-                    key, canonical, mapping, inverse = _canonicalize_port_state(
+                    key, canonical, mapping, inverse = canonicalize_port_state(
                         child, actions, workspace
                     )
                     canonicalization_calls += 1
-                    child_weight = _transport_port_weight(
+                    child_weight = transport_port_weight(
                         transport,
                         weighted.weight,
                         multiplicity,
@@ -99,7 +99,7 @@ function _weighted_port_matchings_pruned_with_stats(
                         inverse,
                     )
                     merged_transitions += Int(
-                        _accumulate_port_state!(next_states, key, canonical, child_weight)
+                        accumulate_port_state!(next_states, key, canonical, child_weight)
                     )
                 end
             end
@@ -107,7 +107,7 @@ function _weighted_port_matchings_pruned_with_stats(
 
         push!(layer_states, length(next_states))
         if isempty(next_states)
-            stats = _PrunedPortGenerationStats(
+            stats = PrunedPortGenerationStats(
                 length(actions),
                 layer_states,
                 transitions,
@@ -127,8 +127,8 @@ function _weighted_port_matchings_pruned_with_stats(
             error("Internal error: unmatched target ports remain at completion.")
         iszero(weighted.weight) || push!(results, (weighted.state.edges, weighted.weight))
     end
-    sort!(results; lt=(a, b) -> _lexless_port_edges(first(a), first(b)))
-    stats = _PrunedPortGenerationStats(
+    sort!(results; lt=(a, b) -> lexless_port_edges(first(a), first(b)))
+    stats = PrunedPortGenerationStats(
         length(actions),
         layer_states,
         transitions,

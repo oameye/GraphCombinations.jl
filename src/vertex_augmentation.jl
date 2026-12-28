@@ -1,12 +1,12 @@
 # --- Vertex-augmentation canonical construction path (McKay 1998) ---
 
-function _parse_edge_bounds(edges::Integer)::Tuple{Int,Int}
+function parse_edge_bounds(edges::Integer)::Tuple{Int,Int}
     value = Int(edges)
     value >= 0 || throw(ArgumentError("Edge counts must be non-negative."))
     return (value, value)
 end
 
-function _parse_edge_bounds(edges::AbstractUnitRange{<:Integer})::Tuple{Int,Int}
+function parse_edge_bounds(edges::AbstractUnitRange{<:Integer})::Tuple{Int,Int}
     lo = Int(first(edges))
     hi = Int(last(edges))
     if lo <= hi && lo < 0
@@ -15,7 +15,7 @@ function _parse_edge_bounds(edges::AbstractUnitRange{<:Integer})::Tuple{Int,Int}
     return (lo, hi)
 end
 
-function _validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int)::BitMatrix
+function validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int)::BitMatrix
     matrix = BitMatrix(allowed)
     size(matrix) == (num_colors, num_colors) ||
         throw(ArgumentError("allowed must be a square matrix matching the color count."))
@@ -23,7 +23,7 @@ function _validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int
     return matrix
 end
 
-function _validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
+function validate_shard(shard::Tuple{Integer,Integer})::Tuple{Bool,Int,Int}
     res = Int(shard[1])
     modulus = Int(shard[2])
     modulus >= 1 || throw(ArgumentError("shard modulus must be at least 1."))
@@ -85,8 +85,8 @@ function SimpleGraphs(
     n_int = Int(n)
     n_int >= 0 || throw(ArgumentError("The vertex count must be non-negative."))
     color_vec = collect(Int, colors)
-    num_colors = _check_problem_colors(color_vec, n_int)
-    min_e, max_e = _parse_edge_bounds(edges)
+    num_colors = check_problem_colors(color_vec, n_int)
+    min_e, max_e = parse_edge_bounds(edges)
     min_d = Int(min_degree)
     max_d = Int(max_degree)
     min_d >= 0 || throw(ArgumentError("min_degree must be non-negative."))
@@ -98,7 +98,7 @@ function SimpleGraphs(
             n_int, color_vec, AllPairs(), min_e, max_e, min_d, max_d, girth, connectivity
         )
     end
-    matrix = _validate_allowed_matrix(allowed, num_colors)
+    matrix = validate_allowed_matrix(allowed, num_colors)
     return SimpleGraphs{BitMatrix}(
         n_int, color_vec, matrix, min_e, max_e, min_d, max_d, girth, connectivity
     )
@@ -224,8 +224,8 @@ function Multigraphs(
     mult_cap = Int(max_multiplicity)
     mult_cap >= 1 || throw(ArgumentError("max_multiplicity must be at least 1."))
     color_vec = collect(Int, colors)
-    num_colors = _check_problem_colors(color_vec, n_int)
-    min_e, max_e = _parse_edge_bounds(edges)
+    num_colors = check_problem_colors(color_vec, n_int)
+    min_e, max_e = parse_edge_bounds(edges)
     min_d = Int(min_degree)
     max_d = Int(max_degree)
     min_d >= 0 || throw(ArgumentError("min_degree must be non-negative."))
@@ -244,7 +244,7 @@ function Multigraphs(
             connectivity,
         )
     end
-    matrix = _validate_allowed_matrix(allowed, num_colors)
+    matrix = validate_allowed_matrix(allowed, num_colors)
     return Multigraphs{BitMatrix}(
         n_int,
         color_vec,
@@ -268,7 +268,7 @@ allowed_pairs(p::Multigraphs{BitMatrix})::BitMatrix = copy(p.allowed)
 
 # --- Precomputed hereditary plan for SimpleGraphs ---
 
-struct _SimpleCCPPlan
+struct SimpleAugmentationPlan
     n::Int
     colors::Vector{Int}
     allowed::BitMatrix
@@ -287,14 +287,14 @@ struct _SimpleCCPPlan
     k_split::Int
 end
 
-function _choose_split_depth(n::Int)::Int
+function choose_split_depth(n::Int)::Int
     n <= 4 && return n
     n == 5 && return 4
     n == 6 && return 5
     return n - 2
 end
 
-function _build_simple_plan(p::SimpleGraphs)::Tuple{Bool,_SimpleCCPPlan}
+function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
     n = p.n
     sorted_colors = sort(p.colors)
     num_colors = isempty(sorted_colors) ? 0 : sorted_colors[end]
@@ -364,8 +364,8 @@ function _build_simple_plan(p::SimpleGraphs)::Tuple{Bool,_SimpleCCPPlan}
         end
     end
 
-    k_split = _choose_split_depth(n)
-    plan = _SimpleCCPPlan(
+    k_split = choose_split_depth(n)
+    plan = SimpleAugmentationPlan(
         n,
         sorted_colors,
         allowed,
@@ -395,7 +395,7 @@ end
 
 # --- Fast bitset graph utilities (n <= 64) ---
 
-function _colored_graph_from_adj64(
+function colored_graph_from_adjacency64(
     adj::Vector{UInt64}, colors::Vector{Int}, n::Int, num_edges::Int
 )::ColoredGraph
     offsets = Vector{Int}(undef, n + 1)
@@ -419,10 +419,10 @@ function _colored_graph_from_adj64(
     )
 end
 
-@inline function _is_connected_without64(adj::Vector{UInt64}, k::Int, skip::Int)::Bool
+@inline function is_connected_without64(adj::Vector{UInt64}, k::Int, skip::Int)::Bool
     k <= 2 && return true
     skip_bit = UInt64(1) << (skip - 1)
-    target = (_pb_all_mask(UInt64, k)) & ~skip_bit
+    target = (packed_all_mask(UInt64, k)) & ~skip_bit
     start = skip == 1 ? 2 : 1
     visited = UInt64(1) << (start - 1)
     frontier = visited
@@ -441,9 +441,9 @@ end
     return visited == target
 end
 
-@inline function _count_components64(adj::Vector{UInt64}, k::Int)::Int
+@inline function count_components64(adj::Vector{UInt64}, k::Int)::Int
     k == 0 && return 0
-    remaining = _pb_all_mask(UInt64, k)
+    remaining = packed_all_mask(UInt64, k)
     count = 0
     @inbounds while !iszero(remaining)
         count += 1
@@ -466,7 +466,7 @@ end
     return count
 end
 
-@inline function _local_vertex_score64(
+@inline function local_vertex_score64(
     adj::Vector{UInt64}, deg::Vector{Int}, colors::Vector{Int}, v::Int
 )::UInt64
     s1 = UInt64(0)
@@ -484,7 +484,7 @@ end
     return (s1 << 42) | ((s2 & UInt64(0x1fffff)) << 21) | (sc & UInt64(0x1fffff))
 end
 
-@inline function _apply_perm_mask64(mask::UInt64, perm::Vector{Int})::UInt64
+@inline function apply_permutation_mask64(mask::UInt64, perm::Vector{Int})::UInt64
     out = UInt64(0)
     m = mask
     @inbounds while !iszero(m)
@@ -497,7 +497,7 @@ end
 
 # --- Workspace for n <= 64 vertex-augmentation CCP ---
 
-mutable struct _CCPWorkspace64
+mutable struct AugmentationWorkspace64
     canon_ws::CanonicalizationWorkspace
     adj::Vector{UInt64}
     deg::Vector{Int}
@@ -522,11 +522,11 @@ mutable struct _CCPWorkspace64
     frontier_counter::Int
 end
 
-function _CCPWorkspace64(n::Int)
+function AugmentationWorkspace64(n::Int)
     cap = max(n, 2)
     canon_ws = CanonicalizationWorkspace()
-    _reserve!(canon_ws, cap)
-    _ensure_packed64!(canon_ws.kernels[1])
+    reserve!(canon_ws, cap)
+    ensure_packed64!(canon_ws.kernels[1])
     forbid_levels = Vector{Vector{UInt64}}(undef, cap)
     twin_tail_levels = Vector{Vector{UInt64}}(undef, cap)
     twin_class_masks = Vector{Vector{UInt64}}(undef, cap)
@@ -541,7 +541,7 @@ function _CCPWorkspace64(n::Int)
         twin_prefix_table[i] = UInt64[]
         quotient_gens_levels[i] = Vector{Vector{Int}}()
     end
-    return _CCPWorkspace64(
+    return AugmentationWorkspace64(
         canon_ws,
         zeros(UInt64, cap),
         zeros(Int, cap),
@@ -568,8 +568,8 @@ function _CCPWorkspace64(n::Int)
 end
 
 # Iterative Tarjan articulation-point detector returning the bitmask of non-cut-vertices.
-function _noncut_mask_tarjan64!(ws::_CCPWorkspace64, k::Int)::UInt64
-    k <= 2 && return _pb_all_mask(UInt64, k)
+function noncut_mask_tarjan64!(ws::AugmentationWorkspace64, k::Int)::UInt64
+    k <= 2 && return packed_all_mask(UInt64, k)
     adj = ws.adj
     disc = ws.disc
     low = ws.low
@@ -625,11 +625,11 @@ function _noncut_mask_tarjan64!(ws::_CCPWorkspace64, k::Int)::UInt64
     @inbounds if tchild_count[1] > 1
         cut_mask |= UInt64(1)
     end
-    return _pb_all_mask(UInt64, k) & ~cut_mask
+    return packed_all_mask(UInt64, k) & ~cut_mask
 end
 
-function _packed_canon_and_aut64!(
-    ws::_CCPWorkspace64,
+function packed_canonicalize_and_automorphisms64!(
+    ws::AugmentationWorkspace64,
     k::Int,
     colors::Vector{Int},
     find_canonical::Bool,
@@ -638,7 +638,7 @@ function _packed_canon_and_aut64!(
     kernel = ws.canon_ws.kernels[1]
     buffer = ws.canon_ws.buffers[1]
     general = kernel.general
-    p64 = _ensure_packed64!(kernel)
+    p64 = ensure_packed64!(kernel)
     out_rows = p64.out_rows
     adj = ws.adj
     deg = ws.deg
@@ -655,9 +655,9 @@ function _packed_canon_and_aut64!(
     general.recording = record_gens
     general.find_canonical = find_canonical
     general.known_twin_free = false
-    record_gens && _clear_recorded!(general)
+    record_gens && clear_recorded!(general)
     try
-        _canonicalize_directed_packed!(buffer, general, p64, k, view(colors, 1:k))
+        canonicalize_directed_packed!(buffer, general, p64, k, view(colors, 1:k))
     finally
         general.recording = false
         general.find_canonical = true
@@ -666,8 +666,8 @@ function _packed_canon_and_aut64!(
     return buffer.automorphism_order
 end
 
-function _extract_gens_from_ws64(
-    ws::_CCPWorkspace64, k::Int, order::Int
+function extract_generators_from_workspace64(
+    ws::AugmentationWorkspace64, k::Int, order::Int
 )::Vector{Vector{Int}}
     isone(order) && return Vector{Vector{Int}}()
     general = ws.canon_ws.kernels[1].general
@@ -699,8 +699,12 @@ end
 
 # Compute twin equivalence classes on vertices 1:m and quotient generators modulo the normal
 # twin-permutation subgroup.
-function _prepare_twins_and_quotient64!(
-    ws::_CCPWorkspace64, k::Int, m::Int, colors::Vector{Int}, gens::Vector{Vector{Int}}
+function prepare_twins_and_quotient64!(
+    ws::AugmentationWorkspace64,
+    k::Int,
+    m::Int,
+    colors::Vector{Int},
+    gens::Vector{Vector{Int}},
 )::Int
     tail_masks = ws.twin_tail_levels[k]
     c_masks = ws.twin_class_masks[k]
@@ -784,7 +788,7 @@ function _prepare_twins_and_quotient64!(
     return n_nontrivial
 end
 
-@inline function _twin_normalize64(
+@inline function twin_normalize64(
     mask::UInt64,
     n_nontrivial::Int,
     c_masks::Vector{UInt64},
@@ -803,8 +807,8 @@ end
     return out
 end
 
-function _is_orbit_min_subset64!(
-    ws::_CCPWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
+function is_orbit_min_subset64!(
+    ws::AugmentationWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
 )::Bool
     q_gens = ws.quotient_gens_levels[k]
     isempty(q_gens) && return true
@@ -814,9 +818,9 @@ function _is_orbit_min_subset64!(
 
     # Quick single-step check against generators before touching the BFS set.
     @inbounds for g in q_gens
-        nxt = _apply_perm_mask64(subset, g)
+        nxt = apply_permutation_mask64(subset, g)
         if n_nontrivial > 0
-            nxt = _twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
+            nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
         end
         nxt < subset && return false
     end
@@ -832,9 +836,9 @@ function _is_orbit_min_subset64!(
         cur = queue[head]
         head += 1
         for g in q_gens
-            nxt = _apply_perm_mask64(cur, g)
+            nxt = apply_permutation_mask64(cur, g)
             if n_nontrivial > 0
-                nxt = _twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
+                nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
             end
             nxt < subset && return false
             if !(nxt in seen)
@@ -846,7 +850,9 @@ function _is_orbit_min_subset64!(
     return true
 end
 
-function _precompute_girth_forbid64!(ws::_CCPWorkspace64, k::Int, m::Int, min_girth::Int)
+function precompute_girth_forbid64!(
+    ws::AugmentationWorkspace64, k::Int, m::Int, min_girth::Int
+)
     forbid = ws.forbid_levels[k]
     adj = ws.adj
     if min_girth <= 3
@@ -886,7 +892,7 @@ end
 
 # --- Frontier snapshots for deterministic multi-threading ---
 
-struct _FrontierNode64
+struct FrontierNode64
     k::Int
     num_edges::Int
     nc_mask::UInt64
@@ -899,51 +905,51 @@ end
 
 # --- Leaf handlers (concrete functor structs for strict type stability) ---
 
-struct _EmitSimpleCallback{F}
+struct EmitSimpleCallback{F}
     f::F
 end
 
-@inline function (cb::_EmitSimpleCallback)(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+@inline function (cb::EmitSimpleCallback)(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     num_edges::Int,
     ::Bool,
     ::Int,
     ::Vector{Vector{Int}},
 )::Nothing
-    g = _colored_graph_from_adj64(ws.adj, plan.colors, plan.n, num_edges)
+    g = colored_graph_from_adjacency64(ws.adj, plan.colors, plan.n, num_edges)
     cb.f(canonical_form(g, canonicalize!(ws.canon_ws, g)))
     return nothing
 end
 
-struct _CollectSimpleCanonical
+struct CollectSimpleCanonical
     out::Vector{ColoredGraph}
 end
 
-@inline function (cb::_CollectSimpleCanonical)(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+@inline function (cb::CollectSimpleCanonical)(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     num_edges::Int,
     ::Bool,
     ::Int,
     ::Vector{Vector{Int}},
 )::Nothing
-    g = _colored_graph_from_adj64(ws.adj, plan.colors, plan.n, num_edges)
+    g = colored_graph_from_adjacency64(ws.adj, plan.colors, plan.n, num_edges)
     push!(cb.out, canonical_form(g, canonicalize!(ws.canon_ws, g)))
     return nothing
 end
 
-struct _FrontierCollector64
-    nodes::Vector{_FrontierNode64}
+struct FrontierCollector64
+    nodes::Vector{FrontierNode64}
 end
 
 struct NoFrontierSink end
 
 # --- Core recursive McKay CCP search (n <= 64) ---
 
-function _test_and_recurse64!(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+function test_and_recurse64!(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     k::Int,
     subset::UInt64,
     d::Int,
@@ -958,7 +964,7 @@ function _test_and_recurse64!(
     need_leaf_aut::Bool,
 )::Nothing where {FS,CB}
     # Step 1: Parent-automorphism orbit deduplication.
-    _is_orbit_min_subset64!(ws, subset, k, n_nontrivial) || return nothing
+    is_orbit_min_subset64!(ws, subset, k, n_nontrivial) || return nothing
 
     m = k - 1
     adj = ws.adj
@@ -983,7 +989,7 @@ function _test_and_recurse64!(
     # Step 3: Connectivity feasibility for multi-colored Connected graphs.
     accepted = true
     if plan.connectivity == Connected && !plan.connected_mode
-        ncomp = _count_components64(adj, k)
+        ncomp = count_components64(adj, k)
         if ncomp - 1 > @inbounds plan.max_comp_merges[k]
             accepted = false
         end
@@ -1017,13 +1023,13 @@ function _test_and_recurse64!(
                 end
                 if accepted
                     # Check vertices that were cut-vertices of X; only those with deg >= d matter.
-                    cut_X = _pb_all_mask(UInt64, m) & ~nc_X
+                    cut_X = packed_all_mask(UInt64, m) & ~nc_X
                     @inbounds while !iszero(cut_X)
                         u = trailing_zeros(cut_X) + 1
                         cut_X &= cut_X - UInt64(1)
                         du = deg[u]
                         du < d && continue
-                        if _is_connected_without64(adj, k, u)
+                        if is_connected_without64(adj, k, u)
                             if du > d
                                 accepted = false
                                 break
@@ -1055,10 +1061,10 @@ function _test_and_recurse64!(
         if accepted && length(cand_r1) > 1
             cand_r2 = ws.cand_r2
             empty!(cand_r2)
-            score_k = _local_vertex_score64(adj, deg, colors, k)
+            score_k = local_vertex_score64(adj, deg, colors, k)
             @inbounds for idx in 1:(length(cand_r1) - 1)
                 v = cand_r1[idx]
-                sv = _local_vertex_score64(adj, deg, colors, v)
+                sv = local_vertex_score64(adj, deg, colors, v)
                 if sv > score_k
                     accepted = false
                     break
@@ -1071,7 +1077,9 @@ function _test_and_recurse64!(
                 # Tier 1/2: Exact canonicalization + automorphism orbit test.
                 # Recording mode guarantees `orbit_parent` is populated for every vertex.
                 record_now = (k < plan.n) || need_leaf_aut
-                aut_order = _packed_canon_and_aut64!(ws, k, colors, true, true)
+                aut_order = packed_canonicalize_and_automorphisms64!(
+                    ws, k, colors, true, true
+                )
                 has_aut = true
                 buffer = ws.canon_ws.buffers[1]
                 general = ws.canon_ws.kernels[1].general
@@ -1088,11 +1096,11 @@ function _test_and_recurse64!(
                     accepted = (best_v == k)
                 else
                     accepted =
-                        _directed_orbit_root(general, best_v) ==
-                        _directed_orbit_root(general, k)
+                        directed_orbit_root(general, best_v) ==
+                        directed_orbit_root(general, k)
                 end
                 if accepted && record_now
-                    gens_Y = _extract_gens_from_ws64(ws, k, aut_order)
+                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
                 end
             end
         end
@@ -1110,32 +1118,36 @@ function _test_and_recurse64!(
         end
 
         if pass_shard
-            if frontier_sink isa _FrontierCollector64 && k == plan.k_split
+            if frontier_sink isa FrontierCollector64 && k == plan.k_split
                 nc_Y = if (plan.connected_mode && k < plan.n)
-                    _noncut_mask_tarjan64!(ws, k)
+                    noncut_mask_tarjan64!(ws, k)
                 else
                     UInt64(0)
                 end
                 if k < plan.n && !has_aut
-                    aut_order = _packed_canon_and_aut64!(ws, k, colors, false, true)
-                    gens_Y = _extract_gens_from_ws64(ws, k, aut_order)
+                    aut_order = packed_canonicalize_and_automorphisms64!(
+                        ws, k, colors, false, true
+                    )
+                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
                     has_aut = true
                 end
                 push!(
                     frontier_sink.nodes,
-                    _FrontierNode64(
+                    FrontierNode64(
                         k, new_edges, nc_Y, adj[1:k], deg[1:k], gens_Y, has_aut, aut_order
                     ),
                 )
             elseif k == plan.n
                 leaf_cb(ws, plan, new_edges, has_aut, aut_order, gens_Y)
             else
-                nc_Y = plan.connected_mode ? _noncut_mask_tarjan64!(ws, k) : UInt64(0)
+                nc_Y = plan.connected_mode ? noncut_mask_tarjan64!(ws, k) : UInt64(0)
                 if !has_aut
-                    aut_order = _packed_canon_and_aut64!(ws, k, colors, false, true)
-                    gens_Y = _extract_gens_from_ws64(ws, k, aut_order)
+                    aut_order = packed_canonicalize_and_automorphisms64!(
+                        ws, k, colors, false, true
+                    )
+                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
                 end
-                _expand_node64!(
+                expand_node64!(
                     ws,
                     plan,
                     k + 1,
@@ -1168,9 +1180,9 @@ function _test_and_recurse64!(
     return nothing
 end
 
-function _choose_subsets64!(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+function choose_subsets64!(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     k::Int,
     need::Int,
     avail::UInt64,
@@ -1196,7 +1208,7 @@ function _choose_subsets64!(
                 max(0, plan.min_degree - target_d)
             cur_edges + target_d + new_deficit <= plan.max_edges || return nothing
         end
-        _test_and_recurse64!(
+        test_and_recurse64!(
             ws,
             plan,
             k,
@@ -1225,7 +1237,7 @@ function _choose_subsets64!(
         rem &= ~u_bit
         # Branch 1: include u in subset (exclude girth conflicts).
         next_avail = plan.min_girth >= 4 ? (rem & ~forbid[u]) : rem
-        _choose_subsets64!(
+        choose_subsets64!(
             ws,
             plan,
             k,
@@ -1253,9 +1265,9 @@ function _choose_subsets64!(
     return nothing
 end
 
-function _expand_node64!(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+function expand_node64!(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     k::Int,
     cur_edges::Int,
     nc_X::UInt64,
@@ -1317,7 +1329,7 @@ function _expand_node64!(
 
     # Precompute girth forbid masks and twin quotient structure.
     if plan.min_girth >= 4
-        _precompute_girth_forbid64!(ws, k, m, plan.min_girth)
+        precompute_girth_forbid64!(ws, k, m, plan.min_girth)
     end
     forbid_mand = UInt64(0)
     if !iszero(mandatory_mask) && plan.min_girth >= 4
@@ -1331,7 +1343,7 @@ function _expand_node64!(
         end
     end
 
-    n_nontrivial = _prepare_twins_and_quotient64!(ws, k, m, colors, gens_X)
+    n_nontrivial = prepare_twins_and_quotient64!(ws, k, m, colors, gens_X)
     opt_base = (base_avail & ~mandatory_mask) & ~forbid_mand
 
     # Apply exact max-degree pre-filter from R(Y).
@@ -1361,7 +1373,7 @@ function _expand_node64!(
                 # Unique possible neighbor is the single vertex in max_nc_mask.
                 if iszero(mandatory_mask)
                     cand1 = opt_base & max_nc_mask
-                    !iszero(cand1) && _choose_subsets64!(
+                    !iszero(cand1) && choose_subsets64!(
                         ws,
                         plan,
                         k,
@@ -1382,7 +1394,7 @@ function _expand_node64!(
                         need_leaf_aut,
                     )
                 elseif mandatory_mask == max_nc_mask
-                    _choose_subsets64!(
+                    choose_subsets64!(
                         ws,
                         plan,
                         k,
@@ -1404,7 +1416,7 @@ function _expand_node64!(
                     )
                 end
             else
-                _choose_subsets64!(
+                choose_subsets64!(
                     ws,
                     plan,
                     k,
@@ -1435,7 +1447,7 @@ function _expand_node64!(
             else
                 avail = opt_base
             end
-            _choose_subsets64!(
+            choose_subsets64!(
                 ws,
                 plan,
                 k,
@@ -1483,7 +1495,7 @@ function _expand_node64!(
             else
                 avail = opt_base
             end
-            _choose_subsets64!(
+            choose_subsets64!(
                 ws,
                 plan,
                 k,
@@ -1510,7 +1522,7 @@ end
 
 # --- General fallback for n > 64 ---
 
-function _colored_graph_from_adj_gen(
+function colored_graph_from_adjacency_general(
     adj::Vector{Vector{Int}}, colors::Vector{Int}, n::Int, num_edges::Int
 )::ColoredGraph
     offsets = Vector{Int}(undef, n + 1)
@@ -1546,7 +1558,7 @@ function _colored_graph_from_adj_gen(
     )
 end
 
-function _is_connected_without_gen(adj::Vector{Vector{Int}}, k::Int, skip::Int)::Bool
+function is_connected_without_general(adj::Vector{Vector{Int}}, k::Int, skip::Int)::Bool
     k <= 2 && return true
     visited = falses(k)
     visited[skip] = true
@@ -1569,7 +1581,7 @@ function _is_connected_without_gen(adj::Vector{Vector{Int}}, k::Int, skip::Int):
     return seen == k - 1
 end
 
-function _count_components_gen(adj::Vector{Vector{Int}}, k::Int)::Int
+function count_components_general(adj::Vector{Vector{Int}}, k::Int)::Int
     visited = falses(k)
     queue = Int[]
     count = 0
@@ -1594,7 +1606,7 @@ function _count_components_gen(adj::Vector{Vector{Int}}, k::Int)::Int
     return count
 end
 
-function _girth_ok_gen(
+function girth_ok_general(
     adj::Vector{Vector{Int}}, k::Int, chosen::Vector{Int}, u::Int, min_girth::Int
 )::Bool
     min_girth <= 3 && return true
@@ -1622,7 +1634,7 @@ function _girth_ok_gen(
     return true
 end
 
-function _is_orbit_min_subset_gen(subset::Vector{Int}, gens::Vector{Vector{Int}})::Bool
+function is_orbit_min_subset_general(subset::Vector{Int}, gens::Vector{Vector{Int}})::Bool
     isempty(gens) && return true
     start = sort(subset)
     queue = Vector{Vector{Int}}([start])
@@ -1650,16 +1662,16 @@ function _is_orbit_min_subset_gen(subset::Vector{Int}, gens::Vector{Vector{Int}}
     return true
 end
 
-mutable struct _CCPStateGen
+mutable struct GeneralAugmentationState
     canon_ws::CanonicalizationWorkspace
     adj::Vector{Vector{Int}}
     deg::Vector{Int}
     frontier_counter::Int
 end
 
-function _expand_gen!(
-    st::_CCPStateGen,
-    plan::_SimpleCCPPlan,
+function expand_node_general!(
+    st::GeneralAugmentationState,
+    plan::SimpleAugmentationPlan,
     k::Int,
     cur_edges::Int,
     gens_X::Vector{Vector{Int}},
@@ -1699,7 +1711,7 @@ function _expand_gen!(
         prefix = Int[mandatory[1]]
         for idx in 2:length(mandatory)
             u = mandatory[idx]
-            _girth_ok_gen(st.adj, m, prefix, u, plan.min_girth) || return nothing
+            girth_ok_general(st.adj, m, prefix, u, plan.min_girth) || return nothing
             push!(prefix, u)
         end
     end
@@ -1708,7 +1720,7 @@ function _expand_gen!(
 
     chosen = copy(mandatory)
     for target_d in max(d_lo, length(mandatory)):d_hi
-        _choose_gen!(
+        choose_subsets_general!(
             st,
             plan,
             k,
@@ -1728,9 +1740,9 @@ function _expand_gen!(
     return nothing
 end
 
-function _choose_gen!(
-    st::_CCPStateGen,
-    plan::_SimpleCCPPlan,
+function choose_subsets_general!(
+    st::GeneralAugmentationState,
+    plan::SimpleAugmentationPlan,
     k::Int,
     need::Int,
     start_idx::Int,
@@ -1745,7 +1757,7 @@ function _choose_gen!(
     leaf_cb::CB,
 )::Nothing where {CB}
     if need == 0
-        _is_orbit_min_subset_gen(chosen, gens_X) || return nothing
+        is_orbit_min_subset_general(chosen, gens_X) || return nothing
         adj = st.adj
         deg = st.deg
         new_edges = cur_edges + target_d
@@ -1758,7 +1770,7 @@ function _choose_gen!(
 
         accepted = true
         if plan.connectivity == Connected && !plan.connected_mode
-            if _count_components_gen(adj, k) - 1 > plan.max_comp_merges[k]
+            if count_components_general(adj, k) - 1 > plan.max_comp_merges[k]
                 accepted = false
             end
         end
@@ -1766,7 +1778,7 @@ function _choose_gen!(
             r1 = Int[]
             if plan.connected_mode
                 for v in 1:k
-                    if v == k || _is_connected_without_gen(adj, k, v)
+                    if v == k || is_connected_without_general(adj, k, v)
                         if deg[v] > target_d
                             accepted = false
                             break
@@ -1788,7 +1800,9 @@ function _choose_gen!(
                 end
             end
             if accepted && length(r1) > 1
-                g_sub = _colored_graph_from_adj_gen(adj, plan.colors[1:k], k, new_edges)
+                g_sub = colored_graph_from_adjacency_general(
+                    adj, plan.colors[1:k], k, new_edges
+                )
                 c = canonicalize!(st.canon_ws, g_sub)
                 best_rank = -1
                 best_v = 0
@@ -1820,19 +1834,21 @@ function _choose_gen!(
             end
             if pass_shard
                 if k == plan.n
-                    g_leaf = _colored_graph_from_adj_gen(
+                    g_leaf = colored_graph_from_adjacency_general(
                         adj, plan.colors, plan.n, new_edges
                     )
                     leaf_cb(st.canon_ws, g_leaf)
                 else
-                    g_sub = _colored_graph_from_adj_gen(adj, plan.colors[1:k], k, new_edges)
+                    g_sub = colored_graph_from_adjacency_general(
+                        adj, plan.colors[1:k], k, new_edges
+                    )
                     G = automorphism_group!(st.canon_ws, g_sub)
                     gens_Y = if has_trivial_automorphisms(G)
                         Vector{Vector{Int}}()
                     else
                         Vector{Int}[collect(Int, gen) for gen in generators(G)]
                     end
-                    _expand_gen!(
+                    expand_node_general!(
                         st,
                         plan,
                         k + 1,
@@ -1858,9 +1874,9 @@ function _choose_gen!(
     length(opt) - start_idx + 1 < need && return nothing
     for idx in start_idx:(length(opt) - need + 1)
         u = opt[idx]
-        if _girth_ok_gen(st.adj, k - 1, chosen, u, plan.min_girth)
+        if girth_ok_general(st.adj, k - 1, chosen, u, plan.min_girth)
             push!(chosen, u)
-            _choose_gen!(
+            choose_subsets_general!(
                 st,
                 plan,
                 k,
@@ -1884,8 +1900,8 @@ end
 
 # --- Top-level SimpleGraphs execution (serial vs threaded strictly separated) ---
 
-function _run_simple_small_n!(
-    plan::_SimpleCCPPlan, has_shard::Bool, shard_res::Int, emit::F
+function run_simple_small_n!(
+    plan::SimpleAugmentationPlan, has_shard::Bool, shard_res::Int, emit::F
 )::Nothing where {F}
     if plan.n == 0
         if plan.min_edges <= 0 <= plan.max_edges && (!has_shard || shard_res == 0)
@@ -1901,8 +1917,8 @@ function _run_simple_small_n!(
     return nothing
 end
 
-function _run_simple_serial_core!(
-    plan::_SimpleCCPPlan,
+function run_simple_serial_core!(
+    plan::SimpleAugmentationPlan,
     has_shard::Bool,
     shard_res::Int,
     shard_mod::Int,
@@ -1912,12 +1928,12 @@ function _run_simple_serial_core!(
     need_leaf_aut::Bool,
 )::Nothing where {CB64,CBG,SF}
     if plan.n <= 1
-        _run_simple_small_n!(plan, has_shard, shard_res, small_emit)
+        run_simple_small_n!(plan, has_shard, shard_res, small_emit)
         return nothing
     end
     if plan.n <= 64
-        ws = _CCPWorkspace64(plan.n)
-        _expand_node64!(
+        ws = AugmentationWorkspace64(plan.n)
+        expand_node64!(
             ws,
             plan,
             2,
@@ -1932,10 +1948,10 @@ function _run_simple_serial_core!(
             need_leaf_aut,
         )
     else
-        st = _CCPStateGen(
+        st = GeneralAugmentationState(
             CanonicalizationWorkspace(), [Int[] for _ in 1:plan.n], zeros(Int, plan.n), 0
         )
-        _expand_gen!(
+        expand_node_general!(
             st,
             plan,
             2,
@@ -1950,91 +1966,96 @@ function _run_simple_serial_core!(
     return nothing
 end
 
-struct _GenEmitCallback{F}
+struct GeneralEmitCallback{F}
     f::F
 end
-@inline function (cb::_GenEmitCallback)(
+@inline function (cb::GeneralEmitCallback)(
     ws::CanonicalizationWorkspace, g::ColoredGraph
 )::Nothing
     cb.f(canonical_form(g, canonicalize!(ws, g)))
     return nothing
 end
 
-struct _GenCollectCanonical
+struct GeneralCollectCanonical
     out::Vector{ColoredGraph}
 end
-@inline function (cb::_GenCollectCanonical)(
+@inline function (cb::GeneralCollectCanonical)(
     ws::CanonicalizationWorkspace, g::ColoredGraph
 )::Nothing
     push!(cb.out, canonical_form(g, canonicalize!(ws, g)))
     return nothing
 end
 
-function _foreach_simple_serial(
+function foreach_simple_serial(
     f::F, p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F}
-    feasible, plan = _build_simple_plan(p)
+    feasible, plan = build_simple_plan(p)
     feasible || return nothing
-    _run_simple_serial_core!(
+    run_simple_serial_core!(
         plan,
         has_shard,
         shard_res,
         shard_mod,
-        _EmitSimpleCallback(f),
-        _GenEmitCallback(f),
+        EmitSimpleCallback(f),
+        GeneralEmitCallback(f),
         f,
         false,
     )
     return nothing
 end
 
-struct _NoopLeafCallback end
-@inline function (::_NoopLeafCallback)(
-    ::_CCPWorkspace64, ::_SimpleCCPPlan, ::Int, ::Bool, ::Int, ::Vector{Vector{Int}}
+struct NoopLeafCallback end
+@inline function (::NoopLeafCallback)(
+    ::AugmentationWorkspace64,
+    ::SimpleAugmentationPlan,
+    ::Int,
+    ::Bool,
+    ::Int,
+    ::Vector{Vector{Int}},
 )::Nothing
     return nothing
 end
 
-struct _NoopSmallEmit end
-@inline (::_NoopSmallEmit)(::ColoredGraph)::Nothing = nothing
+struct NoopSmallEmit end
+@inline (::NoopSmallEmit)(::ColoredGraph)::Nothing = nothing
 
-struct _CollectSimpleSmall
+struct CollectSimpleSmall
     out::Vector{ColoredGraph}
 end
-@inline function (cb::_CollectSimpleSmall)(g::ColoredGraph)::Nothing
+@inline function (cb::CollectSimpleSmall)(g::ColoredGraph)::Nothing
     push!(cb.out, canonical_form(g))
     return nothing
 end
 
-function _generate_simple_serial(
+function generate_simple_serial(
     p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
-    feasible, plan = _build_simple_plan(p)
+    feasible, plan = build_simple_plan(p)
     out = ColoredGraph[]
     feasible || return out
-    _run_simple_serial_core!(
+    run_simple_serial_core!(
         plan,
         has_shard,
         shard_res,
         shard_mod,
-        _CollectSimpleCanonical(out),
-        _GenCollectCanonical(out),
-        _CollectSimpleSmall(out),
+        CollectSimpleCanonical(out),
+        GeneralCollectCanonical(out),
+        CollectSimpleSmall(out),
         false,
     )
     return sort!(out)
 end
 
-function _collect_frontier64(
-    plan::_SimpleCCPPlan,
+function collect_frontier64(
+    plan::SimpleAugmentationPlan,
     has_shard::Bool,
     shard_res::Int,
     shard_mod::Int,
     need_leaf_aut::Bool,
-)::Vector{_FrontierNode64}
-    ws = _CCPWorkspace64(plan.n)
-    sink = _FrontierCollector64(_FrontierNode64[])
-    _expand_node64!(
+)::Vector{FrontierNode64}
+    ws = AugmentationWorkspace64(plan.n)
+    sink = FrontierCollector64(FrontierNode64[])
+    expand_node64!(
         ws,
         plan,
         2,
@@ -2045,21 +2066,21 @@ function _collect_frontier64(
         shard_res,
         shard_mod,
         sink,
-        _NoopLeafCallback(),
+        NoopLeafCallback(),
         need_leaf_aut,
     )
     return sink.nodes
 end
 
-function _run_frontier_slice64!(
-    plan::_SimpleCCPPlan,
-    nodes::Vector{_FrontierNode64},
+function run_frontier_slice64!(
+    plan::SimpleAugmentationPlan,
+    nodes::Vector{FrontierNode64},
     lo::Int,
     hi::Int,
     leaf_cb::CB,
     need_leaf_aut::Bool,
 )::Nothing where {CB}
-    ws = _CCPWorkspace64(plan.n)
+    ws = AugmentationWorkspace64(plan.n)
     @inbounds for idx in lo:hi
         node = nodes[idx]
         k = node.k
@@ -2070,7 +2091,7 @@ function _run_frontier_slice64!(
         if k == plan.n
             leaf_cb(ws, plan, node.num_edges, node.has_aut, node.aut_order, node.gens)
         else
-            _expand_node64!(
+            expand_node64!(
                 ws,
                 plan,
                 k + 1,
@@ -2089,21 +2110,21 @@ function _run_frontier_slice64!(
     return nothing
 end
 
-function _run_frontier_threaded!(
-    plan::_SimpleCCPPlan, nodes::Vector{_FrontierNode64}, cb::CB, need_leaf_aut::Bool
+function run_frontier_threaded!(
+    plan::SimpleAugmentationPlan, nodes::Vector{FrontierNode64}, cb::CB, need_leaf_aut::Bool
 )::Nothing where {CB}
     total = length(nodes)
     total == 0 && return nothing
     nt = min(Base.Threads.nthreads(), total)
     if nt <= 1
-        _run_frontier_slice64!(plan, nodes, 1, total, cb, need_leaf_aut)
+        run_frontier_slice64!(plan, nodes, 1, total, cb, need_leaf_aut)
         return nothing
     end
     tasks = Vector{Task}(undef, nt)
     for tid in 1:nt
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
-        tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
+        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
             plan, nodes, lo, hi, cb, need_leaf_aut
         )
     end
@@ -2113,19 +2134,22 @@ function _run_frontier_threaded!(
     return nothing
 end
 
-struct _MakeSimpleCollectCb end
-@inline (::_MakeSimpleCollectCb)(bucket::Vector{ColoredGraph}) =
-    _CollectSimpleCanonical(bucket)
+struct MakeSimpleCollectCallback end
+@inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
+    CollectSimpleCanonical(bucket)
 
-function _collect_frontier_threaded!(
-    plan::_SimpleCCPPlan, nodes::Vector{_FrontierNode64}, make_cb::MC, need_leaf_aut::Bool
+function collect_frontier_threaded!(
+    plan::SimpleAugmentationPlan,
+    nodes::Vector{FrontierNode64},
+    make_cb::MC,
+    need_leaf_aut::Bool,
 )::Vector{ColoredGraph} where {MC}
     total = length(nodes)
     total == 0 && return ColoredGraph[]
     nt = min(Base.Threads.nthreads(), total)
     buckets = [ColoredGraph[] for _ in 1:nt]
     if nt <= 1
-        _run_frontier_slice64!(plan, nodes, 1, total, make_cb(buckets[1]), need_leaf_aut)
+        run_frontier_slice64!(plan, nodes, 1, total, make_cb(buckets[1]), need_leaf_aut)
         return sort!(buckets[1])
     end
     tasks = Vector{Task}(undef, nt)
@@ -2133,7 +2157,7 @@ function _collect_frontier_threaded!(
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
         bucket = buckets[tid]
-        tasks[tid] = Base.Threads.@spawn _run_frontier_slice64!(
+        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
             plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut
         )
     end
@@ -2154,35 +2178,35 @@ function _collect_frontier_threaded!(
     return sort!(out)
 end
 
-function _foreach_simple_threaded(
+function foreach_simple_threaded(
     f::F, p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F}
-    feasible, plan = _build_simple_plan(p)
+    feasible, plan = build_simple_plan(p)
     feasible || return nothing
     if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
-        _foreach_simple_serial(f, p, has_shard, shard_res, shard_mod)
+        foreach_simple_serial(f, p, has_shard, shard_res, shard_mod)
         return nothing
     end
-    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
-    _run_frontier_threaded!(plan, nodes, _EmitSimpleCallback(f), false)
+    nodes = collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+    run_frontier_threaded!(plan, nodes, EmitSimpleCallback(f), false)
     return nothing
 end
 
-function _generate_simple_threaded(
+function generate_simple_threaded(
     p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
-    feasible, plan = _build_simple_plan(p)
+    feasible, plan = build_simple_plan(p)
     feasible || return ColoredGraph[]
     if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
-        return _generate_simple_serial(p, has_shard, shard_res, shard_mod)
+        return generate_simple_serial(p, has_shard, shard_res, shard_mod)
     end
-    nodes = _collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
-    return _collect_frontier_threaded!(plan, nodes, _MakeSimpleCollectCb(), false)
+    nodes = collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
+    return collect_frontier_threaded!(plan, nodes, MakeSimpleCollectCallback(), false)
 end
 
 # --- Stage 2: Multigraphs decoration modulo Aut(G_simple) ---
 
-struct _MultigraphPlan
+struct MultigraphPlan
     n::Int
     colors::Vector{Int}
     allowed::BitMatrix
@@ -2197,7 +2221,7 @@ struct _MultigraphPlan
     simple_problem::SimpleGraphs{BitMatrix}
 end
 
-function _build_multigraph_plan(p::Multigraphs)::Tuple{Bool,_MultigraphPlan}
+function build_multigraph_plan(p::Multigraphs)::Tuple{Bool,MultigraphPlan}
     n = p.n
     sorted_colors = sort(p.colors)
     num_colors = isempty(sorted_colors) ? 0 : sorted_colors[end]
@@ -2234,7 +2258,7 @@ function _build_multigraph_plan(p::Multigraphs)::Tuple{Bool,_MultigraphPlan}
         3,
         p.connectivity,
     )
-    mplan = _MultigraphPlan(
+    mplan = MultigraphPlan(
         n,
         sorted_colors,
         allowed,
@@ -2253,7 +2277,7 @@ end
 
 @inline num_loop_edges_cap(num_loop_verts::Int)::Int = num_loop_verts
 
-function _colored_multigraph_from_slots(
+function colored_multigraph_from_slots(
     n::Int,
     colors::Vector{Int},
     edge_u::Vector{Int},
@@ -2304,7 +2328,7 @@ function _colored_multigraph_from_slots(
     )
 end
 
-function _is_lex_min_decoration(
+function is_lex_min_decoration(
     vals::Vector{Int}, n_active::Int, slot_gens::Vector{Vector{Int}}
 )::Bool
     isempty(slot_gens) && return true
@@ -2345,9 +2369,9 @@ function _is_lex_min_decoration(
     return true
 end
 
-function _decorate_simple_skeleton!(
+function decorate_simple_skeleton!(
     canon_ws::CanonicalizationWorkspace,
-    mplan::_MultigraphPlan,
+    mplan::MultigraphPlan,
     edge_u::Vector{Int},
     edge_v::Vector{Int},
     simple_deg::Vector{Int},
@@ -2471,7 +2495,7 @@ function _decorate_simple_skeleton!(
 
     cur_deg = copy(simple_deg)
     slot_vals = zeros(Int, total_slots)
-    _backtrack_multigraph_slots!(
+    backtrack_multigraph_slots!(
         canon_ws,
         mplan,
         1,
@@ -2494,9 +2518,9 @@ function _decorate_simple_skeleton!(
     return nothing
 end
 
-function _backtrack_multigraph_slots!(
+function backtrack_multigraph_slots!(
     canon_ws::CanonicalizationWorkspace,
-    mplan::_MultigraphPlan,
+    mplan::MultigraphPlan,
     idx::Int,
     m::Int,
     n_active::Int,
@@ -2516,8 +2540,8 @@ function _backtrack_multigraph_slots!(
 )::Nothing where {F}
     if idx > total_slots
         mplan.min_edges <= cur_edges <= mplan.max_edges || return nothing
-        _is_lex_min_decoration(slot_vals, n_active, slot_gens) || return nothing
-        g = _colored_multigraph_from_slots(
+        is_lex_min_decoration(slot_vals, n_active, slot_gens) || return nothing
+        g = colored_multigraph_from_slots(
             mplan.n, mplan.colors, edge_u, edge_v, loop_verts, slot_vals, cur_edges
         )
         if canonicalize_output
@@ -2558,7 +2582,7 @@ function _backtrack_multigraph_slots!(
             slot_vals[idx] = val
             cur_deg[u] = du + delta
             cur_deg[v] = dv + delta
-            _backtrack_multigraph_slots!(
+            backtrack_multigraph_slots!(
                 canon_ws,
                 mplan,
                 idx + 1,
@@ -2595,7 +2619,7 @@ function _backtrack_multigraph_slots!(
         @inbounds for val in lo:hi
             slot_vals[idx] = val
             cur_deg[w] = dw + 2 * val
-            _backtrack_multigraph_slots!(
+            backtrack_multigraph_slots!(
                 canon_ws,
                 mplan,
                 idx + 1,
@@ -2623,15 +2647,15 @@ end
 
 # Leaf callbacks connecting Stage 1 (SimpleGraphs CCP) to Stage 2 (Multigraphs decoration).
 
-struct _MultigraphLeafCallback64{F}
-    mplan::_MultigraphPlan
+struct MultigraphLeafCallback64{F}
+    mplan::MultigraphPlan
     emit::F
     canonicalize_output::Bool
 end
 
-function (cb::_MultigraphLeafCallback64)(
-    ws::_CCPWorkspace64,
-    plan::_SimpleCCPPlan,
+function (cb::MultigraphLeafCallback64)(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
     num_edges::Int,
     has_aut::Bool,
     aut_order::Int,
@@ -2641,8 +2665,8 @@ function (cb::_MultigraphLeafCallback64)(
     v_gens = if has_aut
         isone(aut_order) ? Vector{Vector{Int}}() : gens
     else
-        ord = _packed_canon_and_aut64!(ws, n, plan.colors, false, true)
-        _extract_gens_from_ws64(ws, n, ord)
+        ord = packed_canonicalize_and_automorphisms64!(ws, n, plan.colors, false, true)
+        extract_generators_from_workspace64(ws, n, ord)
     end
     edge_u = Vector{Int}(undef, num_edges)
     edge_v = Vector{Int}(undef, num_edges)
@@ -2659,7 +2683,7 @@ function (cb::_MultigraphLeafCallback64)(
         end
     end
     simple_deg = ws.deg[1:n]
-    _decorate_simple_skeleton!(
+    decorate_simple_skeleton!(
         ws.canon_ws,
         cb.mplan,
         edge_u,
@@ -2672,13 +2696,13 @@ function (cb::_MultigraphLeafCallback64)(
     return nothing
 end
 
-struct _MultigraphLeafCallbackGen{F}
-    mplan::_MultigraphPlan
+struct GeneralMultigraphLeafCallback{F}
+    mplan::MultigraphPlan
     emit::F
     canonicalize_output::Bool
 end
 
-function (cb::_MultigraphLeafCallbackGen)(
+function (cb::GeneralMultigraphLeafCallback)(
     canon_ws::CanonicalizationWorkspace, g::ColoredGraph
 )::Nothing
     n = num_vertices(g)
@@ -2700,7 +2724,7 @@ function (cb::_MultigraphLeafCallbackGen)(
         simple_deg[e.src] += 1
         simple_deg[e.dst] += 1
     end
-    _decorate_simple_skeleton!(
+    decorate_simple_skeleton!(
         canon_ws,
         cb.mplan,
         edge_u,
@@ -2713,8 +2737,8 @@ function (cb::_MultigraphLeafCallbackGen)(
     return nothing
 end
 
-function _decorate_small_multigraph!(
-    mplan::_MultigraphPlan,
+function decorate_small_multigraph!(
+    mplan::MultigraphPlan,
     has_shard::Bool,
     shard_res::Int,
     emit::F,
@@ -2727,104 +2751,106 @@ function _decorate_small_multigraph!(
         end
     elseif mplan.n == 1
         ws = CanonicalizationWorkspace()
-        _decorate_simple_skeleton!(
+        decorate_simple_skeleton!(
             ws, mplan, Int[], Int[], [0], Vector{Vector{Int}}(), emit, canonicalize_output
         )
     end
     return nothing
 end
 
-function _foreach_multigraph_serial(
+function foreach_multigraph_serial(
     f::F, p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F}
-    mfeasible, mplan = _build_multigraph_plan(p)
+    mfeasible, mplan = build_multigraph_plan(p)
     mfeasible || return nothing
     if mplan.n <= 1
-        _decorate_small_multigraph!(mplan, has_shard, shard_res, f, true)
+        decorate_small_multigraph!(mplan, has_shard, shard_res, f, true)
         return nothing
     end
-    sfeasible, splan = _build_simple_plan(mplan.simple_problem)
+    sfeasible, splan = build_simple_plan(mplan.simple_problem)
     sfeasible || return nothing
-    _run_simple_serial_core!(
+    run_simple_serial_core!(
         splan,
         has_shard,
         shard_res,
         shard_mod,
-        _MultigraphLeafCallback64(mplan, f, true),
-        _MultigraphLeafCallbackGen(mplan, f, true),
-        _NoopSmallEmit(),
+        MultigraphLeafCallback64(mplan, f, true),
+        GeneralMultigraphLeafCallback(mplan, f, true),
+        NoopSmallEmit(),
         true,
     )
     return nothing
 end
 
-struct _PushGraph
+struct PushGraph
     out::Vector{ColoredGraph}
 end
-@inline function (p::_PushGraph)(g::ColoredGraph)::Nothing
+@inline function (p::PushGraph)(g::ColoredGraph)::Nothing
     push!(p.out, g)
     return nothing
 end
 
-function _generate_multigraph_serial(
+function generate_multigraph_serial(
     p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
     out = ColoredGraph[]
-    mfeasible, mplan = _build_multigraph_plan(p)
+    mfeasible, mplan = build_multigraph_plan(p)
     mfeasible || return out
     if mplan.n <= 1
-        _decorate_small_multigraph!(mplan, has_shard, shard_res, _PushGraph(out), true)
+        decorate_small_multigraph!(mplan, has_shard, shard_res, PushGraph(out), true)
         return sort!(out)
     end
-    sfeasible, splan = _build_simple_plan(mplan.simple_problem)
+    sfeasible, splan = build_simple_plan(mplan.simple_problem)
     sfeasible || return out
-    _run_simple_serial_core!(
+    run_simple_serial_core!(
         splan,
         has_shard,
         shard_res,
         shard_mod,
-        _MultigraphLeafCallback64(mplan, _PushGraph(out), true),
-        _MultigraphLeafCallbackGen(mplan, _PushGraph(out), true),
-        _NoopSmallEmit(),
+        MultigraphLeafCallback64(mplan, PushGraph(out), true),
+        GeneralMultigraphLeafCallback(mplan, PushGraph(out), true),
+        NoopSmallEmit(),
         true,
     )
     return sort!(out)
 end
 
-function _foreach_multigraph_threaded(
+function foreach_multigraph_threaded(
     f::F, p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F}
-    mfeasible, mplan = _build_multigraph_plan(p)
+    mfeasible, mplan = build_multigraph_plan(p)
     mfeasible || return nothing
     if mplan.n <= 1 || mplan.n > 64 || Base.Threads.nthreads() <= 1
-        _foreach_multigraph_serial(f, p, has_shard, shard_res, shard_mod)
+        foreach_multigraph_serial(f, p, has_shard, shard_res, shard_mod)
         return nothing
     end
-    sfeasible, splan = _build_simple_plan(mplan.simple_problem)
+    sfeasible, splan = build_simple_plan(mplan.simple_problem)
     sfeasible || return nothing
-    nodes = _collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
-    _run_frontier_threaded!(splan, nodes, _MultigraphLeafCallback64(mplan, f, true), true)
+    nodes = collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
+    run_frontier_threaded!(splan, nodes, MultigraphLeafCallback64(mplan, f, true), true)
     return nothing
 end
 
-struct _MakeMultigraphCollectCb
-    mplan::_MultigraphPlan
+struct MakeMultigraphCollectCallback
+    mplan::MultigraphPlan
 end
-@inline (m::_MakeMultigraphCollectCb)(bucket::Vector{ColoredGraph}) =
-    _MultigraphLeafCallback64(m.mplan, _PushGraph(bucket), true)
+@inline (m::MakeMultigraphCollectCallback)(bucket::Vector{ColoredGraph}) =
+    MultigraphLeafCallback64(m.mplan, PushGraph(bucket), true)
 
-function _generate_multigraph_threaded(
+function generate_multigraph_threaded(
     p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
-    mfeasible, mplan = _build_multigraph_plan(p)
+    mfeasible, mplan = build_multigraph_plan(p)
     mfeasible || return ColoredGraph[]
     if mplan.n <= 1 || mplan.n > 64 || Base.Threads.nthreads() <= 1
-        return _generate_multigraph_serial(p, has_shard, shard_res, shard_mod)
+        return generate_multigraph_serial(p, has_shard, shard_res, shard_mod)
     end
-    sfeasible, splan = _build_simple_plan(mplan.simple_problem)
+    sfeasible, splan = build_simple_plan(mplan.simple_problem)
     sfeasible || return ColoredGraph[]
-    nodes = _collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
-    return _collect_frontier_threaded!(splan, nodes, _MakeMultigraphCollectCb(mplan), true)
+    nodes = collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
+    return collect_frontier_threaded!(
+        splan, nodes, MakeMultigraphCollectCallback(mplan), true
+    )
 end
 
 # --- Public entry points (Base.@constprop :aggressive keeps threads=false trim-safe) ---
@@ -2876,11 +2902,11 @@ See also [`generate_graphs`](@ref), [`GraphConstraints`](@ref).
 Base.@constprop :aggressive function foreach_graph(
     f::F, problem::SimpleGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Nothing where {F}
-    has_shard, shard_res, shard_mod = _validate_shard(shard)
+    has_shard, shard_res, shard_mod = validate_shard(shard)
     if threads
-        _foreach_simple_threaded(f, problem, has_shard, shard_res, shard_mod)
+        foreach_simple_threaded(f, problem, has_shard, shard_res, shard_mod)
     else
-        _foreach_simple_serial(f, problem, has_shard, shard_res, shard_mod)
+        foreach_simple_serial(f, problem, has_shard, shard_res, shard_mod)
     end
     return nothing
 end
@@ -2888,11 +2914,11 @@ end
 Base.@constprop :aggressive function foreach_graph(
     f::F, problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Nothing where {F}
-    has_shard, shard_res, shard_mod = _validate_shard(shard)
+    has_shard, shard_res, shard_mod = validate_shard(shard)
     if threads
-        _foreach_multigraph_threaded(f, problem, has_shard, shard_res, shard_mod)
+        foreach_multigraph_threaded(f, problem, has_shard, shard_res, shard_mod)
     else
-        _foreach_multigraph_serial(f, problem, has_shard, shard_res, shard_mod)
+        foreach_multigraph_serial(f, problem, has_shard, shard_res, shard_mod)
     end
     return nothing
 end
@@ -2900,21 +2926,21 @@ end
 Base.@constprop :aggressive function generate_graphs(
     problem::SimpleGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
-    has_shard, shard_res, shard_mod = _validate_shard(shard)
+    has_shard, shard_res, shard_mod = validate_shard(shard)
     if threads
-        return _generate_simple_threaded(problem, has_shard, shard_res, shard_mod)
+        return generate_simple_threaded(problem, has_shard, shard_res, shard_mod)
     else
-        return _generate_simple_serial(problem, has_shard, shard_res, shard_mod)
+        return generate_simple_serial(problem, has_shard, shard_res, shard_mod)
     end
 end
 
 Base.@constprop :aggressive function generate_graphs(
     problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
-    has_shard, shard_res, shard_mod = _validate_shard(shard)
+    has_shard, shard_res, shard_mod = validate_shard(shard)
     if threads
-        return _generate_multigraph_threaded(problem, has_shard, shard_res, shard_mod)
+        return generate_multigraph_threaded(problem, has_shard, shard_res, shard_mod)
     else
-        return _generate_multigraph_serial(problem, has_shard, shard_res, shard_mod)
+        return generate_multigraph_serial(problem, has_shard, shard_res, shard_mod)
     end
 end

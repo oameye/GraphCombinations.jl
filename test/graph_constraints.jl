@@ -365,12 +365,12 @@ end
             for r in generate_graphs(p, AnyConnectivity)
                 g = r.graph
                 zeros_rem = zeros(Int, num_vertices(g))
-                @test GC._prune_partial_connectivity(scratch, g, zeros_rem) ==
-                    !GC._is_weakly_connected!(scratch, g)
-                @test GC._prune_partial_2edge_connected(
+                @test GC.prune_partial_connectivity(scratch, g, zeros_rem) ==
+                    !GC.is_weakly_connected!(scratch, g)
+                @test GC.prune_partial_2edge_connected(
                     scratch, g, zeros_rem; boundary_vertices=bnd
                 ) == !is_2edge_connected(g; boundary_vertices=bnd)
-                @test GC._prune_partial_3edge_connected(
+                @test GC.prune_partial_3edge_connected(
                     scratch, g, zeros_rem; boundary_vertices=bnd
                 ) == !is_3edge_connected(g; boundary_vertices=bnd)
             end
@@ -403,11 +403,11 @@ end
                     rem[u] -= 1
                     rem[v] -= 1
                 end
-                @test !GC._prune_partial_connectivity(scratch, partial, rem)
-                g_2ec && @test !GC._prune_partial_2edge_connected(
+                @test !GC.prune_partial_connectivity(scratch, partial, rem)
+                g_2ec && @test !GC.prune_partial_2edge_connected(
                     scratch, partial, rem; boundary_vertices=bnd
                 )
-                g_3ec && @test !GC._prune_partial_3edge_connected(
+                g_3ec && @test !GC.prune_partial_3edge_connected(
                     scratch, partial, rem; boundary_vertices=bnd
                 )
             end
@@ -417,14 +417,14 @@ end
     # Infeasible partial states ARE pruned
     # 1. Closed disconnected component
     g_disc = ColoredGraph(4, [1 => 2])
-    @test GC._prune_partial_connectivity(scratch, g_disc, [0, 0, 2, 2])
+    @test GC.prune_partial_connectivity(scratch, g_disc, [0, 0, 2, 2])
     # 2. Insufficient edge budget to connect 3 components (only 1 edge left)
-    @test GC._prune_partial_connectivity(scratch, g_disc, [0, 1, 1, 0])
+    @test GC.prune_partial_connectivity(scratch, g_disc, [0, 1, 1, 0])
     # 3. Eswaran-Tarjan budget: 2 isolated blocks with only 1 remaining edge cannot be 2-edge-connected
-    @test GC._prune_partial_2edge_connected(
+    @test GC.prune_partial_2edge_connected(
         scratch, ColoredGraph(2, Tuple{Int,Int}[]), [1, 1]
     )
     # 4. Closed 2-edge cut cannot be repaired to 3-edge-connected even with open vertices elsewhere
     g_bad3ec = ColoredGraph(4, [1 => 2, 1 => 2, 2 => 3, 2 => 4, 3 => 4])
-    @test GC._prune_partial_3edge_connected(scratch, g_bad3ec, [0, 0, 2, 2])
+    @test GC.prune_partial_3edge_connected(scratch, g_bad3ec, [0, 0, 2, 2])
 end

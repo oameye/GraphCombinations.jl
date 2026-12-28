@@ -64,20 +64,20 @@ See also [`ColoredGraph`](@ref).
 """
 const ColoredDiGraph = ColoredMultigraph{true}
 
-@inline _is_directed(::ColoredMultigraph{D}) where {D} = D
+@inline is_directed_graph(::ColoredMultigraph{D}) where {D} = D
 
-_edge_triple(edge::Pair{<:Integer,<:Integer}) = (Int(first(edge)), Int(last(edge)), 1)
-_edge_triple(edge::Tuple{Integer,Integer}) = (Int(edge[1]), Int(edge[2]), 1)
-function _edge_triple(edge::Tuple{Integer,Integer,Integer})
+edge_triple(edge::Pair{<:Integer,<:Integer}) = (Int(first(edge)), Int(last(edge)), 1)
+edge_triple(edge::Tuple{Integer,Integer}) = (Int(edge[1]), Int(edge[2]), 1)
+function edge_triple(edge::Tuple{Integer,Integer,Integer})
     return (Int(edge[1]), Int(edge[2]), Int(edge[3]))
 end
-function _edge_triple(edge)
+function edge_triple(edge)
     return throw(
         ArgumentError("An edge is u => v, (u, v) or (u, v, edge_color); got $(repr(edge)).")
     )
 end
 
-function _colored_multigraph(
+function colored_multigraph(
     ::Val{D},
     colors::Vector{Int},
     sources::Vector{Int},
@@ -130,8 +130,8 @@ end
 function ColoredMultigraph{D}(
     colors::AbstractVector{<:Integer}, edges::AbstractVector
 ) where {D}
-    triples = [_edge_triple(edge) for edge in edges]
-    return _colored_multigraph(
+    triples = [edge_triple(edge) for edge in edges]
+    return colored_multigraph(
         Val(D),
         Int[c for c in colors],
         Int[t[1] for t in triples],
@@ -164,7 +164,7 @@ function ColoredMultigraph{D}(
         push!(targets, v)
         push!(counts, Int(A[u, v]))
     end
-    return _colored_multigraph(
+    return colored_multigraph(
         Val(D), Int[c for c in colors], sources, targets, ones(Int, length(sources)), counts
     )
 end
@@ -259,7 +259,7 @@ Return the number of edges from `u` to `v` in the graph `g`, of one edge color o
 In a [`ColoredGraph`](@ref) the order of `u` and `v` does not matter.
 """
 function multiplicity(g::ColoredMultigraph, u::Integer, v::Integer)::Int
-    src, dst = _is_directed(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
+    src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
     total = 0
     for index in g.offsets[src]:(g.offsets[src + 1] - 1)
         g.targets[index] == dst && (total += g.multiplicities[index])
@@ -270,7 +270,7 @@ end
 function multiplicity(
     g::ColoredMultigraph, u::Integer, v::Integer, edge_color::Integer
 )::Int
-    src, dst = _is_directed(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
+    src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
     for index in g.offsets[src]:(g.offsets[src + 1] - 1)
         g.targets[index] == dst &&
             g.edge_colors[index] == edge_color &&
@@ -302,7 +302,7 @@ function relabel(g::ColoredMultigraph{D}, p::AbstractVector{<:Integer}) where {D
     length(p) == n || throw(ArgumentError("The permutation must have length $n."))
     rank = invperm(p)
     entries = edge_entries(g)
-    return _colored_multigraph(
+    return colored_multigraph(
         Val(D),
         g.colors[p],
         Int[rank[e.src] for e in entries],
@@ -343,7 +343,7 @@ function Base.isless(a::ColoredMultigraph{D}, b::ColoredMultigraph{D}) where {D}
     return length(entries_a) < length(entries_b)
 end
 
-_count(n::Int, word::String) = string(n, " ", word, isone(n) ? "" : "s")
+format_count(n::Int, word::String) = string(n, " ", word, isone(n) ? "" : "s")
 
 function Base.show(io::IO, g::ColoredMultigraph{D}) where {D}
     print(
@@ -352,9 +352,9 @@ function Base.show(io::IO, g::ColoredMultigraph{D}) where {D}
         "(",
         num_vertices(g),
         isone(num_vertices(g)) ? " vertex, " : " vertices, ",
-        _count(num_edges(g), "edge"),
+        format_count(num_edges(g), "edge"),
         ", ",
-        _count(length(unique(g.colors)), "color"),
+        format_count(length(unique(g.colors)), "color"),
         ")",
     )
     return nothing
@@ -437,7 +437,7 @@ function set_vertex_color!(b::GraphBuilder, v::Integer, color::Integer)
 end
 
 function Base.push!(b::GraphBuilder, edge::Union{Pair,Tuple})
-    u, v, c = _edge_triple(edge)
+    u, v, c = edge_triple(edge)
     n = length(b.colors)
     1 <= u <= n || throw(ArgumentError("Vertex $u has not been pushed (1:$n)."))
     1 <= v <= n || throw(ArgumentError("Vertex $v has not been pushed (1:$n)."))
@@ -448,7 +448,7 @@ function Base.push!(b::GraphBuilder, edge::Union{Pair,Tuple})
 end
 
 function ColoredMultigraph{D}(b::GraphBuilder{ColoredMultigraph{D}}) where {D}
-    return _colored_multigraph(
+    return colored_multigraph(
         Val(D),
         copy(b.colors),
         copy(b.sources),

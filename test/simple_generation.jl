@@ -16,7 +16,7 @@ function _brute_bipartite_canonical(
             !iszero(mask & (1 << bit)) && push!(edges, pairs[bit + 1])
         end
         g = ColoredGraph(colors, edges)
-        if connected && !GraphCombinations._weakly_connected(g)
+        if connected && !GraphCombinations.weakly_connected(g)
             continue
         end
         if min_girth >= 6
@@ -157,7 +157,7 @@ end
             @test length(graphs) == expected
             @test allunique(graphs)
             @test all(g -> g == canonical_form(g), graphs)
-            @test all(GraphCombinations._weakly_connected, graphs)
+            @test all(GraphCombinations.weakly_connected, graphs)
         end
         counter = _TestCounter(0)
         foreach_graph(counter, p)
@@ -238,7 +238,7 @@ end
     bip44 = generate_graphs(BipartiteGraphs(4, 4; connectivity=Connected))
     @test allunique(bip44)
     @test all(g -> g == canonical_form(g), bip44)
-    @test all(GraphCombinations._weakly_connected, bip44)
+    @test all(GraphCombinations.weakly_connected, bip44)
     # Every edge goes between color 1 (1..4) and color 2 (5..8).
     @test all(bip44) do g
         all(e -> vertex_color(g, e.src) != vertex_color(g, e.dst), edge_entries(g))

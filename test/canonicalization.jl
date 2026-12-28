@@ -1282,7 +1282,7 @@ end
         push!(true_twin_edges, (15 + i) => j)
     end
     g_dt = ColoredDiGraph(ones(Int, 20), true_twin_edges)
-    @test GC._detect_twins!(ws.twins, g_dt, 20) == 4
+    @test GC.detect_twins!(ws.twins, g_dt, 20) == 4
     ref_dt = canonical_form(g_dt)
     ref_dt_ord = group_order(canonicalize(g_dt))
     @test ref_dt_ord == BigInt(120)^4 * 2
@@ -1313,7 +1313,7 @@ end
         push!(false_twin_edges, (15 + i) => j)
     end
     g_df = ColoredDiGraph(ones(Int, 20), false_twin_edges)
-    @test GC._detect_twins!(ws.twins, g_df, 20) == 4
+    @test GC.detect_twins!(ws.twins, g_df, 20) == 4
     ref_df = canonical_form(g_df)
     ref_df_ord = group_order(canonicalize(g_df))
     @test ref_df_ord == BigInt(120)^4

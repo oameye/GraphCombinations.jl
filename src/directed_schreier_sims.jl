@@ -1,9 +1,9 @@
 # --- Incremental Schreier-Sims BSGS and targeted experimental walks ---
 
 # Dynamic BSGS generator ceiling (scales with vertex count so huge bases never drop generators).
-@inline _ss_max_perms(n::Int)::Int = max(4096, 8 * n)
+@inline schreier_sims_max_permutations(n::Int)::Int = max(4096, 8 * n)
 
-@inline function _ss_rand!(ss::DirectedSchreierSimsScratch)::UInt64
+@inline function schreier_sims_rand!(ss::DirectedSchreierSimsScratch)::UInt64
     x = ss.rng_state + UInt64(0x9e3779b97f4a7c15)
     ss.rng_state = x
     z = (x ⊻ (x >> 30)) * UInt64(0xbf58476d1ce4e5b9)
@@ -11,7 +11,7 @@
     return z ⊻ (z >> 31)
 end
 
-@inline function _ss_eval_word(
+@inline function schreier_sims_eval_word(
     perms::Vector{Int32},
     inv_perms::Vector{Int32},
     n::Int,
@@ -32,7 +32,7 @@ end
 
 # Cache-friendly layer-by-layer application of `word_ids[1:wlen]` to `h[1:n]`:
 # streams sequentially through `h[1:n]` and indexes one L1-resident perm row per step.
-function _ss_apply_word_to_perm!(
+function schreier_sims_apply_word_to_permutation!(
     h::Vector{Int32},
     perms::Vector{Int32},
     inv_perms::Vector{Int32},
@@ -57,7 +57,7 @@ function _ss_apply_word_to_perm!(
     return nothing
 end
 
-function _ss_prepare!(
+function schreier_sims_prepare!(
     ss::DirectedSchreierSimsScratch, n::Int, L::Int, total_targets::Int
 )::Nothing
     ss.num_perms = 0
@@ -95,9 +95,11 @@ function _ss_prepare!(
     return nothing
 end
 
-function _ss_alloc_perm!(ss::DirectedSchreierSimsScratch, n::Int, h::Vector{Int32})::Int
+function schreier_sims_allocate_permutation!(
+    ss::DirectedSchreierSimsScratch, n::Int, h::Vector{Int32}
+)::Int
     p = ss.num_perms + 1
-    max_p = _ss_max_perms(n)
+    max_p = schreier_sims_max_permutations(n)
     p > max_p && return 0
     if p > ss.perm_cap || p * n > length(ss.perms)
         new_cap = min(max_p, max(p, 2 * ss.perm_cap, 32))
@@ -122,7 +124,7 @@ end
 # Propagates a newly added strong generator `new_p` at level `added_level` into the
 # Schreier trees of all unsaturated levels `j in added_level:-1:1`, using both `g` (+g)
 # and `g^{-1}` (-g) edges to keep Schreier tree depths shallow.
-function _ss_propagate_generator!(
+function schreier_sims_propagate_generator!(
     ss::DirectedSchreierSimsScratch,
     target_offsets::Vector{Int},
     n::Int,
@@ -200,7 +202,7 @@ function _ss_propagate_generator!(
     return nothing
 end
 
-@inline function _ss_append_inv_coset!(
+@inline function schreier_sims_append_inverse_coset!(
     ss::DirectedSchreierSimsScratch, off::Int, w::Int, b::Int, wlen::Int
 )::Int
     sgen = ss.schreier_gen
@@ -226,7 +228,7 @@ end
 # Point-lazy sift of a full permutation `h` (verified automorphism fixing `b_1..b_{start-1}`).
 # Evaluates only base points through the stripped word; materializes layer-by-layer only when
 # a genuinely new strong generator is found (or if the word length exceeds 128).
-function _ss_sift_perm_and_add!(
+function schreier_sims_sift_permutation_and_add!(
     ss::DirectedSchreierSimsScratch,
     first_path::Vector{Int},
     target_offsets::Vector{Int},
@@ -242,21 +244,23 @@ function _ss_sift_perm_and_add!(
     wlen = 0
     @inbounds for d in start_level:L
         b = first_path[d]
-        w = _ss_eval_word(perms, inv_perms, n, word_ids, wlen, Int(h[b]))
+        w = schreier_sims_eval_word(perms, inv_perms, n, word_ids, wlen, Int(h[b]))
         w == b && continue
         off = (d - 1) * n
         if iszero(sgen[off + w])
-            wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
-            p = _ss_alloc_perm!(ss, n, h)
+            wlen > 0 && schreier_sims_apply_word_to_permutation!(
+                h, perms, inv_perms, n, word_ids, wlen
+            )
+            p = schreier_sims_allocate_permutation!(ss, n, h)
             iszero(p) && return 0
             ss.perm_next[p] = ss.level_head[d]
             ss.level_head[d] = Int32(p)
-            _ss_propagate_generator!(ss, target_offsets, n, L, d, p)
+            schreier_sims_propagate_generator!(ss, target_offsets, n, L, d, p)
             return d
         end
-        wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
+        wlen = schreier_sims_append_inverse_coset!(ss, off, w, b, wlen)
         if wlen >= 1024
-            _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            schreier_sims_apply_word_to_permutation!(h, perms, inv_perms, n, word_ids, wlen)
             wlen = 0
         end
     end
@@ -264,7 +268,7 @@ function _ss_sift_perm_and_add!(
 end
 
 # Point-lazy sift of a word `ss.word_ids[1:wlen]` (fixing `b_1..b_{start_level-1}`).
-function _ss_sift_word_and_add!(
+function schreier_sims_sift_word_and_add!(
     ss::DirectedSchreierSimsScratch,
     first_path::Vector{Int},
     target_offsets::Vector{Int},
@@ -282,7 +286,7 @@ function _ss_sift_word_and_add!(
     @inbounds for d in start_level:L
         b = first_path[d]
         x0 = materialized ? Int(h[b]) : b
-        w = _ss_eval_word(perms, inv_perms, n, word_ids, wlen, x0)
+        w = schreier_sims_eval_word(perms, inv_perms, n, word_ids, wlen, x0)
         w == b && continue
         off = (d - 1) * n
         if iszero(sgen[off + w])
@@ -320,16 +324,18 @@ function _ss_sift_word_and_add!(
                     end
                 end
             else
-                wlen > 0 && _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+                wlen > 0 && schreier_sims_apply_word_to_permutation!(
+                    h, perms, inv_perms, n, word_ids, wlen
+                )
             end
-            p = _ss_alloc_perm!(ss, n, h)
+            p = schreier_sims_allocate_permutation!(ss, n, h)
             iszero(p) && return 0
             ss.perm_next[p] = ss.level_head[d]
             ss.level_head[d] = Int32(p)
-            _ss_propagate_generator!(ss, target_offsets, n, L, d, p)
+            schreier_sims_propagate_generator!(ss, target_offsets, n, L, d, p)
             return d
         end
-        wlen = _ss_append_inv_coset!(ss, off, w, b, wlen)
+        wlen = schreier_sims_append_inverse_coset!(ss, off, w, b, wlen)
         iszero(wlen) && !materialized && return 0
         if wlen >= 1024
             if !materialized
@@ -338,7 +344,7 @@ function _ss_sift_word_and_add!(
                 end
                 materialized = true
             end
-            _ss_apply_word_to_perm!(h, perms, inv_perms, n, word_ids, wlen)
+            schreier_sims_apply_word_to_permutation!(h, perms, inv_perms, n, word_ids, wlen)
             wlen = 0
         end
     end
@@ -347,7 +353,7 @@ end
 
 # Bounded point-lazy random Schreier closure running deep-to-shallow (`d_max - 1` up to `1`)
 # so deeper unsaturated levels get short-word Schreier generators first.
-function _ss_schreier_closure!(
+function schreier_sims_closure!(
     ss::DirectedSchreierSimsScratch,
     first_path::Vector{Int},
     target_offsets::Vector{Int},
@@ -387,16 +393,16 @@ function _ss_schreier_closure!(
             for _ in 1:trials
                 sifts >= max_sifts && return nothing
                 sifts += 1
-                w_idx = Int(mod(_ss_rand!(ss), UInt64(ol - 1))) + 2
+                w_idx = Int(mod(schreier_sims_rand!(ss), UInt64(ol - 1))) + 2
                 w = Int(opts[base + w_idx])
 
                 g_chosen = 0
-                k0 = d + Int(mod(_ss_rand!(ss), UInt64(L - d + 1)))
+                k0 = d + Int(mod(schreier_sims_rand!(ss), UInt64(L - d + 1)))
                 for step in 0:(L - d)
                     k = d + mod(k0 - d + step, L - d + 1)
                     h0 = Int(lhead[k])
                     if !iszero(h0)
-                        hops = Int(_ss_rand!(ss) & UInt64(3))
+                        hops = Int(schreier_sims_rand!(ss) & UInt64(3))
                         g = h0
                         for _ in 1:hops
                             nxt = Int(pnext[g])
@@ -425,7 +431,7 @@ function _ss_schreier_closure!(
                 end
                 word_ids[wlen] = Int32(g_chosen)
 
-                added = _ss_sift_word_and_add!(
+                added = schreier_sims_sift_word_and_add!(
                     ss, first_path, target_offsets, n, L, wlen, d
                 )
                 if added > 0
@@ -439,7 +445,7 @@ function _ss_schreier_closure!(
     return nothing
 end
 
-function _ss_union_level_orbits!(
+function schreier_sims_union_level_orbits!(
     ss::DirectedSchreierSimsScratch,
     workspace::DirectedCanonicalizationWorkspace,
     n::Int,
@@ -452,7 +458,7 @@ function _ss_union_level_orbits!(
         off = (p - 1) * n
         for v in 1:n
             img = Int(perms[off + v])
-            img != v && _directed_orbit_union!(workspace, v, img)
+            img != v && directed_orbit_union!(workspace, v, img)
         end
         p = Int(pnext[p])
     end
@@ -461,7 +467,7 @@ end
 
 # Stores a newly added strong generator `p` from `ss.perms` into `workspace.generator_images`
 # (for off-first-path pruning) and `workspace.recorded_*` (when recording mode is enabled).
-function _ss_record_perm_id!(
+function schreier_sims_record_permutation_id!(
     workspace::DirectedCanonicalizationWorkspace,
     ss::DirectedSchreierSimsScratch,
     n::Int,
@@ -484,13 +490,13 @@ function _ss_record_perm_id!(
             push!(workspace.recorded_offsets, length(dom) + 1)
         end
     end
-    if workspace.generator_count < _DIRECTED_STORED_GENERATORS
+    if workspace.generator_count < DIRECTED_STORED_GENERATORS
         stride = length(workspace.colors)
         needed = (workspace.generator_count + 1) * stride
         if length(workspace.generator_images) < needed
             cur_gens = div(length(workspace.generator_images), max(stride, 1))
             new_gens = min(
-                _DIRECTED_STORED_GENERATORS,
+                DIRECTED_STORED_GENERATORS,
                 max(workspace.generator_count + 1, 8, 2 * cur_gens),
             )
             resize!(workspace.generator_images, new_gens * stride)
@@ -507,7 +513,7 @@ end
 # Marks `w0` and its entire orbit under the current generators of `G^{(d0)}` (levels `d0:L`)
 # as dead in `ss.dead`. Sound whenever all levels `d > d0` are already saturated, because
 # then any walk from a point in `G^{(d0)}(first_path[d0])` succeeds with probability 1.
-function _ss_mark_dead_orbit!(
+function schreier_sims_mark_dead_orbit!(
     ss::DirectedSchreierSimsScratch,
     n::Int,
     L::Int,
@@ -561,14 +567,18 @@ function _ss_mark_dead_orbit!(
     return nothing
 end
 
-@noinline function _ss_walk_leaf_init!(ss::DirectedSchreierSimsScratch, n::Int)::Nothing
-    length(ss.walk_leaf_hash) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_hash, _SS_LEAF_SLOTS)
-    length(ss.walk_leaf_d0) < _SS_LEAF_SLOTS && resize!(ss.walk_leaf_d0, _SS_LEAF_SLOTS)
+@noinline function schreier_sims_walk_leaf_init!(
+    ss::DirectedSchreierSimsScratch, n::Int
+)::Nothing
+    length(ss.walk_leaf_hash) < SCHREIER_SIMS_LEAF_SLOTS &&
+        resize!(ss.walk_leaf_hash, SCHREIER_SIMS_LEAF_SLOTS)
+    length(ss.walk_leaf_d0) < SCHREIER_SIMS_LEAF_SLOTS &&
+        resize!(ss.walk_leaf_d0, SCHREIER_SIMS_LEAF_SLOTS)
     length(ss.walk_leaf_ref) < n && resize!(ss.walk_leaf_ref, n)
-    needed = _SS_LEAF_SLOTS * n
+    needed = SCHREIER_SIMS_LEAF_SLOTS * n
     length(ss.walk_leaf_inv) < needed && resize!(ss.walk_leaf_inv, needed)
     hashes = ss.walk_leaf_hash
-    @inbounds for i in 1:_SS_LEAF_SLOTS
+    @inbounds for i in 1:SCHREIER_SIMS_LEAF_SLOTS
         hashes[i] = UInt64(0)
     end
     ss.walk_leaf_stride = n
@@ -576,7 +586,7 @@ end
     return nothing
 end
 
-@noinline function _ss_walk_leaf_store!(
+@noinline function schreier_sims_walk_leaf_store!(
     ss::DirectedSchreierSimsScratch,
     slot::Int,
     lh::UInt64,
@@ -596,7 +606,7 @@ end
     return nothing
 end
 
-@noinline function _ss_accept_automorphism!(
+@noinline function schreier_sims_accept_automorphism!(
     ss::DirectedSchreierSimsScratch,
     workspace::DirectedCanonicalizationWorkspace,
     n::Int,
@@ -609,12 +619,12 @@ end
     @inbounds for pos in 1:n
         h[ref[pos]] = Int32(c_inv[pos])
     end
-    added = _ss_sift_perm_and_add!(
+    added = schreier_sims_sift_permutation_and_add!(
         ss, workspace.first_path, workspace.target_offsets, n, L, h, d_start
     )
     if added > 0
-        _ss_record_perm_id!(workspace, ss, n, ss.num_perms)
-        _ss_schreier_closure!(
+        schreier_sims_record_permutation_id!(workspace, ss, n, ss.num_perms)
+        schreier_sims_closure!(
             ss, workspace.first_path, workspace.target_offsets, n, L, L <= 10 ? 80 : 48
         )
         return true
@@ -625,7 +635,7 @@ end
 # Birthday-paradox open-addressed hash table of non-automorphic walk leaves: when two walks
 # land on isomorphic leaves with the same hash, their map `h[stored_inv[pos]] = cur_inv[pos]`
 # is a verified automorphism fixing `first_path[1:(min(d0, stored_d0) - 1)]`.
-function _ss_walk_leaf_match_or_store!(
+function schreier_sims_walk_leaf_match_or_store!(
     ss::DirectedSchreierSimsScratch,
     refine!::R,
     workspace::DirectedCanonicalizationWorkspace,
@@ -634,39 +644,39 @@ function _ss_walk_leaf_match_or_store!(
     L::Int,
     d0::Int,
 )::Bool where {R,G}
-    lh = _directed_leaf_hash(refine!, workspace, graph)
+    lh = directed_leaf_hash(refine!, workspace, graph)
     iszero(lh) && return false
-    ss.walk_leaf_ready || _ss_walk_leaf_init!(ss, n)
+    ss.walk_leaf_ready || schreier_sims_walk_leaf_init!(ss, n)
     stride = ss.walk_leaf_stride
     hashes = ss.walk_leaf_hash
     d0s = ss.walk_leaf_d0
     invs = ss.walk_leaf_inv
     ref = ss.walk_leaf_ref
     c_inv = workspace.inverse_mapping
-    slot0 = Int(lh & UInt64(_SS_LEAF_SLOTS - 1))
+    slot0 = Int(lh & UInt64(SCHREIER_SIMS_LEAF_SLOTS - 1))
     @inbounds for probe in 0:3
-        slot = ((slot0 + probe) & (_SS_LEAF_SLOTS - 1)) + 1
+        slot = ((slot0 + probe) & (SCHREIER_SIMS_LEAF_SLOTS - 1)) + 1
         sh = hashes[slot]
         if iszero(sh)
-            _ss_walk_leaf_store!(ss, slot, lh, d0, c_inv, n)
+            schreier_sims_walk_leaf_store!(ss, slot, lh, d0, c_inv, n)
             return false
         elseif sh == lh
             off = (slot - 1) * stride
             for pos in 1:n
                 ref[pos] = Int(invs[off + pos])
             end
-            if _directed_walk_is_automorphism(refine!, workspace, graph, n, ref)
-                return _ss_accept_automorphism!(
+            if directed_walk_is_automorphism(refine!, workspace, graph, n, ref)
+                return schreier_sims_accept_automorphism!(
                     ss, workspace, n, L, min(d0, Int(d0s[slot])), ref
                 )
             end
         end
     end
-    _ss_walk_leaf_store!(ss, slot0 + 1, lh, d0, c_inv, n)
+    schreier_sims_walk_leaf_store!(ss, slot0 + 1, lh, d0, c_inv, n)
     return false
 end
 
-@noinline function _ss_pick_walk_target!(
+@noinline function schreier_sims_pick_walk_target!(
     ss::DirectedSchreierSimsScratch,
     workspace::DirectedCanonicalizationWorkspace,
     n::Int,
@@ -710,7 +720,7 @@ end
         end
     end
     iszero(live_count) && return (0, 0, 0)
-    pick_k = Int(mod(_ss_rand!(ss), UInt64(live_count))) + 1
+    pick_k = Int(mod(schreier_sims_rand!(ss), UInt64(live_count))) + 1
     seen_live = 0
     @inbounds for idx in 1:ts0
         if iszero(ss.dead[base0 + idx]) &&
@@ -724,7 +734,7 @@ end
     return (0, 0, 0)
 end
 
-@noinline function _ss_post_walk!(
+@noinline function schreier_sims_post_walk!(
     ss::DirectedSchreierSimsScratch,
     workspace::DirectedCanonicalizationWorkspace,
     n::Int,
@@ -754,13 +764,15 @@ end
     if all_below_sat
         base0 = @inbounds workspace.target_offsets[d0]
         ts0 = @inbounds ss.target_sizes[d0]
-        _ss_mark_dead_orbit!(ss, n, L, d0, w0, w0_idx, base0, ts0, workspace.target_members)
+        schreier_sims_mark_dead_orbit!(
+            ss, n, L, d0, w0, w0_idx, base0, ts0, workspace.target_members
+        )
     end
     next_d0 = bottom_up ? mod1(d0 - 1, L) : mod1(d0 + 1, L)
     return (false, consecutive_fails + 1, next_d0)
 end
 
-@noinline function _ss_init_from_first_leaf!(
+@noinline function schreier_sims_init_from_first_leaf!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, L::Int, depth::Int
 )::DirectedSchreierSimsScratch
     total_targets = @inbounds workspace.target_offsets[depth]
@@ -771,7 +783,7 @@ end
     else
         @inbounds workspace.schreier_sims[1]
     end
-    _ss_prepare!(ss, n, L, total_targets)
+    schreier_sims_prepare!(ss, n, L, total_targets)
     @inbounds for d in 1:L
         ts = workspace.target_offsets[d + 1] - workspace.target_offsets[d]
         ss.target_starts[d] = workspace.first_target_starts[d]
@@ -785,7 +797,7 @@ end
     return ss
 end
 
-@noinline function _ss_finalize_order!(
+@noinline function schreier_sims_finalize_order!(
     ss::DirectedSchreierSimsScratch,
     workspace::DirectedCanonicalizationWorkspace,
     n::Int,
@@ -808,7 +820,7 @@ end
     if iszero(d_max) && workspace.recording
         while ss.unioned_above > 1
             ss.unioned_above -= 1
-            _ss_union_level_orbits!(ss, workspace, n, ss.unioned_above)
+            schreier_sims_union_level_orbits!(ss, workspace, n, ss.unioned_above)
         end
     end
     return d_max
@@ -816,12 +828,12 @@ end
 
 # Runs the Schreier-Sims targeted experimental walk phase at the first leaf (`depth == L + 1`),
 # keeping the active prefix on the refinement stack so walks never redundantly unwind/redescend.
-function _directed_run_schreier_sims!(
+function directed_run_schreier_sims!(
     refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
 )::Int where {R,G}
     L = depth - 1
     n = graph.num_vertices
-    ss = _ss_init_from_first_leaf!(workspace, n, L, depth)
+    ss = schreier_sims_init_from_first_leaf!(workspace, n, L, depth)
 
     h = ss.sift_perm
     if !workspace.known_twin_free
@@ -832,13 +844,13 @@ function _directed_run_schreier_sims!(
             for idx in 1:ts
                 w = workspace.target_members[base + idx]
                 w == b && continue
-                _directed_twins(refine!, graph, b, w) || continue
+                directed_twins(refine!, graph, b, w) || continue
                 for x in 1:n
                     h[x] = Int32(x)
                 end
                 h[b] = Int32(w)
                 h[w] = Int32(b)
-                _ss_sift_perm_and_add!(
+                schreier_sims_sift_permutation_and_add!(
                     ss, workspace.first_path, workspace.target_offsets, n, L, h, d
                 )
             end
@@ -858,19 +870,19 @@ function _directed_run_schreier_sims!(
     t_members = workspace.target_members
 
     while total_walks < max_walks && consecutive_fails < max_fails
-        d0, w0, w0_idx = _ss_pick_walk_target!(ss, workspace, n, L, d0, bottom_up)
+        d0, w0, w0_idx = schreier_sims_pick_walk_target!(ss, workspace, n, L, d0, bottom_up)
         iszero(d0) && break
         base0 = @inbounds t_offsets[d0]
 
         total_walks += 1
 
         if cur_prefix > d0
-            _directed_restore_parent!(refine!, workspace, d0 + 1)
+            directed_restore_parent!(refine!, workspace, d0 + 1)
             cur_prefix = d0
         elseif cur_prefix < d0
             @inbounds for d in cur_prefix:(d0 - 1)
                 workspace.current_path[d] = first_path[d]
-                _directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
+                directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
             end
             cur_prefix = d0
         end
@@ -880,7 +892,7 @@ function _directed_run_schreier_sims!(
         same_code_leaf = true
         @inbounds begin
             workspace.current_path[d0] = w0
-            code, is_disc = _directed_walk_step!(
+            code, is_disc = directed_walk_step!(
                 refine!, workspace, graph, d0 + 1, ss.target_starts[d0]
             )
             reached = d0 + 1
@@ -899,15 +911,15 @@ function _directed_run_schreier_sims!(
         if ok
             @inbounds for d in (d0 + 1):L
                 tstart = ss.target_starts[d]
-                sz = _directed_walk_cell_size(refine!, tstart)
+                sz = directed_walk_cell_size(refine!, tstart)
                 if sz != ss.target_sizes[d]
                     ok = false
                     break
                 end
-                k = Int(mod(_ss_rand!(ss), UInt64(sz))) + 1
-                v = _directed_walk_pick_member(refine!, tstart, k)
+                k = Int(mod(schreier_sims_rand!(ss), UInt64(sz))) + 1
+                v = directed_walk_pick_member(refine!, tstart, k)
                 workspace.current_path[d] = v
-                code, is_disc = _directed_walk_step!(
+                code, is_disc = directed_walk_step!(
                     refine!, workspace, graph, d + 1, tstart
                 )
                 reached = d + 1
@@ -927,29 +939,29 @@ function _directed_run_schreier_sims!(
 
         found_new = false
         if ok
-            _directed_leaf_inverse!(refine!, workspace, n, depth)
-            if same_code_leaf && _directed_walk_is_automorphism(
+            directed_leaf_inverse!(refine!, workspace, n, depth)
+            if same_code_leaf && directed_walk_is_automorphism(
                 refine!, workspace, graph, n, workspace.first_inverse_mapping
             )
-                found_new = _ss_accept_automorphism!(
+                found_new = schreier_sims_accept_automorphism!(
                     ss, workspace, n, L, d0, workspace.first_inverse_mapping
                 )
             else
-                found_new = _ss_walk_leaf_match_or_store!(
+                found_new = schreier_sims_walk_leaf_match_or_store!(
                     ss, refine!, workspace, graph, n, L, d0
                 )
             end
         end
 
-        reached > d0 && _directed_restore_parent!(refine!, workspace, d0 + 1)
+        reached > d0 && directed_restore_parent!(refine!, workspace, d0 + 1)
 
-        all_sat, consecutive_fails, d0 = _ss_post_walk!(
+        all_sat, consecutive_fails, d0 = schreier_sims_post_walk!(
             ss, workspace, n, L, d0, w0, w0_idx, found_new, consecutive_fails, bottom_up
         )
         all_sat && break
     end
 
-    d_max = _ss_finalize_order!(ss, workspace, n, L)
+    d_max = schreier_sims_finalize_order!(ss, workspace, n, L)
     if iszero(d_max)
         workspace.ss_active = true
         workspace.ss_unwinding = true
@@ -958,11 +970,11 @@ function _directed_run_schreier_sims!(
     end
 
     if cur_prefix > d_max
-        _directed_restore_parent!(refine!, workspace, d_max + 1)
+        directed_restore_parent!(refine!, workspace, d_max + 1)
     elseif cur_prefix < d_max
         @inbounds for d in cur_prefix:(d_max - 1)
             workspace.current_path[d] = first_path[d]
-            _directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
+            directed_walk_step!(refine!, workspace, graph, d + 1, ss.target_starts[d])
         end
     end
     workspace.ss_active = true

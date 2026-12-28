@@ -16,13 +16,13 @@ function Random.rand(
 )::Vector{Int}
     G = sp[]
     out = Vector{Int}(undef, G.n)
-    return GC._bsgs_rand_perm!(out, G, k -> Random.rand(rng, 1:k))
+    return GC.bsgs_random_permutation!(out, G, k -> Random.rand(rng, 1:k))
 end
 
 function Random.rand!(
     rng::Random.AbstractRNG, out::Vector{Int}, G::GC.PermutationBSGS
 )::Vector{Int}
-    return GC._bsgs_rand_perm!(out, G, k -> Random.rand(rng, 1:k))
+    return GC.bsgs_random_permutation!(out, G, k -> Random.rand(rng, 1:k))
 end
 
 function Random.rand!(out::Vector{Int}, G::GC.PermutationBSGS)::Vector{Int}

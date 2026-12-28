@@ -48,20 +48,20 @@ colors. `compatibility[vₛ, cₛ, vₜ, cₜ]` is the complete pair-local admis
 first `num_fixed` vertices are fixed individually. Remaining vertices may be relabeled only within
 equal `vertex_colors`, and only by permutations preserving the admissibility relation.
 """
-struct _PortMatchingProblem
+struct PortMatchingProblem
     vertex_colors::Vector{Int}
     source_ports::Matrix{Int}
     target_ports::Matrix{Int}
     compatibility::BitArray{4}
     num_fixed::Int
 
-    function _PortMatchingProblem(
+    function PortMatchingProblem(
         vertex_colors::AbstractVector{<:Integer},
         source_ports::AbstractMatrix{<:Integer},
         target_ports::AbstractMatrix{<:Integer},
         compatibility::AbstractArray{Bool,4},
         num_fixed::Integer=0,
-    )::_PortMatchingProblem
+    )::PortMatchingProblem
         colors = collect(Int, vertex_colors)
         sources = Matrix{Int}(source_ports)
         targets = Matrix{Int}(target_ports)
@@ -91,13 +91,13 @@ struct _PortMatchingProblem
     end
 end
 
-function _PortMatchingProblem(
+function PortMatchingProblem(
     vertex_colors::AbstractVector{<:Integer},
     source_ports::AbstractMatrix{<:Integer},
     target_ports::AbstractMatrix{<:Integer},
     compatibility::AbstractMatrix{Bool},
     num_fixed::Integer=0,
-)::_PortMatchingProblem
+)::PortMatchingProblem
     num_vertices = length(vertex_colors)
     num_source_colors = size(source_ports, 2)
     num_target_colors = size(target_ports, 2)
@@ -118,42 +118,42 @@ function _PortMatchingProblem(
             end
         end
     end
-    return _PortMatchingProblem(
+    return PortMatchingProblem(
         vertex_colors, source_ports, target_ports, compatible, num_fixed
     )
 end
 
-struct _PortMatchingState
+struct PortMatchingState
     edges::Vector{ColoredPortEdge}
     source_ports::Matrix{Int}
     target_ports::Matrix{Int}
 end
 
-struct _PortSourceCursor
+struct PortSourceCursor
     found::Bool
     vertex::Int
     color::Int
 end
 
-struct _PortStateKey
+struct PortStateKey
     edges::Vector{ColoredPortEdge}
     source_ports::Vector{Int}
     target_ports::Vector{Int}
 end
 
-function Base.isequal(a::_PortStateKey, b::_PortStateKey)
+function Base.isequal(a::PortStateKey, b::PortStateKey)
     return isequal(a.edges, b.edges) &&
            isequal(a.source_ports, b.source_ports) &&
            isequal(a.target_ports, b.target_ports)
 end
-Base.:(==)(a::_PortStateKey, b::_PortStateKey) = isequal(a, b)
-function Base.hash(key::_PortStateKey, h::UInt)
+Base.:(==)(a::PortStateKey, b::PortStateKey) = isequal(a, b)
+function Base.hash(key::PortStateKey, h::UInt)
     return hash(
-        key.target_ports, hash(key.source_ports, hash(key.edges, hash(_PortStateKey, h)))
+        key.target_ports, hash(key.source_ports, hash(key.edges, hash(PortStateKey, h)))
     )
 end
 
-function _lexless_port_edges(a::Vector{ColoredPortEdge}, b::Vector{ColoredPortEdge})::Bool
+function lexless_port_edges(a::Vector{ColoredPortEdge}, b::Vector{ColoredPortEdge})::Bool
     @inbounds for i in eachindex(a, b)
         isequal(a[i], b[i]) && continue
         return isless(a[i], b[i])
@@ -161,8 +161,8 @@ function _lexless_port_edges(a::Vector{ColoredPortEdge}, b::Vector{ColoredPortEd
     return length(a) < length(b)
 end
 
-function _preserves_port_compatibility(
-    problem::_PortMatchingProblem, mapping::Vector{Int}
+function preserves_port_compatibility(
+    problem::PortMatchingProblem, mapping::Vector{Int}
 )::Bool
     # A relabeling must keep every vertex's port counts, or a representative could give a
     # vertex more edges than it has ports.
@@ -193,49 +193,49 @@ function _preserves_port_compatibility(
     return true
 end
 
-struct _PortCompatibilityPreserver
-    problem::_PortMatchingProblem
+struct PortCompatibilityPreserver
+    problem::PortMatchingProblem
 end
 
-@inline function (preserver::_PortCompatibilityPreserver)(mapping::Vector{Int})::Bool
-    return _preserves_port_compatibility(preserver.problem, mapping)
+@inline function (preserver::PortCompatibilityPreserver)(mapping::Vector{Int})::Bool
+    return preserves_port_compatibility(preserver.problem, mapping)
 end
 
-function _port_automorphisms(problem::_PortMatchingProblem)::Vector{Vector{Int}}
-    return _problem_relabelings(
-        problem.vertex_colors, problem.num_fixed, _PortCompatibilityPreserver(problem)
+function port_automorphisms(problem::PortMatchingProblem)::Vector{Vector{Int}}
+    return problem_relabelings(
+        problem.vertex_colors, problem.num_fixed, PortCompatibilityPreserver(problem)
     )
 end
 
-struct _PortCanonicalizationAction
+struct PortCanonicalizationAction
     mapping::Vector{Int}
     inverse::Vector{Int}
     source_counts::Vector{Int}
     target_counts::Vector{Int}
 end
 
-function _port_canonicalization_actions(
-    problem::_PortMatchingProblem, automorphisms::Vector{Vector{Int}}
-)::Vector{_PortCanonicalizationAction}
+function port_canonicalization_actions(
+    problem::PortMatchingProblem, automorphisms::Vector{Vector{Int}}
+)::Vector{PortCanonicalizationAction}
     num_source_colors = size(problem.source_ports, 2)
     num_target_colors = size(problem.target_ports, 2)
-    actions = Vector{_PortCanonicalizationAction}(undef, length(automorphisms))
+    actions = Vector{PortCanonicalizationAction}(undef, length(automorphisms))
     @inbounds for i in eachindex(automorphisms)
         mapping = automorphisms[i]
-        source_counts = _vertex_block_coordinate_action(mapping, num_source_colors)
+        source_counts = vertex_block_coordinate_action(mapping, num_source_colors)
         target_counts = if num_target_colors == num_source_colors
             source_counts
         else
-            _vertex_block_coordinate_action(mapping, num_target_colors)
+            vertex_block_coordinate_action(mapping, num_target_colors)
         end
-        actions[i] = _PortCanonicalizationAction(
+        actions[i] = PortCanonicalizationAction(
             mapping, invperm(mapping), source_counts, target_counts
         )
     end
     return actions
 end
 
-@inline function _insertion_sort_port_edges!(edges::Vector{ColoredPortEdge})::Nothing
+@inline function insertion_sort_port_edges!(edges::Vector{ColoredPortEdge})::Nothing
     @inbounds for i in 2:length(edges)
         value = edges[i]
         j = i - 1
@@ -248,8 +248,8 @@ end
     return nothing
 end
 
-function _write_mapped_port_edges!(
-    destination::Vector{ColoredPortEdge}, state::_PortMatchingState, mapping::Vector{Int}
+function write_mapped_port_edges!(
+    destination::Vector{ColoredPortEdge}, state::PortMatchingState, mapping::Vector{Int}
 )::Nothing
     @inbounds for i in eachindex(state.edges)
         edge = state.edges[i]
@@ -260,11 +260,11 @@ function _write_mapped_port_edges!(
             edge.target_port_color,
         )
     end
-    _insertion_sort_port_edges!(destination)
+    insertion_sort_port_edges!(destination)
     return nothing
 end
 
-function _write_mapped_port_counts!(
+function write_mapped_port_counts!(
     destination::Vector{Int}, counts::Matrix{Int}, mapping::Vector{Int}
 )::Nothing
     num_vertices = size(counts, 1)
@@ -277,61 +277,59 @@ function _write_mapped_port_counts!(
     return nothing
 end
 
-function _mapped_port_key(state::_PortMatchingState, mapping::Vector{Int})::_PortStateKey
+function mapped_port_key(state::PortMatchingState, mapping::Vector{Int})::PortStateKey
     edges = Vector{ColoredPortEdge}(undef, length(state.edges))
     source_ports = Vector{Int}(undef, length(state.source_ports))
     target_ports = Vector{Int}(undef, length(state.target_ports))
-    _write_mapped_port_edges!(edges, state, mapping)
-    _write_mapped_port_counts!(source_ports, state.source_ports, mapping)
-    _write_mapped_port_counts!(target_ports, state.target_ports, mapping)
-    return _PortStateKey(edges, source_ports, target_ports)
+    write_mapped_port_edges!(edges, state, mapping)
+    write_mapped_port_counts!(source_ports, state.source_ports, mapping)
+    write_mapped_port_counts!(target_ports, state.target_ports, mapping)
+    return PortStateKey(edges, source_ports, target_ports)
 end
 
-function _mapped_port_key(
-    state::_PortMatchingState, action::_PortCanonicalizationAction
-)::_PortStateKey
+function mapped_port_key(
+    state::PortMatchingState, action::PortCanonicalizationAction
+)::PortStateKey
     edges = Vector{ColoredPortEdge}(undef, length(state.edges))
     source_ports = Vector{Int}(undef, length(state.source_ports))
     target_ports = Vector{Int}(undef, length(state.target_ports))
-    _write_mapped_port_edges!(edges, state, action.mapping)
-    _write_coordinate_action!(source_ports, state.source_ports, action.source_counts)
-    _write_coordinate_action!(target_ports, state.target_ports, action.target_counts)
-    return _PortStateKey(edges, source_ports, target_ports)
+    write_mapped_port_edges!(edges, state, action.mapping)
+    write_coordinate_action!(source_ports, state.source_ports, action.source_counts)
+    write_coordinate_action!(target_ports, state.target_ports, action.target_counts)
+    return PortStateKey(edges, source_ports, target_ports)
 end
 
-function _state_from_port_key(
-    state::_PortMatchingState, key::_PortStateKey
-)::_PortMatchingState
+function state_from_port_key(state::PortMatchingState, key::PortStateKey)::PortMatchingState
     source_ports = similar(state.source_ports)
     target_ports = similar(state.target_ports)
     copyto!(source_ports, key.source_ports)
     copyto!(target_ports, key.target_ports)
-    return _PortMatchingState(key.edges, source_ports, target_ports)
+    return PortMatchingState(key.edges, source_ports, target_ports)
 end
 
-function _mapped_port_state(
-    state::_PortMatchingState, mapping::Vector{Int}
-)::Tuple{_PortStateKey,_PortMatchingState}
-    key = _mapped_port_key(state, mapping)
-    return key, _state_from_port_key(state, key)
+function mapped_port_state(
+    state::PortMatchingState, mapping::Vector{Int}
+)::Tuple{PortStateKey,PortMatchingState}
+    key = mapped_port_key(state, mapping)
+    return key, state_from_port_key(state, key)
 end
 
-mutable struct _PortCanonicalizationWorkspace
+mutable struct PortCanonicalizationWorkspace
     edges::Vector{ColoredPortEdge}
     source_ports::Vector{Int}
     target_ports::Vector{Int}
 end
 
-function _PortCanonicalizationWorkspace(state::_PortMatchingState)
-    return _PortCanonicalizationWorkspace(
+function PortCanonicalizationWorkspace(state::PortMatchingState)
+    return PortCanonicalizationWorkspace(
         Vector{ColoredPortEdge}(undef, length(state.edges)),
         Vector{Int}(undef, length(state.source_ports)),
         Vector{Int}(undef, length(state.target_ports)),
     )
 end
 
-function _prepare_port_workspace!(
-    workspace::_PortCanonicalizationWorkspace, state::_PortMatchingState
+function prepare_port_workspace!(
+    workspace::PortCanonicalizationWorkspace, state::PortMatchingState
 )::Nothing
     resize!(workspace.edges, length(state.edges))
     length(workspace.source_ports) == length(state.source_ports) ||
@@ -341,87 +339,87 @@ function _prepare_port_workspace!(
     return nothing
 end
 
-function _scratch_port_key_is_lexless(
-    workspace::_PortCanonicalizationWorkspace, best::_PortStateKey
+function scratch_port_key_is_lexless(
+    workspace::PortCanonicalizationWorkspace, best::PortStateKey
 )::Bool
     if workspace.edges != best.edges
-        return _lexless_port_edges(workspace.edges, best.edges)
+        return lexless_port_edges(workspace.edges, best.edges)
     elseif workspace.source_ports != best.source_ports
-        return _lexless_int_vectors(workspace.source_ports, best.source_ports)
+        return lexless_int_vectors(workspace.source_ports, best.source_ports)
     end
-    return _lexless_int_vectors(workspace.target_ports, best.target_ports)
+    return lexless_int_vectors(workspace.target_ports, best.target_ports)
 end
 
-function _canonicalize_port_state(
-    state::_PortMatchingState,
+function canonicalize_port_state(
+    state::PortMatchingState,
     automorphisms::Vector{Vector{Int}},
-    workspace::_PortCanonicalizationWorkspace,
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int}}
+    workspace::PortCanonicalizationWorkspace,
+)::Tuple{PortStateKey,PortMatchingState,Vector{Int}}
     first_mapping = first(automorphisms)
-    best_key = _mapped_port_key(state, first_mapping)
+    best_key = mapped_port_key(state, first_mapping)
     best_mapping = first_mapping
     length(automorphisms) == 1 &&
-        return best_key, _state_from_port_key(state, best_key), best_mapping
+        return best_key, state_from_port_key(state, best_key), best_mapping
 
-    _prepare_port_workspace!(workspace, state)
+    prepare_port_workspace!(workspace, state)
     @inbounds for i in 2:length(automorphisms)
         mapping = automorphisms[i]
-        _write_mapped_port_edges!(workspace.edges, state, mapping)
-        _write_mapped_port_counts!(workspace.source_ports, state.source_ports, mapping)
-        _write_mapped_port_counts!(workspace.target_ports, state.target_ports, mapping)
-        if _scratch_port_key_is_lexless(workspace, best_key)
+        write_mapped_port_edges!(workspace.edges, state, mapping)
+        write_mapped_port_counts!(workspace.source_ports, state.source_ports, mapping)
+        write_mapped_port_counts!(workspace.target_ports, state.target_ports, mapping)
+        if scratch_port_key_is_lexless(workspace, best_key)
             copyto!(best_key.edges, workspace.edges)
             copyto!(best_key.source_ports, workspace.source_ports)
             copyto!(best_key.target_ports, workspace.target_ports)
             best_mapping = mapping
         end
     end
-    return best_key, _state_from_port_key(state, best_key), best_mapping
+    return best_key, state_from_port_key(state, best_key), best_mapping
 end
 
-function _canonicalize_port_state(
-    state::_PortMatchingState,
-    actions::Vector{_PortCanonicalizationAction},
-    workspace::_PortCanonicalizationWorkspace,
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
+function canonicalize_port_state(
+    state::PortMatchingState,
+    actions::Vector{PortCanonicalizationAction},
+    workspace::PortCanonicalizationWorkspace,
+)::Tuple{PortStateKey,PortMatchingState,Vector{Int},Vector{Int}}
     first_action = first(actions)
-    best_key = _mapped_port_key(state, first_action)
+    best_key = mapped_port_key(state, first_action)
     best = first_action
     length(actions) == 1 &&
-        return best_key, _state_from_port_key(state, best_key), best.mapping, best.inverse
+        return best_key, state_from_port_key(state, best_key), best.mapping, best.inverse
 
-    _prepare_port_workspace!(workspace, state)
+    prepare_port_workspace!(workspace, state)
     @inbounds for i in 2:length(actions)
         action = actions[i]
-        _write_mapped_port_edges!(workspace.edges, state, action.mapping)
-        _write_coordinate_action!(
+        write_mapped_port_edges!(workspace.edges, state, action.mapping)
+        write_coordinate_action!(
             workspace.source_ports, state.source_ports, action.source_counts
         )
-        _write_coordinate_action!(
+        write_coordinate_action!(
             workspace.target_ports, state.target_ports, action.target_counts
         )
-        if _scratch_port_key_is_lexless(workspace, best_key)
+        if scratch_port_key_is_lexless(workspace, best_key)
             copyto!(best_key.edges, workspace.edges)
             copyto!(best_key.source_ports, workspace.source_ports)
             copyto!(best_key.target_ports, workspace.target_ports)
             best = action
         end
     end
-    return best_key, _state_from_port_key(state, best_key), best.mapping, best.inverse
+    return best_key, state_from_port_key(state, best_key), best.mapping, best.inverse
 end
 
-function _canonicalize_port_state(
-    state::_PortMatchingState, automorphisms::Vector{Vector{Int}}
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int}}
-    workspace = _PortCanonicalizationWorkspace(state)
-    return _canonicalize_port_state(state, automorphisms, workspace)
+function canonicalize_port_state(
+    state::PortMatchingState, automorphisms::Vector{Vector{Int}}
+)::Tuple{PortStateKey,PortMatchingState,Vector{Int}}
+    workspace = PortCanonicalizationWorkspace(state)
+    return canonicalize_port_state(state, automorphisms, workspace)
 end
 
-function _canonicalize_port_state(
-    state::_PortMatchingState, actions::Vector{_PortCanonicalizationAction}
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
-    workspace = _PortCanonicalizationWorkspace(state)
-    return _canonicalize_port_state(state, actions, workspace)
+function canonicalize_port_state(
+    state::PortMatchingState, actions::Vector{PortCanonicalizationAction}
+)::Tuple{PortStateKey,PortMatchingState,Vector{Int},Vector{Int}}
+    workspace = PortCanonicalizationWorkspace(state)
+    return canonicalize_port_state(state, actions, workspace)
 end
 
 """
@@ -429,47 +427,47 @@ Canonicalize a partial colored-port matching state under color-preserving automo
 pair-local admissibility relation. Residual source/target counts are part of the key, so equal keys
 have identical remaining matching spaces as well as isomorphic completed edges.
 """
-function _canonicalize_port_state(
-    problem::_PortMatchingProblem, state::_PortMatchingState
-)::Tuple{_PortStateKey,_PortMatchingState,Vector{Int},Vector{Int}}
-    automorphisms = _port_automorphisms(problem)
-    actions = _port_canonicalization_actions(problem, automorphisms)
-    return _canonicalize_port_state(state, actions)
+function canonicalize_port_state(
+    problem::PortMatchingProblem, state::PortMatchingState
+)::Tuple{PortStateKey,PortMatchingState,Vector{Int},Vector{Int}}
+    automorphisms = port_automorphisms(problem)
+    actions = port_canonicalization_actions(problem, automorphisms)
+    return canonicalize_port_state(state, actions)
 end
 
-function _first_remaining_source(state::_PortMatchingState)::_PortSourceCursor
+function first_remaining_source(state::PortMatchingState)::PortSourceCursor
     @inbounds for vertex in axes(state.source_ports, 1)
         for color in axes(state.source_ports, 2)
             state.source_ports[vertex, color] > 0 &&
-                return _PortSourceCursor(true, vertex, color)
+                return PortSourceCursor(true, vertex, color)
         end
     end
-    return _PortSourceCursor(false, 0, 0)
+    return PortSourceCursor(false, 0, 0)
 end
 
-mutable struct _WeightedPortState{W}
-    state::_PortMatchingState
+mutable struct WeightedPortState{W}
+    state::PortMatchingState
     weight::W
 end
 
 # Fixed-width weights accumulate with overflow checks; others (BigInt, user types) with `+`.
-@inline _port_weight_add(a::W, b::W) where {W<:Base.BitInteger} = Base.checked_add(a, b)
-@inline _port_weight_add(a::W, b::W) where {W} = a + b
+@inline port_weight_add(a::W, b::W) where {W<:Base.BitInteger} = Base.checked_add(a, b)
+@inline port_weight_add(a::W, b::W) where {W} = a + b
 
 # The weight type a transport carries: `W` for `AbstractTransport{W}`, else `BigInt`.
-_port_weight_type(::Type{T}) where {T} = BigInt
+port_weight_type(::Type{T}) where {T} = BigInt
 
-function _accumulate_port_state!(
-    states::Dict{_PortStateKey,_WeightedPortState{W}},
-    key::_PortStateKey,
-    state::_PortMatchingState,
+function accumulate_port_state!(
+    states::Dict{PortStateKey,WeightedPortState{W}},
+    key::PortStateKey,
+    state::PortMatchingState,
     weight::W,
 )::Bool where {W}
     if haskey(states, key)
-        states[key].weight = _port_weight_add(states[key].weight, weight)
+        states[key].weight = port_weight_add(states[key].weight, weight)
         iszero(states[key].weight) && delete!(states, key)
         return true
     end
-    iszero(weight) || (states[key] = _WeightedPortState(state, weight))
+    iszero(weight) || (states[key] = WeightedPortState(state, weight))
     return false
 end

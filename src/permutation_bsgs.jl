@@ -1,6 +1,6 @@
 # --- Certified Permutation Base and Strong Generating Set (BSGS) ---
 
-const _BSGS_ROOT_SENTINEL = typemax(Int32)
+const BSGS_ROOT_SENTINEL = typemax(Int32)
 
 """
     PermutationBSGS
@@ -48,7 +48,7 @@ end
 
 # --- CSR sparse permutation evaluation and composition ---
 
-@inline function _csr_eval(
+@inline function sparse_perm_eval(
     offsets::Vector{Int},
     domain::Vector{Int32},
     images::Vector{Int32},
@@ -88,7 +88,7 @@ end
     return point
 end
 
-@inline function _csr_eval_signed(
+@inline function sparse_perm_eval_signed(
     gen_offsets::Vector{Int},
     gen_domain::Vector{Int32},
     gen_images::Vector{Int32},
@@ -100,13 +100,13 @@ end
     point::Int,
 )::Int
     if step > 0
-        return _csr_eval(gen_offsets, gen_domain, gen_images, n, step, point)
+        return sparse_perm_eval(gen_offsets, gen_domain, gen_images, n, step, point)
     else
-        return _csr_eval(inv_offsets, inv_domain, inv_images, n, -step, point)
+        return sparse_perm_eval(inv_offsets, inv_domain, inv_images, n, -step, point)
     end
 end
 
-@inline function _csr_eval_word(
+@inline function sparse_perm_eval_word(
     gen_offsets::Vector{Int},
     gen_domain::Vector{Int32},
     gen_images::Vector{Int32},
@@ -120,7 +120,7 @@ end
 )::Int
     cur = point
     @inbounds for idx in 1:wlen
-        cur = _csr_eval_signed(
+        cur = sparse_perm_eval_signed(
             gen_offsets,
             gen_domain,
             gen_images,
@@ -136,7 +136,7 @@ end
 end
 
 # Replaces `perm` with `perm * g` where `(perm * g)[x] = g[perm[x]]`.
-@inline function _csr_apply_right!(
+@inline function sparse_perm_apply_right!(
     perm::Vector{T},
     offsets::Vector{Int},
     domain::Vector{Int32},
@@ -154,12 +154,12 @@ end
         return nothing
     end
     @inbounds for v in 1:n
-        perm[v] = T(_csr_eval(offsets, domain, images, n, gen_id, Int(perm[v])))
+        perm[v] = T(sparse_perm_eval(offsets, domain, images, n, gen_id, Int(perm[v])))
     end
     return nothing
 end
 
-function _csr_apply_word_right!(
+function sparse_perm_apply_word_right!(
     perm::Vector{Int32},
     gen_offsets::Vector{Int},
     gen_domain::Vector{Int32},
@@ -174,16 +174,16 @@ function _csr_apply_word_right!(
     @inbounds for idx in 1:wlen
         step = Int(word_ids[idx])
         if step > 0
-            _csr_apply_right!(perm, gen_offsets, gen_domain, gen_images, n, step)
+            sparse_perm_apply_right!(perm, gen_offsets, gen_domain, gen_images, n, step)
         else
-            _csr_apply_right!(perm, inv_offsets, inv_domain, inv_images, n, -step)
+            sparse_perm_apply_right!(perm, inv_offsets, inv_domain, inv_images, n, -step)
         end
     end
     return nothing
 end
 
 # Replaces `out` with `g * out` where `(g * out)[x] = out[g[x]]`, touching only `supp(g)`.
-@inline function _csr_apply_left!(
+@inline function sparse_perm_apply_left!(
     out::Vector{T},
     tmp::Vector{T},
     offsets::Vector{Int},
@@ -210,7 +210,7 @@ end
     return nothing
 end
 
-@inline function _csr_apply_left_step!(
+@inline function sparse_perm_apply_left_step!(
     out::Vector{T},
     tmp::Vector{T},
     gen_offsets::Vector{Int},
@@ -222,16 +222,16 @@ end
     step::Int,
 )::Nothing where {T<:Integer}
     if step > 0
-        _csr_apply_left!(out, tmp, gen_offsets, gen_domain, gen_images, step)
+        sparse_perm_apply_left!(out, tmp, gen_offsets, gen_domain, gen_images, step)
     else
-        _csr_apply_left!(out, tmp, inv_offsets, inv_domain, inv_images, -step)
+        sparse_perm_apply_left!(out, tmp, inv_offsets, inv_domain, inv_images, -step)
     end
     return nothing
 end
 
 # Appends sparse CSR representation of dense `perm` and its inverse to the given CSR arrays.
 # Returns the 64-bit support hash mask of `perm`.
-function _csr_append_dense_perm!(
+function sparse_perm_append_dense!(
     gen_offsets::Vector{Int},
     gen_domain::Vector{Int32},
     gen_images::Vector{Int32},
@@ -266,13 +266,13 @@ end
 
 # --- Internal SplitMix64 PRNG (zero global mutable state) ---
 
-@inline function _bsgs_next_u64(state::UInt64)::Tuple{UInt64,UInt64}
-    return state + UInt64(0x9e3779b97f4a7c15), _splitmix64(state)
+@inline function bsgs_next_u64(state::UInt64)::Tuple{UInt64,UInt64}
+    return state + UInt64(0x9e3779b97f4a7c15), splitmix64(state)
 end
 
 # --- Mutable BSGS Builder ---
 
-mutable struct _BSGSBuilder
+mutable struct BSGSBuilder
     n::Int
     base::Vector{Int32}
     gen_offsets::Vector{Int}
@@ -307,7 +307,7 @@ mutable struct _BSGSBuilder
     rng_state::UInt64
 end
 
-function _BSGSBuilder(n::Int, has_character::Bool)
+function BSGSBuilder(n::Int, has_character::Bool)
     nonbase = Vector{Int32}(undef, n)
     sift_p = Vector{Int32}(undef, n)
     sift_i = Vector{Int32}(undef, n)
@@ -317,7 +317,7 @@ function _BSGSBuilder(n::Int, has_character::Bool)
         sift_p[v] = v32
         sift_i[v] = v32
     end
-    return _BSGSBuilder(
+    return BSGSBuilder(
         n,
         Int32[],
         Int[1],
@@ -353,22 +353,23 @@ function _BSGSBuilder(n::Int, has_character::Bool)
     )
 end
 
-@inline function _builder_rand!(builder::_BSGSBuilder)::UInt64
-    state, val = _bsgs_next_u64(builder.rng_state)
+@inline function bsgs_builder_rand!(builder::BSGSBuilder)::UInt64
+    state, val = bsgs_next_u64(builder.rng_state)
     builder.rng_state = state
     return val
 end
 
-@inline _builder_num_gens(builder::_BSGSBuilder)::Int = length(builder.gen_offsets) - 1
-@inline _builder_num_levels(builder::_BSGSBuilder)::Int = length(builder.base)
+@inline bsgs_builder_num_generators(builder::BSGSBuilder)::Int =
+    length(builder.gen_offsets) - 1
+@inline bsgs_builder_num_levels(builder::BSGSBuilder)::Int = length(builder.base)
 
-@inline function _shallow_depth_limit(orbit_len::Int)::Int
+@inline function shallow_depth_limit(orbit_len::Int)::Int
     clamped = orbit_len < 2 ? 2 : orbit_len
     bits = 64 - leading_zeros(UInt64(clamped - 1))
     return 2 * bits + 4
 end
 
-function _builder_add_level!(builder::_BSGSBuilder, base_pt::Int)::Int
+function bsgs_builder_add_level!(builder::BSGSBuilder, base_pt::Int)::Int
     n = builder.n
     push!(builder.base, Int32(base_pt))
     push!(builder.level_head, Int32(0))
@@ -397,7 +398,7 @@ function _builder_add_level!(builder::_BSGSBuilder, base_pt::Int)::Int
         builder.schreier_depth[idx] = Int32(0)
         builder.schreier_mask[idx] = UInt64(0)
     end
-    @inbounds builder.schreier_gen[old_len + base_pt] = _BSGS_ROOT_SENTINEL
+    @inbounds builder.schreier_gen[old_len + base_pt] = BSGS_ROOT_SENTINEL
     @inbounds builder.schreier_prev[old_len + base_pt] = Int32(base_pt)
     @inbounds builder.schreier_depth[old_len + base_pt] = Int32(0)
     @inbounds builder.schreier_mask[old_len + base_pt] = UInt64(0)
@@ -412,8 +413,10 @@ function _builder_add_level!(builder::_BSGSBuilder, base_pt::Int)::Int
     return lvl
 end
 
-function _builder_store_perm!(builder::_BSGSBuilder, perm::Vector{Int32}, sgn::Int8)::Int
-    supp_mask = _csr_append_dense_perm!(
+function bsgs_builder_store_permutation!(
+    builder::BSGSBuilder, perm::Vector{Int32}, sgn::Int8
+)::Int
+    supp_mask = sparse_perm_append_dense!(
         builder.gen_offsets,
         builder.gen_domain,
         builder.gen_images,
@@ -429,19 +432,19 @@ function _builder_store_perm!(builder::_BSGSBuilder, perm::Vector{Int32}, sgn::I
     if builder.has_character
         push!(builder.gen_sign, sgn)
     end
-    return _builder_num_gens(builder)
+    return bsgs_builder_num_generators(builder)
 end
 
-function _builder_insert_gen_at_level!(
-    builder::_BSGSBuilder, lvl::Int, perm::Vector{Int32}, sgn::Int8
+function bsgs_builder_insert_generator_at_level!(
+    builder::BSGSBuilder, lvl::Int, perm::Vector{Int32}, sgn::Int8
 )::Int
-    gen_id = _builder_store_perm!(builder, perm, sgn)
+    gen_id = bsgs_builder_store_permutation!(builder, perm, sgn)
     @inbounds builder.gen_next[gen_id] = builder.level_head[lvl]
     @inbounds builder.level_head[lvl] = Int32(gen_id)
     return gen_id
 end
 
-@inline function _builder_reset_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Nothing
+@inline function bsgs_builder_reset_schreier_level!(builder::BSGSBuilder, lvl::Int)::Nothing
     n = builder.n
     off = (lvl - 1) * n
     base_pt = Int(@inbounds builder.base[lvl])
@@ -458,7 +461,7 @@ end
         smask[off + v] = UInt64(0)
         has_char && (ssign[off + v] = Int8(0))
     end
-    @inbounds sgen[off + base_pt] = _BSGS_ROOT_SENTINEL
+    @inbounds sgen[off + base_pt] = BSGS_ROOT_SENTINEL
     @inbounds sprev[off + base_pt] = Int32(base_pt)
     @inbounds sdepth[off + base_pt] = Int32(0)
     @inbounds smask[off + base_pt] = UInt64(0)
@@ -469,7 +472,7 @@ end
     return nothing
 end
 
-@inline function _builder_schreier_relax!(
+@inline function bsgs_builder_schreier_relax!(
     sgen::Vector{Int32},
     sprev::Vector{Int32},
     sdepth::Vector{Int32},
@@ -502,11 +505,11 @@ end
     return false, max_depth
 end
 
-@inline function _builder_schreier_expand_queue!(
-    builder::_BSGSBuilder, lvl::Int, qpos::Int, max_depth::Int
+@inline function bsgs_builder_schreier_expand_queue!(
+    builder::BSGSBuilder, lvl::Int, qpos::Int, max_depth::Int
 )::Int
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     off = (lvl - 1) * n
     orb = builder.orbit_lists[lvl]
     goff = builder.gen_offsets
@@ -537,8 +540,8 @@ end
             while !iszero(gen_id)
                 gs = has_char ? gsign[gen_id] : Int8(1)
                 gm = gmask[gen_id]
-                v = _csr_eval(goff, gdom, gimg, n, gen_id, u)
-                _, max_depth = _builder_schreier_relax!(
+                v = sparse_perm_eval(goff, gdom, gimg, n, gen_id, u)
+                _, max_depth = bsgs_builder_schreier_relax!(
                     sgen,
                     sprev,
                     sdepth,
@@ -557,8 +560,8 @@ end
                     gm,
                     max_depth,
                 )
-                v2 = _csr_eval(ioff, idom, iimg, n, gen_id, u)
-                _, max_depth = _builder_schreier_relax!(
+                v2 = sparse_perm_eval(ioff, idom, iimg, n, gen_id, u)
+                _, max_depth = bsgs_builder_schreier_relax!(
                     sgen,
                     sprev,
                     sdepth,
@@ -585,14 +588,14 @@ end
 end
 
 # Rebuilds level `lvl`'s Schreier tree from scratch by BFS over all generators at levels `lvl:L`.
-function _builder_rebuild_schreier_level!(builder::_BSGSBuilder, lvl::Int)::Int
-    _builder_reset_schreier_level!(builder, lvl)
-    return _builder_schreier_expand_queue!(builder, lvl, 1, 0)
+function bsgs_builder_rebuild_schreier_level!(builder::BSGSBuilder, lvl::Int)::Int
+    bsgs_builder_reset_schreier_level!(builder, lvl)
+    return bsgs_builder_schreier_expand_queue!(builder, lvl, 1, 0)
 end
 
 # Materializes the coset representative `u_v` (mapping `base[lvl] -> target_pt`) into `perm`.
-function _builder_coset_rep!(
-    perm::Vector{Int32}, builder::_BSGSBuilder, lvl::Int, target_pt::Int
+function bsgs_builder_coset_representative!(
+    perm::Vector{Int32}, builder::BSGSBuilder, lvl::Int, target_pt::Int
 )::Int8
     n = builder.n
     off = (lvl - 1) * n
@@ -612,7 +615,7 @@ function _builder_coset_rep!(
     iimg = builder.inv_images
     cur = target_pt
     @inbounds while cur != base_pt
-        _csr_apply_left_step!(
+        sparse_perm_apply_left_step!(
             perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(sgen[off + cur])
         )
         cur = Int(sprev[off + cur])
@@ -625,11 +628,11 @@ function _builder_coset_rep!(
 end
 
 # Inserts shortcut generators at `lvl` whenever the Schreier tree depth exceeds the bound.
-function _builder_enforce_shallow_tree!(
-    builder::_BSGSBuilder, lvl::Int, max_depth::Int
+function bsgs_builder_enforce_shallow_tree!(
+    builder::BSGSBuilder, lvl::Int, max_depth::Int
 )::Nothing
     orb = builder.orbit_lists[lvl]
-    limit = _shallow_depth_limit(length(orb))
+    limit = shallow_depth_limit(length(orb))
     max_depth <= limit && return nothing
 
     n = builder.n
@@ -658,16 +661,18 @@ function _builder_enforce_shallow_tree!(
         @inbounds for _ in 1:steps_up
             mid_v = Int(sprev[off + mid_v])
         end
-        sgn = _builder_coset_rep!(shortcut_perm, builder, lvl, mid_v)
-        _builder_insert_gen_at_level!(builder, lvl, shortcut_perm, sgn)
-        cur_max = _builder_rebuild_schreier_level!(builder, lvl)
-        limit = _shallow_depth_limit(length(orb))
+        sgn = bsgs_builder_coset_representative!(shortcut_perm, builder, lvl, mid_v)
+        bsgs_builder_insert_generator_at_level!(builder, lvl, shortcut_perm, sgn)
+        cur_max = bsgs_builder_rebuild_schreier_level!(builder, lvl)
+        limit = shallow_depth_limit(length(orb))
     end
     return nothing
 end
 
 # Incrementally extends level `lvl`'s Schreier tree with newly added generator `new_gen`.
-function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_gen::Int)::Int
+function bsgs_builder_extend_schreier_level!(
+    builder::BSGSBuilder, lvl::Int, new_gen::Int
+)::Int
     n = builder.n
     off = (lvl - 1) * n
     orb = builder.orbit_lists[lvl]
@@ -694,8 +699,8 @@ function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_ge
         depth_u > max_depth && (max_depth = depth_u)
         mask_u = smask[off + u]
         sgn_u = has_char ? ssign[off + u] : Int8(1)
-        v = _csr_eval(goff, gdom, gimg, n, new_gen, u)
-        _, max_depth = _builder_schreier_relax!(
+        v = sparse_perm_eval(goff, gdom, gimg, n, new_gen, u)
+        _, max_depth = bsgs_builder_schreier_relax!(
             sgen,
             sprev,
             sdepth,
@@ -714,8 +719,8 @@ function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_ge
             new_mask,
             max_depth,
         )
-        v2 = _csr_eval(ioff, idom, iimg, n, new_gen, u)
-        _, max_depth = _builder_schreier_relax!(
+        v2 = sparse_perm_eval(ioff, idom, iimg, n, new_gen, u)
+        _, max_depth = bsgs_builder_schreier_relax!(
             sgen,
             sprev,
             sdepth,
@@ -735,24 +740,24 @@ function _builder_extend_schreier_level!(builder::_BSGSBuilder, lvl::Int, new_ge
             max_depth,
         )
     end
-    return _builder_schreier_expand_queue!(builder, lvl, old_len + 1, max_depth)
+    return bsgs_builder_schreier_expand_queue!(builder, lvl, old_len + 1, max_depth)
 end
 
 # Propagates a newly added strong generator at `added_level` into Schreier trees `added_level:-1:1`.
-function _builder_propagate_generator!(
-    builder::_BSGSBuilder, added_level::Int, new_gen::Int
+function bsgs_builder_propagate_generator!(
+    builder::BSGSBuilder, added_level::Int, new_gen::Int
 )::Nothing
     @inbounds for lvl in added_level:-1:1
-        max_depth = _builder_extend_schreier_level!(builder, lvl, new_gen)
-        if max_depth > _shallow_depth_limit(length(builder.orbit_lists[lvl]))
-            _builder_enforce_shallow_tree!(builder, lvl, max_depth)
+        max_depth = bsgs_builder_extend_schreier_level!(builder, lvl, new_gen)
+        if max_depth > shallow_depth_limit(length(builder.orbit_lists[lvl]))
+            bsgs_builder_enforce_shallow_tree!(builder, lvl, max_depth)
         end
     end
     return nothing
 end
 
-@inline function _builder_append_inv_coset!(
-    builder::_BSGSBuilder, off::Int, target_pt::Int, base_pt::Int, wlen::Int
+@inline function bsgs_builder_append_inverse_coset!(
+    builder::BSGSBuilder, off::Int, target_pt::Int, base_pt::Int, wlen::Int
 )::Int
     sgen = builder.schreier_gen
     sprev = builder.schreier_prev
@@ -774,7 +779,7 @@ end
     return wlen
 end
 
-@inline function _first_moved_point(perm::Vector{Int32}, n::Int)::Int
+@inline function first_moved_point(perm::Vector{Int32}, n::Int)::Int
     @inbounds for v in 1:n
         Int(perm[v]) != v && return v
     end
@@ -783,11 +788,11 @@ end
 
 # Point-lazy sift of a full permutation `perm` (mutated if added) with sign `sgn`.
 # Returns the level at which a new strong generator was added, or `0` if `perm` sifted cleanly.
-function _builder_sift_perm_and_add!(
-    builder::_BSGSBuilder, perm::Vector{Int32}, sgn::Int8, start_level::Int=1
+function bsgs_builder_sift_permutation_and_add!(
+    builder::BSGSBuilder, perm::Vector{Int32}, sgn::Int8, start_level::Int=1
 )::Int
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     goff = builder.gen_offsets
     gdom = builder.gen_domain
     gimg = builder.gen_images
@@ -803,23 +808,23 @@ function _builder_sift_perm_and_add!(
 
     @inbounds for lvl in start_level:L
         base_pt = Int(builder.base[lvl])
-        img = _csr_eval_word(
+        img = sparse_perm_eval_word(
             goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, Int(perm[base_pt])
         )
         img == base_pt && continue
         off = (lvl - 1) * n
         if iszero(sgen[off + img])
-            wlen > 0 && _csr_apply_word_right!(
+            wlen > 0 && sparse_perm_apply_word_right!(
                 perm, goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen
             )
-            gen_id = _builder_insert_gen_at_level!(builder, lvl, perm, cur_sgn)
-            _builder_propagate_generator!(builder, lvl, gen_id)
+            gen_id = bsgs_builder_insert_generator_at_level!(builder, lvl, perm, cur_sgn)
+            bsgs_builder_propagate_generator!(builder, lvl, gen_id)
             return lvl
         end
         has_char && (cur_sgn = Int8(cur_sgn * ssign[off + img]))
-        wlen = _builder_append_inv_coset!(builder, off, img, base_pt, wlen)
+        wlen = bsgs_builder_append_inverse_coset!(builder, off, img, base_pt, wlen)
         if wlen >= 512
-            _csr_apply_word_right!(
+            sparse_perm_apply_word_right!(
                 perm, goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen
             )
             wlen = 0
@@ -834,7 +839,7 @@ function _builder_sift_perm_and_add!(
     if n_nb >= 2
         @inbounds for idx in 1:(n_nb - 1)
             v = Int(nb[idx])
-            img = _csr_eval_word(
+            img = sparse_perm_eval_word(
                 goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, Int(perm[v])
             )
             if img != v
@@ -850,17 +855,18 @@ function _builder_sift_perm_and_add!(
         return 0
     end
 
-    wlen > 0 &&
-        _csr_apply_word_right!(perm, goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen)
-    new_lvl = _builder_add_level!(builder, moved_pt)
-    gen_id = _builder_insert_gen_at_level!(builder, new_lvl, perm, cur_sgn)
-    _builder_propagate_generator!(builder, new_lvl, gen_id)
+    wlen > 0 && sparse_perm_apply_word_right!(
+        perm, goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen
+    )
+    new_lvl = bsgs_builder_add_level!(builder, moved_pt)
+    gen_id = bsgs_builder_insert_generator_at_level!(builder, new_lvl, perm, cur_sgn)
+    bsgs_builder_propagate_generator!(builder, new_lvl, gen_id)
     return new_lvl
 end
 
 # Replaces `(perm, inv_perm)` with `(perm * s, s^{-1} * inv_perm)` in `O(|supp(s)|)` time,
 # recording each distinct modified `perm` index once in `touched[1:ntouched]`.
-@inline function _csr_apply_right_sparse!(
+@inline function sparse_perm_apply_right_sparse!(
     perm::Vector{Int32},
     inv_perm::Vector{Int32},
     tmp::Vector{Int32},
@@ -917,7 +923,7 @@ end
     return ntouched
 end
 
-@inline function _reset_sift_perm!(
+@inline function reset_sift_permutation!(
     perm::Vector{Int32}, inv_perm::Vector{Int32}, touched::Vector{Int32}, ntouched::Int
 )::Nothing
     @inbounds for idx in 1:ntouched
@@ -929,7 +935,7 @@ end
     return nothing
 end
 
-@inline function _csr_apply_right_sparse_step!(
+@inline function sparse_perm_apply_right_sparse_step!(
     perm::Vector{Int32},
     inv_perm::Vector{Int32},
     tmp::Vector{Int32},
@@ -946,11 +952,11 @@ end
     step::Int,
 )::Int
     if step > 0
-        return _csr_apply_right_sparse!(
+        return sparse_perm_apply_right_sparse!(
             perm, inv_perm, tmp, touched, stamp, cur_stamp, ntouched, goff, gdom, gimg, step
         )
     else
-        return _csr_apply_right_sparse!(
+        return sparse_perm_apply_right_sparse!(
             perm,
             inv_perm,
             tmp,
@@ -969,11 +975,11 @@ end
 # Sparse-state sift of `builder.word_ids[1:wlen]` with sign `sgn`, starting at `start_level`.
 # Uses `(sift_perm, sift_inv, sift_touched, sift_stamp)` so each generator step takes
 # `O(|supp(step)|)` with zero dynamic resizing and every base-point lookup is `O(1)`.
-function _builder_sift_word_and_add!(
-    builder::_BSGSBuilder, wlen::Int, sgn::Int8, start_level::Int
+function bsgs_builder_sift_word_and_add!(
+    builder::BSGSBuilder, wlen::Int, sgn::Int8, start_level::Int
 )::Int
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     goff = builder.gen_offsets
     gdom = builder.gen_domain
     gimg = builder.gen_images
@@ -1001,7 +1007,7 @@ function _builder_sift_word_and_add!(
     ntouched = 0
 
     @inbounds for idx in 1:wlen
-        ntouched = _csr_apply_right_sparse_step!(
+        ntouched = sparse_perm_apply_right_sparse_step!(
             perm,
             inv_perm,
             tmp,
@@ -1025,15 +1031,15 @@ function _builder_sift_word_and_add!(
         img == base_pt && continue
         off = (lvl - 1) * n
         if iszero(sgen[off + img])
-            gen_id = _builder_insert_gen_at_level!(builder, lvl, perm, cur_sgn)
-            _reset_sift_perm!(perm, inv_perm, touched, ntouched)
-            _builder_propagate_generator!(builder, lvl, gen_id)
+            gen_id = bsgs_builder_insert_generator_at_level!(builder, lvl, perm, cur_sgn)
+            reset_sift_permutation!(perm, inv_perm, touched, ntouched)
+            bsgs_builder_propagate_generator!(builder, lvl, gen_id)
             return lvl
         end
         has_char && (cur_sgn = Int8(cur_sgn * ssign[off + img]))
         cur = img
         while cur != base_pt
-            ntouched = _csr_apply_right_sparse_step!(
+            ntouched = sparse_perm_apply_right_sparse_step!(
                 perm,
                 inv_perm,
                 tmp,
@@ -1062,21 +1068,21 @@ function _builder_sift_word_and_add!(
         end
     end
     if iszero(moved_pt)
-        _reset_sift_perm!(perm, inv_perm, touched, ntouched)
+        reset_sift_permutation!(perm, inv_perm, touched, ntouched)
         if has_char && cur_sgn == Int8(-1)
             builder.vanishes = true
         end
         return 0
     end
 
-    new_lvl = _builder_add_level!(builder, moved_pt)
-    gen_id = _builder_insert_gen_at_level!(builder, new_lvl, perm, cur_sgn)
-    _reset_sift_perm!(perm, inv_perm, touched, ntouched)
-    _builder_propagate_generator!(builder, new_lvl, gen_id)
+    new_lvl = bsgs_builder_add_level!(builder, moved_pt)
+    gen_id = bsgs_builder_insert_generator_at_level!(builder, new_lvl, perm, cur_sgn)
+    reset_sift_permutation!(perm, inv_perm, touched, ntouched)
+    bsgs_builder_propagate_generator!(builder, new_lvl, gen_id)
     return new_lvl
 end
 
-function _builder_order(builder::_BSGSBuilder)::BigInt
+function bsgs_builder_order(builder::BSGSBuilder)::BigInt
     ord = BigInt(1)
     for orb in builder.orbit_lists
         ord *= length(orb)
@@ -1086,8 +1092,8 @@ end
 
 # Loads the Schreier generator word `u_pt * step * u_{pt^step}^{-1}` into `builder.word_ids`.
 # Returns `(wlen, word_sign)` or `(0, Int8(1))` if it cancels trivially.
-function _builder_load_schreier_word!(
-    builder::_BSGSBuilder, lvl::Int, pt::Int, step::Int
+function bsgs_builder_load_schreier_word!(
+    builder::BSGSBuilder, lvl::Int, pt::Int, step::Int
 )::Tuple{Int,Int8}
     n = builder.n
     off = (lvl - 1) * n
@@ -1096,7 +1102,7 @@ function _builder_load_schreier_word!(
     sprev = builder.schreier_prev
     rev_buf = builder.rev_buf
 
-    img = _csr_eval_signed(
+    img = sparse_perm_eval_signed(
         builder.gen_offsets,
         builder.gen_domain,
         builder.gen_images,
@@ -1135,7 +1141,7 @@ function _builder_load_schreier_word!(
         word_ids[idx] = rev_buf[rlen - idx + 1]
     end
     @inbounds word_ids[wlen] = Int32(step)
-    wlen = _builder_append_inv_coset!(builder, off, img, base_pt, wlen)
+    wlen = bsgs_builder_append_inverse_coset!(builder, off, img, base_pt, wlen)
 
     sgn = if builder.has_character
         @inbounds Int8(
@@ -1153,11 +1159,11 @@ end
 # certified), sorting `S_lvl` generators by increasing support size so entry coset reps are
 # as sparse as possible. Returns `(orbit_reps, orbit_sizes, max_depth)` where `orbit_reps[1] == base[lvl]`
 # and each `orbit_reps[i]` (`i >= 2`) is the earliest base point in `O_i` (if any) or its entry point.
-function _builder_build_h_orbit_tree!(
-    builder::_BSGSBuilder, lvl::Int
+function bsgs_builder_build_h_orbit_tree!(
+    builder::BSGSBuilder, lvl::Int
 )::Tuple{Vector{Int32},Vector{Int},Int}
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     off = (lvl - 1) * n
     base_pt = Int(@inbounds builder.base[lvl])
     sgen = builder.schreier_gen
@@ -1212,7 +1218,7 @@ function _builder_build_h_orbit_tree!(
         base_pos[Int(builder.base[p])] = Int32(p)
     end
 
-    _builder_reset_schreier_level!(builder, lvl)
+    bsgs_builder_reset_schreier_level!(builder, lvl)
     orb = builder.orbit_lists[lvl]
 
     orbit_reps = Int32[Int32(base_pt)]
@@ -1232,11 +1238,11 @@ function _builder_build_h_orbit_tree!(
             gm = gmask[gen_id]
             for dir in 0:1
                 v = if iszero(dir)
-                    _csr_eval(goff, gdom, gimg, n, gen_id, u)
+                    sparse_perm_eval(goff, gdom, gimg, n, gen_id, u)
                 else
-                    _csr_eval(ioff, idom, iimg, n, gen_id, u)
+                    sparse_perm_eval(ioff, idom, iimg, n, gen_id, u)
                 end
-                added_v, max_depth = _builder_schreier_relax!(
+                added_v, max_depth = bsgs_builder_schreier_relax!(
                     sgen,
                     sprev,
                     sdepth,
@@ -1275,11 +1281,11 @@ function _builder_build_h_orbit_tree!(
                             hgm = gmask[hg]
                             for hdir in 0:1
                                 hv = if iszero(hdir)
-                                    _csr_eval(goff, gdom, gimg, n, hg, hu)
+                                    sparse_perm_eval(goff, gdom, gimg, n, hg, hu)
                                 else
-                                    _csr_eval(ioff, idom, iimg, n, hg, hu)
+                                    sparse_perm_eval(ioff, idom, iimg, n, hg, hu)
                                 end
-                                added_hv, max_depth = _builder_schreier_relax!(
+                                added_hv, max_depth = bsgs_builder_schreier_relax!(
                                     sgen,
                                     sprev,
                                     sdepth,
@@ -1321,7 +1327,7 @@ end
 # Prunes redundant generators from `level_head[lvl]` on a certified level `lvl`:
 # keeps any generator that appears as an edge in a Schreier tree at any level `1:lvl`
 # (upper levels `1:(lvl-1)` may reference generators in `level_head[lvl]` in their trees).
-function _builder_prune_level_gens!(builder::_BSGSBuilder, lvl::Int)::Nothing
+function bsgs_builder_prune_level_generators!(builder::BSGSBuilder, lvl::Int)::Nothing
     head = Int(@inbounds builder.level_head[lvl])
     iszero(head) && return nothing
     n = builder.n
@@ -1333,7 +1339,7 @@ function _builder_prune_level_gens!(builder::_BSGSBuilder, lvl::Int)::Nothing
         orb = builder.orbit_lists[u]
         for pt32 in orb
             sg = Int(sgen[off + Int(pt32)])
-            if !iszero(sg) && sg != Int(_BSGS_ROOT_SENTINEL)
+            if !iszero(sg) && sg != Int(BSGS_ROOT_SENTINEL)
                 gid = sg > 0 ? sg : -sg
                 used[gid] = true
             end
@@ -1353,25 +1359,25 @@ function _builder_prune_level_gens!(builder::_BSGSBuilder, lvl::Int)::Nothing
     return nothing
 end
 
-@inline function _builder_check_schreier_word!(
-    builder::_BSGSBuilder, lvl::Int, pt::Int, gen_id::Int
+@inline function bsgs_builder_check_schreier_word!(
+    builder::BSGSBuilder, lvl::Int, pt::Int, gen_id::Int
 )::Int
-    wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_id)
+    wlen, w_sgn = bsgs_builder_load_schreier_word!(builder, lvl, pt, gen_id)
     if wlen > 0
-        return _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
+        return bsgs_builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
     elseif builder.has_character && w_sgn == Int8(-1)
         builder.vanishes = true
     end
     return 0
 end
 
-function _builder_check_level_gens!(builder::_BSGSBuilder, lvl::Int)::Int
+function bsgs_builder_check_level_generators!(builder::BSGSBuilder, lvl::Int)::Int
     orb = builder.orbit_lists[lvl]
     @inbounds for v_idx in 1:length(orb)
         pt = Int(orb[v_idx])
         gen_id = Int(builder.level_head[lvl])
         while !iszero(gen_id)
-            added = _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+            added = bsgs_builder_check_schreier_word!(builder, lvl, pt, gen_id)
             !iszero(added) && return added
             gen_id = Int(builder.gen_next[gen_id])
         end
@@ -1379,14 +1385,14 @@ function _builder_check_level_gens!(builder::_BSGSBuilder, lvl::Int)::Int
     return 0
 end
 
-function _builder_check_deeper_gens!(
-    builder::_BSGSBuilder, lvl::Int, pt::Int, start_k::Int, end_k::Int, smask::UInt64
+function bsgs_builder_check_deeper_generators!(
+    builder::BSGSBuilder, lvl::Int, pt::Int, start_k::Int, end_k::Int, smask::UInt64
 )::Int
     @inbounds for k in start_k:end_k
         gen_id = Int(builder.level_head[k])
         while !iszero(gen_id)
             if !iszero(smask & builder.gen_supp_mask[gen_id])
-                added = _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+                added = bsgs_builder_check_schreier_word!(builder, lvl, pt, gen_id)
                 !iszero(added) && return added
             end
             gen_id = Int(builder.gen_next[gen_id])
@@ -1400,11 +1406,11 @@ end
 # certified, builds an `H`-orbit-first Schreier tree and checks:
 #   (I)  Schreier generators `u_pt * g * u_{pt^g}^{-1}` for `g` in `S_lvl` (level `lvl` only),
 #   (II) Stabilizer conjugates `t_i * y * t_i^{-1}` for `y` in `H_{γ_i}` (one rep per `H`-orbit).
-function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
+function bsgs_builder_deterministic_closure!(builder::BSGSBuilder)::Nothing
     n = builder.n
-    lvl = _builder_num_levels(builder)
+    lvl = bsgs_builder_num_levels(builder)
     @inbounds while lvl >= 1
-        L = _builder_num_levels(builder)
+        L = bsgs_builder_num_levels(builder)
         orb = builder.orbit_lists[lvl]
         if length(orb) <= 1
             lvl -= 1
@@ -1413,17 +1419,17 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
         off = (lvl - 1) * n
 
         if lvl == L
-            added = _builder_check_level_gens!(builder, lvl)
-            lvl = !iszero(added) ? max(added, _builder_num_levels(builder)) : (lvl - 1)
+            added = bsgs_builder_check_level_generators!(builder, lvl)
+            lvl = !iszero(added) ? max(added, bsgs_builder_num_levels(builder)) : (lvl - 1)
             continue
         end
 
         # Build `H`-orbit-first Schreier tree for level `lvl`.
-        orbit_reps, orbit_sizes, max_depth = _builder_build_h_orbit_tree!(builder, lvl)
+        orbit_reps, orbit_sizes, max_depth = bsgs_builder_build_h_orbit_tree!(builder, lvl)
         orb = builder.orbit_lists[lvl]
 
         # Check (I): Schreier generators for `g` in `S_lvl` (level `lvl` only).
-        added = _builder_check_level_gens!(builder, lvl)
+        added = bsgs_builder_check_level_generators!(builder, lvl)
 
         # Check (II): For each non-trivial `H`-orbit `O_i` (`i >= 2`), verify either:
         #   - via base swap (`u_{γ_i} * H_{γ_i} * u_{γ_i}^{-1} ⊆ H`) when `γ_i` is already
@@ -1441,7 +1447,7 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
                 use_swap = false
                 p = 0
                 if osz > 1
-                    L_cur = _builder_num_levels(builder)
+                    L_cur = bsgs_builder_num_levels(builder)
                     for j in (lvl + 1):L_cur
                         if Int(builder.base[j]) == gamma
                             p = j
@@ -1455,21 +1461,21 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
 
                 if use_swap
                     for j in (p - 1):-1:(lvl + 1)
-                        _builder_swap_adjacent!(builder, j)
+                        bsgs_builder_swap_adjacent!(builder, j)
                     end
-                    added = _builder_check_deeper_gens!(
+                    added = bsgs_builder_check_deeper_generators!(
                         builder,
                         lvl,
                         gamma,
                         lvl + 2,
-                        _builder_num_levels(builder),
+                        bsgs_builder_num_levels(builder),
                         builder.schreier_mask[off + gamma],
                     )
                 else
-                    L_cur = _builder_num_levels(builder)
+                    L_cur = bsgs_builder_num_levels(builder)
                     for idx in o_start:o_end
                         pt = Int(orb[idx])
-                        added = _builder_check_deeper_gens!(
+                        added = bsgs_builder_check_deeper_generators!(
                             builder,
                             lvl,
                             pt,
@@ -1485,20 +1491,20 @@ function _builder_deterministic_closure!(builder::_BSGSBuilder)::Nothing
         end
 
         if !iszero(added)
-            lvl = max(added, _builder_num_levels(builder))
+            lvl = max(added, bsgs_builder_num_levels(builder))
         else
-            if max_depth > _shallow_depth_limit(length(orb))
-                _builder_enforce_shallow_tree!(builder, lvl, max_depth)
+            if max_depth > shallow_depth_limit(length(orb))
+                bsgs_builder_enforce_shallow_tree!(builder, lvl, max_depth)
             end
-            _builder_prune_level_gens!(builder, lvl)
+            bsgs_builder_prune_level_generators!(builder, lvl)
             lvl -= 1
         end
     end
     return nothing
 end
 
-function _pra_init_bag(
-    builder::_BSGSBuilder,
+function product_replacement_init_bag(
+    builder::BSGSBuilder,
     init_perms::Vector{Vector{Int32}},
     init_signs::Vector{Int8},
     bag_size::Int,
@@ -1514,8 +1520,8 @@ function _pra_init_bag(
     return bag, bag_sgn
 end
 
-@inline function _pra_step!(
-    builder::_BSGSBuilder,
+@inline function product_replacement_step!(
+    builder::BSGSBuilder,
     bag::Vector{Vector{Int32}},
     bag_sgn::Vector{Int8},
     work::Vector{Int32},
@@ -1523,12 +1529,12 @@ end
 )::Int8
     n = builder.n
     @inbounds begin
-        i = Int(mod(_builder_rand!(builder), UInt64(bag_size))) + 1
-        j = Int(mod(_builder_rand!(builder), UInt64(bag_size - 1))) + 1
+        i = Int(mod(bsgs_builder_rand!(builder), UInt64(bag_size))) + 1
+        j = Int(mod(bsgs_builder_rand!(builder), UInt64(bag_size - 1))) + 1
         j >= i && (j += 1)
         bi = bag[i]
         bj = bag[j]
-        if iszero(_builder_rand!(builder) & UInt64(1))
+        if iszero(bsgs_builder_rand!(builder) & UInt64(1))
             for v in 1:n
                 work[v] = bj[Int(bi[v])]
             end
@@ -1546,36 +1552,36 @@ end
 # Bounded random Schreier + Product Replacement warm-start for deterministic `bsgs`.
 # Runs sparse random Schreier closure first to keep strong generators sparse, then draws
 # bounded PRA words to catch any remaining generators before exact deterministic verification.
-function _builder_random_warmstart!(
-    builder::_BSGSBuilder, init_perms::Vector{Vector{Int32}}, init_signs::Vector{Int8}
+function bsgs_builder_random_warmstart!(
+    builder::BSGSBuilder, init_perms::Vector{Vector{Int32}}, init_signs::Vector{Int8}
 )::Nothing
     isempty(init_perms) && return nothing
     n = builder.n
     batch_budget = max(64, 4 * n)
     for _ in 1:16
-        _builder_random_schreier_batch!(builder, batch_budget) || break
+        bsgs_builder_random_schreier_batch!(builder, batch_budget) || break
     end
     n >= 16 || return nothing
 
     bag_size = clamp(2 * length(init_perms), 10, 32)
-    bag, bag_sgn = _pra_init_bag(builder, init_perms, init_signs, bag_size)
+    bag, bag_sgn = product_replacement_init_bag(builder, init_perms, init_signs, bag_size)
     work = Vector{Int32}(undef, n)
 
     for _ in 1:(2 * bag_size)
-        _pra_step!(builder, bag, bag_sgn, work, bag_size)
+        product_replacement_step!(builder, bag, bag_sgn, work, bag_size)
     end
 
     stale_rounds = 0
     while stale_rounds < 2
         progress = false
         for _ in 1:16
-            sgn = _pra_step!(builder, bag, bag_sgn, work, bag_size)
-            if !iszero(_builder_sift_perm_and_add!(builder, work, sgn, 1))
+            sgn = product_replacement_step!(builder, bag, bag_sgn, work, bag_size)
+            if !iszero(bsgs_builder_sift_permutation_and_add!(builder, work, sgn, 1))
                 progress = true
             end
         end
         if progress
-            _builder_random_schreier_batch!(builder, batch_budget)
+            bsgs_builder_random_schreier_batch!(builder, batch_budget)
             stale_rounds = 0
         else
             stale_rounds += 1
@@ -1585,10 +1591,10 @@ function _builder_random_warmstart!(
 end
 
 # Verifies `Z_2` character consistency on a complete BSGS by checking all Schreier words.
-function _builder_verify_character!(builder::_BSGSBuilder)::Nothing
+function bsgs_builder_verify_character!(builder::BSGSBuilder)::Nothing
     (!builder.has_character || builder.vanishes) && return nothing
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     smask_arr = builder.schreier_mask
     gmask_arr = builder.gen_supp_mask
     @inbounds for lvl in L:-1:1
@@ -1602,7 +1608,7 @@ function _builder_verify_character!(builder::_BSGSBuilder)::Nothing
                 gen_id = Int(builder.level_head[k])
                 while !iszero(gen_id)
                     if !(is_deeper && iszero(smask & gmask_arr[gen_id]))
-                        _builder_check_schreier_word!(builder, lvl, pt, gen_id)
+                        bsgs_builder_check_schreier_word!(builder, lvl, pt, gen_id)
                         builder.vanishes && return nothing
                     end
                     gen_id = Int(builder.gen_next[gen_id])
@@ -1614,13 +1620,13 @@ function _builder_verify_character!(builder::_BSGSBuilder)::Nothing
 end
 
 # Random Schreier generator closure batch (for known-order Las Vegas path).
-function _builder_random_schreier_batch!(builder::_BSGSBuilder, max_sifts::Int)::Bool
-    L = _builder_num_levels(builder)
+function bsgs_builder_random_schreier_batch!(builder::BSGSBuilder, max_sifts::Int)::Bool
+    L = bsgs_builder_num_levels(builder)
     L <= 1 && return false
     added_any = false
     sifts = 0
     @inbounds while sifts < max_sifts
-        L = _builder_num_levels(builder)
+        L = bsgs_builder_num_levels(builder)
         made_progress = false
         for lvl in (L - 1):-1:1
             orb = builder.orbit_lists[lvl]
@@ -1630,17 +1636,17 @@ function _builder_random_schreier_batch!(builder::_BSGSBuilder, max_sifts::Int):
             for _ in 1:trials
                 sifts >= max_sifts && return added_any
                 sifts += 1
-                v_idx = Int(mod(_builder_rand!(builder), UInt64(ol - 1))) + 2
+                v_idx = Int(mod(bsgs_builder_rand!(builder), UInt64(ol - 1))) + 2
                 pt = Int(orb[v_idx])
 
                 # Pick a random generator from levels `lvl:L`.
                 gen_chosen = 0
-                k0 = lvl + Int(mod(_builder_rand!(builder), UInt64(L - lvl + 1)))
+                k0 = lvl + Int(mod(bsgs_builder_rand!(builder), UInt64(L - lvl + 1)))
                 for offset in 0:(L - lvl)
                     k = lvl + mod(k0 - lvl + offset, L - lvl + 1)
                     head = Int(builder.level_head[k])
                     if !iszero(head)
-                        hops = Int(_builder_rand!(builder) & UInt64(3))
+                        hops = Int(bsgs_builder_rand!(builder) & UInt64(3))
                         cur_g = head
                         for _ in 1:hops
                             nxt = Int(builder.gen_next[cur_g])
@@ -1653,9 +1659,9 @@ function _builder_random_schreier_batch!(builder::_BSGSBuilder, max_sifts::Int):
                 end
                 iszero(gen_chosen) && break
 
-                wlen, w_sgn = _builder_load_schreier_word!(builder, lvl, pt, gen_chosen)
+                wlen, w_sgn = bsgs_builder_load_schreier_word!(builder, lvl, pt, gen_chosen)
                 if wlen > 0
-                    added = _builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
+                    added = bsgs_builder_sift_word_and_add!(builder, wlen, w_sgn, lvl + 1)
                     if !iszero(added)
                         added_any = true
                         made_progress = true
@@ -1672,13 +1678,13 @@ function _builder_random_schreier_batch!(builder::_BSGSBuilder, max_sifts::Int):
 end
 
 # Product Replacement Algorithm (PRA) + random Schreier closure for known-order Las Vegas BSGS.
-function _builder_known_order_closure!(
-    builder::_BSGSBuilder,
+function bsgs_builder_known_order_closure!(
+    builder::BSGSBuilder,
     init_perms::Vector{Vector{Int32}},
     init_signs::Vector{Int8},
     target_order::BigInt,
 )::Nothing
-    cur_order = _builder_order(builder)
+    cur_order = bsgs_builder_order(builder)
     if cur_order > target_order
         throw(
             ArgumentError(
@@ -1700,26 +1706,26 @@ function _builder_known_order_closure!(
 
     # Initialize and warm up the Product Replacement bag.
     bag_size = max(10, 2 * num_init)
-    bag, bag_sgn = _pra_init_bag(builder, init_perms, init_signs, bag_size)
+    bag, bag_sgn = product_replacement_init_bag(builder, init_perms, init_signs, bag_size)
     work = Vector{Int32}(undef, n)
 
     for _ in 1:(4 * bag_size)
-        _pra_step!(builder, bag, bag_sgn, work, bag_size)
+        product_replacement_step!(builder, bag, bag_sgn, work, bag_size)
     end
 
     stale_rounds = 0
     while cur_order < target_order && stale_rounds < 8
-        progress = _builder_random_schreier_batch!(builder, 64)
-        cur_order = _builder_order(builder)
+        progress = bsgs_builder_random_schreier_batch!(builder, 64)
+        cur_order = bsgs_builder_order(builder)
         cur_order >= target_order && break
 
         # Draw PRA elements and sift into the partial BSGS.
         for _ in 1:32
-            sgn = _pra_step!(builder, bag, bag_sgn, work, bag_size)
-            added = _builder_sift_perm_and_add!(builder, work, sgn, 1)
+            sgn = product_replacement_step!(builder, bag, bag_sgn, work, bag_size)
+            added = bsgs_builder_sift_permutation_and_add!(builder, work, sgn, 1)
             if !iszero(added)
                 progress = true
-                cur_order = _builder_order(builder)
+                cur_order = bsgs_builder_order(builder)
                 cur_order >= target_order && break
             end
         end
@@ -1727,8 +1733,8 @@ function _builder_known_order_closure!(
     end
 
     if cur_order < target_order
-        _builder_deterministic_closure!(builder)
-        cur_order = _builder_order(builder)
+        bsgs_builder_deterministic_closure!(builder)
+        cur_order = bsgs_builder_order(builder)
     end
     if cur_order != target_order
         throw(
@@ -1740,8 +1746,8 @@ function _builder_known_order_closure!(
     return nothing
 end
 
-function _builder_freeze(builder::_BSGSBuilder)::PermutationBSGS
-    L = _builder_num_levels(builder)
+function bsgs_builder_freeze(builder::BSGSBuilder)::PermutationBSGS
+    L = bsgs_builder_num_levels(builder)
     orbit_offsets = Vector{Int}(undef, L + 1)
     total_orb = 0
     @inbounds for lvl in 1:L
@@ -1760,7 +1766,7 @@ function _builder_freeze(builder::_BSGSBuilder)::PermutationBSGS
     return PermutationBSGS(
         builder.n,
         builder.base,
-        _builder_order(builder),
+        bsgs_builder_order(builder),
         builder.gen_offsets,
         builder.gen_domain,
         builder.gen_images,
@@ -1780,7 +1786,7 @@ function _builder_freeze(builder::_BSGSBuilder)::PermutationBSGS
     )
 end
 
-function _validate_and_convert_perm(
+function validate_and_convert_permutation(
     p::AbstractVector{<:Integer}, n::Int, seen::Vector{Bool}
 )::Vector{Int32}
     length(p) == n ||
@@ -1800,21 +1806,21 @@ end
 struct NoKnownOrder end
 struct NoSigns end
 
-@inline _validate_known_order(::NoKnownOrder)::Nothing = nothing
-@inline function _validate_known_order(known_order::BigInt)::Nothing
+@inline validate_known_order(::NoKnownOrder)::Nothing = nothing
+@inline function validate_known_order(known_order::BigInt)::Nothing
     known_order < 1 &&
         throw(ArgumentError("bsgs: known_order must be positive, got $known_order"))
     return nothing
 end
 
-@inline _normalize_known_order(::NoKnownOrder)::NoKnownOrder = NoKnownOrder()
-@inline _normalize_known_order(known_order::Integer)::BigInt = BigInt(known_order)
+@inline normalize_known_order(::NoKnownOrder)::NoKnownOrder = NoKnownOrder()
+@inline normalize_known_order(known_order::Integer)::BigInt = BigInt(known_order)
 
-@inline _has_signs(::NoSigns)::Bool = false
-@inline _has_signs(::AbstractVector{<:Integer})::Bool = true
+@inline has_signs(::NoSigns)::Bool = false
+@inline has_signs(::AbstractVector{<:Integer})::Bool = true
 
-@inline _validate_signs_length(::NoSigns, ::Int)::Nothing = nothing
-@inline function _validate_signs_length(
+@inline validate_signs_length(::NoSigns, ::Int)::Nothing = nothing
+@inline function validate_signs_length(
     signs::AbstractVector{<:Integer}, n_gens::Int
 )::Nothing
     length(signs) == n_gens || throw(
@@ -1825,56 +1831,56 @@ end
     return nothing
 end
 
-@inline _extract_generator_sign(::NoSigns, ::Int)::Int8 = Int8(1)
-@inline function _extract_generator_sign(signs::AbstractVector{<:Integer}, idx::Int)::Int8
+@inline extract_generator_sign(::NoSigns, ::Int)::Int8 = Int8(1)
+@inline function extract_generator_sign(signs::AbstractVector{<:Integer}, idx::Int)::Int8
     sv = Int(signs[idx])
     (sv == 1 || sv == -1) ||
         throw(ArgumentError("bsgs: generator signs must be +1 or -1, got $sv"))
     return Int8(sv)
 end
 
-function _finish_bsgs_build(
-    builder::_BSGSBuilder,
+function finish_bsgs_build(
+    builder::BSGSBuilder,
     init_perms::Vector{Vector{Int32}},
     init_signs::Vector{Int8},
     known_order::BigInt,
     has_char::Bool,
 )::PermutationBSGS
-    _builder_known_order_closure!(builder, init_perms, init_signs, known_order)
-    has_char && _builder_verify_character!(builder)
-    return _builder_freeze(builder)
+    bsgs_builder_known_order_closure!(builder, init_perms, init_signs, known_order)
+    has_char && bsgs_builder_verify_character!(builder)
+    return bsgs_builder_freeze(builder)
 end
 
-function _finish_bsgs_build(
-    builder::_BSGSBuilder,
+function finish_bsgs_build(
+    builder::BSGSBuilder,
     init_perms::Vector{Vector{Int32}},
     init_signs::Vector{Int8},
     ::NoKnownOrder,
     ::Bool,
 )::PermutationBSGS
-    _builder_random_warmstart!(builder, init_perms, init_signs)
-    _builder_deterministic_closure!(builder)
-    return _builder_prune_and_freeze(builder)
+    bsgs_builder_random_warmstart!(builder, init_perms, init_signs)
+    bsgs_builder_deterministic_closure!(builder)
+    return bsgs_builder_prune_and_freeze(builder)
 end
 
-function _bsgs_build(
+function bsgs_build(
     n::Int, gens::AbstractVector{<:AbstractVector{<:Integer}}, known_order::KO, signs::S
 )::PermutationBSGS where {KO,S}
     n >= 0 || throw(ArgumentError("bsgs: degree n must be non-negative, got $n"))
-    _validate_known_order(known_order)
-    has_char = _has_signs(signs)
-    _validate_signs_length(signs, length(gens))
+    validate_known_order(known_order)
+    has_char = has_signs(signs)
+    validate_signs_length(signs, length(gens))
 
-    builder = _BSGSBuilder(n, has_char)
+    builder = BSGSBuilder(n, has_char)
     seen = Vector{Bool}(undef, n)
     init_perms = Vector{Vector{Int32}}()
     init_signs = Int8[]
     init_first_moved = Int[]
 
     for idx in eachindex(gens)
-        perm = _validate_and_convert_perm(gens[idx], n, seen)
-        sgn = _extract_generator_sign(signs, idx)
-        fm = _first_moved_point(perm, n)
+        perm = validate_and_convert_permutation(gens[idx], n, seen)
+        sgn = extract_generator_sign(signs, idx)
+        fm = first_moved_point(perm, n)
         if iszero(fm)
             if has_char && sgn == Int8(-1)
                 builder.vanishes = true
@@ -1891,10 +1897,10 @@ function _bsgs_build(
     work = Vector{Int32}(undef, n)
     for idx in perm_order
         copyto!(work, init_perms[idx])
-        _builder_sift_perm_and_add!(builder, work, init_signs[idx], 1)
+        bsgs_builder_sift_permutation_and_add!(builder, work, init_signs[idx], 1)
     end
 
-    return _finish_bsgs_build(builder, init_perms, init_signs, known_order, has_char)
+    return finish_bsgs_build(builder, init_perms, init_signs, known_order, has_char)
 end
 
 """
@@ -1918,7 +1924,7 @@ identity with sign `-1`.
 """
 function bsgs(G::AutomorphismGroup)::PermutationBSGS
     n = length(orbits(G))
-    return _bsgs_build(n, generators(G), group_order(G), NoSigns())
+    return bsgs_build(n, generators(G), group_order(G), NoSigns())
 end
 
 function bsgs(
@@ -1927,7 +1933,7 @@ function bsgs(
     known_order=NoKnownOrder(),
     signs=NoSigns(),
 )::PermutationBSGS
-    return _bsgs_build(Int(n), gens, _normalize_known_order(known_order), signs)
+    return bsgs_build(Int(n), gens, normalize_known_order(known_order), signs)
 end
 
 # --- Core queries ---
@@ -1950,7 +1956,7 @@ function base_points(G::PermutationBSGS)::Vector{Int}
 end
 
 # Point-lazy sift testing membership of `p` in `G` and returning `(in_group, sign)`.
-function _sift_membership_sign(
+function sift_membership_sign(
     p::AbstractVector{<:Integer}, G::PermutationBSGS, start_level::Int=1
 )::Tuple{Bool,Int8}
     n = G.n
@@ -1975,7 +1981,9 @@ function _sift_membership_sign(
         base_pt = Int(G.base[lvl])
         pv = Int(p[base_pt])
         (1 <= pv <= n) || return false, Int8(0)
-        img = _csr_eval_word(goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, pv)
+        img = sparse_perm_eval_word(
+            goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, pv
+        )
         img == base_pt && continue
         off = (lvl - 1) * n
         iszero(sgen[off + img]) && return false, Int8(0)
@@ -2000,14 +2008,16 @@ function _sift_membership_sign(
     @inbounds for v in 1:n
         pv = Int(p[v])
         (1 <= pv <= n) || return false, Int8(0)
-        img = _csr_eval_word(goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, pv)
+        img = sparse_perm_eval_word(
+            goff, gdom, gimg, ioff, idom, iimg, n, word_ids, wlen, pv
+        )
         img == v || return false, Int8(0)
     end
     return true, G.vanishes ? Int8(0) : sgn
 end
 
 function Base.in(p::AbstractVector{<:Integer}, G::PermutationBSGS)::Bool
-    ok, _ = _sift_membership_sign(p, G, 1)
+    ok, _ = sift_membership_sign(p, G, 1)
     return ok
 end
 
@@ -2045,7 +2055,7 @@ function orbit(G::PermutationBSGS, v::Integer)::Vector{Int}
         u = queue[qpos]
         qpos += 1
         for gen_id in 1:num_gens
-            w = _csr_eval(goff, gdom, gimg, n, gen_id, u)
+            w = sparse_perm_eval(goff, gdom, gimg, n, gen_id, u)
             if !visited[w]
                 visited[w] = true
                 push!(queue, w)
@@ -2062,21 +2072,21 @@ function orbits(G::PermutationBSGS)::Vector{Int}
     gdom = G.gen_domain
     gimg = G.gen_images
     @inbounds for idx in eachindex(gdom)
-        a = _find_root(parent, Int(gdom[idx]))
-        b = _find_root(parent, Int(gimg[idx]))
+        a = find_root(parent, Int(gdom[idx]))
+        b = find_root(parent, Int(gimg[idx]))
         if a != b
             parent[max(a, b)] = min(a, b)
         end
     end
     @inbounds for v in 1:n
-        parent[v] = _find_root(parent, v)
+        parent[v] = find_root(parent, v)
     end
     return parent
 end
 
 # --- Base change, stabilizers, and setwise pair stabilizer ---
 
-function _bsgs_trivial(n::Int, has_character::Bool, vanishes::Bool)::PermutationBSGS
+function bsgs_trivial(n::Int, has_character::Bool, vanishes::Bool)::PermutationBSGS
     return PermutationBSGS(
         n,
         Int32[],
@@ -2101,9 +2111,9 @@ function _bsgs_trivial(n::Int, has_character::Bool, vanishes::Bool)::Permutation
 end
 
 # Extracts levels `start_lvl:L` of `G` as a fresh `PermutationBSGS` (exact stabilizer of `base[1:start_lvl-1]`).
-function _bsgs_drop_prefix(G::PermutationBSGS, start_lvl::Int)::PermutationBSGS
+function bsgs_drop_prefix(G::PermutationBSGS, start_lvl::Int)::PermutationBSGS
     L = length(G.base)
-    start_lvl > L && return _bsgs_trivial(G.n, G.has_character, G.vanishes)
+    start_lvl > L && return bsgs_trivial(G.n, G.has_character, G.vanishes)
     start_lvl <= 1 && return G
 
     n = G.n
@@ -2171,7 +2181,7 @@ function _bsgs_drop_prefix(G::PermutationBSGS, start_lvl::Int)::PermutationBSGS
         new_order *= (G.orbit_offsets[lvl + 1] - G.orbit_offsets[lvl])
         for v in 1:n
             sg = G.schreier_gen[old_off + v]
-            if iszero(sg) || sg == _BSGS_ROOT_SENTINEL
+            if iszero(sg) || sg == BSGS_ROOT_SENTINEL
                 new_sgen[new_off + v] = sg
             elseif sg > 0
                 new_sgen[new_off + v] = old_to_new[Int(sg)]
@@ -2208,7 +2218,7 @@ function _bsgs_drop_prefix(G::PermutationBSGS, start_lvl::Int)::PermutationBSGS
 end
 
 # Materializes coset representative `u_v in G^(lvl)` mapping `base[lvl] -> target_pt`, plus sign.
-function _bsgs_coset_rep(
+function bsgs_coset_representative(
     G::PermutationBSGS, lvl::Int, target_pt::Int
 )::Tuple{Vector{Int32},Int8}
     n = G.n
@@ -2222,7 +2232,7 @@ function _bsgs_coset_rep(
     tmp = Vector{Int32}(undef, n)
     cur = target_pt
     @inbounds while cur != base_pt
-        _csr_apply_left_step!(
+        sparse_perm_apply_left_step!(
             perm,
             tmp,
             G.gen_offsets,
@@ -2241,7 +2251,7 @@ end
 
 # Conjugates the entire BSGS `G` by `conj_perm` (an element of `G`):
 # replaces `base[j] -> conj_perm[base[j]]` and every generator `g -> conj_perm^{-1} * g * conj_perm`.
-function _bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::PermutationBSGS
+function bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::PermutationBSGS
     n = G.n
     L = length(G.base)
     inv_c = Vector{Int32}(undef, n)
@@ -2278,7 +2288,7 @@ function _bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::Permutat
             old_y = Int(G.gen_images[k])
             dense[Int(conj_perm[old_x])] = conj_perm[old_y]
         end
-        _csr_append_dense_perm!(
+        sparse_perm_append_dense!(
             new_gen_offsets,
             new_gen_domain,
             new_gen_images,
@@ -2334,8 +2344,8 @@ function _bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::Permutat
     )
 end
 
-# Converts a frozen `PermutationBSGS` back into a mutable `_BSGSBuilder` for base-change edits.
-function _bsgs_to_builder(G::PermutationBSGS)::_BSGSBuilder
+# Converts a frozen `PermutationBSGS` back into a mutable `BSGSBuilder` for base-change edits.
+function bsgs_to_builder(G::PermutationBSGS)::BSGSBuilder
     n = G.n
     L = length(G.base)
     num_gens = length(G.gen_offsets) - 1
@@ -2387,7 +2397,7 @@ function _bsgs_to_builder(G::PermutationBSGS)::_BSGSBuilder
         sift_p[v] = v32
         sift_i[v] = v32
     end
-    return _BSGSBuilder(
+    return BSGSBuilder(
         n,
         copy(G.base),
         copy(G.gen_offsets),
@@ -2425,9 +2435,9 @@ end
 
 # Sims adjacent base-point transposition: swaps `builder.base[i]` and `builder.base[i + 1]`
 # using the exact known-order orbit size target `|Δ'_i| * |Δ'_{i+1}| = |Δ_i| * |Δ_{i+1}|`.
-function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
+function bsgs_builder_swap_adjacent!(builder::BSGSBuilder, i::Int)::Nothing
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     b1 = Int(@inbounds builder.base[i])
     b2 = Int(@inbounds builder.base[i + 1])
 
@@ -2467,15 +2477,15 @@ function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
     # Swap base points and compute the exact new level-`i` orbit Δ'_i = orbit(G^(i), b2).
     @inbounds builder.base[i] = Int32(b2)
     @inbounds builder.base[i + 1] = Int32(b1)
-    max_d1 = _builder_rebuild_schreier_level!(builder, i)
-    _builder_enforce_shallow_tree!(builder, i, max_d1)
+    max_d1 = bsgs_builder_rebuild_schreier_level!(builder, i)
+    bsgs_builder_enforce_shallow_tree!(builder, i, max_d1)
     new_size1 = length(builder.orbit_lists[i])
 
     # Orbit-Stabilizer exact target for the new level `i + 1` orbit Δ'_{i+1} = orbit(G^(i)_{b2}, b1).
     target_size2 = div(old_size1 * old_size2, new_size1)
 
     # Start level `i + 1` with generators from levels `(i + 2):L` (which fix both b1 and b2).
-    max_d2 = _builder_rebuild_schreier_level!(builder, i + 1)
+    max_d2 = bsgs_builder_rebuild_schreier_level!(builder, i + 1)
     cur_size2 = length(builder.orbit_lists[i + 1])
 
     if cur_size2 < target_size2
@@ -2500,7 +2510,7 @@ function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
             cur = x
             while cur != b1
                 step = -Int(old_sgen1[cur])
-                y = _csr_eval_signed(goff, gdom, gimg, ioff, idom, iimg, n, step, y)
+                y = sparse_perm_eval_signed(goff, gdom, gimg, ioff, idom, iimg, n, step, y)
                 cur = Int(old_sprev1[cur])
             end
 
@@ -2514,7 +2524,7 @@ function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
             # Apply `u_x` on the left (walk up old level `i` from `x` to `b1`).
             cur = x
             while cur != b1
-                _csr_apply_left_step!(
+                sparse_perm_apply_left_step!(
                     cand_perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(old_sgen1[cur])
                 )
                 cur = Int(old_sprev1[cur])
@@ -2522,37 +2532,37 @@ function _builder_swap_adjacent!(builder::_BSGSBuilder, i::Int)::Nothing
             # Apply `w_y` on the left (walk up old level `i + 1` from `y` to `b2`).
             cur = y
             while cur != b2
-                _csr_apply_left_step!(
+                sparse_perm_apply_left_step!(
                     cand_perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(old_sgen2[cur])
                 )
                 cur = Int(old_sprev2[cur])
             end
 
             h_sgn = has_char ? Int8(old_ssign2[y] * old_ssign1[x]) : Int8(1)
-            _builder_insert_gen_at_level!(builder, i + 1, cand_perm, h_sgn)
-            max_d2 = _builder_rebuild_schreier_level!(builder, i + 1)
+            bsgs_builder_insert_generator_at_level!(builder, i + 1, cand_perm, h_sgn)
+            max_d2 = bsgs_builder_rebuild_schreier_level!(builder, i + 1)
             cur_size2 = length(builder.orbit_lists[i + 1])
         end
     end
-    _builder_enforce_shallow_tree!(builder, i + 1, max_d2)
-    _builder_prune_level_gens!(builder, i)
-    _builder_prune_level_gens!(builder, i + 1)
+    bsgs_builder_enforce_shallow_tree!(builder, i + 1, max_d2)
+    bsgs_builder_prune_level_generators!(builder, i)
+    bsgs_builder_prune_level_generators!(builder, i + 1)
     return nothing
 end
 
-# Removes redundant base levels of orbit size 1 from a `_BSGSBuilder` and freezes it.
-function _builder_prune_and_freeze(builder::_BSGSBuilder)::PermutationBSGS
+# Removes redundant base levels of orbit size 1 from a `BSGSBuilder` and freezes it.
+function bsgs_builder_prune_and_freeze(builder::BSGSBuilder)::PermutationBSGS
     n = builder.n
-    L = _builder_num_levels(builder)
+    L = bsgs_builder_num_levels(builder)
     keep_levels = Int[]
     for lvl in 1:L
         if length(builder.orbit_lists[lvl]) > 1
             push!(keep_levels, lvl)
         end
     end
-    isempty(keep_levels) && return _bsgs_trivial(n, builder.has_character, builder.vanishes)
+    isempty(keep_levels) && return bsgs_trivial(n, builder.has_character, builder.vanishes)
     if length(keep_levels) == L
-        return _builder_freeze(builder)
+        return bsgs_builder_freeze(builder)
     end
 
     # Note: any generator at a dropped level must be trivial (fixes its own base point and all
@@ -2649,7 +2659,7 @@ end
 
 # Rebases `G` so that `v` becomes `base[1]` (assuming `v` is moved by `G`).
 # Uses conjugation when `v` is in an existing basic orbit, followed by Sims adjacent swaps.
-function _bsgs_rebase_single_first(G::PermutationBSGS, v::Int)::PermutationBSGS
+function bsgs_rebase_single_first(G::PermutationBSGS, v::Int)::PermutationBSGS
     n = G.n
     L = length(G.base)
     L == 0 && return G
@@ -2657,8 +2667,8 @@ function _bsgs_rebase_single_first(G::PermutationBSGS, v::Int)::PermutationBSGS
 
     # Fast path 1: `v` is in the level-1 orbit -> one O(L*n) conjugation puts `v` at `base[1]`!
     if !iszero(@inbounds G.schreier_gen[v])
-        conj_perm, _ = _bsgs_coset_rep(G, 1, v)
-        return _bsgs_conjugate(G, conj_perm)
+        conj_perm, _ = bsgs_coset_representative(G, 1, v)
+        return bsgs_conjugate(G, conj_perm)
     end
 
     # Check if `v` is already in `base[2:L]`, or in some deeper basic orbit `Δ_j`.
@@ -2673,28 +2683,28 @@ function _bsgs_rebase_single_first(G::PermutationBSGS, v::Int)::PermutationBSGS
     if iszero(hit_lvl)
         @inbounds for lvl in 2:L
             if !iszero(G.schreier_gen[(lvl - 1) * n + v])
-                conj_perm, _ = _bsgs_coset_rep(G, lvl, v)
-                work_G = _bsgs_conjugate(G, conj_perm)
+                conj_perm, _ = bsgs_coset_representative(G, lvl, v)
+                work_G = bsgs_conjugate(G, conj_perm)
                 hit_lvl = lvl
                 break
             end
         end
     end
 
-    builder = _bsgs_to_builder(work_G)
+    builder = bsgs_to_builder(work_G)
     if iszero(hit_lvl)
         # `v` is moved by `G` (checked by caller) but not in any basic orbit; append as
         # redundant base point at `L + 1` and bubble it left to position 1.
-        hit_lvl = _builder_add_level!(builder, v)
+        hit_lvl = bsgs_builder_add_level!(builder, v)
     end
     for pos in (hit_lvl - 1):-1:1
-        _builder_swap_adjacent!(builder, pos)
+        bsgs_builder_swap_adjacent!(builder, pos)
     end
-    return _builder_prune_and_freeze(builder)
+    return bsgs_builder_prune_and_freeze(builder)
 end
 
 # Draws an exact uniform random element of `G` and its `Z_2` sign into `perm` using SplitMix64.
-function _bsgs_sample_i32!(
+function bsgs_sample_int32!(
     perm::Vector{Int32}, tmp::Vector{Int32}, G::PermutationBSGS, rng_state::UInt64
 )::Tuple{UInt64,Int8}
     n = G.n
@@ -2719,7 +2729,7 @@ function _bsgs_sample_i32!(
         lo = G.orbit_offsets[lvl]
         hi = G.orbit_offsets[lvl + 1] - 1
         ol = hi - lo + 1
-        state, r = _bsgs_next_u64(state)
+        state, r = bsgs_next_u64(state)
         pt = Int(G.orbit_pts[lo + Int(mod(r, UInt64(ol)))])
         base_pt = Int(G.base[lvl])
         pt == base_pt && continue
@@ -2727,7 +2737,7 @@ function _bsgs_sample_i32!(
         has_char && (sgn = Int8(sgn * ssign[off + pt]))
         cur = pt
         while cur != base_pt
-            _csr_apply_left_step!(
+            sparse_perm_apply_left_step!(
                 perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(sgen[off + cur])
             )
             cur = Int(sprev[off + cur])
@@ -2738,21 +2748,21 @@ end
 
 # Known-order Las Vegas base change placing `prefix` at the front of the base (for long prefixes
 # or canonical increasing base `1:n`), drawing exact uniform random elements directly from `G`.
-function _bsgs_rebase_las_vegas(
+function bsgs_rebase_las_vegas(
     G::PermutationBSGS, prefix::AbstractVector{<:Integer}
 )::PermutationBSGS
     n = G.n
     L = length(G.base)
     L == 0 && return G
 
-    builder = _BSGSBuilder(n, G.has_character)
+    builder = BSGSBuilder(n, G.has_character)
     builder.vanishes = G.vanishes
     in_prefix = falses(n)
     for p in prefix
         pi = Int(p)
         if 1 <= pi <= n && !in_prefix[pi]
             in_prefix[pi] = true
-            _builder_add_level!(builder, pi)
+            bsgs_builder_add_level!(builder, pi)
         end
     end
 
@@ -2770,42 +2780,42 @@ function _bsgs_rebase_las_vegas(
             perm[Int(G.gen_domain[k])] = G.gen_images[k]
         end
         sgn = G.has_character ? G.gen_sign[gen_id] : Int8(1)
-        _builder_sift_perm_and_add!(builder, perm, sgn, 1)
+        bsgs_builder_sift_permutation_and_add!(builder, perm, sgn, 1)
     end
 
     target_order = G.order
-    cur_order = _builder_order(builder)
+    cur_order = bsgs_builder_order(builder)
     rng_state = UInt64(0x6a09e667f3bcc909) ⊻ (UInt64(n) << 13) ⊻ UInt64(L)
     stale_rounds = 0
     while cur_order < target_order && stale_rounds < 8
-        progress = _builder_random_schreier_batch!(builder, 64)
-        cur_order = _builder_order(builder)
+        progress = bsgs_builder_random_schreier_batch!(builder, 64)
+        cur_order = bsgs_builder_order(builder)
         cur_order >= target_order && break
         for _ in 1:48
-            rng_state, sgn = _bsgs_sample_i32!(perm, tmp, G, rng_state)
-            added = _builder_sift_perm_and_add!(builder, perm, sgn, 1)
+            rng_state, sgn = bsgs_sample_int32!(perm, tmp, G, rng_state)
+            added = bsgs_builder_sift_permutation_and_add!(builder, perm, sgn, 1)
             if !iszero(added)
                 progress = true
-                cur_order = _builder_order(builder)
+                cur_order = bsgs_builder_order(builder)
                 cur_order >= target_order && break
             end
         end
         stale_rounds = progress ? 0 : stale_rounds + 1
     end
     if cur_order < target_order
-        _builder_deterministic_closure!(builder)
+        bsgs_builder_deterministic_closure!(builder)
     end
-    return _builder_prune_and_freeze(builder)
+    return bsgs_builder_prune_and_freeze(builder)
 end
 
-@inline function _point_is_moved(G::PermutationBSGS, v::Int)::Bool
+@inline function point_is_moved(G::PermutationBSGS, v::Int)::Bool
     num_gens = length(G.gen_offsets) - 1
     goff = G.gen_offsets
     gdom = G.gen_domain
     gimg = G.gen_images
     n = G.n
     @inbounds for gen_id in 1:num_gens
-        _csr_eval(goff, gdom, gimg, n, gen_id, v) != v && return true
+        sparse_perm_eval(goff, gdom, gimg, n, gen_id, v) != v && return true
     end
     return false
 end
@@ -2823,11 +2833,11 @@ function stabilizer(G::PermutationBSGS, v::Integer)::PermutationBSGS
     (1 <= v_int <= n) || throw(BoundsError(1:n, v_int))
     isempty(G.base) && return G
     if Int(@inbounds G.base[1]) == v_int
-        return _bsgs_drop_prefix(G, 2)
+        return bsgs_drop_prefix(G, 2)
     end
-    _point_is_moved(G, v_int) || return G
-    rebased = _bsgs_rebase_single_first(G, v_int)
-    return _bsgs_drop_prefix(rebased, 2)
+    point_is_moved(G, v_int) || return G
+    rebased = bsgs_rebase_single_first(G, v_int)
+    return bsgs_drop_prefix(rebased, 2)
 end
 
 function stabilizer(G::PermutationBSGS, pts::AbstractVector{<:Integer})::PermutationBSGS
@@ -2852,19 +2862,19 @@ function stabilizer(G::PermutationBSGS, pts::AbstractVector{<:Integer})::Permuta
         end
         return cur
     end
-    rebased = _bsgs_rebase_las_vegas(G, dedup)
+    rebased = bsgs_rebase_las_vegas(G, dedup)
     # Drop all leading base points that belong to `dedup`.
     drop_until = 1
     while drop_until <= length(rebased.base) &&
           seen[Int(@inbounds rebased.base[drop_until])]
         drop_until += 1
     end
-    return _bsgs_drop_prefix(rebased, drop_until)
+    return bsgs_drop_prefix(rebased, drop_until)
 end
 
 # Prepends a single order-2 top level with base point `u`, orbit `[u, v]`, and swapping
 # generator `swap_perm` (with sign `swap_sgn`) directly above `sub_G` (which fixes `u` and `v`).
-function _bsgs_prepend_pair_swap(
+function bsgs_prepend_pair_swap(
     sub_G::PermutationBSGS, u::Int, v::Int, swap_perm::Vector{Int32}, swap_sgn::Int8
 )::PermutationBSGS
     n = sub_G.n
@@ -2885,7 +2895,7 @@ function _bsgs_prepend_pair_swap(
     new_inv_offsets = copy(sub_G.inv_offsets)
     new_inv_domain = copy(sub_G.inv_domain)
     new_inv_images = copy(sub_G.inv_images)
-    _csr_append_dense_perm!(
+    sparse_perm_append_dense!(
         new_gen_offsets,
         new_gen_domain,
         new_gen_images,
@@ -2912,7 +2922,7 @@ function _bsgs_prepend_pair_swap(
     new_sprev = zeros(Int32, new_L * n)
     new_ssign = has_char ? zeros(Int8, new_L * n) : Int8[]
     @inbounds begin
-        new_sgen[u] = _BSGS_ROOT_SENTINEL
+        new_sgen[u] = BSGS_ROOT_SENTINEL
         new_sprev[u] = Int32(u)
         new_sgen[v] = Int32(swap_id)
         new_sprev[v] = Int32(u)
@@ -2981,12 +2991,12 @@ function setwise_pair_stabilizer(
     u_int == v_int && return stabilizer(G, u_int)
     isempty(G.base) && return G
 
-    if !_point_is_moved(G, u_int)
+    if !point_is_moved(G, u_int)
         return stabilizer(G, v_int)
     end
 
-    G_u_first = _bsgs_rebase_single_first(G, u_int)
-    G_u = _bsgs_drop_prefix(G_u_first, 2)
+    G_u_first = bsgs_rebase_single_first(G, u_int)
+    G_u = bsgs_drop_prefix(G_u_first, 2)
 
     # O(1) orbit lookup: can any element of `G` map `u -> v`?
     if iszero(@inbounds G_u_first.schreier_gen[v_int])
@@ -2994,7 +3004,7 @@ function setwise_pair_stabilizer(
     end
 
     # `c in G` satisfies `c(u) = v`. We seek `h in G_u` with `h(v) = c^{-1}(u)`.
-    c_perm, c_sgn = _bsgs_coset_rep(G_u_first, 1, v_int)
+    c_perm, c_sgn = bsgs_coset_representative(G_u_first, 1, v_int)
     y = 0
     @inbounds for x in 1:n
         if Int(c_perm[x]) == u_int
@@ -3005,30 +3015,30 @@ function setwise_pair_stabilizer(
 
     if y == v_int
         G_uv = stabilizer(G_u, v_int)
-        return _bsgs_prepend_pair_swap(G_uv, u_int, v_int, c_perm, c_sgn)
+        return bsgs_prepend_pair_swap(G_uv, u_int, v_int, c_perm, c_sgn)
     end
 
-    _point_is_moved(G_u, v_int) || return G_u
-    G_u_rebased = _bsgs_rebase_single_first(G_u, v_int)
-    G_uv = _bsgs_drop_prefix(G_u_rebased, 2)
+    point_is_moved(G_u, v_int) || return G_u
+    G_u_rebased = bsgs_rebase_single_first(G_u, v_int)
+    G_uv = bsgs_drop_prefix(G_u_rebased, 2)
 
     # O(1) orbit lookup in `G_u`: can any element of `G_u` map `v -> y`?
     if iszero(@inbounds G_u_rebased.schreier_gen[y])
         return G_uv
     end
 
-    h_perm, h_sgn = _bsgs_coset_rep(G_u_rebased, 1, y)
+    h_perm, h_sgn = bsgs_coset_representative(G_u_rebased, 1, y)
     swap_perm = Vector{Int32}(undef, n)
     @inbounds for x in 1:n
         swap_perm[x] = c_perm[Int(h_perm[x])]
     end
     swap_sgn = G.has_character ? Int8(h_sgn * c_sgn) : Int8(1)
-    return _bsgs_prepend_pair_swap(G_uv, u_int, v_int, swap_perm, swap_sgn)
+    return bsgs_prepend_pair_swap(G_uv, u_int, v_int, swap_perm, swap_sgn)
 end
 
 # Checks whether `G` has strictly increasing base points where every point before `base[lvl]`
 # is fixed by every generator at levels `lvl:L`.
-function _is_canonical_increasing_base(G::PermutationBSGS)::Bool
+function is_canonical_increasing_base(G::PermutationBSGS)::Bool
     L = length(G.base)
     L == 0 && return true
     @inbounds for lvl in 2:L
@@ -3052,9 +3062,9 @@ end
 
 # Returns an equivalent `PermutationBSGS` whose base is strictly increasing and minimal at each
 # level (so level `lvl` is `G_{1, ..., base[lvl]-1}`). Used by `double_coset_canonicalize`.
-function _bsgs_rebase_increasing(G::PermutationBSGS)::PermutationBSGS
-    _is_canonical_increasing_base(G) && return G
-    return _bsgs_rebase_las_vegas(G, 1:(G.n))
+function bsgs_rebase_increasing(G::PermutationBSGS)::PermutationBSGS
+    is_canonical_increasing_base(G) && return G
+    return bsgs_rebase_las_vegas(G, 1:(G.n))
 end
 
 # --- Exact uniform random sampling along the stabilizer chain ---
@@ -3062,7 +3072,7 @@ end
 # Replaces `out` with `u_1^{-1} * ... * u_L^{-1} = (u_L * ... * u_1)^{-1}`, where each
 # coset representative `u_lvl` is sampled uniformly and independently along the stabilizer chain.
 # Since inversion is a bijection on `G`, `out` is uniformly distributed on `G` with 0 B allocations.
-function _bsgs_rand_perm!(
+function bsgs_random_permutation!(
     out::Vector{Int}, G::PermutationBSGS, pick_fn::F
 )::Vector{Int} where {F}
     n = G.n
@@ -3099,9 +3109,9 @@ function _bsgs_rand_perm!(
         while cur != base_pt
             step = Int(sgen[off + cur])
             if step > 0
-                _csr_apply_right!(out, ioff, idom, iimg, n, step)
+                sparse_perm_apply_right!(out, ioff, idom, iimg, n, step)
             else
-                _csr_apply_right!(out, goff, gdom, gimg, n, -step)
+                sparse_perm_apply_right!(out, goff, gdom, gimg, n, -step)
             end
             cur = Int(sprev[off + cur])
         end
@@ -3111,12 +3121,12 @@ end
 
 function Base.rand(G::PermutationBSGS)::Vector{Int}
     out = Vector{Int}(undef, G.n)
-    return _bsgs_rand_perm!(out, G, k -> Base.rand(1:k))
+    return bsgs_random_permutation!(out, G, k -> Base.rand(1:k))
 end
 
 # --- Differentiable Reynolds orbit-averaging projection ---
 
-function _project_vector_by_orbits(orb::Vector{Int}, x::AbstractVector)
+function project_vector_by_orbits(orb::Vector{Int}, x::AbstractVector)
     n = length(orb)
     length(x) == n || throw(
         DimensionMismatch(
@@ -3142,7 +3152,7 @@ function _project_vector_by_orbits(orb::Vector{Int}, x::AbstractVector)
     return out
 end
 
-function _project_matrix_by_gens(
+function project_matrix_by_generators(
     n::Int, gens::AbstractVector{<:AbstractVector{<:Integer}}, M::AbstractMatrix
 )
     (size(M, 1) == n && size(M, 2) == n) || throw(
@@ -3196,7 +3206,7 @@ function _project_matrix_by_gens(
     return out
 end
 
-function _bsgs_dense_generators(G::PermutationBSGS)::Vector{Vector{Int}}
+function bsgs_dense_generators(G::PermutationBSGS)::Vector{Vector{Int}}
     n = G.n
     num_gens = length(G.gen_offsets) - 1
     gens = Vector{Vector{Int}}(undef, num_gens)
@@ -3226,17 +3236,17 @@ Preserves generic element types (including `Float64`, `ComplexF64`, and forward-
 numbers).
 """
 function project_invariant(G::AutomorphismGroup, x::AbstractVector)
-    return _project_vector_by_orbits(orbits(G), x)
+    return project_vector_by_orbits(orbits(G), x)
 end
 
 function project_invariant(G::PermutationBSGS, x::AbstractVector)
-    return _project_vector_by_orbits(orbits(G), x)
+    return project_vector_by_orbits(orbits(G), x)
 end
 
 function project_invariant(G::AutomorphismGroup, M::AbstractMatrix)
-    return _project_matrix_by_gens(length(orbits(G)), generators(G), M)
+    return project_matrix_by_generators(length(orbits(G)), generators(G), M)
 end
 
 function project_invariant(G::PermutationBSGS, M::AbstractMatrix)
-    return _project_matrix_by_gens(G.n, _bsgs_dense_generators(G), M)
+    return project_matrix_by_generators(G.n, bsgs_dense_generators(G), M)
 end

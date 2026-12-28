@@ -6,7 +6,7 @@ Apply an exact induced coordinate action.
 `action[output_index]` is the source coordinate copied into `output_index`. The action itself is
 pure combinatorial data: callers own the meaning and ordering of the coordinates.
 """
-@inline function _write_coordinate_action!(
+@inline function write_coordinate_action!(
     destination::D, source::S, action::Vector{Int}
 )::Nothing where {T,D<:AbstractVector{T},S<:AbstractArray{T}}
     length(destination) == length(action) ||
@@ -23,13 +23,13 @@ end
 Compile the induced action for `num_blocks` repeated vertex-coordinate blocks.
 
 Each block is stored vertex-fast, i.e. `[v₁, …, vₙ]` followed by the next block. The returned
-vector follows the output-to-source convention used by `_write_coordinate_action!`.
+vector follows the output-to-source convention used by `write_coordinate_action!`.
 """
-function _vertex_block_coordinate_action(mapping::Vector{Int}, num_blocks::Int)::Vector{Int}
+function vertex_block_coordinate_action(mapping::Vector{Int}, num_blocks::Int)::Vector{Int}
     num_blocks >= 0 || throw(ArgumentError("num_blocks must be non-negative."))
     num_vertices = length(mapping)
     inverse_mapping = Vector{Int}(undef, num_vertices)
-    _write_inverse_permutation!(inverse_mapping, mapping, 1)
+    write_inverse_permutation!(inverse_mapping, mapping, 1)
 
     action = Vector{Int}(undef, num_vertices * num_blocks)
     @inbounds for block in 0:(num_blocks - 1)
