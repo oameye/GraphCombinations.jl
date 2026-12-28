@@ -256,15 +256,6 @@ function AutomorphismScratch()
     )
 end
 
-@inline function _aut_find_root(parent::Vector{Int}, v::Int)::Int
-    @inbounds while parent[v] != v
-        p = parent[v]
-        parent[v] = parent[p]
-        v = p
-    end
-    return v
-end
-
 function _aut_reset!(aut::AutomorphismScratch, n::Int)::Nothing
     empty!(aut.factors)
     resize!(aut.orbits, n)
@@ -299,62 +290,11 @@ end
     return _splitmix64(h)
 end
 
-# Zero-allocation in-place paired introsort on `dom[lo:hi]` ascending (carrying `img[lo:hi]`).
-function _sort_sparse_pairs!(
+# Zero-allocation in-place sort on `dom[lo:hi]` ascending (carrying `img[lo:hi]`).
+@inline function _sort_sparse_pairs!(
     dom::Vector{Int32}, img::Vector{Int32}, lo::Int, hi::Int
 )::Nothing
-    @inbounds while hi - lo > 16
-        mid = lo + ((hi - lo) >> 1)
-        if dom[mid] < dom[lo]
-            dom[lo], dom[mid] = dom[mid], dom[lo]
-            img[lo], img[mid] = img[mid], img[lo]
-        end
-        if dom[hi] < dom[lo]
-            dom[lo], dom[hi] = dom[hi], dom[lo]
-            img[lo], img[hi] = img[hi], img[lo]
-        end
-        if dom[hi] < dom[mid]
-            dom[mid], dom[hi] = dom[hi], dom[mid]
-            img[mid], img[hi] = img[hi], img[mid]
-        end
-        pivot = dom[mid]
-        i = lo
-        j = hi
-        while i <= j
-            while dom[i] < pivot
-                i += 1
-            end
-            while dom[j] > pivot
-                j -= 1
-            end
-            if i <= j
-                dom[i], dom[j] = dom[j], dom[i]
-                img[i], img[j] = img[j], img[i]
-                i += 1
-                j -= 1
-            end
-        end
-        if j - lo < hi - i
-            lo < j && _sort_sparse_pairs!(dom, img, lo, j)
-            lo = i
-        else
-            i < hi && _sort_sparse_pairs!(dom, img, i, hi)
-            hi = j
-        end
-    end
-    @inbounds for i in (lo + 1):hi
-        d = dom[i]
-        v = img[i]
-        j = i - 1
-        while j >= lo && dom[j] > d
-            dom[j + 1] = dom[j]
-            img[j + 1] = img[j]
-            j -= 1
-        end
-        dom[j + 1] = d
-        img[j + 1] = v
-    end
-    return nothing
+    return heapsort_range!(_PairedSlice(dom, img), lo, hi, _first_less)
 end
 
 function _aut_rehash!(aut::AutomorphismScratch)::Nothing
@@ -478,8 +418,8 @@ function _aut_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     @inbounds for k in eachindex(dom)
         u = Int(dom[k])
         v = Int(img[k])
-        a = _aut_find_root(orbs, u)
-        b = _aut_find_root(orbs, v)
+        a = _find_root(orbs, u)
+        b = _find_root(orbs, v)
         if a < b
             orbs[b] = a
         elseif b < a
@@ -908,105 +848,9 @@ function _cyclic_sparse_order!(
     return 0
 end
 
-function _ss_apply_inv_coset!(
-    h::Vector{Int32},
-    base::Vector{Int},
-    schreier_gen::Vector{Vector{Int}},
-    schreier_prev::Vector{Vector{Int}},
-    inv_perms::Vector{Vector{Int32}},
-    k_active::Int,
-    level::Int,
-    x::Int,
-)::Nothing
-    b = @inbounds base[level]
-    sgen = @inbounds schreier_gen[level]
-    sprev = @inbounds schreier_prev[level]
-    cur = x
-    @inbounds while cur != b
-        gid = sgen[cur]
-        inv_g = inv_perms[gid]
-        for v in 1:k_active
-            h[v] = inv_g[Int(h[v])]
-        end
-        cur = sprev[cur]
-    end
-    return nothing
-end
-
-function _ss_build_coset_rep!(
-    out::Vector{Int32},
-    step_buf::Vector{Int},
-    base::Vector{Int},
-    schreier_gen::Vector{Vector{Int}},
-    schreier_prev::Vector{Vector{Int}},
-    perms::Vector{Vector{Int32}},
-    k_active::Int,
-    level::Int,
-    x::Int,
-)::Nothing
-    b = @inbounds base[level]
-    sgen = @inbounds schreier_gen[level]
-    sprev = @inbounds schreier_prev[level]
-    empty!(step_buf)
-    cur = x
-    @inbounds while cur != b
-        push!(step_buf, sgen[cur])
-        cur = sprev[cur]
-    end
-    @inbounds for v in 1:k_active
-        out[v] = Int32(v)
-    end
-    @inbounds for idx in length(step_buf):-1:1
-        g = perms[step_buf[idx]]
-        for v in 1:k_active
-            out[v] = g[Int(out[v])]
-        end
-    end
-    return nothing
-end
-
-function _ss_sift!(
-    h::Vector{Int32},
-    base::Vector{Int},
-    level_gens::Vector{Vector{Int}},
-    schreier_gen::Vector{Vector{Int}},
-    schreier_prev::Vector{Vector{Int}},
-    orbit_pts::Vector{Vector{Int}},
-    inv_perms::Vector{Vector{Int32}},
-    k_active::Int,
-    start_level::Int,
-)::Int
-    @inbounds for i in start_level:length(base)
-        b = base[i]
-        x = Int(h[b])
-        iszero(schreier_gen[i][x]) && return i
-        x != b && _ss_apply_inv_coset!(
-            h, base, schreier_gen, schreier_prev, inv_perms, k_active, i, x
-        )
-    end
-    pt = 0
-    @inbounds for v in 1:k_active
-        if Int(h[v]) != v
-            pt = v
-            break
-        end
-    end
-    iszero(pt) && return 0
-    push!(base, pt)
-    push!(level_gens, Int[])
-    sg = zeros(Int, k_active)
-    sp = zeros(Int, k_active)
-    @inbounds sg[pt] = -1
-    @inbounds sp[pt] = pt
-    push!(schreier_gen, sg)
-    push!(schreier_prev, sp)
-    push!(orbit_pts, Int[pt])
-    return length(base)
-end
-
-# Exact deterministic Schreier-Sims using Schreier trees on the active moved points of a
-# CSR generator list. Populates `factors` (when overflowed) and returns the `Int` order (0 on
-# overflow).
+# Exact Schreier-Sims group order on the active moved points of a CSR generator list,
+# delegating to `bsgs` in `permutation_bsgs.jl`. Populates `factors` (when overflowed) and
+# returns the `Int` order (0 on overflow).
 function _sparse_schreier_sims_order!(
     factors::Vector{Int},
     m::Int,
@@ -1029,179 +873,22 @@ function _sparse_schreier_sims_order!(
     end
     k_active == 0 && return 1
 
-    base = Int[]
-    perms = Vector{Vector{Int32}}()
-    inv_perms = Vector{Vector{Int32}}()
-    level_gens = Vector{Vector{Int}}()
-    schreier_gen = Vector{Vector{Int}}()
-    schreier_prev = Vector{Vector{Int}}()
-    orbit_pts = Vector{Vector{Int}}()
-    step_buf = Int[]
-
-    pending = Tuple{Int,Vector{Int32}}[]
+    dense_gens = Vector{Vector{Int}}(undef, ng)
     @inbounds for k in 1:ng
-        p = Vector{Int32}(undef, k_active)
-        for v in 1:k_active
-            p[v] = Int32(v)
-        end
+        p = collect(1:k_active)
         for j in gen_offsets[k]:(gen_offsets[k + 1] - 1)
             u = Int(v_to_active[Int(gen_domain[j])])
-            w = v_to_active[Int(gen_images[j])]
+            w = Int(v_to_active[Int(gen_images[j])])
             p[u] = w
         end
-        lvl = _ss_sift!(
-            p,
-            base,
-            level_gens,
-            schreier_gen,
-            schreier_prev,
-            orbit_pts,
-            inv_perms,
-            k_active,
-            1,
-        )
-        lvl > 0 && push!(pending, (lvl, p))
+        dense_gens[k] = p
     end
 
-    sift_buf = Vector{Int32}(undef, k_active)
-    bfs_queue = Int[]
-
-    @inbounds while !isempty(pending)
-        lvl, g_cand = pop!(pending)
-        lvl2 = _ss_sift!(
-            g_cand,
-            base,
-            level_gens,
-            schreier_gen,
-            schreier_prev,
-            orbit_pts,
-            inv_perms,
-            k_active,
-            lvl,
-        )
-        iszero(lvl2) && continue
-        inv_g = Vector{Int32}(undef, k_active)
-        for v in 1:k_active
-            inv_g[Int(g_cand[v])] = Int32(v)
-        end
-        push!(perms, g_cand)
-        push!(inv_perms, inv_g)
-        new_gid = length(perms)
-
-        for j in 1:lvl2
-            lg = level_gens[j]
-            push!(lg, new_gid)
-            sg = schreier_gen[j]
-            sp = schreier_prev[j]
-            opts = orbit_pts[j]
-            old_len = length(opts)
-            empty!(bfs_queue)
-            for idx in 1:old_len
-                x = opts[idx]
-                y = Int(g_cand[x])
-                if iszero(sg[y])
-                    sg[y] = new_gid
-                    sp[y] = x
-                    push!(opts, y)
-                    push!(bfs_queue, y)
-                else
-                    _ss_build_coset_rep!(
-                        sift_buf,
-                        step_buf,
-                        base,
-                        schreier_gen,
-                        schreier_prev,
-                        perms,
-                        k_active,
-                        j,
-                        x,
-                    )
-                    for v in 1:k_active
-                        sift_buf[v] = g_cand[Int(sift_buf[v])]
-                    end
-                    _ss_apply_inv_coset!(
-                        sift_buf,
-                        base,
-                        schreier_gen,
-                        schreier_prev,
-                        inv_perms,
-                        k_active,
-                        j,
-                        y,
-                    )
-                    sl = _ss_sift!(
-                        sift_buf,
-                        base,
-                        level_gens,
-                        schreier_gen,
-                        schreier_prev,
-                        orbit_pts,
-                        inv_perms,
-                        k_active,
-                        j + 1,
-                    )
-                    sl > 0 && push!(pending, (sl, copy(sift_buf)))
-                end
-            end
-            qhead = 1
-            while qhead <= length(bfs_queue)
-                x = bfs_queue[qhead]
-                qhead += 1
-                for s_id in lg
-                    s_perm = perms[s_id]
-                    y = Int(s_perm[x])
-                    if iszero(sg[y])
-                        sg[y] = s_id
-                        sp[y] = x
-                        push!(opts, y)
-                        push!(bfs_queue, y)
-                    else
-                        _ss_build_coset_rep!(
-                            sift_buf,
-                            step_buf,
-                            base,
-                            schreier_gen,
-                            schreier_prev,
-                            perms,
-                            k_active,
-                            j,
-                            x,
-                        )
-                        for v in 1:k_active
-                            sift_buf[v] = s_perm[Int(sift_buf[v])]
-                        end
-                        _ss_apply_inv_coset!(
-                            sift_buf,
-                            base,
-                            schreier_gen,
-                            schreier_prev,
-                            inv_perms,
-                            k_active,
-                            j,
-                            y,
-                        )
-                        sl = _ss_sift!(
-                            sift_buf,
-                            base,
-                            level_gens,
-                            schreier_gen,
-                            schreier_prev,
-                            orbit_pts,
-                            inv_perms,
-                            k_active,
-                            j + 1,
-                        )
-                        sl > 0 && push!(pending, (sl, copy(sift_buf)))
-                    end
-                end
-            end
-        end
-    end
-
+    G = bsgs(k_active, dense_gens)
     empty!(factors)
     order = 1
-    for opts in orbit_pts
-        ol = length(opts)
+    @inbounds for lvl in eachindex(G.base)
+        ol = G.orbit_offsets[lvl + 1] - G.orbit_offsets[lvl]
         ol > 1 || continue
         push!(factors, ol)
         if !iszero(order)

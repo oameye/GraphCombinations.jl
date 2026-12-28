@@ -240,10 +240,7 @@ end
 # --- Internal SplitMix64 PRNG (zero global mutable state) ---
 
 @inline function _bsgs_next_u64(state::UInt64)::Tuple{UInt64,UInt64}
-    next_state = state + UInt64(0x9e3779b97f4a7c15)
-    z = (next_state ⊻ (next_state >> 30)) * UInt64(0xbf58476d1ce4e5b9)
-    z = (z ⊻ (z >> 27)) * UInt64(0x94d049bb133111eb)
-    return next_state, z ⊻ (z >> 31)
+    return state + UInt64(0x9e3779b97f4a7c15), _splitmix64(state)
 end
 
 # --- Mutable BSGS Builder ---

@@ -86,10 +86,9 @@ ordering/count buffers, both witness orientations, and search counters.
 """
 mutable struct DirectedCanonicalizationWorkspace
     colors::Vector{Int}
-    color_stack::Matrix{Int}
+    root_colors::Vector{Int}
     refined_colors::Vector{Int}
     order::Vector{Int}
-    signatures::Vector{Int}
     cell_counts::Vector{Int}
     inverse_mapping::Vector{Int}
     best_inverse_mapping::Vector{Int}
@@ -214,10 +213,9 @@ function DirectedCanonicalizationWorkspace(capacity::Integer)
     depth_cap = small ? n + 1 : min(n + 1, 16)
     return DirectedCanonicalizationWorkspace(
         _alloc_vec(Int, n),
-        Matrix{Int}(undef, n, small ? n + 1 : 1),
         _alloc_vec(Int, n),
         _alloc_vec(Int, n),
-        _alloc_vec(Int, small ? n * (1 + 2 * n) : 0),
+        _alloc_vec(Int, n),
         _alloc_vec(Int, n),
         _alloc_vec(Int, n),
         _alloc_vec(Int, n),
@@ -315,54 +313,25 @@ end
     return nothing
 end
 
-function _ensure_dense_scratch!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int
-)::Nothing
-    cap = length(workspace.colors)
-    if size(workspace.color_stack, 2) < n + 1
-        old = workspace.color_stack
-        stack = Matrix{Int}(undef, cap, cap + 1)
-        if size(old, 2) >= 1 && cap > 0
-            copyto!(stack, 1, old, 1, cap)
-        end
-        workspace.color_stack = stack
-    end
-    needed_sig = cap * (1 + 2 * cap)
-    if length(workspace.signatures) < needed_sig
-        resize!(workspace.signatures, needed_sig)
-    end
-    return nothing
-end
-
 """
-    DirectedCanonicalizationBuffer(capacity; materialize_canonical=true)
+    DirectedCanonicalizationBuffer(capacity)
 
-Reusable output storage for `canonicalize_directed!` on graphs with at most `capacity` vertices.
-It always retains the old-vertex -> canonical-rank witness, the inverse canonical-rank ->
-old-vertex order, and the exact color-preserving automorphism order.
-
-By default the buffer also retains the active canonical multiplicity image. Set
-`materialize_canonical=false` when only the witness, inverse, and automorphism order are needed;
-this removes the `capacity^2` image storage and skips the post-search `n^2` image write.
+Reusable output storage for internal directed canonicalization on graphs with at most
+`capacity` vertices. It retains the old-vertex -> canonical-rank witness, the inverse
+canonical-rank -> old-vertex order, and the exact color-preserving automorphism order.
 """
 mutable struct DirectedCanonicalizationBuffer
-    canonical_multiplicities::Vector{Int}
     old_to_canonical::Vector{Int}
     canonical_to_old::Vector{Int}
     automorphism_order::Int
     num_vertices::Int
 end
 
-function DirectedCanonicalizationBuffer(capacity::Integer; materialize_canonical::Bool=true)
+function DirectedCanonicalizationBuffer(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
-    canonical_multiplicities = if materialize_canonical
-        Vector{Int}(undef, n * n)
-    else
-        Int[]
-    end
     return DirectedCanonicalizationBuffer(
-        canonical_multiplicities, Vector{Int}(undef, n), Vector{Int}(undef, n), 0, n
+        Vector{Int}(undef, n), Vector{Int}(undef, n), 0, n
     )
 end
 
@@ -375,7 +344,7 @@ end
     length(workspace.colors) >= n || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
-    size(workspace.color_stack, 1) >= n && size(workspace.color_stack, 2) >= 1 || throw(
+    length(workspace.root_colors) >= n || throw(
         DimensionMismatch("directed canonicalization workspace capacity is too small")
     )
     length(workspace.refined_colors) >= n || throw(
@@ -397,47 +366,6 @@ end
         throw(DimensionMismatch("directed canonicalization buffer capacity is too small"))
     length(buffer.canonical_to_old) >= n ||
         throw(DimensionMismatch("directed canonicalization buffer capacity is too small"))
-    isempty(buffer.canonical_multiplicities) ||
-        length(buffer.canonical_multiplicities) >= n * n ||
-        throw(DimensionMismatch("directed canonicalization buffer capacity is too small"))
-    return nothing
-end
-
-@inline function _directed_workspace_signature_less(
-    workspace::DirectedCanonicalizationWorkspace,
-    left_vertex::Int,
-    right_vertex::Int,
-    signature_length::Int,
-    stride::Int,
-)::Bool
-    left_offset = (left_vertex - 1) * stride
-    right_offset = (right_vertex - 1) * stride
-    @inbounds for coordinate in 1:signature_length
-        left = workspace.signatures[left_offset + coordinate]
-        right = workspace.signatures[right_offset + coordinate]
-        left == right && continue
-        return left < right
-    end
-    return false
-end
-
-function _directed_workspace_sort_signatures!(
-    workspace::DirectedCanonicalizationWorkspace, n::Int, signature_length::Int, stride::Int
-)::Nothing
-    @inbounds for vertex in 1:n
-        workspace.order[vertex] = vertex
-    end
-    @inbounds for index in 2:n
-        vertex = workspace.order[index]
-        position = index - 1
-        while position >= 1 && _directed_workspace_signature_less(
-            workspace, vertex, workspace.order[position], signature_length, stride
-        )
-            workspace.order[position + 1] = workspace.order[position]
-            position -= 1
-        end
-        workspace.order[position + 1] = vertex
-    end
     return nothing
 end
 
@@ -456,7 +384,7 @@ function _directed_workspace_initialize_colors!(
     end
     if uniform
         @inbounds for vertex in 1:n
-            workspace.color_stack[vertex, 1] = 1
+            workspace.root_colors[vertex] = 1
         end
         return nothing
     end
@@ -464,20 +392,7 @@ function _directed_workspace_initialize_colors!(
     @inbounds for vertex in 1:n
         order[vertex] = vertex
     end
-    if n <= 32
-        @inbounds for index in 2:n
-            vertex = order[index]
-            value = colors[vertex]
-            position = index - 1
-            while position >= 1 && value < colors[order[position]]
-                order[position + 1] = order[position]
-                position -= 1
-            end
-            order[position + 1] = vertex
-        end
-    else
-        _heapsort!(order, n, _WsColorLess(colors))
-    end
+    heapsort_range!(order, 1, n, _WsColorLess(colors))
 
     next_color = 0
     previous_value = 0
@@ -488,138 +403,9 @@ function _directed_workspace_initialize_colors!(
             next_color += 1
             previous_value = value
         end
-        workspace.color_stack[vertex, 1] = next_color
+        workspace.root_colors[vertex] = next_color
     end
     return nothing
-end
-
-function _directed_workspace_refine_once!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
-)::Bool
-    n = graph.num_vertices
-    iszero(n) && return true
-
-    num_colors = 0
-    @inbounds for vertex in 1:n
-        num_colors = max(num_colors, workspace.color_stack[vertex, depth])
-    end
-    stride = 1 + 2 * n
-    signature_length = 1 + 2 * num_colors
-
-    @inbounds for vertex in 1:n
-        offset = (vertex - 1) * stride
-        for coordinate in 1:signature_length
-            workspace.signatures[offset + coordinate] = 0
-        end
-        workspace.signatures[offset + 1] = workspace.color_stack[vertex, depth]
-    end
-
-    @inbounds for vertex in 1:n
-        offset = (vertex - 1) * stride
-        for other in 1:n
-            cell = workspace.color_stack[other, depth]
-            workspace.signatures[offset + 2 * cell] += graph.multiplicities[_directed_slot(
-                vertex, other, n
-            )]
-            workspace.signatures[offset + 2 * cell + 1] += graph.multiplicities[_directed_slot(
-                other, vertex, n
-            )]
-        end
-    end
-
-    _directed_workspace_sort_signatures!(workspace, n, signature_length, stride)
-    next_color = 0
-    previous_vertex = 0
-    @inbounds for index in 1:n
-        vertex = workspace.order[index]
-        if iszero(previous_vertex) || _directed_workspace_signature_less(
-            workspace, previous_vertex, vertex, signature_length, stride
-        )
-            next_color += 1
-        end
-        workspace.refined_colors[vertex] = next_color
-        previous_vertex = vertex
-    end
-
-    stable = true
-    @inbounds for vertex in 1:n
-        refined = workspace.refined_colors[vertex]
-        stable &= refined == workspace.color_stack[vertex, depth]
-        workspace.color_stack[vertex, depth] = refined
-    end
-    workspace.refinement_rounds += 1
-    return stable
-end
-
-function _directed_workspace_refine!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int
-)::Nothing
-    while !_directed_workspace_refine_once!(workspace, graph, depth)
-    end
-    return nothing
-end
-
-function _directed_refined_colors(
-    graph::DirectedGCGraph, vertex_colors::Vector{Int}
-)::Vector{Int}
-    n = graph.num_vertices
-    length(vertex_colors) == n ||
-        error("Internal error: directed refinement color size mismatch.")
-    iszero(n) && return Int[]
-    workspace = DirectedCanonicalizationWorkspace(n)
-    _ensure_dense_scratch!(workspace, n)
-    copyto!(workspace.colors, 1, vertex_colors, 1, n)
-    _directed_workspace_initialize_colors!(workspace, n)
-    _directed_workspace_refine!(workspace, graph, 1)
-    return Int[workspace.color_stack[vertex, 1] for vertex in 1:n]
-end
-
-function _directed_workspace_target_color!(
-    workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
-)::Int where {G}
-    n = graph.num_vertices
-    @inbounds for color in 1:n
-        workspace.cell_counts[color] = 0
-    end
-    num_colors = 0
-    @inbounds for vertex in 1:n
-        color = workspace.color_stack[vertex, depth]
-        workspace.cell_counts[color] += 1
-        num_colors = max(num_colors, color)
-    end
-
-    target_color = 0
-    target_size = typemax(Int)
-    @inbounds for color in 1:num_colors
-        count = workspace.cell_counts[color]
-        if 1 < count < target_size
-            target_color = color
-            target_size = count
-        end
-    end
-    return target_color
-end
-
-@inline function _directed_workspace_exact_twins(
-    graph::DirectedGCGraph, left::Int, right::Int
-)::Bool
-    left == right && return true
-    n = graph.num_vertices
-    multiplicities = graph.multiplicities
-    @inbounds begin
-        multiplicities[_directed_slot(left, left, n)] ==
-        multiplicities[_directed_slot(right, right, n)] || return false
-        multiplicities[_directed_slot(left, right, n)] ==
-        multiplicities[_directed_slot(right, left, n)] || return false
-        for other in 1:n
-            (other == left || other == right) && continue
-            multiplicities[_directed_slot(left, other, n)] ==
-            multiplicities[_directed_slot(right, other, n)] || return false
-            multiplicities[_directed_slot(other, left, n)] ==
-            multiplicities[_directed_slot(other, right, n)] || return false
-        end
-    end
-    return true
 end
 
 # Orbit helpers for any search workspace with `orbit_parent`, `inverse_mapping` and
@@ -714,67 +500,6 @@ function _directed_record_transposition!(
     return nothing
 end
 
-# Compares the image of the current leaf at `depth` with that of the leaf `reference`, as
-# `_compare_directed_inverse_mappings`. `refine!` may supply a faster comparison.
-@inline function _directed_leaf_compare(
-    ::Any,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::G,
-    ::Int,
-    reference::Vector{Int},
-)::Int where {G}
-    return _compare_directed_inverse_mappings(graph, workspace.inverse_mapping, reference)
-end
-
-# The target cell at `depth` after `refine!`; it may supply it from its own pass.
-@inline function _directed_target(
-    ::Any, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
-)::Int where {G}
-    return _directed_workspace_target_color!(workspace, graph, depth)
-end
-
-# Whether `left` and `right` are exact twins, as `_directed_workspace_exact_twins`. `refine!`
-# may supply a faster test.
-@inline function _directed_twins(::Any, graph::G, left::Int, right::Int)::Bool where {G}
-    return _directed_workspace_exact_twins(graph, left, right)
-end
-
-# Writes `workspace.inverse_mapping[1:n]` from the discrete partition at `depth`.
-@inline function _directed_leaf_inverse!(
-    ::Any, workspace::DirectedCanonicalizationWorkspace, n::Int, depth::Int
-)::Nothing
-    @inbounds for vertex in 1:n
-        canonical_vertex = workspace.color_stack[vertex, depth]
-        workspace.inverse_mapping[canonical_vertex] = vertex
-    end
-    return nothing
-end
-
-# Prepares child depth `child_depth` by individualizing `chosen_vertex` in `target_color`.
-@inline function _directed_prepare_child!(
-    ::Any,
-    workspace::DirectedCanonicalizationWorkspace,
-    n::Int,
-    depth::Int,
-    child_depth::Int,
-    target_color::Int,
-    chosen_vertex::Int,
-)::Nothing
-    @inbounds for vertex in 1:n
-        color = workspace.color_stack[vertex, depth]
-        workspace.color_stack[vertex, child_depth] = if color < target_color
-            color
-        elseif color > target_color
-            color + 1
-        elseif vertex == chosen_vertex
-            target_color
-        else
-            target_color + 1
-        end
-    end
-    return nothing
-end
-
 # Restores parent partition state after child `child_depth` returns.
 @inline _directed_restore_parent!(::Any, ::DirectedCanonicalizationWorkspace, ::Int) =
     nothing
@@ -783,13 +508,6 @@ end
 # supported by `refine!`. Used by the lazy leaf pool to match equivalent non-best leaves.
 @inline _directed_leaf_hash(::Any, ::DirectedCanonicalizationWorkspace, ::G) where {G} =
     UInt64(0)
-
-@inline function _splitmix64(x::UInt64)::UInt64
-    z = x + 0x9e3779b97f4a7c15
-    z = (z ⊻ (z >> 30)) * 0xbf58476d1ce4e5b9
-    z = (z ⊻ (z >> 27)) * 0x94d049bb133111eb
-    return z ⊻ (z >> 31)
-end
 
 @noinline function _leaf_pool_ensure!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
@@ -1067,14 +785,6 @@ function _record_directed_workspace_leaf!(
     return depth - 1
 end
 
-# Wave refinement for the search; it needs no singleton hint.
-@inline function _directed_workspace_wave_refine!(
-    workspace::DirectedCanonicalizationWorkspace, graph::DirectedGCGraph, depth::Int, ::Int
-)::Nothing
-    _directed_workspace_refine!(workspace, graph, depth)
-    return nothing
-end
-
 # Depth-first individualization-refinement search with automorphism pruning (McKay). Each
 # node is refined by `refine!(workspace, graph, depth, singleton_color)`, where
 # `singleton_color` is the color of the vertex just individualized, or 0 at the root. Leaves
@@ -1265,53 +975,8 @@ function _directed_update_allowed!(
     return nothing
 end
 
-# Lists the target cell of `depth` in increasing order in `target_members` and returns its
-# size.
-function _directed_target_members!(
-    ::Any,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::G,
-    depth::Int,
-    target_color::Int,
-)::Int where {G}
-    n = graph.num_vertices
-    base = @inbounds workspace.target_offsets[depth]
-    _ensure_target_capacity!(workspace, base + n)
-    count = 0
-    @inbounds for vertex in 1:n
-        workspace.color_stack[vertex, depth] == target_color || continue
-        count += 1
-        workspace.target_members[base + count] = vertex
-    end
-    @inbounds workspace.target_offsets[depth + 1] = base + count
-    return count
-end
-
-# Whether a search orders leaves by node codes first and prunes nodes by them. The reference
-# kernel orders leaves by image alone: the one-word kernels are certified against its images.
+# Whether a search orders leaves by node codes first and prunes nodes by them.
 _directed_node_codes(::Any)::Bool = false
-
-# The code of the refined partition at `depth`: its cell sizes in color order, hashed.
-function _directed_node_code(
-    ::Any, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
-)::Int where {G}
-    n = graph.num_vertices
-    counts = workspace.cell_counts
-    @inbounds for color in 1:n
-        counts[color] = 0
-    end
-    num_colors = 0
-    @inbounds for vertex in 1:n
-        color = workspace.color_stack[vertex, depth]
-        counts[color] += 1
-        num_colors = max(num_colors, color)
-    end
-    code = UInt64(num_colors)
-    @inbounds for color in 1:num_colors
-        code = (code ⊻ UInt64(counts[color])) * 0x100000001b3
-    end
-    return reinterpret(Int, code)
-end
 
 # Records the node code at `depth` and compares the current path with the first and best
 # paths. Returns false when the node can be pruned: its codes differ from the first path's,
@@ -1767,133 +1432,4 @@ function _reset_directed_workspace_search!(
         workspace.cur_trace_len[d] = 0
     end
     return nothing
-end
-
-function _write_directed_buffer!(
-    buffer::DirectedCanonicalizationBuffer,
-    graph::DirectedGCGraph,
-    best_inverse_mapping::Vector{Int},
-    automorphism_order::Int,
-)::Nothing
-    n = graph.num_vertices
-    iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
-    @inbounds for canonical_vertex in 1:n
-        old_vertex = best_inverse_mapping[canonical_vertex]
-        buffer.old_to_canonical[old_vertex] = canonical_vertex
-    end
-    if !isempty(buffer.canonical_multiplicities)
-        @inbounds for canonical_source in 1:n
-            old_source = best_inverse_mapping[canonical_source]
-            for canonical_target in 1:n
-                old_target = best_inverse_mapping[canonical_target]
-                buffer.canonical_multiplicities[_directed_slot(canonical_source, canonical_target, n)] = graph.multiplicities[_directed_slot(
-                    old_source, old_target, n
-                )]
-            end
-        end
-    end
-    buffer.automorphism_order = automorphism_order
-    buffer.num_vertices = n
-    return nothing
-end
-
-"""
-    canonicalize_directed!(buffer, workspace, graph, vertex_colors)
-
-Canonicalize `graph` using reusable flat output and search storage. The buffer and workspace may
-have greater capacity than the active graph. Once prepared, refinement, individualization, leaf
-comparison, and witness construction do not create per-search vectors or canonical graph objects.
-If `buffer` was constructed with `materialize_canonical=false`, only the witness, inverse, and
-exact automorphism order are written after search.
-"""
-function canonicalize_directed!(
-    buffer::DirectedCanonicalizationBuffer,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    vertex_colors::AbstractVector{<:Integer},
-)::DirectedCanonicalizationBuffer
-    n = graph.num_vertices
-    length(vertex_colors) == n ||
-        throw(ArgumentError("vertex_colors must have one entry per vertex."))
-    _check_directed_workspace_capacity(buffer, workspace, graph)
-    _ensure_dense_scratch!(workspace, n)
-    @inbounds for vertex in 1:n
-        workspace.colors[vertex] = Int(vertex_colors[vertex])
-    end
-
-    _start_directed_workspace_search!(workspace, n)
-    _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(
-        _directed_workspace_wave_refine!, workspace, graph, 1, true, 0
-    )
-    workspace.has_best ||
-        error("Internal error: directed canonical search produced no candidate.")
-    _write_directed_buffer!(
-        buffer, graph, workspace.best_inverse_mapping, _directed_reported_order(workspace)
-    )
-    return buffer
-end
-
-function canonicalize_directed!(
-    buffer::DirectedCanonicalizationBuffer,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-)::DirectedCanonicalizationBuffer
-    n = graph.num_vertices
-    _check_directed_workspace_capacity(buffer, workspace, graph)
-    _ensure_dense_scratch!(workspace, n)
-    @inbounds for vertex in 1:n
-        workspace.colors[vertex] = 1
-    end
-    _start_directed_workspace_search!(workspace, n)
-    _directed_workspace_initialize_colors!(workspace, n)
-    _search_directed_partition_workspace!(
-        _directed_workspace_wave_refine!, workspace, graph, 1, true, 0
-    )
-    workspace.has_best ||
-        error("Internal error: directed canonical search produced no candidate.")
-    _write_directed_buffer!(
-        buffer, graph, workspace.best_inverse_mapping, _directed_reported_order(workspace)
-    )
-    return buffer
-end
-
-# The canonical rank of one old vertex from the active in-place result.
-@inline function canonical_rank(
-    buffer::DirectedCanonicalizationBuffer, old_vertex::Integer
-)::Int
-    vertex = Int(old_vertex)
-    1 <= vertex <= buffer.num_vertices ||
-        throw(BoundsError(buffer.old_to_canonical, vertex))
-    return buffer.old_to_canonical[vertex]
-end
-
-"""Return the old vertex occupying one canonical rank from the active in-place result."""
-@inline function original_vertex(
-    buffer::DirectedCanonicalizationBuffer, canonical_vertex::Integer
-)::Int
-    vertex = Int(canonical_vertex)
-    1 <= vertex <= buffer.num_vertices ||
-        throw(BoundsError(buffer.canonical_to_old, vertex))
-    return buffer.canonical_to_old[vertex]
-end
-
-function canonical_graph(buffer::DirectedCanonicalizationBuffer)::DirectedGCGraph
-    n = buffer.num_vertices
-    if n > 0 && isempty(buffer.canonical_multiplicities)
-        throw(
-            ArgumentError(
-                "canonical image was not materialized; construct the buffer with materialize_canonical=true",
-            ),
-        )
-    end
-    multiplicities = Vector{Int}(undef, n * n)
-    iszero(n) || copyto!(multiplicities, 1, buffer.canonical_multiplicities, 1, n * n)
-    return DirectedGCGraph(n, multiplicities)
-end
-
-function canonical_automorphism_order(buffer::DirectedCanonicalizationBuffer)::Int
-    iszero(buffer.automorphism_order) &&
-        throw(OverflowError("the automorphism group order does not fit in an Int"))
-    return buffer.automorphism_order
 end

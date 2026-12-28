@@ -21,12 +21,14 @@ function admissible_matchings(degrees, colors, allowed)
     return count_from(collect(eachindex(half_edges)))
 end
 
-@testset "DegreeHistogram reproduces allgraphs" begin
+@testset "DegreeHistogram reproduces Wick reference" begin
     for counts in ([2, 0, 0, 2], [0, 0, 0, 2], [2, 1, 2], [4, 0, 0, 1], [0, 0, 2, 1])
         p = DegreeHistogram(counts)
         for connectivity in (Connected, AnyConnectivity)
             results = generate_graphs(p, connectivity)
-            legacy = allgraphs(counts; connected=connectivity == Connected)
+            legacy = ReferenceGC.allgraphs_wick_reference(
+                counts; connected=connectivity == Connected
+            )
             colors = vertex_colors(p)
             expected = sort([
                 (canonical_form(ColoredGraph(colors, edges)), combinatoric_factor(p) ÷ S)
@@ -41,7 +43,7 @@ end
     weights = [w for (_, w) in generate_graphs(DegreeHistogram([2, 0, 0, 2]), Connected)]
     @test sort(weights) == [192, 288, 288]
     @test combinatoric_factor(DegreeHistogram([2, 0, 0, 2])) ==
-        combinatoric_factor([2, 0, 0, 2])
+        factorial(big(2)) * factorial(big(4))^2
 end
 
 @testset "weights count labeled matchings" begin
@@ -67,13 +69,23 @@ end
     for (degrees, k) in (([1, 1, 3, 3], 2), ([1, 2, 2, 3], 1), ([2, 2, 2, 2], 2))
         colors = [v <= k ? v : k + 1 for v in eachindex(degrees)]
         p = DegreeSequence(degrees, colors)
-        for connectivity in (Connected, AnyConnectivity)
-            legacy = generate_multigraphs(
-                DegreeSequenceProblem(degrees; num_fixed=k);
-                connected=connectivity == Connected,
-            )
-            results = generate_graphs(p, connectivity)
-            @test sort([symmetry_factor(p, r) for r in results]) == sort(last.(legacy))
+        any_res = generate_graphs(p, AnyConnectivity)
+        conn_res = generate_graphs(p, Connected)
+        @test sum(r.weight for r in any_res) == double_factorial(sum(degrees) - 1)
+        @test conn_res == filter(
+            r -> satisfies_constraints(r.graph, GraphConstraints(; connectivity=Connected)),
+            any_res,
+        )
+        for r in any_res
+            @test symmetry_factor(p, r) * r.weight == combinatoric_factor(p)
+            aut = automorphism_group(r.graph)
+            # Every unique-color vertex must be fixed by every automorphism.
+            vcols = vertex_colors(r.graph)
+            for gen in generators(aut)
+                for v in eachindex(vcols)
+                    count(==(vcols[v]), vcols) == 1 && @test gen[v] == v
+                end
+            end
         end
     end
 end
@@ -141,16 +153,26 @@ GC.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
     @test eltype(signed) <: GeneratedGraph{ColoredDiGraph,Int}
 end
 
-@testset "port relabeling witness" begin
-    problem = ColoredPortProblem(
-        [1, 1], reshape([1, 1], 2, 1), reshape([1, 1], 2, 1), trues(1, 1)
+@testset "port relabeling witness and read-only callback state" begin
+    edge = GC.ColoredPortEdge(2, 2, 1, 1)
+    state = @inferred GC.ColoredPortState(
+        [edge], reshape([1, 0], 2, 1), reshape([1, 0], 2, 1)
     )
-    state = GC.ColoredPortState(
-        GC._PortMatchingState(
-            [GC.ColoredPortEdge(2, 2, 1, 1)], reshape([1, 0], 2, 1), reshape([1, 0], 2, 1)
-        ),
-    )
-    _, witness = canonical_relabeling(problem, state)
+    edges = @inferred GC.port_edges(state)
+    sources = @inferred GC.source_port_counts(state)
+    targets = @inferred GC.target_port_counts(state)
+    @test collect(edges) == [edge]
+    @test collect(sources) == reshape([1, 0], 2, 1)
+    @test collect(targets) == reshape([1, 0], 2, 1)
+    @test_throws Base.CanonicalIndexError setindex!(edges, edge, 1)
+    @test_throws Base.CanonicalIndexError setindex!(sources, 0, 1, 1)
+    @test_throws Base.CanonicalIndexError setindex!(targets, 0, 2, 1)
+
+    original_mapping = [2, 1]
+    witness = @inferred GC.PortRelabeling(original_mapping)
+    original_mapping[1] = 1
+    @test collect(witness.vertex_map) == [2, 1]
+    @test_throws Base.CanonicalIndexError setindex!(witness.vertex_map, 1, 1)
     p = canonical_permutation(witness)
     @test sort(p) == 1:2
     @test all(v -> p[canonical_rank(witness, v)] == v, 1:2)

@@ -1,11 +1,10 @@
-# --- Deterministic structural kernel selection for simple directed graphs ---
+# --- Deterministic structural kernel selection for directed canonicalization ---
 
 """
     DirectedSimpleCanonicalizationWorkspace(capacity)
 
-Reusable workspace for `canonicalize_directed_simple!` on graphs with at most `capacity`
-vertices. It holds the prepared one-word and multi-word kernels lazily so each graph allocates
-only the kernel it uses.
+Reusable workspace holding the prepared packed and sparse-queue refinement kernels lazily
+for graphs with at most `capacity` vertices.
 """
 struct DirectedSimpleCanonicalizationWorkspace
     capacity::Int
@@ -76,92 +75,23 @@ end
 end
 
 """
-    canonicalize_directed_simple!(buffer, workspace, graph, vertex_colors)
-
-Canonicalize a colored directed graph exactly with the fastest prepared kernel for its structure.
-Simple graphs with at most 64 vertices use the one-word packed McKay-DFS kernel; graphs with
-repeated edges or more than 64 vertices use the general search of `canonicalize_directed!` with
-splitter-queue refinement. Every route returns an exact canonical image with its old-to-canonical
-witness and automorphism order.
-
-The caller owns `buffer` and `workspace`; repeated warmed calls reuse all search scratch.
-"""
-function canonicalize_directed_simple!(
-    buffer::DirectedCanonicalizationBuffer,
-    workspace::DirectedSimpleCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    vertex_colors::AbstractVector{<:Integer},
-)::DirectedCanonicalizationBuffer
-    n = graph.num_vertices
-    general = workspace.general
-    n <= length(general.colors) ||
-        throw(ArgumentError("graph has more vertices than the workspace capacity."))
-    length(vertex_colors) == n ||
-        throw(ArgumentError("vertex_colors must have one entry per vertex."))
-    _check_directed_workspace_capacity(buffer, general, graph)
-    if iszero(n)
-        buffer.automorphism_order = 1
-        buffer.num_vertices = 0
-        return buffer
-    end
-    if n <= 64
-        p64 = _ensure_packed64!(workspace)
-        if _pb_prepare_dense!(p64, graph)
-            return _canonicalize_directed_packed!(buffer, general, p64, n, vertex_colors)
-        end
-    end
-    return _canonicalize_directed_queue!(buffer, workspace, graph, vertex_colors)
-end
-
-function canonicalize_directed_simple!(
-    buffer::DirectedCanonicalizationBuffer,
-    workspace::DirectedSimpleCanonicalizationWorkspace,
-    graph::DirectedSparseGCGraph,
-    vertex_colors::AbstractVector{<:Integer},
-)::DirectedCanonicalizationBuffer
-    n = graph.num_vertices
-    general = workspace.general
-    n <= length(general.colors) ||
-        throw(ArgumentError("graph has more vertices than the workspace capacity."))
-    length(vertex_colors) == n ||
-        throw(ArgumentError("vertex_colors must have one entry per vertex."))
-    _check_directed_workspace_capacity(buffer, general, graph)
-    if iszero(n)
-        buffer.automorphism_order = 1
-        buffer.num_vertices = 0
-        return buffer
-    end
-    if n <= 64 && _directed_sparse_simple(graph)
-        p64 = _ensure_packed64!(workspace)
-        _pb_prepare_sparse!(p64, graph.rows, n)
-        return _canonicalize_directed_packed!(buffer, general, p64, n, vertex_colors)
-    end
-    return _canonicalize_directed_queue!(
-        buffer, workspace, graph.rows, graph, vertex_colors
-    )
-end
-
-"""
 Exact canonicalization of any directed multigraph with the general search, refined by a
-splitter queue instead of waves, on the sparse `rows` of `graph`. Its canonical images follow
-their own convention, not that of `canonicalize_directed!`; witnesses and automorphism orders
-are exact.
+splitter queue on the sparse `rows`. Witnesses and automorphism orders are exact.
 """
 function _canonicalize_directed_queue!(
     buffer::DirectedCanonicalizationBuffer,
     kernel::DirectedSimpleCanonicalizationWorkspace,
     rows::DirectedSparseRows,
-    graph::G,
     vertex_colors::AbstractVector{<:Integer};
     compute_inverse::Bool=true,
     root_ready::Bool=false,
-)::DirectedCanonicalizationBuffer where {G}
+)::DirectedCanonicalizationBuffer
     workspace = kernel.general
     scratch = _ensure_queue!(kernel)
-    n = graph.num_vertices
+    n = rows.num_vertices
     length(vertex_colors) == n ||
         throw(ArgumentError("vertex_colors must have one entry per vertex."))
-    _check_directed_workspace_capacity(buffer, workspace, graph)
+    _check_directed_workspace_capacity(buffer, workspace, rows)
     length(scratch.lab) >= n ||
         throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
     if !root_ready
@@ -199,7 +129,7 @@ function _canonicalize_directed_queue!(
         workspace.skip_root_refine = root_ready
         try
             _search_directed_partition_workspace!(
-                _DirectedQueueRefine(scratch, rows), workspace, graph, 1, true, 0
+                _DirectedQueueRefine(scratch, rows), workspace, rows, 1, true, 0
             )
         finally
             workspace.skip_root_refine = false
@@ -216,17 +146,4 @@ function _canonicalize_directed_queue!(
         compute_inverse,
     )
     return buffer
-end
-
-function _canonicalize_directed_queue!(
-    buffer::DirectedCanonicalizationBuffer,
-    kernel::DirectedSimpleCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    vertex_colors::AbstractVector{<:Integer},
-)::DirectedCanonicalizationBuffer
-    scratch = _ensure_queue!(kernel)
-    length(scratch.lab) >= graph.num_vertices ||
-        throw(DimensionMismatch("directed queue refinement scratch capacity is too small"))
-    _directed_queue_prepare!(scratch.rows, scratch.cursor, graph)
-    return _canonicalize_directed_queue!(buffer, kernel, scratch.rows, graph, vertex_colors)
 end

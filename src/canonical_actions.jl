@@ -20,30 +20,6 @@ pure combinatorial data: callers own the meaning and ordering of the coordinates
 end
 
 """
-Compare two images of the same exact coordinate vector under induced actions.
-
-Return `-1` when `candidate_action` is preferred, `1` when `best_action` is preferred, and `0`
-when both images are identical. `prefer_larger=true` reverses the ordinary lexicographic value
-comparison; this is the convention used by multiplicity encodings of sorted edge lists.
-"""
-@inline function _compare_coordinate_actions(
-    values::V, candidate_action::Vector{Int}, best_action::Vector{Int}, ::Val{prefer_larger}
-)::Int where {V<:AbstractArray{Int},prefer_larger}
-    length(candidate_action) == length(best_action) ||
-        error("Internal error: coordinate actions have different sizes.")
-    length(values) == length(candidate_action) ||
-        error("Internal error: coordinate action has the wrong source size.")
-    @inbounds for output_index in eachindex(candidate_action, best_action)
-        candidate = values[candidate_action[output_index]]
-        best = values[best_action[output_index]]
-        candidate == best && continue
-        candidate_preferred = prefer_larger ? candidate > best : candidate < best
-        return candidate_preferred ? -1 : 1
-    end
-    return 0
-end
-
-"""
 Compile the induced action for `num_blocks` repeated vertex-coordinate blocks.
 
 Each block is stored vertex-fast, i.e. `[v₁, …, vₙ]` followed by the next block. The returned

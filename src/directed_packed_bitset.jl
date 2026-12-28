@@ -1545,10 +1545,10 @@ end
     depth::Int,
 )::Nothing where {N,W,I<:Unsigned}
     z = _pb_zero(W)
-    color_stack = workspace.color_stack
+    root_colors = workspace.root_colors
     num_colors = 0
     @inbounds for v in 1:n
-        num_colors = max(num_colors, color_stack[v, depth])
+        num_colors = max(num_colors, root_colors[v])
     end
     if num_colors == 1
         @inbounds p.frag_masks[1] = _pb_all_mask(W, n)
@@ -1558,7 +1558,7 @@ end
         end
         frag_view = _pb_word_view(p.frag_masks)
         @inbounds for v in 1:n
-            c = color_stack[v, depth]
+            c = root_colors[v]
             v0 = v - 1
             _pb_or_word_bit!(frag_view, c, v0 >> 6, v0 & 63, Val(N))
         end
@@ -2592,46 +2592,6 @@ end
 
 # --- Loaders and canonicalization driver ---
 
-function _pb_prepare_dense!(p::Packed64RefinementScratch, graph::DirectedGCGraph)::Bool
-    n = graph.num_vertices
-    n <= 64 || return false
-    mults = graph.multiplicities
-    out_rows = p.out_rows
-    in_rows = p.in_rows
-    @inbounds for v in 1:n
-        out_rows[v] = UInt64(0)
-        in_rows[v] = UInt64(0)
-    end
-    max_deg = 0
-    @inbounds for u in 1:n
-        u_bit = UInt64(1) << (u - 1)
-        off = (u - 1) * n
-        row = UInt64(0)
-        deg = 0
-        for v in 1:n
-            w = mults[off + v]
-            iszero(w) && continue
-            w == 1 || return false
-            row |= UInt64(1) << (v - 1)
-            in_rows[v] |= u_bit
-            deg += 1
-        end
-        out_rows[u] = row
-        deg > max_deg && (max_deg = deg)
-    end
-    sym = true
-    @inbounds for v in 1:n
-        if out_rows[v] != in_rows[v]
-            sym = false
-            break
-        end
-    end
-    p.symmetric = sym
-    p.max_out_degree = max_deg
-    p.n = n
-    return true
-end
-
 function _pb_prepare_sparse!(
     p::Packed64RefinementScratch, rows::DirectedSparseRows, n::Int
 )::Nothing
@@ -3073,17 +3033,6 @@ end
     return true
 end
 
-# Directly loads a ColoredMultigraph into `p` and checks connectivity via O(diam) bitset BFS.
-# Returns: 1 = connected simple uniform loaded; 0 = disconnected simple uniform;
-# -1 = non-uniform edge colors or multi-edges (caller falls back to general path).
-@inline function _pb_load_multigraph!(
-    p::PackedRefinementScratch{N,W,I}, g::ColoredMultigraph{D}, n::Int
-)::Int where {N,W,I<:Unsigned,D}
-    (_uniform_edge_colors(g) && _all_unit_multiplicities(g.multiplicities)) || return -1
-    _pb_load_rows!(p, g.offsets, g.targets, n, D)
-    return _pb_finalize_connected!(p, n, D) ? 1 : 0
-end
-
 # Loads one simple single-edge-color weak component directly into `p` in O(sz + m_c).
 function _pb_load_component!(
     p::PackedRefinementScratch{N,W,I},
@@ -3193,7 +3142,7 @@ end
 
 function _write_directed_buffer_packed!(
     buffer::DirectedCanonicalizationBuffer,
-    p::PackedRefinementScratch{N,W,I},
+    ::PackedRefinementScratch{N,W,I},
     n::Int,
     inverse_mapping::Vector{Int},
     automorphism_order::Int,
@@ -3202,24 +3151,6 @@ function _write_directed_buffer_packed!(
         old_v = inverse_mapping[rank]
         buffer.canonical_to_old[rank] = old_v
         buffer.old_to_canonical[old_v] = rank
-    end
-    if !isempty(buffer.canonical_multiplicities)
-        fill!(view(buffer.canonical_multiplicities, 1:(n * n)), 0)
-        out_rows = p.out_rows
-        old_to_can = buffer.old_to_canonical
-        @inbounds for rank in 1:n
-            off = (rank - 1) * n
-            row = out_rows[inverse_mapping[rank]]
-            for wi in 0:(N - 1)
-                w = _pb_word(row, wi)
-                vbase = wi * 64 + 1
-                while !iszero(w)
-                    v = trailing_zeros(w) + vbase
-                    w &= w - UInt64(1)
-                    buffer.canonical_multiplicities[off + old_to_can[v]] = 1
-                end
-            end
-        end
     end
     buffer.automorphism_order = automorphism_order
     buffer.num_vertices = n

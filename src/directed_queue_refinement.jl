@@ -301,64 +301,6 @@ function DirectedQueueRefinementScratch(capacity::Integer)
     )
 end
 
-# Sparse rows of `graph`: the out-rows from a scan of the multiplicity matrix, then the in-rows.
-function _directed_queue_prepare!(
-    rows::DirectedSparseRows, cursor::Vector{Int}, graph::DirectedGCGraph
-)::Nothing
-    n = graph.num_vertices
-    multiplicities = graph.multiplicities
-    needed = n * n
-    length(rows.out_targets) < needed && resize!(rows.out_targets, needed)
-    length(rows.out_weights) < needed && resize!(rows.out_weights, needed)
-    length(rows.in_sources) < needed && resize!(rows.in_sources, needed)
-    length(rows.in_weights) < needed && resize!(rows.in_weights, needed)
-    rows.num_vertices = n
-    @inbounds for vertex in 1:(n + 1)
-        rows.in_offsets[vertex] = 0
-    end
-    count = 0
-    words = cld(n, 64)
-    needed_bits = n * words
-    length(rows.out_bits) < needed_bits && resize!(rows.out_bits, needed_bits)
-    @inbounds for source in 1:n
-        rows.out_offsets[source] = count + 1
-        offset = (source - 1) * n
-        # A vectorized pass marks the nonzero targets of each block of 64; the set bits are
-        # then visited in order.
-        for block in 0:64:(n - 1)
-            mask = UInt64(0)
-            @simd for k in 1:min(64, n - block)
-                mask |= UInt64(!iszero(multiplicities[offset + block + k])) << (k - 1)
-            end
-            # The mask is also the block's word of out-neighbor bits.
-            rows.out_bits[(source - 1) * words + (block >> 6) + 1] = mask
-            while !iszero(mask)
-                target = block + trailing_zeros(mask) + 1
-                count += 1
-                rows.out_targets[count] = target
-                rows.out_weights[count] = multiplicities[offset + target]
-                rows.in_offsets[target + 1] += 1
-                mask &= mask - UInt64(1)
-            end
-        end
-    end
-    @inbounds rows.out_offsets[n + 1] = count + 1
-    # A symmetric matrix has its out-rows as in-rows: one lookup per edge decides it.
-    symmetric = true
-    @inbounds for source in 1:n
-        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            target = rows.out_targets[edge]
-            if multiplicities[(target - 1) * n + source] != rows.out_weights[edge]
-                symmetric = false
-                break
-            end
-        end
-        symmetric || break
-    end
-    _directed_rows_complete!(rows, cursor, true, symmetric)
-    return nothing
-end
-
 # The in-rows and the symmetry flag of `rows`, whose out-rows are set and whose
 # `in_offsets[target + 1]` hold the in-degrees.
 function _directed_rows_complete!(
@@ -874,28 +816,9 @@ function _directed_queue_write_buffer!(
                 canonical_vertex
         end
     end
-    multiplicities = buffer.canonical_multiplicities
-    if !isempty(multiplicities)
-        fill!(view(multiplicities, 1:(n * n)), 0)
-        simple = rows.simple
-        @inbounds for source in 1:n
-            offset = (buffer.old_to_canonical[source] - 1) * n
-            for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-                canonical_target = buffer.old_to_canonical[rows.out_targets[edge]]
-                multiplicities[offset + canonical_target] =
-                    simple ? 1 : rows.out_weights[edge]
-            end
-        end
-    end
     buffer.automorphism_order = automorphism_order
     buffer.num_vertices = n
     return nothing
-end
-
-@inline function _directed_queue_key_less(
-    scratch::DirectedQueueRefinementScratch, left::Int, right::Int
-)::Bool
-    @inbounds return scratch.keys[left] < scratch.keys[right]
 end
 
 @inline function _directed_queue_is_queued(
@@ -953,35 +876,7 @@ end
 end
 
 @noinline function _directed_sort_tcells_many!(tcells::Vector{Int}, k::Int)::Nothing
-    if k <= 16
-        @inbounds for i in 2:k
-            x = tcells[i]
-            j = i - 1
-            while j >= 1 && tcells[j] > x
-                tcells[j + 1] = tcells[j]
-                j -= 1
-            end
-            tcells[j + 1] = x
-        end
-        return nothing
-    end
-    h = 1
-    while 3 * h + 1 < k
-        h = 3 * h + 1
-    end
-    @inbounds while h >= 1
-        for i in (h + 1):k
-            x = tcells[i]
-            j = i - h
-            while j >= 1 && tcells[j] > x
-                tcells[j + h] = tcells[j]
-                j -= h
-            end
-            tcells[j + h] = x
-        end
-        h = div(h, 3)
-    end
-    return nothing
+    return heapsort_range!(tcells, 1, k)
 end
 
 # Sorts `tcells[1:k]` in ascending order so stack pushes are strictly isomorphism-invariant.
@@ -1054,74 +949,16 @@ end
     return nothing
 end
 
-# Sorts `lab[start:stop]` by key: insertion sort for up to 32 members, else sorted runs of 16
-# merged bottom-up through `sort_scratch`.
+struct _QueueKeyLess
+    keys::Vector{Int}
+end
+@inline (lt::_QueueKeyLess)(a::Int, b::Int)::Bool = @inbounds lt.keys[a] < lt.keys[b]
+
+# Sorts `lab[start:stop]` by `scratch.keys`.
 function _directed_queue_sort_cell!(
     scratch::DirectedQueueRefinementScratch, start::Int, stop::Int
 )::Nothing
-    lab = scratch.lab
-    run = stop - start < 32 ? 32 : 16
-    @inbounds for run_start in start:run:stop
-        for position in (run_start + 1):min(stop, run_start + run - 1)
-            vertex = lab[position]
-            previous = position - 1
-            while previous >= run_start &&
-                  _directed_queue_key_less(scratch, vertex, lab[previous])
-                lab[previous + 1] = lab[previous]
-                previous -= 1
-            end
-            lab[previous + 1] = vertex
-        end
-    end
-    buffer = scratch.sort_scratch
-    src = lab
-    dst = buffer
-    width = run
-    @inbounds while width <= stop - start
-        left = start
-        while left <= stop
-            middle = min(left + width - 1, stop)
-            right_end = min(left + 2 * width - 1, stop)
-            if middle == right_end
-                for index in left:right_end
-                    dst[index] = src[index]
-                end
-            else
-                i = left
-                j = middle + 1
-                out = left
-                while i <= middle && j <= right_end
-                    if _directed_queue_key_less(scratch, src[j], src[i])
-                        dst[out] = src[j]
-                        j += 1
-                    else
-                        dst[out] = src[i]
-                        i += 1
-                    end
-                    out += 1
-                end
-                while i <= middle
-                    dst[out] = src[i]
-                    i += 1
-                    out += 1
-                end
-                while j <= right_end
-                    dst[out] = src[j]
-                    j += 1
-                    out += 1
-                end
-            end
-            left += 2 * width
-        end
-        src, dst = dst, src
-        width *= 2
-    end
-    if src !== lab
-        @inbounds for index in start:stop
-            lab[index] = src[index]
-        end
-    end
-    return nothing
+    return heapsort_range!(scratch.lab, start, stop, _QueueKeyLess(scratch.keys))
 end
 
 # Orders `lab[start:stop]` by `scratch.keys`, given `min_key < max_key`: 2-way linear
@@ -3312,7 +3149,7 @@ function _directed_queue_replay_blueprint!(
 end
 
 # Refines the ordered partition in `scratch` in place to an equitable one with a splitter
-# queue. At `depth == 1`, initializes from `workspace.color_stack[:, 1]`; at `depth > 1`,
+# queue. At `depth == 1`, initializes from `workspace.root_colors`; at `depth > 1`,
 # individualizes `workspace.current_path[depth - 1]` inside the parent's target cell
 # starting at `target_start` and logs every split for O(splits) backtracking.
 function _directed_queue_refine!(
@@ -3335,10 +3172,10 @@ function _directed_queue_refine!(
     is_root = depth == 1
     skip_queue = false
     if is_root || iszero(target_start)
-        color_stack = workspace.color_stack
+        root_colors = workspace.root_colors
         num_colors = 0
         @inbounds for vertex in 1:n
-            color = color_stack[vertex, depth]
+            color = root_colors[vertex]
             color > num_colors && (num_colors = color)
         end
         _directed_queue_clear!(scratch, n)
@@ -3422,7 +3259,7 @@ function _directed_queue_refine!(
                 counts[color] = 0
             end
             @inbounds for vertex in 1:n
-                counts[color_stack[vertex, depth]] += 1
+                counts[root_colors[vertex]] += 1
             end
             position = 1
             @inbounds for color in 1:num_colors
@@ -3432,7 +3269,7 @@ function _directed_queue_refine!(
                 position += counts[color]
             end
             @inbounds for vertex in 1:n
-                color = color_stack[vertex, depth]
+                color = root_colors[vertex]
                 cstart = scratch.splitter[color]
                 vstart[vertex] = counts[color] == 1 ? 0 : cstart
                 pos_v = scratch.cursor[color]
@@ -4442,7 +4279,7 @@ function _comp_dfs!(
             b = members[base + m]
             for e in 1:(m - 1)
                 a = members[base + e]
-                if _directed_twins(refine_ref, DirectedSparseGCGraph(n, rows), a, b)
+                if _directed_twins(refine_ref, rows, a, b)
                     _directed_record_transposition!(workspace, n, a, b)
                     break
                 end
@@ -4466,7 +4303,7 @@ function _comp_dfs!(
             has_twin = false
             for e in 1:(m - 1)
                 ev = members[base + e]
-                if _directed_twins(refine_ref, DirectedSparseGCGraph(n, rows), chosen, ev)
+                if _directed_twins(refine_ref, rows, chosen, ev)
                     has_twin = true
                     if on_first_c
                         _comp_orbit_union!(f.orbit_parent, comp_in[ev], lc)
@@ -5070,44 +4907,6 @@ end
     refine::_DirectedQueueRefine, ::DirectedCanonicalizationWorkspace, ::G, ::Int
 )::Int where {G}
     return refine.scratch.target[]
-end
-
-# On dense input equal images mean that the map from the current leaf to `reference` is an
-# automorphism, which the sparse rows test in O(edges); only unequal leaves need the dense
-# comparison.
-function _directed_leaf_compare(
-    refine::_DirectedQueueRefine,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::DirectedGCGraph,
-    ::Int,
-    reference::Vector{Int},
-)::Int
-    scratch = refine.scratch
-    rows = refine.rows
-    n = graph.num_vertices
-    perm = scratch.cursor
-    @inbounds for pos in 1:n
-        perm[scratch.lab[pos]] = reference[pos]
-    end
-    multiplicities = graph.multiplicities
-    @inbounds for source in 1:n
-        offset = (perm[source] - 1) * n
-        for edge in rows.out_offsets[source]:(rows.out_offsets[source + 1] - 1)
-            image = perm[rows.out_targets[edge]]
-            multiplicities[offset + image] == rows.out_weights[edge] ||
-                return _compare_directed_inverse_mappings(
-                    graph, workspace.inverse_mapping, reference
-                )
-        end
-    end
-    return 0
-end
-
-function _directed_twins(
-    refine::_DirectedQueueRefine, graph::DirectedGCGraph, left::Int, right::Int
-)::Bool
-    refine.rows.bits && return _directed_bit_twins(refine.rows, left, right)
-    return _directed_workspace_exact_twins(graph, left, right)
 end
 
 # Whether the map from the current leaf (`scratch.lab`) to `reference` is an automorphism,

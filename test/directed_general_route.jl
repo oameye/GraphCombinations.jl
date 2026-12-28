@@ -21,18 +21,6 @@ function _general_route_check(edges, n, colors, order)
     @test group_order(aut) == order
     @test all(gen -> relabel(graph, gen) == graph, generators(aut))
 
-    # Sparse and dense internal selector inputs agree on the image and group order.
-    sel_ws = DirectedSimpleCanonicalizationWorkspace(n)
-    dense_buf = DirectedCanonicalizationBuffer(n)
-    sparse_buf = DirectedCanonicalizationBuffer(n)
-    canonicalize_directed_simple!(dense_buf, sel_ws, DirectedGCGraph(edges, n), colors)
-    canonicalize_directed_simple!(
-        sparse_buf, sel_ws, DirectedSparseGCGraph(edges, n), colors
-    )
-    @test canonical_graph(sparse_buf) == canonical_graph(dense_buf)
-    @test canonical_automorphism_order(dense_buf) == order
-    @test canonical_automorphism_order(sparse_buf) == order
-
     rng = Xoshiro(n)
     for _ in 1:2
         permutation = randperm(rng, n)
@@ -40,6 +28,7 @@ function _general_route_check(edges, n, colors, order)
         other = canonicalize!(ws, moved)
         @test canonical_form(moved, other) == form
         @test group_order(other) == order
+        @test is_isomorphic!(ws, graph, moved)
     end
     return nothing
 end
@@ -109,7 +98,7 @@ end
     _general_route_check(edges, 17, ones(Int, 17), factorial(10))
 end
 
-@testset "agreement with the reference kernel" begin
+@testset "random directed multigraphs above 64 vertices" begin
     rng = Xoshiro(66)
     for trial in 1:6
         n = 65 + trial
@@ -118,14 +107,9 @@ end
         colors = rand(rng, 1:2, n)
         graph = ColoredDiGraph(colors, edges)
         c = canonicalize(graph)
-        reference = DirectedCanonicalizationBuffer(n)
-        canonicalize_directed!(
-            reference,
-            DirectedCanonicalizationWorkspace(n),
-            DirectedGCGraph(edges, n),
-            colors,
-        )
-        @test group_order(c) == canonical_automorphism_order(reference)
+        aut = automorphism_group(graph)
+        @test group_order(c) == group_order(aut)
+        @test relabel(graph, canonical_permutation(c)) == canonical_form(graph, c)
     end
 end
 

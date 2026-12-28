@@ -590,28 +590,6 @@ end
     )
 end
 
-# The old API's `_transport_port_weight(transport, ::BigInt, ...)` would make a `BigInt`
-# transport ambiguous between the two methods.
-@inline function _transport_port_weight(
-    transport::AbstractTransport{BigInt},
-    parent_weight::BigInt,
-    multiplicity::Int,
-    raw_child::_PortMatchingState,
-    canonical_child::_PortMatchingState,
-    mapping::Vector{Int},
-    inverse::Vector{Int},
-)::BigInt
-    return transport_weight(
-        transport,
-        parent_weight,
-        multiplicity,
-        last(raw_child.edges),
-        ColoredPortState(raw_child),
-        ColoredPortState(canonical_child),
-        _port_relabeling_view(mapping, inverse),
-    )
-end
-
 struct _TransportKeep{T<:AbstractTransport}
     transport::T
 end
@@ -635,15 +613,6 @@ Return the original vertex at each canonical label of the port relabeling `witne
 It inverts `canonical_rank(witness, v)` and allocates nothing.
 """
 canonical_permutation(w::PortRelabeling) = w.inverse
-
-function _port_matchings(p::PortMatching, ::Multiplicities)
-    return _weighted_port_matchings_compact_with_stats(p.problem)
-end
-
-function _port_matchings(p::PortMatching, t::PrunedMultiplicities)
-    keep_child = _CompactKeep(_TransportKeep(t), p.problem)
-    return _weighted_port_matchings_compact_with_stats(p.problem, keep_child)
-end
 
 function _port_matchings(p::PortMatching, t::AbstractTransport)
     return _weighted_port_matchings_pruned_with_stats(p.problem, _TransportKeep(t), t)
