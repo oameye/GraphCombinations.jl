@@ -1,0 +1,66 @@
+import GraphCombinationsProofs
+
+/-! Axiom audit for all 57 main theorems (28 in CanonProofs, 29 in AlgebraGenProofs).
+    Every theorem must depend only on standard Lean 4 core axioms
+    (`propext`, `Classical.choice`, `Quot.sound`) or no axioms at all. -/
+
+-- CanonProofs.lean (28 main theorems)
+#print axioms GraphCombinationsProofs.finSum_perm_invariant
+#print axioms GraphCombinationsProofs.ColoredMultigraph.relabel_id
+#print axioms GraphCombinationsProofs.ColoredMultigraph.relabel_comp
+#print axioms GraphCombinationsProofs.ColoredMultigraph.canonicalForm_eq_iff_isomorphic
+#print axioms GraphCombinationsProofs.ColoredMultigraph.canonicalForm_idempotent
+#print axioms GraphCombinationsProofs.ColoredMultigraph.canonicalHash_invariant
+#print axioms GraphCombinationsProofs.ColoredMultigraph.autEquivOfIso
+#print axioms GraphCombinationsProofs.ColoredMultigraph.wlIter_equivariant
+#print axioms GraphCombinationsProofs.ColoredMultigraph.aut_fixes_wl_singleton
+#print axioms GraphCombinationsProofs.ColoredMultigraph.wl_discrete_trivial_aut
+#print axioms GraphCombinationsProofs.ColoredMultigraph.singletonStripAutEquiv
+#print axioms GraphCombinationsProofs.ColoredMultigraph.equitable_color_aut_lifts_to_reducedAut
+#print axioms GraphCombinationsProofs.ColoredMultigraph.vertexDegree_iso_invariant
+#print axioms GraphCombinationsProofs.ColoredMultigraph.peelGraph_iso_preserved
+#print axioms GraphCombinationsProofs.ColoredMultigraph.coloredCore_iso_preserved
+#print axioms GraphCombinationsProofs.ColoredMultigraph.falseTwin_trans
+#print axioms GraphCombinationsProofs.ColoredMultigraph.trueTwin_trans
+#print axioms GraphCombinationsProofs.ColoredMultigraph.twin_disjoint_nontrivial
+#print axioms GraphCombinationsProofs.ColoredMultigraph.twin_trans
+#print axioms GraphCombinationsProofs.ColoredMultigraph.falseTwin_swap_aut
+#print axioms GraphCombinationsProofs.ColoredMultigraph.trueTwin_swap_aut
+#print axioms GraphCombinationsProofs.ColoredMultigraph.twin_quotient_edge_well_defined
+#print axioms GraphCombinationsProofs.ColoredMultigraph.twin_class_preserving_perm_aut
+#print axioms GraphCombinationsProofs.ColoredMultigraph.twinClassSize_iso_preserved
+#print axioms GraphCombinationsProofs.ColoredMultigraph.monotone_pruning_sound
+#print axioms GraphCombinationsProofs.ColoredMultigraph.combined_downwardClosed
+#print axioms GraphCombinationsProofs.ColoredMultigraph.connectivity_not_downwardClosed
+#print axioms GraphCombinationsProofs.ColoredMultigraph.budget_pruning_sound
+
+-- AlgebraGenProofs.lean (29 main theorems)
+#print axioms GraphCombinationsAudit.transversal_decomp_exists
+#print axioms GraphCombinationsAudit.transversal_decomp_unique
+#print axioms GraphCombinationsAudit.orbit_stabilizer_card
+#print axioms GraphCombinationsAudit.bsgs_sift_iff_mem
+#print axioms GraphCombinationsAudit.bsgs_siftSign_eq
+#print axioms GraphCombinationsAudit.schreier_lemma
+#print axioms GraphCombinationsAudit.zero_tensor_of_sign_flip_stabilizer
+#print axioms GraphCombinationsAudit.opposite_sign_reps_give_sign_flip_stabilizer
+#print axioms GraphCombinationsAudit.zero_tensor_of_opposite_sign_reps
+#print axioms GraphCombinationsAudit.doubleCosetRel_equivalence
+#print axioms GraphCombinationsAudit.vanishing_dc_invariant
+#print axioms GraphCombinationsAudit.canonical_min_unique
+#print axioms GraphCombinationsAudit.canonical_min_invariant
+#print axioms GraphCombinationsAudit.dc_prune_branch_sound
+#print axioms GraphCombinationsAudit.mckay_zero_duplicates
+#print axioms GraphCombinationsAudit.mckay_zero_omissions
+#print axioms GraphCombinationsAudit.mckay_exact_enumeration
+#print axioms GraphCombinationsAudit.mckay_aut_orbit_reduction
+#print axioms GraphCombinationsAudit.single_edge_stabilizer_invariance_add_dir
+#print axioms GraphCombinationsAudit.single_edge_stabilizer_invariance_remove_dir
+#print axioms GraphCombinationsAudit.single_edge_stabilizer_invariance_add_undir
+#print axioms GraphCombinationsAudit.single_edge_stabilizer_invariance_remove_undir
+#print axioms GraphCombinationsAudit.unique_mult_aut_eq_edge_stab_undir
+#print axioms GraphCombinationsAudit.unique_mult_aut_eq_edge_stab_dir
+#print axioms GraphCombinationsAudit.symmetry_factor_ratio_cross_mul_undir
+#print axioms GraphCombinationsAudit.symmetry_factor_ratio_cross_mul_dir
+#print axioms GraphCombinationsAudit.symmetry_factor_ratio_cross_mul_remove_undir
+#print axioms GraphCombinationsAudit.full_multigraph_symmetry_factor_identity
+#print axioms GraphCombinationsAudit.dirty_edits_preserves_sound
