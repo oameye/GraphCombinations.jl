@@ -81,15 +81,18 @@ function next_permutation!(p::Vector{Int})::Bool
     return true
 end
 
-function write_inverse_permutation!(
-    inverse_permutation::Vector{Int}, permutation::Vector{Int}, first_internal::Int
-)::Nothing
-    @inbounds for index in eachindex(permutation)
-        inverse_permutation[permutation[index] - first_internal + 1] =
-            first_internal + index - 1
-    end
-    return nothing
+struct IdentityVertexMap end
+@inline map_vertex(::IdentityVertexMap, v::Int)::Int = v
+@inline local_vertex(::IdentityVertexMap, v::Int)::Int = v
+
+struct ComponentVertexMap
+    verts::Vector{Int}
+    first_v::Int
+    local_index::Vector{Int}
 end
+@inline map_vertex(m::ComponentVertexMap, v::Int)::Int =
+    @inbounds m.verts[m.first_v + v - 1]
+@inline local_vertex(m::ComponentVertexMap, v::Int)::Int = @inbounds m.local_index[v]
 
 # Zero-cost bitstype-element adapters for sorting 2 or 3 parallel vectors with `heapsort_range!`.
 struct PairedSlice{A,B}

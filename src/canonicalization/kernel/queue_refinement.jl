@@ -1027,3 +1027,103 @@ function queue_refine!(
     end
     return nothing
 end
+
+# Queue-refinement functor and twin test (defined before `dynamic_components.jl`).
+struct DirectedQueueRefine
+    scratch::DirectedQueueRefinementScratch
+    rows::DirectedSparseRows
+end
+
+@inline function directed_bit(bits::Vector{UInt64}, row::Int, words::Int, vertex::Int)::Bool
+    @inbounds return !iszero(
+        bits[(row - 1) * words + ((vertex - 1) >> 6) + 1] &
+        (UInt64(1) << ((vertex - 1) & 63)),
+    )
+end
+
+# Exact twins on a graph with neighbor bits: outside `left` and `right` their rows of bits
+# agree, and the four entries between them match under the swap.
+function directed_bit_twins(rows::DirectedSparseRows, left::Int, right::Int)::Bool
+    ensure_row_bits!(rows)
+    words = rows.words
+    directed_bit(rows.out_bits, left, words, left) ==
+    directed_bit(rows.out_bits, right, words, right) || return false
+    directed_bit(rows.out_bits, left, words, right) ==
+    directed_bit(rows.out_bits, right, words, left) || return false
+    left_word = ((left - 1) >> 6) + 1
+    right_word = ((right - 1) >> 6) + 1
+    left_bit = UInt64(1) << ((left - 1) & 63)
+    right_bit = UInt64(1) << ((right - 1) & 63)
+    left_offset = (left - 1) * words
+    right_offset = (right - 1) * words
+    symmetric = rows.symmetric
+    @inbounds for word in 1:words
+        mask = ~(
+            (word == left_word ? left_bit : UInt64(0)) |
+            (word == right_word ? right_bit : UInt64(0))
+        )
+        rows.out_bits[left_offset + word] & mask ==
+        rows.out_bits[right_offset + word] & mask || return false
+        symmetric ||
+            rows.in_bits[left_offset + word] & mask ==
+            rows.in_bits[right_offset + word] & mask ||
+            return false
+    end
+    return true
+end
+
+function directed_twins(refine::DirectedQueueRefine, left::Int, right::Int)::Bool
+    rows = refine.rows
+    rows.bits && return directed_bit_twins(rows, left, right)
+    row = refine.scratch.row_current
+    left_out = rows.out_offsets[left]:(rows.out_offsets[left + 1] - 1)
+    right_out = rows.out_offsets[right]:(rows.out_offsets[right + 1] - 1)
+    length(left_out) == length(right_out) || return false
+    simple = rows.simple
+    @inbounds for edge in right_out
+        row[rows.out_targets[edge]] = simple ? 1 : rows.out_weights[edge]
+    end
+    twins = true
+    @inbounds for edge in left_out
+        target = rows.out_targets[edge]
+        swapped = if target == left
+            right
+        elseif target == right
+            left
+        else
+            target
+        end
+        if row[swapped] != (simple ? 1 : rows.out_weights[edge])
+            twins = false
+            break
+        end
+    end
+    @inbounds for edge in right_out
+        row[rows.out_targets[edge]] = 0
+    end
+    twins || return false
+    rows.symmetric && return true
+    # Columns from the other vertices: the weights into `left` and into `right` agree.
+    left_in = rows.in_offsets[left]:(rows.in_offsets[left + 1] - 1)
+    right_in = rows.in_offsets[right]:(rows.in_offsets[right + 1] - 1)
+    outside = 0
+    @inbounds for edge in right_in
+        source = rows.in_sources[edge]
+        (source == left || source == right) && continue
+        row[source] = simple ? 1 : rows.in_weights[edge]
+        outside += 1
+    end
+    @inbounds for edge in left_in
+        source = rows.in_sources[edge]
+        (source == left || source == right) && continue
+        if row[source] != (simple ? 1 : rows.in_weights[edge])
+            twins = false
+            break
+        end
+        outside -= 1
+    end
+    @inbounds for edge in right_in
+        row[rows.in_sources[edge]] = 0
+    end
+    return twins && iszero(outside)
+end

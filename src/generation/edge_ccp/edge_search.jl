@@ -25,43 +25,6 @@ function materialize_port_edges(
     return pedges
 end
 
-function matching_sign_at_leaf(
-    ws::AugmentationWorkspace{true},
-    spec::EdgeProblemSpec{true},
-    emitter::MatchingSignsEmitter,
-)::Int
-    total_e = spec.total_edges
-    total_e == 0 && return 1
-    perm = ws.sign_perm
-    seen = ws.sign_seen
-    ns = spec.ns
-    src_slot = emitter.src_slot
-    tgt_slot = emitter.tgt_slot
-    e_src = ws.e_src
-    e_dst = ws.e_dst
-    e_col = ws.e_col
-    @inbounds for i in 1:ws.num_dist
-        u = e_src[i]
-        v = e_dst[i]
-        gamma = e_col[i]
-        sc = mod1(gamma, ns)
-        tc = div(gamma - 1, ns) + 1
-        perm[src_slot[u, sc]] = tgt_slot[v, tc]
-    end
-    fill!(seen, false)
-    cycles = 0
-    @inbounds for i in 1:total_e
-        seen[i] && continue
-        cycles += 1
-        cur = i
-        while !seen[cur]
-            seen[cur] = true
-            cur = perm[cur]
-        end
-    end
-    return iseven(total_e - cycles) ? 1 : -1
-end
-
 @inline function build_leaf_result(
     ::UndirectedEmitter,
     ::AugmentationWorkspace{false},
@@ -168,8 +131,69 @@ end
     return !(rem_e < spec.n - na || (na < spec.n && ws.active_rem_deg == 0))
 end
 
+struct FrontierNode
+    edges::Vector{NTuple{3,Int}}
+end
+
+struct LeafSink{F}
+    f::F
+end
+
+struct FrontierSink
+    frontier::Vector{FrontierNode}
+    path::Vector{NTuple{3,Int}}
+    split_depth::Int
+end
+
+@inline is_target_depth(
+    ::LeafSink, ws::AugmentationWorkspace, spec::EdgeProblemSpec
+)::Bool = ws.num_edges == spec.total_edges
+@inline is_target_depth(
+    sink::FrontierSink, ws::AugmentationWorkspace, ::EdgeProblemSpec
+)::Bool = ws.num_edges == sink.split_depth
+
+@inline function handle_target!(
+    sink::LeafSink,
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
+    emitter::E,
+    ::Int,
+    ::Int,
+    ::Int,
+)::Nothing where {D,E}
+    emit_leaf!(sink.f, ws, spec, emitter)
+    return nothing
+end
+
+@inline function handle_target!(
+    sink::FrontierSink,
+    ws::AugmentationWorkspace{D},
+    spec::EdgeProblemSpec{D},
+    ::E,
+    u::Int,
+    v::Int,
+    gamma::Int,
+)::Nothing where {D,E}
+    (ws.num_edges == spec.total_edges || !in_flight_prune!(ws, spec)) || return nothing
+    push!(sink.path, (u, v, gamma))
+    push!(sink.frontier, FrontierNode(copy(sink.path)))
+    pop!(sink.path)
+    return nothing
+end
+
+@inline push_sink_path!(::LeafSink, ::Int, ::Int, ::Int)::Nothing = nothing
+@inline pop_sink_path!(::LeafSink)::Nothing = nothing
+@inline function push_sink_path!(sink::FrontierSink, u::Int, v::Int, gamma::Int)::Nothing
+    push!(sink.path, (u, v, gamma))
+    return nothing
+end
+@inline function pop_sink_path!(sink::FrontierSink)::Nothing
+    pop!(sink.path)
+    return nothing
+end
+
 function step_augmentation_candidate!(
-    sink::F,
+    sink::S,
     ws::AugmentationWorkspace{D},
     spec::EdgeProblemSpec{D},
     emitter::E,
@@ -177,17 +201,17 @@ function step_augmentation_candidate!(
     v::Int,
     gamma::Int,
     idx::Int,
-)::Nothing where {F,D,E}
+)::Nothing where {S,D,E}
     check_pruned_keep(ws, spec, emitter, u, v, gamma) || return nothing
     active_connectivity_feasible(ws, spec) || return nothing
     t01 = fast_tier01_test!(ws, spec, idx)
     t01 == 0 && return nothing
-    if ws.num_edges == spec.total_edges
+    if is_target_depth(sink, ws, spec)
         if t01 == -1
             accepted, _ = tier2_canonical_test!(ws, spec, idx)
             accepted || return nothing
         end
-        emit_leaf!(sink, ws, spec, emitter)
+        handle_target!(sink, ws, spec, emitter, u, v, gamma)
         return nothing
     end
     in_flight_prune!(ws, spec) && return nothing
@@ -198,17 +222,19 @@ function step_augmentation_candidate!(
     else
         automorphism_group!(ws.canon_ws, build_active_graph!(ws, spec))
     end
+    push_sink_path!(sink, u, v, gamma)
     augmentation_expand!(sink, ws, spec, emitter, G_child)
+    pop_sink_path!(sink)
     return nothing
 end
 
 function augmentation_expand!(
-    sink::F,
+    sink::S,
     ws::AugmentationWorkspace{D},
     spec::EdgeProblemSpec{D},
     emitter::E,
     G_parent::AutomorphismGroup,
-)::Nothing where {F,D,E}
+)::Nothing where {S,D,E}
     cand_start = length(ws.cand_u) + 1
     generate_candidates!(ws, spec, G_parent)
     cand_end = length(ws.cand_u)
@@ -230,82 +256,6 @@ function augmentation_expand!(
 end
 
 # --- Deterministic Depth-k Frontier Snapshots for Sharding & Threading ---
-
-struct FrontierNode
-    edges::Vector{NTuple{3,Int}}
-end
-
-function step_frontier_candidate!(
-    frontier::Vector{FrontierNode},
-    path::Vector{NTuple{3,Int}},
-    split_depth::Int,
-    ws::AugmentationWorkspace{D},
-    spec::EdgeProblemSpec{D},
-    emitter::E,
-    u::Int,
-    v::Int,
-    gamma::Int,
-    idx::Int,
-)::Nothing where {D,E}
-    check_pruned_keep(ws, spec, emitter, u, v, gamma) || return nothing
-    active_connectivity_feasible(ws, spec) || return nothing
-    t01 = fast_tier01_test!(ws, spec, idx)
-    t01 == 0 && return nothing
-    if ws.num_edges == split_depth
-        if t01 == -1
-            accepted, _ = tier2_canonical_test!(ws, spec, idx)
-            accepted || return nothing
-        end
-        (ws.num_edges == spec.total_edges || !in_flight_prune!(ws, spec)) || return nothing
-        push!(path, (u, v, gamma))
-        push!(frontier, FrontierNode(copy(path)))
-        pop!(path)
-        return nothing
-    end
-    in_flight_prune!(ws, spec) && return nothing
-    G_child = if t01 == -1
-        accepted, G_y = tier2_canonical_test!(ws, spec, idx)
-        accepted || return nothing
-        G_y
-    else
-        automorphism_group!(ws.canon_ws, build_active_graph!(ws, spec))
-    end
-    push!(path, (u, v, gamma))
-    collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_child)
-    pop!(path)
-    return nothing
-end
-
-function collect_frontier_expand!(
-    frontier::Vector{FrontierNode},
-    path::Vector{NTuple{3,Int}},
-    split_depth::Int,
-    ws::AugmentationWorkspace{D},
-    spec::EdgeProblemSpec{D},
-    emitter::E,
-    G_parent::AutomorphismGroup,
-)::Nothing where {D,E}
-    cand_start = length(ws.cand_u) + 1
-    generate_candidates!(ws, spec, G_parent)
-    cand_end = length(ws.cand_u)
-
-    @inbounds for ci in cand_start:cand_end
-        u = ws.cand_u[ci]
-        v = ws.cand_v[ci]
-        gamma = ws.cand_c[ci]
-        idx, is_new, pushed_u, pushed_v = push_augmentation_edge!(ws, spec, u, v, gamma)
-        step_frontier_candidate!(
-            frontier, path, split_depth, ws, spec, emitter, u, v, gamma, idx
-        )
-        undo_pruned_keep!(ws, emitter)
-        pop_augmentation_edge!(ws, spec, u, v, gamma, idx, is_new, pushed_u, pushed_v)
-    end
-
-    resize!(ws.cand_u, cand_start - 1)
-    resize!(ws.cand_v, cand_start - 1)
-    resize!(ws.cand_c, cand_start - 1)
-    return nothing
-end
 
 function replay_and_expand!(
     sink::F,
@@ -330,7 +280,7 @@ function replay_and_expand!(
     else
         y_active = build_active_graph!(ws, spec)
         G_node = automorphism_group!(ws.canon_ws, y_active)
-        augmentation_expand!(sink, ws, spec, emitter, G_node)
+        augmentation_expand!(LeafSink(sink), ws, spec, emitter, G_node)
     end
     return nothing
 end
@@ -349,7 +299,9 @@ function collect_frontier(
     split_depth = augmentation_edge_choose_split_depth(spec.total_edges)
     y_active = build_active_graph!(ws, spec)
     G_root = automorphism_group!(ws.canon_ws, y_active)
-    collect_frontier_expand!(frontier, path, split_depth, ws, spec, emitter, G_root)
+    augmentation_expand!(
+        FrontierSink(frontier, path, split_depth), ws, spec, emitter, G_root
+    )
     return frontier
 end
 
@@ -380,7 +332,7 @@ function run_augmentation_serial!(
         ws = AugmentationWorkspace(spec)
         y_active = build_active_graph!(ws, spec)
         G_root = automorphism_group!(ws.canon_ws, y_active)
-        augmentation_expand!(sink, ws, spec, emitter, G_root)
+        augmentation_expand!(LeafSink(sink), ws, spec, emitter, G_root)
     else
         frontier = collect_frontier(spec, emitter)
         ws = AugmentationWorkspace(spec)
@@ -476,57 +428,6 @@ Base.@constprop :aggressive function run_augmentation!(
         run_augmentation_serial!(sink, spec, emitter, shard_res, shard_mod)
     end
     return nothing
-end
-
-# --- MatchingSigns algebraic character fast path ---
-
-# Validates `t` against `p`. Returns `(nonzero::Bool, emitter::MatchingSignsEmitter)`.
-# If any vertex has >1 port of the same color, or any interchangeable vertex class of size >= 2
-# has odd total port count, the character on H_prob is non-trivial and every class cancels to 0.
-function prepare_matching_signs(
-    p::PortMatching, t::MatchingSigns, spec::EdgeProblemSpec{true}
-)::Tuple{Bool,MatchingSignsEmitter}
-    sources = p.problem.source_ports
-    targets = p.problem.target_ports
-    check_port_cells(t.sources, sources, "sources")
-    check_port_cells(t.targets, targets, "targets")
-
-    n = spec.n
-    ns = spec.ns
-    nt = spec.nt
-    empty_emitter = MatchingSignsEmitter(EMPTY_INT_MATRIX, EMPTY_INT_MATRIX)
-
-    # Criterion 1: any vertex with >= 2 identical source or target ports cancels every matching.
-    @inbounds for v in 1:n
-        for sc in 1:ns
-            sources[v, sc] > 1 && return (false, empty_emitter)
-        end
-        for tc in 1:nt
-            targets[v, tc] > 1 && return (false, empty_emitter)
-        end
-    end
-
-    # Criterion 2: any interchangeable kappa-class of size >= 2 with odd total port count cancels.
-    koff = spec.kappa_offsets
-    kmem = spec.kappa_members
-    @inbounds for k in 1:spec.num_kappa
-        sz = koff[k + 1] - koff[k]
-        if sz >= 2
-            rep_v = kmem[koff[k]]
-            isodd(spec.target_deg[rep_v]) && return (false, empty_emitter)
-        end
-    end
-
-    # Otherwise chi === +1 on H_prob: record unique slot indices for O(E) leaf sign computation.
-    src_slot = zeros(Int, n, ns)
-    tgt_slot = zeros(Int, n, nt)
-    @inbounds for (slot, (v, sc)) in enumerate(t.sources)
-        src_slot[v, sc] = slot
-    end
-    @inbounds for (slot, (v, tc)) in enumerate(t.targets)
-        tgt_slot[v, tc] = slot
-    end
-    return (true, MatchingSignsEmitter(src_slot, tgt_slot))
 end
 
 # --- Public API: foreach_graph and generate_graphs ---
@@ -643,33 +544,38 @@ Base.@constprop :aggressive function run_port_transport!(
     return nothing
 end
 
-# Arbitrary custom AbstractTransport{W}: retain frontier-DAG backend unchanged.
+# Arbitrary custom AbstractTransport{W}: retain frontier-DAG backend, filtering
+# by connectivity and structural constraints before canonicalizing.
 function run_port_transport!(
     f::F,
     p::PortMatching,
     spec::EdgeProblemSpec{true},
     resolved_c::GraphConstraints,
     has_c::Bool,
-    transport::AbstractTransport,
+    transport::AbstractTransport{W},
     ::Bool,
     shard_res::Int,
     shard_mod::Int,
-)::Nothing where {F}
-    raw, _ = port_matchings(p, transport)
-    results = port_results(p, resolved_c.connectivity, raw)
-    if has_c
-        scratch = PruningScratch()
-        filtered = similar(results, 0)
-        for r in results
-            g_orig = port_graph(p, r.port_edges)
-            if satisfies_constraints(
-                scratch, g_orig, resolved_c; boundary_vertices=spec.boundary_vertices
-            )
-                push!(filtered, r)
-            end
+)::Nothing where {F,W}
+    raw, _ = weighted_port_matchings_pruned_with_stats(p.problem, transport)
+    results = GeneratedGraph{ColoredDiGraph,W}[]
+    ws = CanonicalizationWorkspace()
+    scratch = PruningScratch()
+    need_conn = resolved_c.connectivity == Connected
+    for (edges, weight) in raw
+        iszero(weight) && continue
+        g = port_graph(p, edges)
+        need_conn && !weakly_connected(g) && continue
+        if has_c
+            satisfies_constraints(
+                scratch, g, resolved_c; boundary_vertices=spec.boundary_vertices
+            ) || continue
         end
-        results = filtered
+        push!(
+            results, GeneratedGraph(canonical_form(g, canonicalize!(ws, g)), weight, edges)
+        )
     end
+    sort!(results; by=r -> r.graph)
     for idx in eachindex(results)
         if shard_mod == 0 || mod(idx - 1, shard_mod) == shard_res
             f(results[idx])

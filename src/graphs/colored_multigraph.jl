@@ -298,9 +298,25 @@ In a [`ColoredGraph`](@ref) the order of `u` and `v` does not matter.
 """
 function multiplicity(g::ColoredMultigraph, u::Integer, v::Integer)::Int
     src, dst = is_directed_graph(g) || u <= v ? (Int(u), Int(v)) : (Int(v), Int(u))
+    lo = g.offsets[src]
+    hi = g.offsets[src + 1] - 1
+    lo > hi && return 0
+    targets = g.targets
+    l = lo
+    r = hi + 1
+    @inbounds while l < r
+        mid = (l + r) >>> 1
+        if targets[mid] < dst
+            l = mid + 1
+        else
+            r = mid
+        end
+    end
     total = 0
-    for index in g.offsets[src]:(g.offsets[src + 1] - 1)
-        g.targets[index] == dst && (total += g.multiplicities[index])
+    mults = g.multiplicities
+    @inbounds while l <= hi && targets[l] == dst
+        total += mults[l]
+        l += 1
     end
     return total
 end

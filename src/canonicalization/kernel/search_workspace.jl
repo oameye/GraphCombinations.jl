@@ -325,15 +325,12 @@ mutable struct DirectedCanonicalizationBuffer
     old_to_canonical::Vector{Int}
     canonical_to_old::Vector{Int}
     automorphism_order::Int
-    num_vertices::Int
 end
 
 function DirectedCanonicalizationBuffer(capacity::Integer)
     n = Int(capacity)
     n >= 0 || throw(ArgumentError("capacity must be non-negative."))
-    return DirectedCanonicalizationBuffer(
-        Vector{Int}(undef, n), Vector{Int}(undef, n), 0, n
-    )
+    return DirectedCanonicalizationBuffer(Vector{Int}(undef, n), Vector{Int}(undef, n), 0)
 end
 
 @inline function pack_node_code(cells::Int, h::UInt64)::UInt64
@@ -430,7 +427,6 @@ function write_directed_buffer!(
         iszero(n) || copyto!(buffer.canonical_to_old, 1, best_inverse_mapping, 1, n)
     end
     buffer.automorphism_order = automorphism_order
-    buffer.num_vertices = n
     return buffer
 end
 
@@ -549,7 +545,6 @@ end
 end
 
 # Appends the automorphism from the current leaf to `reference` in recording mode.
-directed_record_automorphism!(::Any, ::Int, ::Vector{Int}) = nothing
 function directed_record_automorphism!(
     workspace::DirectedCanonicalizationWorkspace, n::Int, reference::Vector{Int}
 )::Nothing
@@ -574,7 +569,7 @@ end
 
 # Appends the transposition of `a` and `b` in recording mode.
 function directed_record_transposition!(
-    workspace::DirectedCanonicalizationWorkspace, ::Int, a::Int, b::Int
+    workspace::DirectedCanonicalizationWorkspace, a::Int, b::Int
 )::Nothing
     a == b && return nothing
     lo, hi = a < b ? (a, b) : (b, a)
@@ -585,7 +580,7 @@ function directed_record_transposition!(
 end
 
 # The group order written to a buffer; 0 when it overflows an `Int`, in which case the factors
-# stay in the workspace and `canonical_automorphism_order` throws.
+# stay in the workspace and `group_order(Int, ...)` throws `OverflowError`.
 @inline function directed_reported_order(workspace::DirectedCanonicalizationWorkspace)::Int
     return workspace.order_overflowed ? 0 : workspace.automorphism_order
 end

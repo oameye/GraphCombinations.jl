@@ -827,7 +827,7 @@ function directed_run_schreier_sims!(
             for idx in 1:ts
                 w = workspace.target_members[base + idx]
                 w == b && continue
-                directed_twins(refine!, graph, b, w) || continue
+                directed_twins(refine!, b, w) || continue
                 for x in 1:n
                     h[x] = Int32(x)
                 end
@@ -850,7 +850,6 @@ function directed_run_schreier_sims!(
     first_path = workspace.first_path
     first_codes = workspace.first_codes
     t_offsets = workspace.target_offsets
-    t_members = workspace.target_members
 
     while total_walks < max_walks && consecutive_fails < max_fails
         d0, w0, w0_idx = schreier_sims_pick_walk_target!(ss, workspace, n, L, d0, bottom_up)
@@ -922,7 +921,7 @@ function directed_run_schreier_sims!(
 
         found_new = false
         if ok
-            directed_leaf_inverse!(refine!, workspace, n, depth)
+            directed_leaf_inverse!(refine!, workspace, n)
             if same_code_leaf && directed_walk_is_automorphism(
                 refine!, workspace, graph, n, workspace.first_inverse_mapping
             )

@@ -1,124 +1,4 @@
-# --- Sparse-support permutations and automorphism groups ---
-
-"""
-    SparsePermutation{V<:AbstractVector{Int32}} <: AbstractVector{Int}
-
-Permutation of `1:n` stored by its moved points only.
-
-`domain` holds the moved vertices in strictly increasing order, and `images[k]` is the image of
-`domain[k]`. Fixed points are omitted, so indexing `p[v]` takes `O(log support_size(p))` time
-and returns `v` when `v` is fixed.
-
-See also [`support_size`](@ref), [`support_domain`](@ref), [`support_images`](@ref),
-[`sparse_generators`](@ref).
-"""
-struct SparsePermutation{V<:AbstractVector{Int32}} <: AbstractVector{Int}
-    n::Int
-    domain::V
-    images::V
-end
-
-Base.size(p::SparsePermutation) = (p.n,)
-Base.IndexStyle(::Type{<:SparsePermutation}) = IndexLinear()
-
-@inline function Base.getindex(p::SparsePermutation, i::Int)::Int
-    @boundscheck checkbounds(p, i)
-    dom = p.domain
-    lo = 1
-    hi = length(dom)
-    target = Int32(i)
-    @inbounds while lo <= hi
-        mid = (lo + hi) >>> 1
-        d = dom[mid]
-        if d == target
-            return Int(p.images[mid])
-        elseif d < target
-            lo = mid + 1
-        else
-            hi = mid - 1
-        end
-    end
-    return i
-end
-
-"""
-    support_size(p::SparsePermutation)
-
-Return the number of vertices moved by `p`.
-"""
-@inline support_size(p::SparsePermutation)::Int = length(p.domain)
-
-"""
-    support_domain(p::SparsePermutation)
-
-Return the sorted vector of vertices moved by `p` (as `Int32` indices).
-"""
-@inline support_domain(p::SparsePermutation) = p.domain
-
-"""
-    support_images(p::SparsePermutation)
-
-Return the images of [`support_domain`](@ref)`(p)` under `p` (as `Int32` indices).
-"""
-@inline support_images(p::SparsePermutation) = p.images
-
-function Base.copy(p::SparsePermutation)
-    return SparsePermutation(p.n, collect(Int32, p.domain), collect(Int32, p.images))
-end
-
-function Base.:(==)(a::SparsePermutation, b::SparsePermutation)::Bool
-    return a.n == b.n && a.domain == b.domain && a.images == b.images
-end
-
-function Base.invperm(p::SparsePermutation)::Vector{Int}
-    n = p.n
-    inv_p = Vector{Int}(undef, n)
-    @inbounds for v in 1:n
-        inv_p[v] = v
-    end
-    dom = p.domain
-    img = p.images
-    @inbounds for k in eachindex(dom)
-        inv_p[Int(img[k])] = Int(dom[k])
-    end
-    return inv_p
-end
-
-"""
-    SparseGeneratorList{V,V32,S} <: AbstractVector{SparsePermutation{S}}
-
-Zero-allocation indexable list of [`SparsePermutation`](@ref) generators backed by the flat
-CSR buffers of an [`AutomorphismGroup`](@ref).
-
-See also [`sparse_generators`](@ref), [`generators`](@ref), [`generator`](@ref).
-"""
-struct SparseGeneratorList{
-    V<:AbstractVector{Int},V32<:AbstractVector{Int32},S<:AbstractVector{Int32}
-} <: AbstractVector{SparsePermutation{S}}
-    num_vertices::Int
-    offsets::V
-    domain::V32
-    images::V32
-end
-
-function SparseGeneratorList(
-    num_vertices::Int, offsets::V, domain::V32, images::V32
-) where {V<:AbstractVector{Int},V32<:AbstractVector{Int32}}
-    S = typeof(view(domain, 1:0))
-    return SparseGeneratorList{V,V32,S}(num_vertices, offsets, domain, images)
-end
-
-Base.size(list::SparseGeneratorList) = (max(length(list.offsets) - 1, 0),)
-Base.IndexStyle(::Type{<:SparseGeneratorList}) = IndexLinear()
-
-@inline function Base.getindex(list::SparseGeneratorList, k::Int)
-    @boundscheck checkbounds(list, k)
-    @inbounds lo = list.offsets[k]
-    @inbounds hi = list.offsets[k + 1] - 1
-    return SparsePermutation(
-        list.num_vertices, view(list.domain, lo:hi), view(list.images, lo:hi)
-    )
-end
+# --- Automorphism groups and zero-allocation CSR scratch ---
 
 """
     AutomorphismGroup
@@ -411,6 +291,82 @@ end
     return automorphism_push_sorted_generator!(aut, 2)
 end
 
+# Swaps two disjoint equal-sized vertex blocks `arr[off1 .+ (0:sz-1)]` and
+# `arr[off2 .+ (0:sz-1)]` (mapped through `vmap`), pushing a single sparse generator.
+@inline function automorphism_push_block_swap!(
+    aut::AutomorphismScratch,
+    arr::Vector{Int},
+    off1::Int,
+    off2::Int,
+    sz::Int,
+    vmap::M=IdentityVertexMap(),
+)::Bool where {M}
+    if sz == 1
+        @inbounds return automorphism_push_transposition!(
+            aut, map_vertex(vmap, arr[off1]), map_vertex(vmap, arr[off2])
+        )
+    end
+    need = 2 * sz
+    if length(aut.tmp_dom) < need
+        resize!(aut.tmp_dom, need)
+        resize!(aut.tmp_img, need)
+    end
+    tmp_dom = aut.tmp_dom
+    tmp_img = aut.tmp_img
+    pos = 0
+    @inbounds for r in 0:(sz - 1)
+        a = Int32(map_vertex(vmap, arr[off1 + r]))
+        b = Int32(map_vertex(vmap, arr[off2 + r]))
+        pos += 1
+        tmp_dom[pos] = a
+        tmp_img[pos] = b
+        pos += 1
+        tmp_dom[pos] = b
+        tmp_img[pos] = a
+    end
+    return automorphism_push_unsorted_generator!(aut, need)
+end
+
+# Emits the generating pair of `S_count` (swap of first two blocks plus cyclic shift when
+# `count >= 3`) on `count` isomorphic blocks of size `sz` indexed by
+# `offsets[items[base + j - 1]]` into `arr` (mapped through `vmap`).
+@inline function automorphism_push_symmetric_blocks!(
+    aut::AutomorphismScratch,
+    arr::Vector{Int},
+    items::Vector{Int},
+    offsets::Vector{Int},
+    base::Int,
+    count::Int,
+    sz::Int,
+    vmap::M=IdentityVertexMap(),
+)::Nothing where {M}
+    count >= 2 || return nothing
+    off1 = @inbounds offsets[items[base]]
+    off2 = @inbounds offsets[items[base + 1]]
+    automorphism_push_block_swap!(aut, arr, off1, off2, sz, vmap)
+    if count >= 3
+        need = count * sz
+        if length(aut.tmp_dom) < need
+            resize!(aut.tmp_dom, need)
+            resize!(aut.tmp_img, need)
+        end
+        tmp_dom = aut.tmp_dom
+        tmp_img = aut.tmp_img
+        pos = 0
+        @inbounds for j in 0:(count - 1)
+            oa = offsets[items[base + j]]
+            ob = offsets[items[base + (j + 1 == count ? 0 : j + 1)]]
+            for r in 0:(sz - 1)
+                pos += 1
+                tmp_dom[pos] = Int32(map_vertex(vmap, arr[oa + r]))
+                tmp_img[pos] = Int32(map_vertex(vmap, arr[ob + r]))
+            end
+        end
+        automorphism_push_unsorted_generator!(aut, need)
+    end
+    return nothing
+end
+
 function automorphism_compute_orbits!(aut::AutomorphismScratch, n::Int)::Nothing
     orbs = aut.orbits
     resize!(orbs, n)
@@ -541,36 +497,7 @@ function automorphism_push_lifted_recorded!(
     return nothing
 end
 
-# --- Vertex orbits, edge orbits, and subgroup restriction ---
-
-function partition_vertex_orbits(n::Int, orbs::AbstractVector{Int})::Vector{Vector{Int}}
-    n == 0 && return Vector{Int}[]
-    rep_to_idx = zeros(Int, n)
-    counts = Int[]
-    @inbounds for v in 1:n
-        r = orbs[v]
-        idx = rep_to_idx[r]
-        if iszero(idx)
-            push!(counts, 1)
-            rep_to_idx[r] = length(counts)
-        else
-            counts[idx] += 1
-        end
-    end
-    num_orbs = length(counts)
-    result = Vector{Vector{Int}}(undef, num_orbs)
-    cursor = ones(Int, num_orbs)
-    @inbounds for i in 1:num_orbs
-        result[i] = Vector{Int}(undef, counts[i])
-    end
-    @inbounds for v in 1:n
-        idx = rep_to_idx[orbs[v]]
-        pos = cursor[idx]
-        result[idx][pos] = v
-        cursor[idx] = pos + 1
-    end
-    return result
-end
+# --- Vertex orbits and edge orbits ---
 
 """
     vertex_orbits(G::AutomorphismGroup) -> Vector{Vector{Int}}
@@ -720,251 +647,4 @@ end
 
 function edge_orbits(g::ColoredMultigraph)::Vector{Vector{Tuple{Int,Int,Int}}}
     return edge_orbits(g, automorphism_group(g))
-end
-
-# Exact order of a single sparse permutation (lcm of disjoint cycle lengths), returning
-# `order` (or 0 on Int overflow, with exact prime-power factors in `factors`).
-function cyclic_sparse_order!(
-    factors::Vector{Int}, dom::Vector{Int32}, img::Vector{Int32}, lo::Int, hi::Int
-)::Int
-    s = hi - lo + 1
-    s == 0 && return 1
-    visited = falses(s)
-    cycle_lens = Int[]
-    @inbounds for k in 1:s
-        visited[k] && continue
-        len = 0
-        cur_idx = k
-        while !visited[cur_idx]
-            visited[cur_idx] = true
-            len += 1
-            nxt_v = img[lo + cur_idx - 1]
-            # Binary search for `nxt_v` in `dom[lo:hi]`.
-            l = 1
-            r = s
-            found = 0
-            while l <= r
-                mid = (l + r) >>> 1
-                dv = dom[lo + mid - 1]
-                if dv == nxt_v
-                    found = mid
-                    break
-                elseif dv < nxt_v
-                    l = mid + 1
-                else
-                    r = mid - 1
-                end
-            end
-            iszero(found) && break
-            cur_idx = found
-        end
-        len > 1 && push!(cycle_lens, len)
-    end
-    order = 1
-    overflowed = false
-    for len in cycle_lens
-        if !overflowed
-            g = gcd(order, len)
-            q = div(len, g)
-            order, ovf = Base.mul_with_overflow(order, q)
-            if ovf
-                overflowed = true
-                order = 0
-            end
-        end
-    end
-    if !overflowed
-        return order
-    end
-    # Exact prime-power LCM in `factors` when `lcm` exceeds `typemax(Int)`.
-    prime_exp = Dict{Int,Int}()
-    for len in cycle_lens
-        x = len
-        d = 2
-        while d * d <= x
-            if x % d == 0
-                e = 0
-                while x % d == 0
-                    x = div(x, d)
-                    e += 1
-                end
-                if e > get(prime_exp, d, 0)
-                    prime_exp[d] = e
-                end
-            end
-            d += (d == 2 ? 1 : 2)
-        end
-        if x > 1 && 1 > get(prime_exp, x, 0)
-            prime_exp[x] = 1
-        end
-    end
-    empty!(factors)
-    for (p, e) in prime_exp
-        for _ in 1:e
-            push!(factors, p)
-        end
-    end
-    return 0
-end
-
-# Exact Schreier-Sims group order on the active moved points of a CSR generator list,
-# delegating to `bsgs` in `groups/bsgs_builder.jl`. Populates `factors` (when overflowed) and
-# returns the `Int` order (0 on overflow).
-function sparse_schreier_sims_order!(
-    factors::Vector{Int},
-    m::Int,
-    gen_offsets::Vector{Int},
-    gen_domain::Vector{Int32},
-    gen_images::Vector{Int32},
-)::Int
-    ng = length(gen_offsets) - 1
-    ng == 0 && return 1
-
-    # Compress to active moved vertices `1:k_active`.
-    v_to_active = zeros(Int32, m)
-    k_active = 0
-    @inbounds for j in eachindex(gen_domain)
-        u = Int(gen_domain[j])
-        if iszero(v_to_active[u])
-            k_active += 1
-            v_to_active[u] = Int32(k_active)
-        end
-    end
-    k_active == 0 && return 1
-
-    dense_gens = Vector{Vector{Int}}(undef, ng)
-    @inbounds for k in 1:ng
-        p = collect(1:k_active)
-        for j in gen_offsets[k]:(gen_offsets[k + 1] - 1)
-            u = Int(v_to_active[Int(gen_domain[j])])
-            w = Int(v_to_active[Int(gen_images[j])])
-            p[u] = w
-        end
-        dense_gens[k] = p
-    end
-
-    G = bsgs(k_active, dense_gens)
-    empty!(factors)
-    order = 1
-    @inbounds for lvl in eachindex(G.base)
-        ol = G.orbit_offsets[lvl + 1] - G.orbit_offsets[lvl]
-        ol > 1 || continue
-        push!(factors, ol)
-        if !iszero(order)
-            order, overflowed = Base.mul_with_overflow(order, ol)
-            overflowed && (order = 0)
-        end
-    end
-    iszero(order) || empty!(factors)
-    return order
-end
-
-"""
-    restrict_to(G::AutomorphismGroup, subset::AbstractVector{<:Integer}; reindex::Bool = true) -> AutomorphismGroup
-
-Restrict the automorphism group `G` to a `G`-invariant vertex `subset`.
-
-Throws `ArgumentError` if `subset` contains duplicate or out-of-range vertices, or if `subset`
-is not invariant under `G`. When `reindex = true`, vertices of `subset` are renumbered `1:length(subset)`
-in the order given by `subset`; when `reindex = false`, original vertex indices `1:n` are kept
-with all vertices outside `subset` fixed.
-
-# Examples
-```jldoctest
-julia> k35 = ColoredGraph(8, [i => j for i in 1:3 for j in 4:8]);
-
-julia> G = automorphism_group(k35);
-
-julia> group_order(restrict_to(G, 1:3))
-6
-```
-"""
-function restrict_to(
-    G::AutomorphismGroup, subset::AbstractVector{<:Integer}; reindex::Bool=true
-)::AutomorphismGroup{Vector{Int},Vector{Int32}}
-    n = G.num_vertices
-    k_sub = length(subset)
-    pos = zeros(Int, n)
-    @inbounds for idx in 1:k_sub
-        v = Int(subset[idx])
-        1 <= v <= n || throw(ArgumentError("subset vertex $v is outside 1:$n."))
-        iszero(pos[v]) || throw(ArgumentError("subset contains duplicate vertex $v."))
-        pos[v] = idx
-    end
-
-    # Verify G-invariance: every vertex must agree in membership with its orbit representative.
-    orbs = G.orbits
-    @inbounds for v in 1:n
-        in_v = !iszero(pos[v])
-        in_r = !iszero(pos[orbs[v]])
-        in_v == in_r ||
-            throw(ArgumentError("subset is not invariant under the automorphism group."))
-    end
-
-    m = reindex ? k_sub : n
-    if k_sub == 0
-        out_orbs = reindex ? Int[] : collect(1:n)
-        return AutomorphismGroup(m, 1, Int[], out_orbs, Int[1], Int32[], Int32[])
-    end
-
-    aut = AutomorphismScratch()
-    automorphism_reset!(aut, m)
-    gen_off = G.gen_offsets
-    gen_dom = G.gen_domain
-    gen_img = G.gen_images
-    ng = num_generators(G)
-    has_outside_motion = false
-
-    @inbounds for k in 1:ng
-        lo = gen_off[k]
-        hi = gen_off[k + 1] - 1
-        s_max = hi - lo + 1
-        if length(aut.tmp_dom) < s_max
-            resize!(aut.tmp_dom, s_max)
-            resize!(aut.tmp_img, s_max)
-        end
-        s = 0
-        for j in lo:hi
-            u = Int(gen_dom[j])
-            pu = pos[u]
-            if iszero(pu)
-                has_outside_motion = true
-            else
-                w = Int(gen_img[j])
-                s += 1
-                if reindex
-                    aut.tmp_dom[s] = Int32(pu)
-                    aut.tmp_img[s] = Int32(pos[w])
-                else
-                    aut.tmp_dom[s] = Int32(u)
-                    aut.tmp_img[s] = Int32(w)
-                end
-            end
-        end
-        s > 0 && automorphism_push_unsorted_generator!(aut, s)
-    end
-
-    automorphism_compute_orbits!(aut, m)
-    num_proj = length(aut.gen_offsets) - 1
-    if !has_outside_motion
-        order = G.order
-        factors = iszero(order) ? collect(Int, G.factors) : Int[]
-    elseif num_proj == 0
-        order = 1
-        factors = Int[]
-    elseif num_proj == 1
-        factors = Int[]
-        order = cyclic_sparse_order!(
-            factors, aut.gen_domain, aut.gen_images, 1, length(aut.gen_domain)
-        )
-    else
-        factors = Int[]
-        order = sparse_schreier_sims_order!(
-            factors, m, aut.gen_offsets, aut.gen_domain, aut.gen_images
-        )
-    end
-
-    return AutomorphismGroup(
-        m, order, factors, aut.orbits, aut.gen_offsets, aut.gen_domain, aut.gen_images
-    )
 end

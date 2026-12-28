@@ -451,16 +451,6 @@ end
     return nothing
 end
 
-struct GeneralCollectCanonical
-    out::Vector{ColoredGraph}
-end
-@inline function (cb::GeneralCollectCanonical)(
-    ws::CanonicalizationWorkspace, g::ColoredGraph
-)::Nothing
-    push!(cb.out, canonical_form(g, canonicalize!(ws, g)))
-    return nothing
-end
-
 function foreach_simple_serial(
     f::F, p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F}
@@ -494,30 +484,11 @@ end
 struct NoopSmallEmit end
 @inline (::NoopSmallEmit)(::ColoredGraph)::Nothing = nothing
 
-struct CollectSimpleSmall
-    out::Vector{ColoredGraph}
-end
-@inline function (cb::CollectSimpleSmall)(g::ColoredGraph)::Nothing
-    push!(cb.out, canonical_form(g))
-    return nothing
-end
-
 function generate_simple_serial(
     p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
-    feasible, plan = build_simple_plan(p)
     out = ColoredGraph[]
-    feasible || return out
-    run_simple_serial_core!(
-        plan,
-        has_shard,
-        shard_res,
-        shard_mod,
-        CollectSimpleCanonical(out),
-        GeneralCollectCanonical(out),
-        CollectSimpleSmall(out),
-        false,
-    )
+    foreach_simple_serial(PushGraph(out), p, has_shard, shard_res, shard_mod)
     return sort!(out)
 end
 
@@ -611,7 +582,7 @@ end
 
 struct MakeSimpleCollectCallback end
 @inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
-    CollectSimpleCanonical(bucket)
+    EmitSimpleCallback(PushGraph(bucket))
 
 function collect_frontier_threaded!(
     plan::SimpleAugmentationPlan,

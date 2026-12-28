@@ -338,22 +338,21 @@ function bsgs_builder_coset_representative!(
         perm[v] = Int32(v)
     end
     target_pt == base_pt && return Int8(1)
-    sgen = builder.schreier_gen
-    sprev = builder.schreier_prev
-    tmp = builder.tmp_i32
-    goff = builder.gen_offsets
-    gdom = builder.gen_domain
-    gimg = builder.gen_images
-    ioff = builder.inv_offsets
-    idom = builder.inv_domain
-    iimg = builder.inv_images
-    cur = target_pt
-    @inbounds while cur != base_pt
-        sparse_perm_apply_left_step!(
-            perm, tmp, goff, gdom, gimg, ioff, idom, iimg, Int(sgen[off + cur])
-        )
-        cur = Int(sprev[off + cur])
-    end
+    apply_coset_left!(
+        perm,
+        builder.tmp_i32,
+        builder.gen_offsets,
+        builder.gen_domain,
+        builder.gen_images,
+        builder.inv_offsets,
+        builder.inv_domain,
+        builder.inv_images,
+        builder.schreier_gen,
+        builder.schreier_prev,
+        off,
+        base_pt,
+        target_pt,
+    )
     return if builder.has_character
         (@inbounds builder.schreier_sign[off + target_pt])
     else
@@ -815,5 +814,327 @@ function bsgs_builder_order(builder::BSGSBuilder)::BigInt
     return ord
 end
 
-# Loads the Schreier generator word `u_pt * step * u_{pt^step}^{-1}` into `builder.word_ids`.
-# Returns `(wlen, word_sign)` or `(0, Int8(1))` if it cancels trivially.
+function bsgs_trivial(n::Int, has_character::Bool, vanishes::Bool)::PermutationBSGS
+    return PermutationBSGS(
+        n,
+        Int32[],
+        BigInt(1),
+        Int[1],
+        Int32[],
+        Int32[],
+        Int[1],
+        Int32[],
+        Int32[],
+        Int32[],
+        Int32[],
+        Int32[],
+        Int32[],
+        Int[1],
+        Int32[],
+        has_character,
+        Int8[],
+        Int8[],
+        vanishes,
+    )
+end
+
+# Prunes redundant generators from `level_head[lvl]` on a certified level `lvl`:
+# keeps any generator that appears as an edge in a Schreier tree at any level `1:lvl`
+# (upper levels `1:(lvl-1)` may reference generators in `level_head[lvl]` in their trees).
+function bsgs_builder_prune_level_generators!(builder::BSGSBuilder, lvl::Int)::Nothing
+    head = Int(@inbounds builder.level_head[lvl])
+    iszero(head) && return nothing
+    n = builder.n
+    sgen = builder.schreier_gen
+    num_gens = length(builder.gen_offsets) - 1
+    used = falses(num_gens)
+    @inbounds for u in 1:lvl
+        off = (u - 1) * n
+        orb = builder.orbit_lists[u]
+        for pt32 in orb
+            sg = Int(sgen[off + Int(pt32)])
+            if !iszero(sg) && sg != Int(BSGS_ROOT_SENTINEL)
+                gid = sg > 0 ? sg : -sg
+                used[gid] = true
+            end
+        end
+    end
+    new_head = Int32(0)
+    g = head
+    @inbounds while !iszero(g)
+        nxt = Int(builder.gen_next[g])
+        if used[g]
+            builder.gen_next[g] = new_head
+            new_head = Int32(g)
+        end
+        g = nxt
+    end
+    @inbounds builder.level_head[lvl] = new_head
+    return nothing
+end
+
+# Sims adjacent base-point transposition: swaps `builder.base[i]` and `builder.base[i + 1]`
+# using the exact known-order orbit size target `|Δ'_i| * |Δ'_{i+1}| = |Δ_i| * |Δ_{i+1}|`.
+function bsgs_builder_swap_adjacent!(builder::BSGSBuilder, i::Int)::Nothing
+    n = builder.n
+    b1 = Int(@inbounds builder.base[i])
+    b2 = Int(@inbounds builder.base[i + 1])
+
+    old_orb1 = copy(builder.orbit_lists[i])
+    old_size1 = length(old_orb1)
+    old_size2 = length(builder.orbit_lists[i + 1])
+
+    # Save old Schreier data at levels `i` and `i + 1` before overwriting.
+    off1 = (i - 1) * n
+    off2 = i * n
+    old_sgen1 = builder.schreier_gen[(off1 + 1):(off1 + n)]
+    old_sprev1 = builder.schreier_prev[(off1 + 1):(off1 + n)]
+    old_sgen2 = builder.schreier_gen[(off2 + 1):(off2 + n)]
+    old_sprev2 = builder.schreier_prev[(off2 + 1):(off2 + n)]
+    has_char = builder.has_character
+    old_ssign1 = has_char ? builder.schreier_sign[(off1 + 1):(off1 + n)] : Int8[]
+    old_ssign2 = has_char ? builder.schreier_sign[(off2 + 1):(off2 + n)] : Int8[]
+
+    # Move all generators currently at level `i + 1` up into level `i` (so `level_head[i]` + `i+2:L`
+    # still generate `G^(i)`), then clear `level_head[i + 1]` to construct `G^(i)_{b2}`.
+    @inbounds begin
+        g_tail = Int(builder.level_head[i + 1])
+        if !iszero(g_tail)
+            if iszero(builder.level_head[i])
+                builder.level_head[i] = Int32(g_tail)
+            else
+                cur_g = Int(builder.level_head[i])
+                while !iszero(builder.gen_next[cur_g])
+                    cur_g = Int(builder.gen_next[cur_g])
+                end
+                builder.gen_next[cur_g] = Int32(g_tail)
+            end
+            builder.level_head[i + 1] = Int32(0)
+        end
+    end
+
+    # Swap base points and compute the exact new level-`i` orbit Δ'_i = orbit(G^(i), b2).
+    @inbounds builder.base[i] = Int32(b2)
+    @inbounds builder.base[i + 1] = Int32(b1)
+    max_d1 = bsgs_builder_rebuild_schreier_level!(builder, i)
+    bsgs_builder_enforce_shallow_tree!(builder, i, max_d1)
+    new_size1 = length(builder.orbit_lists[i])
+
+    # Orbit-Stabilizer exact target for the new level `i + 1` orbit Δ'_{i+1} = orbit(G^(i)_{b2}, b1).
+    target_size2 = div(old_size1 * old_size2, new_size1)
+
+    # Start level `i + 1` with generators from levels `(i + 2):L` (which fix both b1 and b2).
+    max_d2 = bsgs_builder_rebuild_schreier_level!(builder, i + 1)
+    cur_size2 = length(builder.orbit_lists[i + 1])
+
+    if cur_size2 < target_size2
+        goff = builder.gen_offsets
+        gdom = builder.gen_domain
+        gimg = builder.gen_images
+        ioff = builder.inv_offsets
+        idom = builder.inv_domain
+        iimg = builder.inv_images
+        sgen = builder.schreier_gen
+        tmp = builder.tmp_i32
+        cand_perm = Vector{Int32}(undef, n)
+
+        @inbounds for x32 in old_orb1
+            cur_size2 >= target_size2 && break
+            x = Int(x32)
+            # Skip if `x` is already in the current orbit of `b1` under `K`.
+            !iszero(sgen[off2 + x]) && continue
+
+            # Evaluate `y = b2^(u_x^{-1})` lazily by walking up old level `i` from `x` to `b1`.
+            y = b2
+            cur = x
+            while cur != b1
+                step = -Int(old_sgen1[cur])
+                y = sparse_perm_eval_signed(goff, gdom, gimg, ioff, idom, iimg, n, step, y)
+                cur = Int(old_sprev1[cur])
+            end
+
+            # If `y` is not in the old level `i + 1` orbit of `b2`, no `h in G^(i)_{b2}` maps `b1 -> x`.
+            iszero(old_sgen2[y]) && continue
+
+            # Construct `h = w_y * u_x`: fixes `b2` and maps `b1 -> x`.
+            for v in 1:n
+                cand_perm[v] = Int32(v)
+            end
+            apply_coset_left!(
+                cand_perm,
+                tmp,
+                goff,
+                gdom,
+                gimg,
+                ioff,
+                idom,
+                iimg,
+                old_sgen1,
+                old_sprev1,
+                0,
+                b1,
+                x,
+            )
+            apply_coset_left!(
+                cand_perm,
+                tmp,
+                goff,
+                gdom,
+                gimg,
+                ioff,
+                idom,
+                iimg,
+                old_sgen2,
+                old_sprev2,
+                0,
+                b2,
+                y,
+            )
+
+            h_sgn = has_char ? Int8(old_ssign2[y] * old_ssign1[x]) : Int8(1)
+            gen_id = bsgs_builder_insert_generator_at_level!(
+                builder, i + 1, cand_perm, h_sgn
+            )
+            max_d2 = bsgs_builder_extend_schreier_level!(builder, i + 1, gen_id)
+            cur_size2 = length(builder.orbit_lists[i + 1])
+        end
+    end
+    bsgs_builder_enforce_shallow_tree!(builder, i + 1, max_d2)
+    bsgs_builder_prune_level_generators!(builder, i)
+    bsgs_builder_prune_level_generators!(builder, i + 1)
+    return nothing
+end
+
+function bsgs_builder_freeze(builder::BSGSBuilder)::PermutationBSGS
+    L = bsgs_builder_num_levels(builder)
+    orbit_offsets = Vector{Int}(undef, L + 1)
+    total_orb = 0
+    @inbounds for lvl in 1:L
+        orbit_offsets[lvl] = total_orb + 1
+        total_orb += length(builder.orbit_lists[lvl])
+    end
+    @inbounds orbit_offsets[L + 1] = total_orb + 1
+    orbit_pts = Vector{Int32}(undef, total_orb)
+    pos = 0
+    @inbounds for lvl in 1:L
+        for pt in builder.orbit_lists[lvl]
+            pos += 1
+            orbit_pts[pos] = pt
+        end
+    end
+    return PermutationBSGS(
+        builder.n,
+        builder.base,
+        bsgs_builder_order(builder),
+        builder.gen_offsets,
+        builder.gen_domain,
+        builder.gen_images,
+        builder.inv_offsets,
+        builder.inv_domain,
+        builder.inv_images,
+        builder.gen_next,
+        builder.level_head,
+        builder.schreier_gen,
+        builder.schreier_prev,
+        orbit_offsets,
+        orbit_pts,
+        builder.has_character,
+        builder.gen_sign,
+        builder.schreier_sign,
+        builder.vanishes,
+    )
+end
+
+# Removes redundant base levels of orbit size 1 from a `BSGSBuilder` and freezes it.
+function bsgs_builder_prune_and_freeze(builder::BSGSBuilder)::PermutationBSGS
+    n = builder.n
+    L = bsgs_builder_num_levels(builder)
+    keep_levels = Int[]
+    for lvl in 1:L
+        if length(builder.orbit_lists[lvl]) > 1
+            push!(keep_levels, lvl)
+        end
+    end
+    isempty(keep_levels) && return bsgs_trivial(n, builder.has_character, builder.vanishes)
+    if length(keep_levels) == L
+        return bsgs_builder_freeze(builder)
+    end
+
+    new_L = length(keep_levels)
+    new_base = Int32[builder.base[lvl] for lvl in keep_levels]
+    new_level_head = zeros(Int32, new_L)
+    new_sgen = Vector{Int32}(undef, new_L * n)
+    new_sprev = Vector{Int32}(undef, new_L * n)
+    has_char = builder.has_character
+    new_ssign = has_char ? Vector{Int8}(undef, new_L * n) : Int8[]
+    new_orb_offsets = Vector{Int}(undef, new_L + 1)
+    new_orb_pts = Int32[]
+
+    # Any generator at a dropped level `d` fixes `base[1..d]` (since orbit size is 1), so
+    # it belongs to `G^(d+1)` and attaches to the next kept level below `d` (or is trivial).
+    gen_next = copy(builder.gen_next)
+    next_kept = zeros(Int, L)
+    cur_k = 0
+    keep_idx = new_L
+    @inbounds for lvl in L:-1:1
+        if keep_idx >= 1 && keep_levels[keep_idx] == lvl
+            cur_k = keep_idx
+            keep_idx -= 1
+        end
+        next_kept[lvl] = cur_k
+    end
+    @inbounds for lvl in 1:L
+        target_k = next_kept[lvl]
+        iszero(target_k) && continue
+        g_head = Int(builder.level_head[lvl])
+        iszero(g_head) && continue
+        if iszero(new_level_head[target_k])
+            new_level_head[target_k] = Int32(g_head)
+        else
+            tail = g_head
+            while !iszero(gen_next[tail])
+                tail = Int(gen_next[tail])
+            end
+            gen_next[tail] = new_level_head[target_k]
+            new_level_head[target_k] = Int32(g_head)
+        end
+    end
+
+    new_order = BigInt(1)
+    @inbounds for (new_lvl, old_lvl) in enumerate(keep_levels)
+        old_off = (old_lvl - 1) * n
+        new_off = (new_lvl - 1) * n
+        for v in 1:n
+            new_sgen[new_off + v] = builder.schreier_gen[old_off + v]
+            new_sprev[new_off + v] = builder.schreier_prev[old_off + v]
+            has_char && (new_ssign[new_off + v] = builder.schreier_sign[old_off + v])
+        end
+        new_orb_offsets[new_lvl] = length(new_orb_pts) + 1
+        orb = builder.orbit_lists[old_lvl]
+        append!(new_orb_pts, orb)
+        new_order *= length(orb)
+    end
+    @inbounds new_orb_offsets[new_L + 1] = length(new_orb_pts) + 1
+
+    return PermutationBSGS(
+        n,
+        new_base,
+        new_order,
+        builder.gen_offsets,
+        builder.gen_domain,
+        builder.gen_images,
+        builder.inv_offsets,
+        builder.inv_domain,
+        builder.inv_images,
+        gen_next,
+        new_level_head,
+        new_sgen,
+        new_sprev,
+        new_orb_offsets,
+        new_orb_pts,
+        has_char,
+        builder.gen_sign,
+        new_ssign,
+        builder.vanishes,
+    )
+end

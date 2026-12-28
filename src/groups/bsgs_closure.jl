@@ -1,5 +1,7 @@
 # --- BSGS deterministic closure, random warm-start, and constructors ---
 
+# Loads the Schreier generator word `u_pt * step * u_{pt^step}^{-1}` into `builder.word_ids`.
+# Returns `(wlen, word_sign)` or `(0, Int8(1))` if it cancels trivially.
 function bsgs_builder_load_schreier_word!(
     builder::BSGSBuilder, lvl::Int, pt::Int, step::Int
 )::Tuple{Int,Int8}
@@ -230,41 +232,6 @@ function bsgs_builder_build_h_orbit_tree!(
         end
     end
     return orbit_reps, orbit_sizes, max_depth
-end
-
-# Prunes redundant generators from `level_head[lvl]` on a certified level `lvl`:
-# keeps any generator that appears as an edge in a Schreier tree at any level `1:lvl`
-# (upper levels `1:(lvl-1)` may reference generators in `level_head[lvl]` in their trees).
-function bsgs_builder_prune_level_generators!(builder::BSGSBuilder, lvl::Int)::Nothing
-    head = Int(@inbounds builder.level_head[lvl])
-    iszero(head) && return nothing
-    n = builder.n
-    sgen = builder.schreier_gen
-    num_gens = length(builder.gen_offsets) - 1
-    used = falses(num_gens)
-    @inbounds for u in 1:lvl
-        off = (u - 1) * n
-        orb = builder.orbit_lists[u]
-        for pt32 in orb
-            sg = Int(sgen[off + Int(pt32)])
-            if !iszero(sg) && sg != Int(BSGS_ROOT_SENTINEL)
-                gid = sg > 0 ? sg : -sg
-                used[gid] = true
-            end
-        end
-    end
-    new_head = Int32(0)
-    g = head
-    @inbounds while !iszero(g)
-        nxt = Int(builder.gen_next[g])
-        if used[g]
-            builder.gen_next[g] = new_head
-            new_head = Int32(g)
-        end
-        g = nxt
-    end
-    @inbounds builder.level_head[lvl] = new_head
-    return nothing
 end
 
 @inline function bsgs_builder_check_schreier_word!(
@@ -652,46 +619,6 @@ function bsgs_builder_known_order_closure!(
         )
     end
     return nothing
-end
-
-function bsgs_builder_freeze(builder::BSGSBuilder)::PermutationBSGS
-    L = bsgs_builder_num_levels(builder)
-    orbit_offsets = Vector{Int}(undef, L + 1)
-    total_orb = 0
-    @inbounds for lvl in 1:L
-        orbit_offsets[lvl] = total_orb + 1
-        total_orb += length(builder.orbit_lists[lvl])
-    end
-    @inbounds orbit_offsets[L + 1] = total_orb + 1
-    orbit_pts = Vector{Int32}(undef, total_orb)
-    pos = 0
-    @inbounds for lvl in 1:L
-        for pt in builder.orbit_lists[lvl]
-            pos += 1
-            orbit_pts[pos] = pt
-        end
-    end
-    return PermutationBSGS(
-        builder.n,
-        builder.base,
-        bsgs_builder_order(builder),
-        builder.gen_offsets,
-        builder.gen_domain,
-        builder.gen_images,
-        builder.inv_offsets,
-        builder.inv_domain,
-        builder.inv_images,
-        builder.gen_next,
-        builder.level_head,
-        builder.schreier_gen,
-        builder.schreier_prev,
-        orbit_offsets,
-        orbit_pts,
-        builder.has_character,
-        builder.gen_sign,
-        builder.schreier_sign,
-        builder.vanishes,
-    )
 end
 
 function validate_and_convert_permutation(

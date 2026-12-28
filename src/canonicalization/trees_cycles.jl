@@ -372,6 +372,45 @@ end
     return heapsort_range!(children, lo, hi, KeyVectorLess(node_id))
 end
 
+@inline function encode_ahu_node!(
+    sig_off::Vector{Int},
+    sig_data::Vector{Int},
+    factors::Vector{Int},
+    child_off::Vector{Int},
+    children::Vector{Int},
+    node_id::Vector{Int},
+    colors::AbstractVector{Int},
+    u::Int,
+)::Nothing
+    @inbounds begin
+        c_lo = child_off[u]
+        c_hi = child_off[u + 1] - 1
+        k = c_hi - c_lo + 1
+        if k > 1
+            sort_children_by_id!(children, c_lo, c_hi, node_id)
+            run = 1
+            prev = node_id[children[c_lo]]
+            for j in (c_lo + 1):c_hi
+                cur = node_id[children[j]]
+                if cur == prev
+                    run += 1
+                    push!(factors, run)
+                else
+                    prev = cur
+                    run = 1
+                end
+            end
+        end
+        sig_off[u] = length(sig_data) + 1
+        push!(sig_data, colors[u])
+        push!(sig_data, k)
+        for j in c_lo:c_hi
+            push!(sig_data, node_id[children[j]])
+        end
+    end
+    return nothing
+end
+
 # Canonicalizes a connected simple undirected tree on 1:n whose symmetric adjacency is
 # already in `ss.adj_offsets[1:(n+1)]` and `ss.adj_targets[1:(2n-2)]`, and degrees in
 # `ss.deg[1:n]`. Writes `ss.ord[1:n]` (grouped by `colors`) when `need_canon=true`, saves
@@ -522,31 +561,16 @@ function canonicalize_tree_adjacency!(
         hi = level_off[d + 2] - 1
         empty!(sig_data)
         for idx in lo:hi
-            u = queue[idx]
-            c_lo = child_off[u]
-            c_hi = child_off[u + 1] - 1
-            k = c_hi - c_lo + 1
-            if k > 1
-                sort_children_by_id!(children, c_lo, c_hi, node_id)
-                run = 1
-                prev = node_id[children[c_lo]]
-                for j in (c_lo + 1):c_hi
-                    cur = node_id[children[j]]
-                    if cur == prev
-                        run += 1
-                        push!(ss.factors, run)
-                    else
-                        prev = cur
-                        run = 1
-                    end
-                end
-            end
-            sig_off[u] = length(sig_data) + 1
-            push!(sig_data, colors[u])
-            push!(sig_data, k)
-            for j in c_lo:c_hi
-                push!(sig_data, node_id[children[j]])
-            end
+            encode_ahu_node!(
+                sig_off,
+                sig_data,
+                ss.factors,
+                child_off,
+                children,
+                node_id,
+                colors,
+                queue[idx],
+            )
         end
         if hi > lo
             sort_tree_nodes!(queue, lo, hi, sig_off, sig_data)
@@ -652,19 +676,6 @@ function canonicalize_tree_adjacency!(
     end
     return order
 end
-
-struct IdentityVertexMap end
-@inline map_vertex(::IdentityVertexMap, v::Int)::Int = v
-@inline local_vertex(::IdentityVertexMap, v::Int)::Int = v
-
-struct ComponentVertexMap
-    verts::Vector{Int}
-    first_v::Int
-    local_index::Vector{Int}
-end
-@inline map_vertex(m::ComponentVertexMap, v::Int)::Int =
-    @inbounds m.verts[m.first_v + v - 1]
-@inline local_vertex(m::ComponentVertexMap, v::Int)::Int = @inbounds m.local_index[v]
 
 # Unified O(n) tree/cycle detector for both connected graphs (`IdentityVertexMap`) and
 # weak components (`ComponentVertexMap`).
@@ -871,7 +882,6 @@ function try_canonicalize_structural_component!(
         end
     end
     buffer.automorphism_order = order
-    buffer.num_vertices = sz
     if iszero(order)
         @inbounds for i in 1:(sz + 1)
             order_factors[i] = 1
@@ -897,8 +907,6 @@ function emit_tree_wreath_generators!(
     children::Vector{Int},
     vmap::M,
 )::Nothing where {M}
-    tmp_dom = aut.tmp_dom
-    tmp_img = aut.tmp_img
     @inbounds while wtop > 0
         u = stack[wtop]
         wtop -= 1
@@ -917,53 +925,9 @@ function emit_tree_wreath_generators!(
             wtop += 1
             stack[wtop] = v1
             if k >= 2
-                s = sub_size[v1]
-                v2 = children[j1 + 1]
-                p1 = pre_pos[v1]
-                p2 = pre_pos[v2]
-                if s == 1
-                    a = map_vertex(vmap, pre_ord[p1])
-                    b = map_vertex(vmap, pre_ord[p2])
-                    automorphism_push_transposition!(aut, a, b)
-                else
-                    need = 2 * s
-                    if length(tmp_dom) < need
-                        resize!(tmp_dom, need)
-                        resize!(tmp_img, need)
-                    end
-                    pos = 0
-                    for r in 0:(s - 1)
-                        a = Int32(map_vertex(vmap, pre_ord[p1 + r]))
-                        b = Int32(map_vertex(vmap, pre_ord[p2 + r]))
-                        pos += 1
-                        tmp_dom[pos] = a
-                        tmp_img[pos] = b
-                        pos += 1
-                        tmp_dom[pos] = b
-                        tmp_img[pos] = a
-                    end
-                    automorphism_push_unsorted_generator!(aut, need)
-                end
-                if k >= 3
-                    need = k * s
-                    if length(tmp_dom) < need
-                        resize!(tmp_dom, need)
-                        resize!(tmp_img, need)
-                    end
-                    pos = 0
-                    for j in 0:(k - 1)
-                        va = children[j1 + j]
-                        vb = children[j1 + (j + 1 == k ? 0 : j + 1)]
-                        pa = pre_pos[va]
-                        pb = pre_pos[vb]
-                        for r in 0:(s - 1)
-                            pos += 1
-                            tmp_dom[pos] = Int32(map_vertex(vmap, pre_ord[pa + r]))
-                            tmp_img[pos] = Int32(map_vertex(vmap, pre_ord[pb + r]))
-                        end
-                    end
-                    automorphism_push_unsorted_generator!(aut, need)
-                end
+                automorphism_push_symmetric_blocks!(
+                    aut, pre_ord, children, pre_pos, j1, k, sub_size[v1], vmap
+                )
             end
             j1 = j2 + 1
         end
@@ -1045,37 +1009,11 @@ function emit_structural_automorphisms!(
         child_off = ss.child_offsets
         children = ss.children
         queue = ss.queue
-        tmp_dom = aut.tmp_dom
-        tmp_img = aut.tmp_img
-
         wtop = 0
         if bicentered && @inbounds node_id[c1] == node_id[c2]
-            s = @inbounds sub_size[c1]
-            p1 = @inbounds pre_pos[c1]
-            p2 = @inbounds pre_pos[c2]
-            if s == 1
-                a = map_vertex(vmap, @inbounds pre_ord[p1])
-                b = map_vertex(vmap, @inbounds pre_ord[p2])
-                automorphism_push_transposition!(aut, a, b)
-            else
-                need = 2 * s
-                if length(tmp_dom) < need
-                    resize!(tmp_dom, need)
-                    resize!(tmp_img, need)
-                end
-                pos = 0
-                @inbounds for r in 0:(s - 1)
-                    a = Int32(map_vertex(vmap, pre_ord[p1 + r]))
-                    b = Int32(map_vertex(vmap, pre_ord[p2 + r]))
-                    pos += 1
-                    tmp_dom[pos] = a
-                    tmp_img[pos] = b
-                    pos += 1
-                    tmp_dom[pos] = b
-                    tmp_img[pos] = a
-                end
-                automorphism_push_unsorted_generator!(aut, need)
-            end
+            @inbounds automorphism_push_block_swap!(
+                aut, pre_ord, pre_pos[c1], pre_pos[c2], sub_size[c1], vmap
+            )
             wtop = 1
             @inbounds queue[1] = c1
         else

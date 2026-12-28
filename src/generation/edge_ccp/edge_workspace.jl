@@ -30,7 +30,6 @@ mutable struct AugmentationWorkspace{D}
     tarjan_head::Vector{Int}
     tarjan_cur::Vector{Int}
     tarjan_to::Vector{Int}
-    tarjan_mult::Vector{Int}
     tarjan_eid::Vector{Int}
     tarjan_disc::Vector{Int}
     tarjan_low::Vector{Int}
@@ -135,7 +134,6 @@ function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
         active_pos,
         active_rem_deg,
         Vector{Bool}(undef, total_e),
-        Int[],
         Int[],
         Int[],
         Int[],
@@ -408,7 +406,6 @@ function compute_removable_edges!(
     end
 
     to = ws.tarjan_to
-    tmult = ws.tarjan_mult
     teid = ws.tarjan_eid
     edge_is_bridge = ws.edge_is_bridge
     resize!(edge_is_bridge, num_dist)
@@ -429,7 +426,6 @@ function compute_removable_edges!(
         end
         total_half = @inbounds head[na + 1] - 1
         resize!(to, total_half)
-        resize!(tmult, total_half)
         resize!(teid, total_half)
         resize!(cur, na)
         @inbounds for a in 1:na
@@ -441,16 +437,13 @@ function compute_removable_edges!(
             u == v && continue
             a = active_pos[u]
             b = active_pos[v]
-            tot_m = e_mult[i]
-            eff_eid = tot_m == 1 ? i : 0
+            eff_eid = e_mult[i] == 1 ? i : 0
             pa = cur[a]
             to[pa] = b
-            tmult[pa] = tot_m
             teid[pa] = eff_eid
             cur[a] = pa + 1
             pb = cur[b]
             to[pb] = a
-            tmult[pb] = tot_m
             teid[pb] = eff_eid
             cur[b] = pb + 1
         end
@@ -492,7 +485,6 @@ function compute_removable_edges!(
         end
         total_half = @inbounds head[na + 1] - 1
         resize!(to, total_half)
-        resize!(tmult, total_half)
         resize!(teid, total_half)
         resize!(cur, na)
         @inbounds for a in 1:na
@@ -514,12 +506,10 @@ function compute_removable_edges!(
             eff_eid = tot_m == 1 ? first_eid : 0
             pa = cur[a]
             to[pa] = b
-            tmult[pa] = tot_m
             teid[pa] = eff_eid
             cur[a] = pa + 1
             pb = cur[b]
             to[pb] = a
-            tmult[pb] = tot_m
             teid[pb] = eff_eid
             cur[b] = pb + 1
         end
@@ -564,7 +554,7 @@ function compute_removable_edges!(
                 timer += 1
                 disc[v] = timer
                 low[v] = timer
-                if tmult[p_idx] > 1 && disc[u] < low[v]
+                if iszero(eff_eid) && disc[u] < low[v]
                     low[v] = disc[u]
                 end
                 top += 1

@@ -131,7 +131,6 @@ function AugmentationWorkspace64(n::Int)
     cap = max(n, 2)
     canon_ws = CanonicalizationWorkspace()
     reserve!(canon_ws, cap)
-    ensure_packed64!(canon_ws.kernels[1])
     forbid_levels = Vector{Vector{UInt64}}(undef, cap)
     twin_tail_levels = Vector{Vector{UInt64}}(undef, cap)
     twin_class_masks = Vector{Vector{UInt64}}(undef, cap)
@@ -231,75 +230,6 @@ function noncut_mask_tarjan64!(ws::AugmentationWorkspace64, k::Int)::UInt64
         cut_mask |= UInt64(1)
     end
     return packed_all_mask(UInt64, k) & ~cut_mask
-end
-
-function packed_canonicalize_and_automorphisms64!(
-    ws::AugmentationWorkspace64,
-    k::Int,
-    colors::Vector{Int},
-    find_canonical::Bool,
-    record_gens::Bool,
-)::Int
-    kernel = ws.canon_ws.kernels[1]
-    buffer = ws.canon_ws.buffers[1]
-    general = kernel.general
-    p64 = ensure_packed64!(kernel)
-    out_rows = p64.out_rows
-    adj = ws.adj
-    deg = ws.deg
-    max_deg = 0
-    @inbounds for v in 1:k
-        out_rows[v] = adj[v]
-        dv = deg[v]
-        dv > max_deg && (max_deg = dv)
-    end
-    p64.symmetric = true
-    p64.max_out_degree = max_deg
-    p64.n = k
-
-    general.recording = record_gens
-    general.find_canonical = find_canonical
-    general.known_twin_free = false
-    record_gens && clear_recorded!(general)
-    try
-        canonicalize_directed_packed!(buffer, general, p64, k, view(colors, 1:k))
-    finally
-        general.recording = false
-        general.find_canonical = true
-        general.known_twin_free = false
-    end
-    return buffer.automorphism_order
-end
-
-function extract_generators_from_workspace64(
-    ws::AugmentationWorkspace64, k::Int, order::Int
-)::Vector{Vector{Int}}
-    isone(order) && return Vector{Vector{Int}}()
-    general = ws.canon_ws.kernels[1].general
-    rec_off = general.recorded_offsets
-    rec_dom = general.recorded_domain
-    rec_img = general.recorded_images
-    ngens = length(rec_off) - 1
-    ngens <= 0 && return Vector{Vector{Int}}()
-    out = Vector{Vector{Int}}()
-    sizehint!(out, ngens)
-    @inbounds for gidx in 1:ngens
-        lo = rec_off[gidx]
-        hi = rec_off[gidx + 1] - 1
-        hi < lo && continue
-        p = collect(1:k)
-        moved = false
-        for idx in lo:hi
-            u = Int(rec_dom[idx])
-            v = Int(rec_img[idx])
-            if 1 <= u <= k && u != v
-                p[u] = v
-                moved = true
-            end
-        end
-        moved && push!(out, p)
-    end
-    return out
 end
 
 # Compute twin equivalence classes on vertices 1:m and quotient generators modulo the normal
@@ -527,23 +457,6 @@ end
     return nothing
 end
 
-struct CollectSimpleCanonical
-    out::Vector{ColoredGraph}
-end
-
-@inline function (cb::CollectSimpleCanonical)(
-    ws::AugmentationWorkspace64,
-    plan::SimpleAugmentationPlan,
-    num_edges::Int,
-    ::Bool,
-    ::Int,
-    ::Vector{Vector{Int}},
-)::Nothing
-    g = colored_graph_from_adjacency64(ws.adj, plan.colors, plan.n, num_edges)
-    push!(cb.out, canonical_form(g, canonicalize!(ws.canon_ws, g)))
-    return nothing
-end
-
 struct FrontierCollector64
     nodes::Vector{FrontierNode64}
 end
@@ -682,16 +595,20 @@ function test_and_recurse64!(
                 # Tier 1/2: Exact canonicalization + automorphism orbit test.
                 # Recording mode guarantees `orbit_parent` is populated for every vertex.
                 record_now = (k < plan.n) || need_leaf_aut
-                aut_order = packed_canonicalize_and_automorphisms64!(
-                    ws, k, colors, true, true
+                aut_order = solve_packed64_symmetric!(
+                    ws.canon_ws,
+                    ws.adj,
+                    ws.deg,
+                    k,
+                    view(colors, 1:k);
+                    find_canonical=true,
+                    record_gens=true,
                 )
                 has_aut = true
-                buffer = ws.canon_ws.buffers[1]
-                general = ws.canon_ws.kernels[1].general
                 best_rank = -1
                 best_v = 0
                 @inbounds for v in cand_r2
-                    rk = buffer.old_to_canonical[v]
+                    rk = packed64_canonical_rank(ws.canon_ws, v)
                     if rk > best_rank
                         best_rank = rk
                         best_v = v
@@ -700,12 +617,10 @@ function test_and_recurse64!(
                 if isone(aut_order)
                     accepted = (best_v == k)
                 else
-                    accepted =
-                        directed_orbit_root(general, best_v) ==
-                        directed_orbit_root(general, k)
+                    accepted = packed64_same_orbit(ws.canon_ws, best_v, k)
                 end
                 if accepted && record_now
-                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
+                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
                 end
             end
         end
@@ -730,10 +645,16 @@ function test_and_recurse64!(
                     UInt64(0)
                 end
                 if k < plan.n && !has_aut
-                    aut_order = packed_canonicalize_and_automorphisms64!(
-                        ws, k, colors, false, true
+                    aut_order = solve_packed64_symmetric!(
+                        ws.canon_ws,
+                        ws.adj,
+                        ws.deg,
+                        k,
+                        view(colors, 1:k);
+                        find_canonical=false,
+                        record_gens=true,
                     )
-                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
+                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
                     has_aut = true
                 end
                 push!(
@@ -747,10 +668,16 @@ function test_and_recurse64!(
             else
                 nc_Y = plan.connected_mode ? noncut_mask_tarjan64!(ws, k) : UInt64(0)
                 if !has_aut
-                    aut_order = packed_canonicalize_and_automorphisms64!(
-                        ws, k, colors, false, true
+                    aut_order = solve_packed64_symmetric!(
+                        ws.canon_ws,
+                        ws.adj,
+                        ws.deg,
+                        k,
+                        view(colors, 1:k);
+                        find_canonical=false,
+                        record_gens=true,
                     )
-                    gens_Y = extract_generators_from_workspace64(ws, k, aut_order)
+                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
                 end
                 expand_node64!(
                     ws,

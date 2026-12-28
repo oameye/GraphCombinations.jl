@@ -3,14 +3,11 @@
 struct MultigraphPlan
     n::Int
     colors::Vector{Int}
-    allowed::BitMatrix
     min_edges::Int
     max_edges::Int
     max_multiplicity::Int
-    allow_loops::Bool
     min_degree::Int
     max_degree::Int
-    connectivity::Connectivity
     loop_eligible::Vector{Bool}
     simple_problem::SimpleGraphs{BitMatrix}
 end
@@ -25,7 +22,7 @@ function build_multigraph_plan(p::Multigraphs)::Tuple{Bool,MultigraphPlan}
     ]
     num_loop_verts = count(loop_eligible)
     mult_cap = p.max_multiplicity
-    max_loop_edges = mult_cap * num_loop_edges_cap(num_loop_verts)
+    max_loop_edges = mult_cap * num_loop_verts
     simple_min_edges = max(0, cld(p.min_edges - max_loop_edges, mult_cap))
     if p.connectivity == Connected && n >= 2
         simple_min_edges = max(simple_min_edges, n - 1)
@@ -55,21 +52,16 @@ function build_multigraph_plan(p::Multigraphs)::Tuple{Bool,MultigraphPlan}
     mplan = MultigraphPlan(
         n,
         sorted_colors,
-        allowed,
         p.min_edges,
         p.max_edges,
         mult_cap,
-        p.allow_loops,
         p.min_degree,
         p.max_degree,
-        p.connectivity,
         loop_eligible,
         simple_p,
     )
     return (feasible, mplan)
 end
-
-@inline num_loop_edges_cap(num_loop_verts::Int)::Int = num_loop_verts
 
 function colored_multigraph_from_slots(
     n::Int,
@@ -122,24 +114,42 @@ function colored_multigraph_from_slots(
     )
 end
 
-function is_lex_min_decoration(
-    vals::Vector{Int}, n_active::Int, slot_gens::Vector{Vector{Int}}
+function is_lex_min_decoration!(
+    vals::Vector{Int}, buf::Vector{Int}, n_active::Int, slot_gens::Vector{Vector{Int}}
 )::Bool
     isempty(slot_gens) && return true
-    buf = Vector{Int}(undef, n_active)
-    @inbounds for g in slot_gens
+    first_moved = 0
+    @inbounds for g_idx in eachindex(slot_gens)
+        g = slot_gens[g_idx]
         for i in 1:n_active
             buf[g[i]] = vals[i]
         end
         for i in 1:n_active
             bi = buf[i]
             vi = vals[i]
-            bi != vi && (bi < vi && return false; break)
+            if bi != vi
+                bi < vi && return false
+                iszero(first_moved) && (first_moved = g_idx)
+                break
+            end
         end
     end
+    iszero(first_moved) && return true
+
     start = vals[1:n_active]
-    queue = Vector{Vector{Int}}([start])
     seen = Set{Vector{Int}}([start])
+    queue = Vector{Vector{Int}}()
+    @inbounds for g_idx in first_moved:lastindex(slot_gens)
+        g = slot_gens[g_idx]
+        for i in 1:n_active
+            buf[g[i]] = start[i]
+        end
+        if !(buf in seen)
+            nxt = copy(buf)
+            push!(seen, nxt)
+            push!(queue, nxt)
+        end
+    end
     head = 1
     while head <= length(queue)
         cur = queue[head]
@@ -171,7 +181,6 @@ function decorate_simple_skeleton!(
     simple_deg::Vector{Int},
     v_gens::Vector{Vector{Int}},
     emit_graph::F,
-    canonicalize_output::Bool,
 )::Nothing where {F}
     n = mplan.n
     m = length(edge_u)
@@ -289,6 +298,7 @@ function decorate_simple_skeleton!(
 
     cur_deg = copy(simple_deg)
     slot_vals = zeros(Int, total_slots)
+    lex_buf = Vector{Int}(undef, n_active)
     backtrack_multigraph_slots!(
         canon_ws,
         mplan,
@@ -302,12 +312,12 @@ function decorate_simple_skeleton!(
         loop_verts,
         cur_deg,
         slot_vals,
+        lex_buf,
         rem_edges_cap,
         rem_deg_cap,
         trans_prev,
         slot_gens,
         emit_graph,
-        canonicalize_output,
     )
     return nothing
 end
@@ -325,24 +335,20 @@ function backtrack_multigraph_slots!(
     loop_verts::Vector{Int},
     cur_deg::Vector{Int},
     slot_vals::Vector{Int},
+    lex_buf::Vector{Int},
     rem_edges_cap::Vector{Int},
     rem_deg_cap::Matrix{Int},
     trans_prev::Vector{Int},
     slot_gens::Vector{Vector{Int}},
     emit_graph::F,
-    canonicalize_output::Bool,
 )::Nothing where {F}
     if idx > total_slots
         mplan.min_edges <= cur_edges <= mplan.max_edges || return nothing
-        is_lex_min_decoration(slot_vals, n_active, slot_gens) || return nothing
+        is_lex_min_decoration!(slot_vals, lex_buf, n_active, slot_gens) || return nothing
         g = colored_multigraph_from_slots(
             mplan.n, mplan.colors, edge_u, edge_v, loop_verts, slot_vals, cur_edges
         )
-        if canonicalize_output
-            emit_graph(canonical_form(g, canonicalize!(canon_ws, g)))
-        else
-            emit_graph(g)
-        end
+        emit_graph(canonical_form(g, canonicalize!(canon_ws, g)))
         return nothing
     end
 
@@ -389,12 +395,12 @@ function backtrack_multigraph_slots!(
                 loop_verts,
                 cur_deg,
                 slot_vals,
+                lex_buf,
                 rem_edges_cap,
                 rem_deg_cap,
                 trans_prev,
                 slot_gens,
                 emit_graph,
-                canonicalize_output,
             )
         end
         @inbounds begin
@@ -426,12 +432,12 @@ function backtrack_multigraph_slots!(
                 loop_verts,
                 cur_deg,
                 slot_vals,
+                lex_buf,
                 rem_edges_cap,
                 rem_deg_cap,
                 trans_prev,
                 slot_gens,
                 emit_graph,
-                canonicalize_output,
             )
         end
         @inbounds cur_deg[w] = dw
@@ -444,7 +450,6 @@ end
 struct MultigraphLeafCallback64{F}
     mplan::MultigraphPlan
     emit::F
-    canonicalize_output::Bool
 end
 
 function (cb::MultigraphLeafCallback64)(
@@ -459,8 +464,16 @@ function (cb::MultigraphLeafCallback64)(
     v_gens = if has_aut
         isone(aut_order) ? Vector{Vector{Int}}() : gens
     else
-        ord = packed_canonicalize_and_automorphisms64!(ws, n, plan.colors, false, true)
-        extract_generators_from_workspace64(ws, n, ord)
+        ord = solve_packed64_symmetric!(
+            ws.canon_ws,
+            ws.adj,
+            ws.deg,
+            n,
+            view(plan.colors, 1:n);
+            find_canonical=false,
+            record_gens=true,
+        )
+        extract_recorded_dense_generators(ws.canon_ws, n, ord)
     end
     edge_u = Vector{Int}(undef, num_edges)
     edge_v = Vector{Int}(undef, num_edges)
@@ -478,14 +491,7 @@ function (cb::MultigraphLeafCallback64)(
     end
     simple_deg = ws.deg[1:n]
     decorate_simple_skeleton!(
-        ws.canon_ws,
-        cb.mplan,
-        edge_u,
-        edge_v,
-        simple_deg,
-        v_gens,
-        cb.emit,
-        cb.canonicalize_output,
+        ws.canon_ws, cb.mplan, edge_u, edge_v, simple_deg, v_gens, cb.emit
     )
     return nothing
 end
@@ -493,7 +499,6 @@ end
 struct GeneralMultigraphLeafCallback{F}
     mplan::MultigraphPlan
     emit::F
-    canonicalize_output::Bool
 end
 
 function (cb::GeneralMultigraphLeafCallback)(
@@ -519,24 +524,13 @@ function (cb::GeneralMultigraphLeafCallback)(
         simple_deg[e.dst] += 1
     end
     decorate_simple_skeleton!(
-        canon_ws,
-        cb.mplan,
-        edge_u,
-        edge_v,
-        simple_deg,
-        v_gens,
-        cb.emit,
-        cb.canonicalize_output,
+        canon_ws, cb.mplan, edge_u, edge_v, simple_deg, v_gens, cb.emit
     )
     return nothing
 end
 
 function decorate_small_multigraph!(
-    mplan::MultigraphPlan,
-    has_shard::Bool,
-    shard_res::Int,
-    emit::F,
-    canonicalize_output::Bool,
+    mplan::MultigraphPlan, has_shard::Bool, shard_res::Int, emit::F
 )::Nothing where {F}
     (!has_shard || shard_res == 0) || return nothing
     if mplan.n == 0
@@ -545,9 +539,7 @@ function decorate_small_multigraph!(
         end
     elseif mplan.n == 1
         ws = CanonicalizationWorkspace()
-        decorate_simple_skeleton!(
-            ws, mplan, Int[], Int[], [0], Vector{Vector{Int}}(), emit, canonicalize_output
-        )
+        decorate_simple_skeleton!(ws, mplan, Int[], Int[], [0], Vector{Vector{Int}}(), emit)
     end
     return nothing
 end
@@ -558,7 +550,7 @@ function foreach_multigraph_serial(
     mfeasible, mplan = build_multigraph_plan(p)
     mfeasible || return nothing
     if mplan.n <= 1
-        decorate_small_multigraph!(mplan, has_shard, shard_res, f, true)
+        decorate_small_multigraph!(mplan, has_shard, shard_res, f)
         return nothing
     end
     sfeasible, splan = build_simple_plan(mplan.simple_problem)
@@ -568,19 +560,11 @@ function foreach_multigraph_serial(
         has_shard,
         shard_res,
         shard_mod,
-        MultigraphLeafCallback64(mplan, f, true),
-        GeneralMultigraphLeafCallback(mplan, f, true),
+        MultigraphLeafCallback64(mplan, f),
+        GeneralMultigraphLeafCallback(mplan, f),
         NoopSmallEmit(),
         true,
     )
-    return nothing
-end
-
-struct PushGraph
-    out::Vector{ColoredGraph}
-end
-@inline function (p::PushGraph)(g::ColoredGraph)::Nothing
-    push!(p.out, g)
     return nothing
 end
 
@@ -588,24 +572,7 @@ function generate_multigraph_serial(
     p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Vector{ColoredGraph}
     out = ColoredGraph[]
-    mfeasible, mplan = build_multigraph_plan(p)
-    mfeasible || return out
-    if mplan.n <= 1
-        decorate_small_multigraph!(mplan, has_shard, shard_res, PushGraph(out), true)
-        return sort!(out)
-    end
-    sfeasible, splan = build_simple_plan(mplan.simple_problem)
-    sfeasible || return out
-    run_simple_serial_core!(
-        splan,
-        has_shard,
-        shard_res,
-        shard_mod,
-        MultigraphLeafCallback64(mplan, PushGraph(out), true),
-        GeneralMultigraphLeafCallback(mplan, PushGraph(out), true),
-        NoopSmallEmit(),
-        true,
-    )
+    foreach_multigraph_serial(PushGraph(out), p, has_shard, shard_res, shard_mod)
     return sort!(out)
 end
 
@@ -621,7 +588,7 @@ function foreach_multigraph_threaded(
     sfeasible, splan = build_simple_plan(mplan.simple_problem)
     sfeasible || return nothing
     nodes = collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
-    run_frontier_threaded!(splan, nodes, MultigraphLeafCallback64(mplan, f, true), true)
+    run_frontier_threaded!(splan, nodes, MultigraphLeafCallback64(mplan, f), true)
     return nothing
 end
 
@@ -629,7 +596,7 @@ struct MakeMultigraphCollectCallback
     mplan::MultigraphPlan
 end
 @inline (m::MakeMultigraphCollectCallback)(bucket::Vector{ColoredGraph}) =
-    MultigraphLeafCallback64(m.mplan, PushGraph(bucket), true)
+    MultigraphLeafCallback64(m.mplan, PushGraph(bucket))
 
 function generate_multigraph_threaded(
     p::Multigraphs, has_shard::Bool, shard_res::Int, shard_mod::Int

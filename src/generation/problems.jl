@@ -165,7 +165,7 @@ function finish_port_matching(
         u in 1:n, sc in 1:s, v in 1:n, tc in 1:t
     )
     # A vertex of a color of its own is fixed by every color-preserving relabeling.
-    problem = PortMatchingProblem(c, source_ports, target_ports, by_vertex, 0)
+    problem = PortMatchingProblem(c, source_ports, target_ports, by_vertex)
     return PortMatching(problem, c, by_color, loops_by_color)
 end
 
@@ -522,21 +522,6 @@ end
 # --- Transports ---
 
 """
-    AbstractTransport{W}
-
-Supertype of custom weights of type `W` carried through [`PortMatching`](@ref) generation, with an
-optional pruning rule.
-
-A subtype defines [`transport_weight`](@ref) and may define [`initial_weight`](@ref) (default
-`one(W)`) and [`keep`](@ref) (default `true`). `transport_weight` must be additive in the parent
-weight: the generator sums the weights of all transitions into one canonical state and drops
-states whose sum is zero. Fixed-width integer weights accumulate with overflow checks.
-"""
-abstract type AbstractTransport{W} end
-
-port_weight_type(::Type{<:AbstractTransport{W}}) where {W} = W
-
-"""
     Multiplicities()
 
 The default transport: the weight of a class is its number of labeled half-edge matchings.
@@ -563,29 +548,6 @@ struct PrunedMultiplicities{R} <: AbstractTransport{BigInt}
     rule::R
 end
 
-"""
-    initial_weight(t, raw, canonical, witness)
-
-Return the weight of the empty state for the transport `t`; `one(W)` by default.
-
-It is called once, with the raw and canonical empty [`ColoredPortState`](@ref)s and the
-[`PortRelabeling`](@ref) `witness` between them.
-"""
-initial_weight(::AbstractTransport{W}, raw, canonical, witness) where {W} = one(W)
-
-"""
-    transport_weight(t, parent_weight, target_multiplicity, added_edge, raw_child, canonical_child, witness)
-
-Return the weight that one transition contributes to `canonical_child` for the transport `t`.
-
-`parent_weight` refers to the labeling of the canonical parent. `added_edge` is the
-[`ColoredPortEdge`](@ref) the transition adds, and `target_multiplicity` the number of free target
-ports it could have used. `raw_child` and `canonical_child` are [`ColoredPortState`](@ref)s, and
-the [`PortRelabeling`](@ref) `witness` maps the first to the second. The result must be additive
-in `parent_weight`.
-"""
-function transport_weight end
-
 function transport_weight(
     ::Union{Multiplicities,PrunedMultiplicities},
     parent_weight::BigInt,
@@ -598,81 +560,7 @@ function transport_weight(
     return parent_weight * target_multiplicity
 end
 
-"""
-    keep(t, state, added_edge)
-
-Return whether the transport `t` keeps the raw child `state`, reached by adding `added_edge`;
-`true` by default. `t` may also be the rule of a [`PrunedMultiplicities`](@ref), which has no
-default.
-
-The rule must be invariant under the problem's relabelings and monotone: a rejected state has no
-kept extension. Rejected states are not canonicalized.
-"""
-keep(::AbstractTransport, state, added_edge) = true
 keep(t::PrunedMultiplicities, state, added_edge) = keep(t.rule, state, added_edge)
-
-@inline function initial_port_weight(
-    transport::AbstractTransport{W},
-    raw::PortMatchingState,
-    canonical::PortMatchingState,
-    mapping::Vector{Int},
-    inverse::Vector{Int},
-)::W where {W}
-    return initial_weight(
-        transport,
-        ColoredPortState(raw),
-        ColoredPortState(canonical),
-        port_relabeling_view(mapping, inverse),
-    )
-end
-
-@inline function transport_port_weight(
-    transport::AbstractTransport{W},
-    parent_weight::W,
-    multiplicity::Int,
-    raw_child::PortMatchingState,
-    canonical_child::PortMatchingState,
-    mapping::Vector{Int},
-    inverse::Vector{Int},
-)::W where {W}
-    return transport_weight(
-        transport,
-        parent_weight,
-        multiplicity,
-        last(raw_child.edges),
-        ColoredPortState(raw_child),
-        ColoredPortState(canonical_child),
-        port_relabeling_view(mapping, inverse),
-    )
-end
-
-struct TransportKeep{T<:AbstractTransport}
-    transport::T
-end
-
-@inline function (k::TransportKeep)(state::PortMatchingState)::Bool
-    return keep(k.transport, ColoredPortState(state), last(state.edges))
-end
-
-"""
-    canonical_rank(witness::PortRelabeling, v)
-
-Return the canonical label of original vertex `v` under the port relabeling `witness`.
-"""
-canonical_rank(w::PortRelabeling, v::Integer)::Int = w.vertex_map[v]
-
-"""
-    canonical_permutation(witness::PortRelabeling)
-
-Return the original vertex at each canonical label of the port relabeling `witness`.
-
-It inverts `canonical_rank(witness, v)` and allocates nothing.
-"""
-canonical_permutation(w::PortRelabeling) = w.inverse
-
-function port_matchings(p::PortMatching, t::AbstractTransport)
-    return weighted_port_matchings_pruned_with_stats(p.problem, TransportKeep(t), t)
-end
 
 function port_results(
     p::PortMatching,
@@ -703,6 +591,6 @@ function generation_statistics(
     connectivity::Connectivity,
     transport::AbstractTransport=Multiplicities(),
 )
-    raw, stats = port_matchings(p, transport)
+    raw, stats = weighted_port_matchings_pruned_with_stats(p.problem, transport)
     return port_results(p, connectivity, raw), stats
 end

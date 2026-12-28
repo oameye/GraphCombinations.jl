@@ -71,8 +71,6 @@ function certificate_hash_table_insert_new!(
     return true
 end
 
-# Scratch for zero-allocation 128-bit canonical hashing and 5-stage isomorphism testing.
-
 # --- Disconnected graphs ---
 
 # Groups `items` by the component `key(item)` into `flat`, with the items of component `c`
@@ -290,50 +288,7 @@ end
                     push!(cs.factors, k)
                 end
                 sz = voff[c1 + 1] - voff[c1]
-                c2 = ord[i1 + 1]
-                off1 = voff[c1]
-                off2 = voff[c2]
-                if sz == 1
-                    automorphism_push_transposition!(aut, canon[off1], canon[off2])
-                else
-                    need = 2 * sz
-                    if length(aut.tmp_dom) < need
-                        resize!(aut.tmp_dom, need)
-                        resize!(aut.tmp_img, need)
-                    end
-                    pos = 0
-                    for r in 0:(sz - 1)
-                        a = Int32(canon[off1 + r])
-                        b = Int32(canon[off2 + r])
-                        pos += 1
-                        aut.tmp_dom[pos] = a
-                        aut.tmp_img[pos] = b
-                        pos += 1
-                        aut.tmp_dom[pos] = b
-                        aut.tmp_img[pos] = a
-                    end
-                    automorphism_push_unsorted_generator!(aut, need)
-                end
-                if m >= 3
-                    need_c = m * sz
-                    if length(aut.tmp_dom) < need_c
-                        resize!(aut.tmp_dom, need_c)
-                        resize!(aut.tmp_img, need_c)
-                    end
-                    pos = 0
-                    for j in 0:(m - 1)
-                        ca = ord[i1 + j]
-                        cb = ord[i1 + (j + 1 == m ? 0 : j + 1)]
-                        oa = voff[ca]
-                        ob = voff[cb]
-                        for r in 0:(sz - 1)
-                            pos += 1
-                            aut.tmp_dom[pos] = Int32(canon[oa + r])
-                            aut.tmp_img[pos] = Int32(canon[ob + r])
-                        end
-                    end
-                    automorphism_push_unsorted_generator!(aut, need_c)
-                end
+                automorphism_push_symmetric_blocks!(aut, canon, ord, voff, i1, m, sz)
             end
             i1 = i2 + 1
         end

@@ -1,13 +1,19 @@
 # --- McKay-DFS individualization-refinement search engine ---
 
-# Restores parent partition state after child `child_depth` returns.
-@inline directed_restore_parent!(::Any, ::DirectedCanonicalizationWorkspace, ::Int) =
-    nothing
-
-# Fast O(m) isomorphism-invariant hash of the current leaf's canonical image, or 0 if not
-# supported by `refine!`. Used by the lazy leaf pool to match equivalent non-best leaves.
-@inline directed_leaf_hash(::Any, ::DirectedCanonicalizationWorkspace, ::G) where {G} =
-    UInt64(0)
+# Kernel hook declarations implemented by `DirectedQueueRefine` and `DirectedPackedRefine`.
+function directed_restore_parent! end
+function directed_leaf_hash end
+function directed_probe_trace! end
+function directed_leaf_inverse! end
+function directed_leaf_compare end
+function directed_target end
+function directed_target_members! end
+function directed_node_code end
+function directed_twins end
+function directed_walk_step! end
+function directed_walk_cell_size end
+function directed_walk_pick_member end
+function directed_walk_is_automorphism end
 
 @noinline function leaf_pool_ensure!(
     workspace::DirectedCanonicalizationWorkspace, n::Int
@@ -95,30 +101,12 @@ function directed_leaf_pool_match_or_store!(
         for i in 1:n
             scratch_inv[i] = invs[off + i]
         end
-        if iszero(directed_leaf_compare(refine!, workspace, graph, depth, scratch_inv))
+        if iszero(directed_leaf_compare(refine!, workspace, graph, scratch_inv))
             return leaf_pool_accept!(workspace, n, depth, off)
         end
     end
     leaf_pool_store!(workspace, h, n, depth, stride)
     return 0
-end
-
-# Default walk hooks: kernels that do not support zero-bestcell walks return `false`.
-@inline directed_supports_walks(::Any)::Bool = false
-
-# Probes a child refinement to populate its step-by-step trace without computing `target`.
-# When `abort_vs_best` is true, aborts early if the trace falls strictly below
-# `workspace.best_trace[:, child_depth]`.
-@inline function directed_probe_trace!(
-    refine!::R,
-    workspace::DirectedCanonicalizationWorkspace,
-    graph::G,
-    child_depth::Int,
-    target_color::Int,
-    ::Bool,
-)::Nothing where {R,G}
-    refine!(workspace, graph, child_depth, target_color)
-    return nothing
 end
 
 # Default dynamic component recursion hooks: kernels without component decomposition return
@@ -204,12 +192,12 @@ function record_directed_workspace_leaf!(
     is_composite::Bool=false,
 )::Int where {R,G}
     n = graph.num_vertices
-    directed_leaf_inverse!(refine!, workspace, n, depth)
+    directed_leaf_inverse!(refine!, workspace, n)
     workspace.search_leaves += 1
     if !workspace.has_best
         directed_record_first_leaf!(workspace, n, depth, is_composite)
         L = depth - 1
-        if allow_ss && directed_supports_walks(refine!) && L >= 3
+        if allow_ss && L >= 3
             total_targets = @inbounds workspace.target_offsets[depth]
             if total_targets - L >= 7
                 return directed_run_schreier_sims!(refine!, workspace, graph, depth)
@@ -217,27 +205,11 @@ function record_directed_workspace_leaf!(
         end
         return depth - 1
     end
-    codes = directed_node_codes(refine!)
     if !workspace.find_canonical
-        is_aut = if (!codes || workspace.equal_first[depth])
-            if directed_supports_walks(refine!)
-                directed_walk_is_automorphism(
-                    refine!, workspace, graph, n, workspace.first_inverse_mapping
-                )
-            else
-                iszero(
-                    directed_leaf_compare(
-                        refine!,
-                        workspace,
-                        graph,
-                        depth,
-                        workspace.first_inverse_mapping,
-                    ),
-                )
-            end
-        else
-            false
-        end
+        is_aut =
+            workspace.equal_first[depth] && directed_walk_is_automorphism(
+                refine!, workspace, graph, n, workspace.first_inverse_mapping
+            )
         if is_aut
             resume = directed_workspace_automorphism!(
                 workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
@@ -250,10 +222,8 @@ function record_directed_workspace_leaf!(
         resume = directed_leaf_pool_match_or_store!(refine!, workspace, graph, n, depth)
         return iszero(resume) ? depth - 1 : resume
     end
-    if (!codes || workspace.equal_first[depth]) && iszero(
-        directed_leaf_compare(
-            refine!, workspace, graph, depth, workspace.first_inverse_mapping
-        ),
+    if workspace.equal_first[depth] && iszero(
+        directed_leaf_compare(refine!, workspace, graph, workspace.first_inverse_mapping)
     )
         resume = directed_workspace_automorphism!(
             workspace, n, depth, workspace.first_inverse_mapping, workspace.first_path
@@ -264,14 +234,14 @@ function record_directed_workspace_leaf!(
         return resume
     end
     # Leaves are ordered by their node codes first, then by their images.
-    comparison = codes ? workspace.versus_best[depth] : 0
+    comparison = workspace.versus_best[depth]
     if comparison > 0
         resume = directed_leaf_pool_match_or_store!(refine!, workspace, graph, n, depth)
         return iszero(resume) ? depth - 1 : resume
     end
     if iszero(comparison)
         comparison = directed_leaf_compare(
-            refine!, workspace, graph, depth, workspace.best_inverse_mapping
+            refine!, workspace, graph, workspace.best_inverse_mapping
         )
     end
     if comparison < 0
@@ -472,21 +442,18 @@ function directed_update_allowed!(
     return nothing
 end
 
-# Whether a search orders leaves by node codes first and prunes nodes by them.
-directed_node_codes(::Any)::Bool = false
-
 # Records the node code at `depth` and compares the current path with the first and best
 # paths. Returns false when the node can be pruned: its codes differ from the first path's,
 # so it holds no automorphism of the first leaf, and are below the best path's, so it holds
 # no better leaf.
 function directed_node_invariant!(
-    refine!::R, workspace::DirectedCanonicalizationWorkspace, graph::G, depth::Int
-)::Bool where {R,G}
+    refine!::R, workspace::DirectedCanonicalizationWorkspace, depth::Int
+)::Bool where {R}
     is_comp = directed_has_decoupled_components(refine!)
     tb = workspace.trace_bfs
     if tb.active
         tb.aborted && return false
-        code = directed_node_code(refine!, workspace, graph, depth)
+        code = directed_node_code(refine!)
         @inbounds workspace.current_codes[depth] = code
         workspace.has_best || return true
         eq_first = tb.eq_first
@@ -515,7 +482,7 @@ function directed_node_invariant!(
         @inbounds workspace.versus_best[depth] = versus
         return workspace.find_canonical ? (eq_first || versus <= 0) : eq_first
     end
-    code = directed_node_code(refine!, workspace, graph, depth)
+    code = directed_node_code(refine!)
     @inbounds workspace.current_codes[depth] = code
     workspace.has_best || return true
     @inbounds begin
@@ -626,9 +593,6 @@ end
     use_bfs = true
     @inbounds for member in 1:member_count
         chosen_vertex = workspace.target_members[members + member]
-        directed_prepare_child!(
-            refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
-        )
         workspace.current_path[depth] = chosen_vertex
         tb.active = false
         tb.aborted = false
@@ -657,7 +621,7 @@ end
                 end
             end
         else
-            c = directed_node_code(refine!, workspace, graph, child_depth)
+            c = directed_node_code(refine!)
             if iszero(best_gen) || c > best_code
                 !iszero(best_gen) && (saw_diff = true)
                 best_gen += 1
@@ -705,10 +669,8 @@ function search_directed_partition_workspace!(
     else
         refine!(workspace, graph, depth, singleton_color)
     end
-    target_color = directed_target(refine!, workspace, graph, depth)
-    directed_node_codes(refine!) &&
-        !directed_node_invariant!(refine!, workspace, graph, depth) &&
-        return depth - 1
+    target_color = directed_target(refine!)
+    directed_node_invariant!(refine!, workspace, depth) || return depth - 1
     iszero(target_color) &&
         return record_directed_workspace_leaf!(refine!, workspace, graph, depth)
     n = graph.num_vertices
@@ -742,8 +704,8 @@ function search_directed_partition_workspace!(
             b = workspace.target_members[members + member]
             for earlier in 1:(member - 1)
                 a = workspace.target_members[members + earlier]
-                if directed_twins(refine!, graph, a, b)
-                    directed_record_transposition!(workspace, n, a, b)
+                if directed_twins(refine!, a, b)
+                    directed_record_transposition!(workspace, a, b)
                     break
                 end
             end
@@ -761,9 +723,7 @@ function search_directed_partition_workspace!(
         n >= 128 &&
         4 <= member_count <= BFS_MAX_WIDTH &&
         !workspace.has_best &&
-        !iszero(singleton_color) &&
-        directed_node_codes(refine!) &&
-        directed_supports_walks(refine!)
+        !iszero(singleton_color)
     bfs_off = (depth - 1) * BFS_MAX_WIDTH
     iter_count = member_count
     if use_bfs
@@ -810,7 +770,7 @@ function search_directed_partition_workspace!(
             has_earlier_twin = false
             for earlier in 1:(member - 1)
                 earlier_vertex = workspace.target_members[members + earlier]
-                if directed_twins(refine!, graph, chosen_vertex, earlier_vertex)
+                if directed_twins(refine!, chosen_vertex, earlier_vertex)
                     has_earlier_twin = true
                     on_first_path &&
                         directed_orbit_union!(workspace, earlier_vertex, chosen_vertex)
@@ -824,9 +784,6 @@ function search_directed_partition_workspace!(
             directed_restore_parent!(refine!, workspace, child_depth)
             child_dirty = false
         end
-        directed_prepare_child!(
-            refine!, workspace, n, depth, child_depth, target_color, chosen_vertex
-        )
         workspace.current_path[depth] = chosen_vertex
         iszero(first_child) && (first_child = chosen_vertex)
         resume = search_directed_partition_workspace!(

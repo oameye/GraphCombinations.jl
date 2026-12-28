@@ -787,8 +787,8 @@ function component_dfs!(
             b = members[base + m]
             for e in 1:(m - 1)
                 a = members[base + e]
-                if directed_twins(refine_ref, rows, a, b)
-                    directed_record_transposition!(workspace, n, a, b)
+                if directed_twins(refine_ref, a, b)
+                    directed_record_transposition!(workspace, a, b)
                     break
                 end
             end
@@ -811,7 +811,7 @@ function component_dfs!(
             has_twin = false
             for e in 1:(m - 1)
                 ev = members[base + e]
-                if directed_twins(refine_ref, rows, chosen, ev)
+                if directed_twins(refine_ref, chosen, ev)
                     has_twin = true
                     if on_first_c
                         union_min_root!(f.orbit_parent, comp_in[ev], lc)
