@@ -686,12 +686,12 @@ end
     double_coset_canonicalize(S::PermutationBSGS, D::PairSymmetry, g::AbstractVector{<:Integer}) -> Tuple{Vector{Int}, Int8}
 
 Compute the signed lexicographically minimal representative `(canonical_g, sign)` in the
-double coset `S * g * D`, where `(s * g * d)[i] = d[g[s[i]]]` (left symmetry `s in S` acts on
-the left, paired-slot symmetry `d in D` acts on the right).
+double coset `S * g * D`.
 
-Returns `(canonical_g, Int8(0))` if and only if the signed double coset vanishes identically, i.e.,
-[`is_vanishing`](@ref)`(S)` is `true` or there exist `s in S` and `d in D` with `s * g * d == g` and
-`chi_S(s) * chi_D(d) == -1`.
+The left symmetry `s in S` and paired-slot symmetry `d in D` act by
+`(s * g * d)[i] = d[g[s[i]]]`. Returns `(canonical_g, Int8(0))` if and only if the signed double
+coset vanishes identically, i.e., [`is_vanishing`](@ref)`(S)` is `true` or there exist `s in S`
+and `d in D` with `s * g * d == g` and `chi_S(s) * chi_D(d) == -1`.
 """
 function double_coset_canonicalize(
     S::PermutationBSGS, D::PairSymmetry, g::AbstractVector{<:Integer}

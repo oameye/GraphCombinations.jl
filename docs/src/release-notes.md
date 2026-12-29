@@ -56,8 +56,8 @@ warmed allocations.
 
 - **Multi-kernel canonicalization:** `O(n)` tree/cycle kernels, `O(n + m)` twin-module
   quotienting, 2-core leaf peeling, `Packed64`/`128`/`256`/`512` bitset kernels, 2-queue sparse
-  refinement, Traces-style early trace aborts, and incremental Schreier-Sims reach `0.53x`
-  geomean on the 65-graph core suite and `0.41x` on the 44-graph frontier suite vs. the fastest
+  refinement, Traces-style early trace aborts, and incremental Schreier-Sims reach `0.60x`
+  geomean on the 195-run core suite and `0.48x` on the 44-graph extreme frontier vs. the fastest
   native C/C++ canonicalizer (`0 B` warmed allocations).
 - **Automorphism groups and BSGS:** automorphism-only search (`automorphism_group`) reaches
   `0.60x` geomean vs. native `dejavu`, and hybrid random/Sims-Verify BSGS speeds up large wreath

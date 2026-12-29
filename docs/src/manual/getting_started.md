@@ -8,7 +8,7 @@ CurrentModule = GraphCombinations
 GraphCombinations
 ```
 
-We follow one question through the package: which Feynman diagrams contribute to the propagator of ``\phi^4`` theory at first order in the coupling? Wick's theorem pairs the fields of ``\langle \phi(1) \bar\phi(2) \mathcal{L}_\mathrm{int} \rangle_0`` in every possible way. Each pairing is a graph with two external legs of degree one and one interaction vertex of degree four. Many pairings give the same graph, and we want each graph once, together with the number of pairings it collects.
+We follow one question through the package: which Feynman diagrams contribute to the propagator of ``\phi^4`` theory at first order in the coupling? Wick's theorem pairs the fields of ``\langle \phi(1) \phi(2) \mathcal{L}_\mathrm{int} \rangle_0`` in every possible way. Each pairing is a graph with two external legs of degree one and one interaction vertex of degree four. Many pairings give the same graph, and we want each graph once, together with the number of pairings it collects.
 
 The vertices and their degrees form a generation problem. A [`DegreeHistogram`](@ref) counts the vertices of each degree, here two of degree one and one of degree four:
 

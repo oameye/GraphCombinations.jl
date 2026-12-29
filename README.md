@@ -85,7 +85,7 @@ canon, sign = double_coset_canonicalize(S, D, [1, 2, 3, 4])
 ## Documentation and examples
 
 - [**Manual & API reference**](https://oameye.github.io/GraphCombinations.jl/manual/getting_started/): getting started, graphs, canonical forms, automorphisms and BSGS, generation, custom transports, and performance.
-- [**Worked examples**](https://oameye.github.io/GraphCombinations.jl/examples/phi_four_topologies/): 9 executable `Literate.jl` examples in `examples/` spanning Feynman and 2PI Keldysh diagrams, NLCE on frustrated lattices, quantum LDPC codes, optimization symmetry reduction, molecular isomers, strongly regular graphs, symbolic Riemann tensors, and high-throughput ego-net hashing.
+- [**Worked examples**](https://oameye.github.io/GraphCombinations.jl/examples/phi_four_topologies/): 9 executable `Literate.jl` examples in `examples/` spanning Feynman and 2PI Keldysh diagrams, NLCE on 2D and Kitaev lattices, quantum LDPC codes, optimization symmetry reduction, molecular isomers, strongly regular graphs, symbolic Riemann tensors, and high-throughput ego-net hashing.
 - [**Benchmarks & solver comparison**](https://oameye.github.io/GraphCombinations.jl/comparison/): head-to-head benchmarks against `densenauty`, `sparsenauty`, `Traces`, `bliss`, `dejavu`, and `sassy`, plus continuous regression tracking.
 
 ## Acknowledgments

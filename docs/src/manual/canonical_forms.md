@@ -10,6 +10,7 @@ Two labelings of the same graph are different values, yet we want to recognize t
 canonicalize
 Canonicalization
 canonical_form(::ColoredMultigraph)
+canonical_form(::ColoredMultigraph, ::Canonicalization)
 canonical_permutation(::Canonicalization)
 canonical_rank(::Canonicalization, ::Integer)
 ```
@@ -120,6 +121,16 @@ symmetry_factor_ratio
 equivalent_edge_orbit
 ```
 
+```@example canon
+st = DynamicCanonicalState(cycle)
+ratio = symmetry_factor_ratio(st, 1, 4)
+mark = checkpoint!(st)
+insert_edge!(st, 1, 4)
+after_order = group_order(canonicalize!(st))
+rollback!(st, mark)
+ratio, after_order, group_order(canonicalize!(st))
+```
+
 ## Two-tier lazy canonical cache
 
 [`CanonicalCache`](@ref) acts as an isomorphism-invariant transposition table keyed first by an `O(n + m)` 1-WL color-refinement signature, deferring exact canonicalization until a second graph hits the same 1-WL bucket:
@@ -128,6 +139,13 @@ equivalent_edge_orbit
 CanonicalCache
 CacheStats
 cache_stats
+```
+
+```@example canon
+cache = CanonicalCache(ColoredGraph, String)
+cache[cycle] = "C6"
+cache[colored] = "colored C6"
+cache[scrambled], cache_stats(cache)
 ```
 
 ## Automatic differentiation (`ChainRulesCore.jl`)

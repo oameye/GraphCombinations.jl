@@ -45,18 +45,19 @@ end
 """
     DynamicCanonicalState(g::ColoredMultigraph{D})
 
-Mutable graph state supporting incremental edits ([`insert_edge!`](@ref), [`remove_edge!`](@ref),
-[`set_vertex_color!`](@ref)), nested [`checkpoint!`](@ref) and [`rollback!`](@ref), cached
-canonicalization and automorphism queries, surviving-automorphism filtering, orbit-reduced edge
-proposals, and exact multigraph symmetry-factor ratios.
+Mutable graph state supporting incremental edits, nested checkpoints, and cached canonicalization
+and automorphism queries.
 
-Rolling back to a canonicalized checkpoint restores the cached canonical state in `O(1)` time
-without re-running canonicalization. Mutating query verbs ([`canonicalize!`](@ref),
-[`automorphism_group!`](@ref), and [`canonicalize_with_group!`](@ref)) update the cache in place
-and return `0 B` views backed by `st`'s internal cache buffers; non-mutating counterparts
-([`canonicalize`](@ref), [`automorphism_group`](@ref), and [`canonicalize_with_group`](@ref))
-return detached copies that survive subsequent edits to `st`. [`vertex_colors`](@ref)`(st)` also
-returns a detached copy of the current vertex colors.
+Supports [`insert_edge!`](@ref), [`remove_edge!`](@ref), [`set_vertex_color!`](@ref),
+[`checkpoint!`](@ref), [`rollback!`](@ref), surviving-automorphism filtering, orbit-reduced edge
+proposals, and exact multigraph symmetry-factor ratios. Rolling back to a canonicalized checkpoint
+restores the cached canonical state in `O(1)` time without re-running canonicalization. Mutating
+query verbs ([`canonicalize!`](@ref), [`automorphism_group!`](@ref), and
+[`canonicalize_with_group!`](@ref)) update the cache in place and return `0 B` views backed by
+`st`'s internal cache buffers; non-mutating counterparts ([`canonicalize`](@ref),
+[`automorphism_group`](@ref), and [`canonicalize_with_group`](@ref)) return detached copies that
+survive subsequent edits to `st`. [`vertex_colors`](@ref)`(st)` also returns a detached copy of
+the current vertex colors.
 """
 mutable struct DynamicCanonicalState{D}
     n::Int
@@ -778,10 +779,11 @@ end
     ) -> Rational{BigInt}
 
 Compute the exact multigraph symmetry-factor ratio `symmetry_factor(g') // symmetry_factor(g)`
-for adding (`add=true`) or removing (`add=false`) one copy of edge `(u, v, edge_color)` on `st`,
-leaving `st` unchanged via [`checkpoint!`](@ref) and [`rollback!`](@ref).
+for adding or removing one copy of an edge.
 
-When the edited edge attains a unique positive multiplicity among edges of color `edge_color`,
+Adding (`add=true`) or removing (`add=false`) one copy of `(u, v, edge_color)` leaves `st`
+unchanged via [`checkpoint!`](@ref) and [`rollback!`](@ref). When the edited edge attains a
+unique positive multiplicity among edges of color `edge_color`,
 `Aut(g') == edge_stabilizer(Aut(g), u, v; directed=D)` by the Single-Edge Stabilizer Invariance
 Theorem, allowing direct stabilizer evaluation without re-canonicalizing `g'`.
 """
