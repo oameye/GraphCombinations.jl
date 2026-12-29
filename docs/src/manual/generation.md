@@ -23,6 +23,12 @@ BipartiteGraphs
 Multigraphs
 ```
 
+```@example gen
+using GraphCombinations
+
+length(generate_graphs(SimpleGraphs(5; min_girth=4)))
+```
+
 ## Degree histograms
 
 A degree histogram prescribes only the count of vertices of each degree, keeping every degree-1 boundary vertex distinguishable by assigning it a unique vertex color.
@@ -34,8 +40,6 @@ DegreeHistogram
 With two degree-1 vertices and two degree-4 vertices, there are three connected multigraph topologies. Dropping the connectivity requirement adds the disconnected ones:
 
 ```@example gen
-using GraphCombinations
-
 p = DegreeHistogram([2, 0, 0, 2])
 length(generate_graphs(p)), length(generate_graphs(p; connectivity=AnyConnectivity))
 ```
@@ -101,4 +105,9 @@ is_bridge_free
 is_2edge_connected
 is_3edge_connected
 satisfies_constraints
+```
+
+```@example gen
+vac4 = DegreeHistogram([0, 0, 0, 4])
+length(generate_graphs(vac4)), length(generate_graphs(vac4; min_edge_connectivity=3))
 ```

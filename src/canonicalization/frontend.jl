@@ -209,15 +209,21 @@ end
 
 """
     canonical_form(g)
-    canonical_form(g, c)
 
-Return the canonical image of the graph `g`, a graph of the same type.
+Return the canonical image of `g` (`ColoredGraph`, `ColoredDiGraph`, or `GraphBuilder`), a graph
+of the same type.
 
-Two graphs are isomorphic exactly when their canonical forms are equal. With a
-[`Canonicalization`](@ref) `c` of `g`, the image is built without a second search; `g` may then
-also be a [`GraphBuilder`](@ref).
+Two graphs are isomorphic exactly when their canonical forms are equal.
+See also [`canonicalize`](@ref) and [`canonical_form(g, c)`](@ref).
 """
 canonical_form(g::ColoredMultigraph) = canonical_form(g, canonicalize(g))
+
+"""
+    canonical_form(g, c::Canonicalization)
+
+Build the canonical image of `g` (`ColoredGraph`, `ColoredDiGraph`, or `GraphBuilder`) from an
+existing [`Canonicalization`](@ref) `c` without running a second canonicalization search.
+"""
 function canonical_form(g::ColoredMultigraph, c::Canonicalization)
     return relabel(g, canonical_permutation(c))
 end

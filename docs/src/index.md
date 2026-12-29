@@ -35,7 +35,7 @@ features:
     details: count_embeddings counts induced and non-induced unlabeled embeddings on colored multigraphs and digraphs using Grochow-Kellis BSGS symmetry-breaking, RI matching order, and bitset intersection.
   - icon: "⚡"
     title: Faster than native C/C++ solvers
-    details: 0.53x geometric mean vs the fastest of nauty, Traces, and bliss on the 65-graph core suite and 0.41x on the 44-graph extreme frontier (up to 50,000 vertices), plus a standalone --trim=safe C-ABI library in cabi/.
+    details: 0.60x geometric mean vs the fastest of nauty, Traces, and bliss on the 195-run core suite and 0.48x on the 44-graph extreme frontier (up to 50,000 vertices), plus a standalone --trim=safe C-ABI library in cabi/.
   - icon: "↺"
     title: Dynamic edits & lazy caching
     details: DynamicCanonicalState provides nested checkpoint!/rollback!, surviving automorphisms, edge stabilizers, and exact symmetry-factor ratios, paired with a 1-WL-indexed CanonicalCache.

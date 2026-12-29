@@ -821,13 +821,13 @@ end
     is_3edge_connected(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
     is_3edge_connected(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether `g` is 2-edge-connected on its interior subgraph and, after contracting all vertices
-attached to `boundary_vertices` into a single supervertex (when `boundary_vertices` is non-empty),
-the resulting graph is 3-edge-connected (no 1-edge or 2-edge cut isolates a non-empty subset of
-interior vertices).
+Return whether the interior subgraph of `g` is 3-edge-connected in `O(V + E)` time.
 
-When `isempty(boundary_vertices)`, a 1-vertex multigraph has no non-empty proper bipartition and
-is vacuously 3-edge-connected. Runs in `O(V + E)` time.
+Checks that the interior subgraph is 2-edge-connected and that, after contracting all vertices
+attached to `boundary_vertices` into a single supervertex (when `boundary_vertices` is non-empty),
+no 1-edge or 2-edge cut isolates a non-empty subset of interior vertices. When
+`isempty(boundary_vertices)`, a 1-vertex multigraph has no non-empty proper bipartition and is
+vacuously 3-edge-connected.
 """
 function is_3edge_connected(
     scratch::PruningScratch,

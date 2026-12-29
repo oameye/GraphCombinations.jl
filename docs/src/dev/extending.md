@@ -13,7 +13,7 @@ Depth = 2:3
 
 ## Canonicalizing your own objects
 
-An engine rarely stores its diagrams as graphs. It stores fields, positions and propagators, and translates them into a colored graph only to canonicalize. The translation decides what a symmetry may exchange. Vertices that must stay put, such as external points, get colors of their own. Propagator types that a symmetry must preserve become edge colors, or vertex colors of a subdividing vertex placed on the edge.
+An engine rarely stores its diagrams as graphs. It stores fields, positions and propagators, and translates them into a colored graph only to canonicalize. The translation decides what a symmetry may exchange. Vertices that must stay put, such as external points, get colors of their own, and propagator types that a symmetry must preserve become edge colors.
 
 The translation runs for every term, so it should not allocate. The engine keeps one [`CanonicalizationWorkspace`](@ref) and one [`GraphBuilder`](@ref) per task, refills the builder, and reads the canonical order out of the result before the next call:
 

@@ -77,6 +77,11 @@ setwise_pair_stabilizer
 project_invariant
 ```
 
+```@example aut
+B = bsgs(G)
+group_order(B), group_order(stabilizer(B, 1)), length(orbit(B, 1))
+```
+
 ## Signed double-coset canonicalization
 
 Signed double-coset representatives `S * g * D` under a left permutation group with ``\mathbb{Z}_2`` character ([`PermutationBSGS`](@ref)) and a right paired-slot symmetry group ([`PairSymmetry`](@ref)) are computed via Butler-Portugal double-coset search:
@@ -85,6 +90,12 @@ Signed double-coset representatives `S * g * D` under a left permutation group w
 PairFlip
 PairSymmetry
 double_coset_canonicalize
+```
+
+```@example aut
+S = bsgs(4, [[2, 1, 3, 4], [3, 4, 1, 2]]; signs=Int8[-1, 1])
+D = PairSymmetry([(1, 2), (3, 4)], AntisymmetricPair)
+double_coset_canonicalize(S, D, [2, 1, 4, 3])
 ```
 
 ## `PermutationGroups.jl` integration
