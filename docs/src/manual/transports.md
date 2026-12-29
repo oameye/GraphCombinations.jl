@@ -131,7 +131,7 @@ canonical_permutation(::PortRelabeling)
 
 ## Inspecting the traversal
 
-Use [`generation_statistics`](@ref) to measure how many canonicalizations and transitions a
+Use [`generation_statistics`](@ref) to measure how many canonicalization calls and transitions a
 pruning transport eliminated:
 
 ```@example weights
