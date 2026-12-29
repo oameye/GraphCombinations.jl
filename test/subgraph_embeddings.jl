@@ -756,3 +756,129 @@ end
     )
     @test c_timed < factorial(big(12))
 end
+
+@testset "EmbeddingPattern and EmbeddingWorkspace" begin
+    ws = EmbeddingWorkspace()
+
+    # 1. Agreement across undirected, directed, loops, colors, induced/monomorphic, labeled/unlabeled.
+    undir_hosts = [
+        ColoredGraph(0, Pair{Int,Int}[]),
+        ColoredGraph([1], Pair{Int,Int}[]),
+        ColoredGraph([1], [1 => 1]),
+        ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1, 2 => 5]),
+        ColoredGraph([1, 2, 1, 2, 1], [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3]),
+        ColoredGraph(
+            [1, 1, 2, 2, 1], [(1, 2, 1), (2, 3, 2), (3, 4, 1), (4, 5, 2), (5, 1, 1)]
+        ),
+        ColoredGraph(4, [1 => 2, 1 => 2, 2 => 3, 3 => 4, 4 => 1]),
+    ]
+    undir_pats = [
+        ColoredGraph(0, Pair{Int,Int}[]),
+        ColoredGraph([1], Pair{Int,Int}[]),
+        ColoredGraph([1], [1 => 1]),
+        ColoredGraph(3, [1 => 2, 2 => 3]),
+        ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]),
+        ColoredGraph(3, Pair{Int,Int}[]),
+        ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]),
+        ColoredGraph([1, 1, 2], [(1, 2, 1), (2, 3, 2)]),
+        ColoredGraph(2, [1 => 2, 1 => 2]),
+    ]
+    for p in undir_pats, induced in (true, false), labeled in (false, true)
+        pat = EmbeddingPattern(p; induced, labeled)
+        @test occursin("EmbeddingPattern(", sprint(show, pat))
+        for h in undir_hosts
+            expected_count = count_embeddings(p, h; induced, labeled)
+            expected_has = expected_count > 0
+            @test has_embedding(pat, h) == expected_has
+            @test has_embedding!(ws, pat, h) == expected_has
+            @test count_embeddings(pat, h) == expected_count
+            @test count_embeddings!(ws, pat, h) == expected_count
+
+            ok_alloc, phi_alloc = find_embedding(pat, h)
+            @test ok_alloc == expected_has
+            out = fill(-1, num_vertices(p))
+            ok_mut = find_embedding!(out, ws, pat, h)
+            @test ok_mut == expected_has
+            if expected_has
+                @test length(phi_alloc) == num_vertices(p)
+                @test out == phi_alloc
+            else
+                @test all(==(-1), out)
+            end
+
+            streamed = Ref(0)
+            foreach_embedding!(ws, _ -> (streamed[] += 1), pat, h)
+            @test streamed[] == expected_count
+        end
+    end
+
+    # 1b. Large-host kernels: UInt128 (n=70) and general CSR (n=135).
+    for n_big in (70, 135)
+        cycle_big = ColoredGraph(n_big, [i => mod1(i + 1, n_big) for i in 1:n_big])
+        p3_pat = EmbeddingPattern(ColoredGraph(3, [1 => 2, 2 => 3]); induced=true)
+        c4_pat = EmbeddingPattern(
+            ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]); induced=true
+        )
+        @test has_embedding!(ws, p3_pat, cycle_big)
+        @test count_embeddings!(ws, p3_pat, cycle_big) == n_big
+        @test !has_embedding!(ws, c4_pat, cycle_big)
+        @test count_embeddings!(ws, c4_pat, cycle_big) == 0
+    end
+
+    # 2. Directed graphs (simple <= 64, 65..128, multi-edge-color, self-loops).
+    dir_hosts = [
+        ColoredDiGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3, 2 => 2]),
+        ColoredDiGraph([1, 1, 2, 2], [(1, 2, 1), (2, 3, 2), (3, 4, 1), (4, 1, 2)]),
+        ColoredDiGraph(70, [i => mod1(i + 1, 70) for i in 1:70]),
+    ]
+    dir_pats = [
+        ColoredDiGraph(2, [1 => 2]),
+        ColoredDiGraph(3, [1 => 2, 2 => 3]),
+        ColoredDiGraph(2, [1 => 2, 2 => 2]),
+        ColoredDiGraph([1, 2], [(1, 2, 2)]),
+    ]
+    for p in dir_pats, induced in (true, false), labeled in (false, true)
+        pat = EmbeddingPattern(p; induced, labeled)
+        for h in dir_hosts
+            expected = count_embeddings(p, h; induced, labeled)
+            @test has_embedding!(ws, pat, h) == (expected > 0)
+            @test count_embeddings!(ws, pat, h) == expected
+        end
+    end
+
+    # 3. Exhaustive check over all 1044 simple graphs on 7 vertices for K5, I5, P4.
+    gs7 = generate_graphs(SimpleGraphs(7; connectivity=AnyConnectivity))
+    k5 = ColoredGraph(5, [i => j for i in 1:5 for j in (i + 1):5])
+    i5 = ColoredGraph(5, Pair{Int,Int}[])
+    p4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4])
+    for (p, expected_hits) in ((k5, 58), (i5, 58), (p4, 864))
+        pat = EmbeddingPattern(p; induced=true)
+        @test count(g -> has_embedding!(ws, pat, g), gs7) == expected_hits
+    end
+
+    # 4. Zero-allocation check on simple <= 128 hosts after warmup.
+    pat_p4 = EmbeddingPattern(p4; induced=true)
+    host_hit = gs7[findfirst(g -> has_embedding!(ws, pat_p4, g), gs7)]
+    host_miss = gs7[findfirst(g -> !has_embedding!(ws, pat_p4, g), gs7)]
+    out_buf = Vector{Int}(undef, 4)
+    has_embedding!(ws, pat_p4, host_hit)
+    has_embedding!(ws, pat_p4, host_miss)
+    find_embedding!(out_buf, ws, pat_p4, host_hit)
+    find_embedding!(out_buf, ws, pat_p4, host_miss)
+    cb_hits = Ref(0)
+    cb = let r = cb_hits
+        _ -> (r[] += 1; nothing)
+    end
+    foreach_embedding!(ws, cb, pat_p4, host_hit)
+    @test (@allocated has_embedding!(ws, pat_p4, host_hit)) == 0
+    @test (@allocated has_embedding!(ws, pat_p4, host_miss)) == 0
+    @test (@allocated find_embedding!(out_buf, ws, pat_p4, host_hit)) == 0
+    @test (@allocated find_embedding!(out_buf, ws, pat_p4, host_miss)) == 0
+    @test (@allocated foreach_embedding!(ws, cb, pat_p4, host_hit)) == 0
+
+    # 5. Edge cases: max_matches=0, invalid max_matches, invalid timeout.
+    @test count_embeddings!(ws, pat_p4, host_hit; max_matches=0) == 0
+    @test_throws ArgumentError count_embeddings!(ws, pat_p4, host_hit; max_matches=-1)
+    @test_throws ArgumentError has_embedding!(ws, pat_p4, host_hit; timeout=0.0)
+    @test_throws ArgumentError has_embedding!(ws, pat_p4, host_hit; timeout=NaN)
+end
