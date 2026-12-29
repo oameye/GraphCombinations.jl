@@ -78,5 +78,6 @@ convert simple graphs back. The canonicalization and symmetry verbs (`canonicali
 `Graphs.SimpleDiGraph` directly (with optional vertex color vectors), loading their adjacency
 lists into a [`CanonicalizationWorkspace`](@ref) without allocating on warmed calls.
 `canonical_form` is specialized for `Graphs.SimpleGraph` and `Graphs.SimpleDiGraph`, while the
-other non-mutating verbs also provide fallback methods on any `Graphs.AbstractGraph` subtype
-via automatic conversion to `ColoredGraph`/`ColoredDiGraph`.
+other non-mutating verbs (including [`count_embeddings`](@ref), [`has_embedding`](@ref),
+[`find_embedding`](@ref), and [`foreach_embedding`](@ref)) also provide fallback methods on
+any `Graphs.AbstractGraph` subtype via automatic conversion to `ColoredGraph`/`ColoredDiGraph`.

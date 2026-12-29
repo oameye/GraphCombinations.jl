@@ -209,6 +209,18 @@ p_simple = ColoredGraph(3, [1 => 2, 2 => 3])
 h_simple = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 1, 1 => 3])
 count_embeddings(p_simple, h_simple; induced=true)
 count_embeddings(p_simple, h_simple; induced=false)
+count_embeddings(p_simple, h_simple; induced=false, labeled=true)
+has_embedding(p_simple, h_simple; induced=true)
+find_embedding(p_simple, h_simple; induced=false, mandatory=[1 => 3], forbidden=[2 => 5])
+foreach_embedding(m -> (length(m); nothing), p_simple, h_simple; max_matches=2)
+has_embedding(
+    p_simple,
+    h_simple;
+    induced=false,
+    vertex_relation=(u, h) -> isodd(u) || isodd(h),
+    edge_relation=(u, v, hu, hv) -> (u + v + hu + hv) >= 0,
+    timeout=10.0,
+)
 
 p_colored = ColoredGraph([1, 2], [(1, 2, 1), (1, 2, 2)])
 h_colored = ColoredGraph([1, 2, 2], [(1, 2, 1), (1, 2, 2), (1, 3, 1), (1, 3, 2), (1, 3, 2)])

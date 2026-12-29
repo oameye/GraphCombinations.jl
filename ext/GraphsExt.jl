@@ -434,4 +434,111 @@ for (G1, G2) in
     end
 end
 
+# --- Subgraph embeddings on Graphs.AbstractGraph ---
+
+@inline function check_same_directedness(
+    pattern::Graphs.AbstractGraph, host::Graphs.AbstractGraph
+)::Nothing
+    Graphs.is_directed(pattern) == Graphs.is_directed(host) || throw(
+        ArgumentError("Pattern and host must both be directed or both be undirected.")
+    )
+    return nothing
+end
+
+function GC.count_embeddings(
+    pattern::Graphs.AbstractGraph, host::Graphs.AbstractGraph; kwargs...
+)::BigInt
+    check_same_directedness(pattern, host)
+    return GC.count_embeddings(
+        to_colored_multigraph(pattern), to_colored_multigraph(host); kwargs...
+    )
+end
+function GC.count_embeddings(
+    pattern::Graphs.AbstractGraph,
+    pcolors::AbstractVector{<:Integer},
+    host::Graphs.AbstractGraph,
+    hcolors::AbstractVector{<:Integer};
+    kwargs...,
+)::BigInt
+    check_same_directedness(pattern, host)
+    return GC.count_embeddings(
+        to_colored_multigraph(pattern, pcolors),
+        to_colored_multigraph(host, hcolors);
+        kwargs...,
+    )
+end
+
+function GC.has_embedding(
+    pattern::Graphs.AbstractGraph, host::Graphs.AbstractGraph; kwargs...
+)::Bool
+    check_same_directedness(pattern, host)
+    return GC.has_embedding(
+        to_colored_multigraph(pattern), to_colored_multigraph(host); kwargs...
+    )
+end
+function GC.has_embedding(
+    pattern::Graphs.AbstractGraph,
+    pcolors::AbstractVector{<:Integer},
+    host::Graphs.AbstractGraph,
+    hcolors::AbstractVector{<:Integer};
+    kwargs...,
+)::Bool
+    check_same_directedness(pattern, host)
+    return GC.has_embedding(
+        to_colored_multigraph(pattern, pcolors),
+        to_colored_multigraph(host, hcolors);
+        kwargs...,
+    )
+end
+
+function GC.find_embedding(
+    pattern::Graphs.AbstractGraph, host::Graphs.AbstractGraph; kwargs...
+)::Tuple{Bool,Vector{Int}}
+    check_same_directedness(pattern, host)
+    return GC.find_embedding(
+        to_colored_multigraph(pattern), to_colored_multigraph(host); kwargs...
+    )
+end
+function GC.find_embedding(
+    pattern::Graphs.AbstractGraph,
+    pcolors::AbstractVector{<:Integer},
+    host::Graphs.AbstractGraph,
+    hcolors::AbstractVector{<:Integer};
+    kwargs...,
+)::Tuple{Bool,Vector{Int}}
+    check_same_directedness(pattern, host)
+    return GC.find_embedding(
+        to_colored_multigraph(pattern, pcolors),
+        to_colored_multigraph(host, hcolors);
+        kwargs...,
+    )
+end
+
+function GC.foreach_embedding(
+    f, pattern::Graphs.AbstractGraph, host::Graphs.AbstractGraph; kwargs...
+)::Nothing
+    check_same_directedness(pattern, host)
+    GC.foreach_embedding(
+        f, to_colored_multigraph(pattern), to_colored_multigraph(host); kwargs...
+    )
+    return nothing
+end
+function GC.foreach_embedding(
+    f,
+    pattern::Graphs.AbstractGraph,
+    pcolors::AbstractVector{<:Integer},
+    host::Graphs.AbstractGraph,
+    hcolors::AbstractVector{<:Integer};
+    kwargs...,
+)::Nothing
+    check_same_directedness(pattern, host)
+    GC.foreach_embedding(
+        f,
+        to_colored_multigraph(pattern, pcolors),
+        to_colored_multigraph(host, hcolors);
+        kwargs...,
+    )
+    return nothing
+end
+
 end

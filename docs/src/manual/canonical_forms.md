@@ -88,19 +88,27 @@ is_isomorphic(cycle, colored), ok && relabel(cycle, p) == scrambled
 
 ## Subgraph embeddings
 
-[`count_embeddings`](@ref) counts exact unlabeled induced or edge-monomorphic embeddings of a
-pattern graph inside a host graph, preserving vertex colors, edge colors, and multiplicities.
-Grochow-Kellis symmetry-breaking constraints derived from [`automorphism_group`](@ref) ensure
-every unlabeled embedding is visited once with exact `|Aut(pattern)|` speedup.
+[`count_embeddings`](@ref), [`has_embedding`](@ref), [`find_embedding`](@ref), and
+[`foreach_embedding`](@ref) solve exact induced and edge-monomorphic subgraph matching on
+colored multigraphs, digraphs, and `Graphs.AbstractGraph` inputs. Grochow-Kellis
+symmetry-breaking constraints derived from [`automorphism_group`](@ref) give an exact
+`|Aut(pattern)|` speedup for unlabeled counting and unsatisfiable decision queries, while
+optional `vertex_relation`, `edge_relation`, `mandatory`, `forbidden`, `labeled`,
+`max_matches`, and `timeout` keywords provide full VF2-style pattern matching.
 
 ```@docs
 count_embeddings
+has_embedding
+find_embedding
+foreach_embedding
+DefaultVertexRelation
+DefaultEdgeRelation
 ```
 
 ```@example canon
 tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
 k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4])
-count_embeddings(tri, k4; induced=true)
+count_embeddings(tri, k4; induced=true), find_embedding(tri, k4; mandatory=[1 => 4])
 ```
 
 ## Dynamic canonicalization and incremental edits

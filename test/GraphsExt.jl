@@ -391,3 +391,35 @@ Graphs.is_directed(::Type{DummySimpleDiGraph}) = true
     @test isomorphism(DummySimpleGraph(sg), cols, DummySimpleDiGraph(dg), cols) ==
         (false, Int[])
 end
+
+@testset "GraphsExt subgraph embeddings" begin
+    tri = Graphs.complete_graph(3)
+    k4 = Graphs.complete_graph(4)
+    c4 = Graphs.cycle_graph(4)
+    @test count_embeddings(tri, k4) == 4
+    @test count_embeddings(tri, k4; labeled=true) == 24
+    @test has_embedding(tri, k4)
+    @test !has_embedding(tri, c4)
+    ok, phi = find_embedding(tri, k4; mandatory=[1 => 4])
+    @test ok && phi[1] == 4 && length(unique(phi)) == 3
+    seen = Vector{Int}[]
+    foreach_embedding(m -> push!(seen, copy(m)), tri, k4; max_matches=2)
+    @test length(seen) == 2
+
+    # Vertex-colored Graphs.SimpleGraph and Graphs.SimpleDiGraph embeddings.
+    @test count_embeddings(tri, [1, 1, 2], k4, [1, 1, 2, 2]) == 2
+    @test has_embedding(tri, [1, 1, 2], k4, [1, 1, 2, 2])
+    @test !has_embedding(tri, [1, 2, 3], k4, [1, 1, 2, 2])
+
+    dtri = Graphs.SimpleDiGraph(3)
+    Graphs.add_edge!(dtri, 1, 2)
+    Graphs.add_edge!(dtri, 2, 3)
+    Graphs.add_edge!(dtri, 3, 1)
+    dk4 = Graphs.complete_digraph(4)
+    @test count_embeddings(dtri, dk4; induced=false) == 8
+    @test has_embedding(dtri, dk4; induced=false)
+    @test_throws ArgumentError count_embeddings(tri, dk4)
+    @test_throws ArgumentError has_embedding(tri, dk4)
+    @test_throws ArgumentError find_embedding(tri, dk4)
+    @test_throws ArgumentError foreach_embedding(_ -> nothing, tri, dk4)
+end

@@ -126,7 +126,7 @@ export DegreeHistogram,
     allowed_loops,
     source_ports,
     target_ports
-export count_embeddings
+export count_embeddings, has_embedding, find_embedding, foreach_embedding
 export PermutationBSGS,
     bsgs,
     group_degree,
@@ -163,6 +163,8 @@ export DynamicCanonicalState,
     cache_stats
 public AbstractDegreeProblem,
     AutoBoundary,
+    DefaultVertexRelation,
+    DefaultEdgeRelation,
     NoKnownOrder,
     NoSigns,
     CacheStats,

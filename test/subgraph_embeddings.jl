@@ -418,3 +418,341 @@ end
     @test count_embeddings(dp3, dc70; induced=true) == 70
     @test count_embeddings(dp3, dc135; induced=false) == 135
 end
+
+function _emb_pair_profile(
+    g::GraphCombinations.ColoredMultigraph{D}, u::Int, v::Int
+)::Dict{Int,Int} where {D}
+    prof = Dict{Int,Int}()
+    for e in edge_entries(g)
+        if (e.src == u && e.dst == v) || (!D && e.src == v && e.dst == u)
+            prof[e.color] = get(prof, e.color, 0) + e.multiplicity
+        end
+    end
+    return prof
+end
+
+function _k_injections(n::Int, k::Int)::Vector{Vector{Int}}
+    k == 0 && return [Int[]]
+    out = Vector{Int}[]
+    cur = Vector{Int}(undef, k)
+    used = falses(n)
+    function rec(step::Int)
+        if step > k
+            push!(out, copy(cur))
+            return nothing
+        end
+        for h in 1:n
+            used[h] && continue
+            used[h] = true
+            cur[step] = h
+            rec(step + 1)
+            used[h] = false
+        end
+        return nothing
+    end
+    rec(1)
+    return out
+end
+
+function _verify_embedding_mapping(
+    pat::GraphCombinations.ColoredMultigraph{D},
+    host::GraphCombinations.ColoredMultigraph{D},
+    phi::Vector{Int};
+    induced::Bool=true,
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Bool where {D}
+    k = num_vertices(pat)
+    length(phi) == k || return false
+    length(unique(phi)) == k || return false
+    all(h -> 1 <= h <= num_vertices(host), phi) || return false
+    for u in 1:k
+        if isnothing(vertex_relation)
+            vertex_color(pat, u) == vertex_color(host, phi[u]) || return false
+        else
+            vertex_relation(u, phi[u]) || return false
+        end
+    end
+    for u in 1:k, v in (D ? (1:k) : (u:k))
+        if isnothing(edge_relation)
+            pe = _emb_pair_profile(pat, u, v)
+            he = _emb_pair_profile(host, phi[u], phi[v])
+            if induced
+                pe == he || return false
+            else
+                for (c, m) in pe
+                    get(he, c, 0) >= m || return false
+                end
+            end
+        else
+            p_has = !isempty(_emb_pair_profile(pat, u, v))
+            h_has = !isempty(_emb_pair_profile(host, phi[u], phi[v]))
+            if p_has
+                (h_has && edge_relation(u, v, phi[u], phi[v])) || return false
+            elseif induced && h_has
+                return false
+            end
+        end
+    end
+    return true
+end
+
+function _brute_force_predicate_embeddings(
+    pat::GraphCombinations.ColoredMultigraph{D},
+    host::GraphCombinations.ColoredMultigraph{D};
+    induced::Bool=true,
+    vertex_relation=nothing,
+    edge_relation=nothing,
+    mandatory=(),
+    forbidden=(),
+)::Vector{Vector{Int}} where {D}
+    k = num_vertices(pat)
+    n = num_vertices(host)
+    k > n && return Vector{Int}[]
+    mand = Dict{Int,Int}(Int(u) => Int(h) for (u, h) in mandatory)
+    forb = Set{Tuple{Int,Int}}((Int(u), Int(h)) for (u, h) in forbidden)
+    matches = Vector{Int}[]
+    for perm in _k_injections(n, k)
+        ok = true
+        for (u, h) in mand
+            if perm[u] != h
+                ok = false
+                break
+            end
+        end
+        ok || continue
+        for (u, h) in forb
+            if perm[u] == h
+                ok = false
+                break
+            end
+        end
+        ok || continue
+        if _verify_embedding_mapping(
+            pat, host, perm; induced, vertex_relation, edge_relation
+        )
+            push!(matches, copy(perm))
+        end
+    end
+    return matches
+end
+
+@testset "has_embedding, find_embedding, foreach_embedding, and labeled counting" begin
+    tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
+    c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+    k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4])
+    p3 = ColoredGraph(3, [1 => 2, 2 => 3])
+
+    @test has_embedding(tri, k4; induced=true)
+    @test !has_embedding(tri, c4; induced=true)
+    @test !has_embedding(tri, c4; induced=false)
+    @test !has_embedding(p3, k4; induced=true)
+    @test has_embedding(p3, k4; induced=false)
+
+    ok, phi = find_embedding(tri, k4; induced=true)
+    @test ok && _verify_embedding_mapping(tri, k4, phi; induced=true)
+    @test find_embedding(tri, c4; induced=true) == (false, Int[])
+
+    # Empty pattern and 1-vertex pattern edge cases.
+    empty_g = ColoredGraph(0, Pair{Int,Int}[])
+    @test has_embedding(empty_g, k4)
+    @test find_embedding(empty_g, k4) == (true, Int[])
+    @test count_embeddings(empty_g, k4; max_matches=0) == 0
+    seen_empty = Vector{Int}[]
+    foreach_embedding(m -> push!(seen_empty, copy(m)), empty_g, k4)
+    @test seen_empty == [Int[]]
+
+    v1 = ColoredGraph([2], Pair{Int,Int}[])
+    h_vc = ColoredGraph([1, 2, 2, 1], [1 => 2, 2 => 3, 3 => 4])
+    @test has_embedding(v1, h_vc)
+    ok1, phi1 = find_embedding(v1, h_vc; mandatory=[1 => 3])
+    @test ok1 && phi1 == [3]
+    @test !has_embedding(v1, h_vc; mandatory=[1 => 1])
+    @test count_embeddings(v1, h_vc; labeled=true, forbidden=[1 => 2]) == 1
+
+    # Unlabeled vs labeled streaming and exact |Aut(pattern)| factor.
+    unlabeled = Vector{Int}[]
+    foreach_embedding(m -> push!(unlabeled, copy(m)), tri, k4; induced=true)
+    @test length(unlabeled) == 4
+    @test all(m -> _verify_embedding_mapping(tri, k4, m; induced=true), unlabeled)
+    @test length(unique(sort.(unlabeled))) == 4
+
+    labeled_all = Vector{Int}[]
+    foreach_embedding(m -> push!(labeled_all, copy(m)), tri, k4; induced=true, labeled=true)
+    @test length(labeled_all) == 24
+    @test length(unique(labeled_all)) == 24
+    @test count_embeddings(tri, k4; induced=true, labeled=true) == 24
+
+    # max_matches cap on both bitset and general paths.
+    capped = Vector{Int}[]
+    foreach_embedding(
+        m -> push!(capped, copy(m)), tri, k4; induced=true, labeled=true, max_matches=5
+    )
+    @test length(capped) == 5
+    @test count_embeddings(tri, k4; induced=true, labeled=true, max_matches=7) == 7
+    @test count_embeddings(tri, k4; induced=true, max_matches=0) == 0
+
+    c135 = ColoredGraph(135, [i => mod1(i + 1, 135) for i in 1:135])
+    @test has_embedding(p3, c135; induced=true)
+    ok135, phi135 = find_embedding(p3, c135; induced=true)
+    @test ok135 && _verify_embedding_mapping(p3, c135, phi135; induced=true)
+    capped135 = Vector{Int}[]
+    foreach_embedding(m -> push!(capped135, copy(m)), p3, c135; induced=true, max_matches=3)
+    @test length(capped135) == 3
+    @test all(m -> _verify_embedding_mapping(p3, c135, m; induced=true), capped135)
+    @test count_embeddings(p3, c135; induced=true, max_matches=10) == 10
+end
+
+@testset "VF2 predicates (vertex_relation, edge_relation), pins, and timeout" begin
+    # Non-transitive SMARTS-style vertex_relation on a colored molecular-like graph.
+    host = ColoredGraph(
+        [1, 2, 3, 1, 2, 3],
+        [(1, 2, 1), (2, 3, 2), (3, 4, 1), (4, 5, 2), (5, 6, 1), (6, 1, 2), (2, 5, 1)],
+    )
+    pat = ColoredGraph([1, 1, 1], [1 => 2, 2 => 3])
+
+    # Pattern vertex 1 matches host color 1 or 2; vertex 2 matches 2 or 3; vertex 3 matches 1 or 3.
+    vrel = (u, h) -> begin
+        hc = vertex_color(host, h)
+        if u == 1
+            (hc == 1 || hc == 2)
+        elseif u == 2
+            (hc == 2 || hc == 3)
+        else
+            (hc == 1 || hc == 3)
+        end
+    end
+    # Custom edge_relation: pattern edge (1,2) requires host edge color 1; (2,3) allows color 1 or 2.
+    erel = (u, v, hu, hv) -> begin
+        prof = _emb_pair_profile(host, hu, hv)
+        if minmax(u, v) == (1, 2)
+            haskey(prof, 1)
+        else
+            haskey(prof, 1) || haskey(prof, 2)
+        end
+    end
+
+    # Bitset path with custom vertex_relation (on uniform-edge-color simple host).
+    simple_host = ColoredGraph(
+        [1, 2, 3, 1, 2, 3], [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1, 2 => 5]
+    )
+    for induced in (true, false)
+        expected_vr = _brute_force_predicate_embeddings(
+            pat, simple_host; induced, vertex_relation=vrel
+        )
+        got_vr = Vector{Int}[]
+        foreach_embedding(
+            m -> push!(got_vr, copy(m)),
+            pat,
+            simple_host;
+            induced,
+            labeled=true,
+            vertex_relation=vrel,
+        )
+        @test Set(got_vr) == Set(expected_vr)
+        @test count_embeddings(
+            pat, simple_host; induced, labeled=true, vertex_relation=vrel
+        ) == length(expected_vr)
+        @test has_embedding(pat, simple_host; induced, vertex_relation=vrel) ==
+            !isempty(expected_vr)
+        ok_vr, phi_vr = find_embedding(pat, simple_host; induced, vertex_relation=vrel)
+        @test ok_vr == !isempty(expected_vr)
+        ok_vr && @test phi_vr in expected_vr
+    end
+
+    # General CSR path with custom vertex_relation + edge_relation + mandatory + forbidden.
+    mand = Dict(1 => 1)
+    forb = [3 => 6]
+    for induced in (true, false)
+        expected = _brute_force_predicate_embeddings(
+            pat,
+            host;
+            induced,
+            vertex_relation=vrel,
+            edge_relation=erel,
+            mandatory=mand,
+            forbidden=forb,
+        )
+        got = Vector{Int}[]
+        foreach_embedding(
+            m -> push!(got, copy(m)),
+            pat,
+            host;
+            induced,
+            labeled=true,
+            vertex_relation=vrel,
+            edge_relation=erel,
+            mandatory=mand,
+            forbidden=forb,
+        )
+        @test Set(got) == Set(expected)
+        @test count_embeddings(
+            pat,
+            host;
+            induced,
+            labeled=true,
+            vertex_relation=vrel,
+            edge_relation=erel,
+            mandatory=mand,
+            forbidden=forb,
+        ) == length(expected)
+        ok_e, phi_e = find_embedding(
+            pat,
+            host;
+            induced,
+            vertex_relation=vrel,
+            edge_relation=erel,
+            mandatory=mand,
+            forbidden=forb,
+        )
+        @test ok_e == !isempty(expected)
+        ok_e && @test phi_e in expected
+    end
+
+    # Directed graph with custom edge_relation and self-loop.
+    dhost = ColoredDiGraph(
+        [1, 1, 2, 2], [(1, 1, 1), (1, 2, 1), (2, 3, 2), (3, 1, 1), (2, 4, 1), (4, 4, 2)]
+    )
+    dpat = ColoredDiGraph([1, 1], [(1, 1, 1), (1, 2, 1)])
+    derel =
+        (u, v, hu, hv) -> begin
+            prof = _emb_pair_profile(dhost, hu, hv)
+            u == v ? haskey(prof, 1) : (haskey(prof, 1) || haskey(prof, 2))
+        end
+    dvrel = (u, h) -> true
+    for induced in (true, false)
+        expected_d = _brute_force_predicate_embeddings(
+            dpat, dhost; induced, vertex_relation=dvrel, edge_relation=derel
+        )
+        @test count_embeddings(
+            dpat, dhost; induced, labeled=true, vertex_relation=dvrel, edge_relation=derel
+        ) == length(expected_d)
+    end
+
+    # Conflicting / non-injective pins return no matches; out-of-bounds throw ArgumentError.
+    @test !has_embedding(pat, simple_host; mandatory=[1 => 1, 1 => 2])
+    @test !has_embedding(pat, simple_host; mandatory=[1 => 1, 2 => 1])
+    @test !has_embedding(pat, simple_host; mandatory=[1 => 1], forbidden=[1 => 1])
+    @test_throws ArgumentError has_embedding(pat, simple_host; mandatory=[4 => 1])
+    @test_throws ArgumentError has_embedding(pat, simple_host; mandatory=[1 => 7])
+    @test_throws ArgumentError has_embedding(pat, simple_host; forbidden=[0 => 1])
+    @test_throws ArgumentError count_embeddings(pat, simple_host; vertex_relation=vrel)
+    @test_throws ArgumentError foreach_embedding(
+        _ -> nothing, pat, simple_host; mandatory=[1 => 1]
+    )
+    @test_throws ArgumentError count_embeddings(pat, simple_host; max_matches=-1)
+    @test_throws ArgumentError has_embedding(pat, simple_host; timeout=0.0)
+    @test_throws ArgumentError has_embedding(pat, simple_host; timeout=NaN)
+
+    # Timeout with generous budget still finds exact matches; tiny budget returns cleanly.
+    @test count_embeddings(pat, simple_host; induced=false, timeout=10.0) ==
+        count_embeddings(pat, simple_host; induced=false)
+    k12 = ColoredGraph(12, [i => j for i in 1:12 for j in (i + 1):12])
+    c_timed = count_embeddings(
+        ColoredGraph(10, [i => j for i in 1:10 for j in (i + 1):10]),
+        k12;
+        labeled=true,
+        timeout=1e-9,
+    )
+    @test c_timed < factorial(big(12))
+end
