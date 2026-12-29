@@ -6,13 +6,6 @@ on:
       - '*'
     branches:
       - 'main'
-    paths:
-      - '.github/workflows/Documentation.yml'
-      - 'src/**'
-      - 'ext/**'
-      - 'docs/**'
-      - 'examples/**'
-      - 'Project.toml'
   pull_request:
     branches:
       - 'main'
@@ -22,6 +15,7 @@ on:
       - 'ext/**'
       - 'docs/**'
       - 'examples/**'
+      - 'Changelog.md'
       - 'Project.toml'
     types:
       - opened
@@ -59,6 +53,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # For authentication with GitHub Actions token
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }} # For authentication with SSH deploy key
-          JULIA_DEBUG: "Documenter"
+          DOCUMENTER_LITERATE_WORKERS: 4
+          JULIA_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+          OMP_NUM_THREADS: 1
+          JULIA_DEBUG: "Documenter,Literate"
           DATADEPS_ALWAYS_ACCEPT: true
-          GKSwstype: "100" # for Plots.jl plots (if you have them)

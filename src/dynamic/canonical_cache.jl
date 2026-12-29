@@ -169,6 +169,22 @@ exact canonicalization to resolve isomorphism or 1-WL collisions (such as `Rook(
 Supports `haskey`, `getindex`, `setindex!`, `get`, `get!`, `length`, `empty!`, and
 [`cache_stats`](@ref). A `CanonicalCache` owns a mutable [`CanonicalizationWorkspace`](@ref)
 and scratch buffers, so it is not thread-safe and must be used from a single task at a time.
+
+# Examples
+
+```jldoctest
+julia> cache = CanonicalCache(ColoredGraph, Int);
+
+julia> g = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> cache[g] = 42;
+
+julia> cache[relabel(g, [3, 1, 4, 2])], length(cache)
+(42, 1)
+```
+
+See also [`cache_stats`](@ref), [`CacheStats`](@ref), [`canonical_hash128`](@ref),
+[`canonical_form`](@ref).
 """
 mutable struct CanonicalCache{D,V}
     buckets::Dict{UInt64,CacheBucket{D,V}}

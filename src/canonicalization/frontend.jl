@@ -109,15 +109,22 @@ end
 
 """
     canonicalize!(ws, g)
+    canonicalize!(st::DynamicCanonicalState)
 
-Canonicalize `g` with the workspace `ws` and return a [`Canonicalization`](@ref) that views `ws`.
+Canonicalize `g` with the workspace `ws`, or update and return the cached
+[`Canonicalization`](@ref) of `st`.
 
-`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated. The
-result equals that of [`canonicalize`](@ref) and is valid until the next call on `ws`. After
-warmup, repeated calls allocate zero bytes across graphs and builders, with or without multiple
-edge colors, multi-edges, self-loops or disconnected components.
+For `canonicalize!(ws, g)`, `g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref);
+a builder is not mutated. The result equals that of [`canonicalize`](@ref) and views `ws`
+until the next call on `ws`. After warmup, repeated calls allocate zero bytes across graphs
+and builders, with or without multiple edge colors, multi-edges, self-loops or disconnected
+components.
 
-See also [`CanonicalizationWorkspace`](@ref).
+For `canonicalize!(st)`, returns a zero-allocation view backed by `st`'s internal cache
+buffers (valid until the next mutating edit or cache refresh on `st`).
+
+See also [`CanonicalizationWorkspace`](@ref), [`canonicalize`](@ref),
+[`DynamicCanonicalState`](@ref).
 """
 function canonicalize!(ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}) where {D}
     n = num_vertices(g)
@@ -185,23 +192,29 @@ end
 
 """
     canonicalize(g)
+    canonicalize(st::DynamicCanonicalState)
 
-Return the canonical labeling of the graph `g` and the order of its automorphism group, as a
+Return the canonical labeling of `g` and the order of its automorphism group as a
 [`Canonicalization`](@ref).
 
-Isomorphisms preserve vertex colors and edge colors, and edges count with multiplicity. The kernel
-is chosen from isomorphism invariants of `g`, so isomorphic graphs get the same
+`g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated.
+Isomorphisms preserve vertex colors and edge colors, and edges count with multiplicity. The
+kernel is chosen from isomorphism invariants of `g`, so isomorphic graphs get the same
 [`canonical_form`](@ref). A disconnected graph is canonicalized component by component, with
 canonical positions still grouped by vertex color. Each call allocates its storage; loops use
-[`canonicalize!`](@ref).
+[`canonicalize!`](@ref). On a [`DynamicCanonicalState`](@ref) `st`, returns a detached copy
+that survives subsequent edits to `st`.
 
 # Examples
+
 ```jldoctest
 julia> g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3]);
 
 julia> group_order(canonicalize(g))
 2
 ```
+
+See also [`canonicalize!`](@ref), [`canonical_form`](@ref), [`canonicalize_with_group`](@ref).
 """
 function canonicalize(g::Union{ColoredMultigraph,GraphBuilder})
     return copy(canonicalize!(CanonicalizationWorkspace(), g))
@@ -210,11 +223,25 @@ end
 """
     canonical_form(g)
 
-Return the canonical image of `g` (`ColoredGraph`, `ColoredDiGraph`, or `GraphBuilder`), a graph
-of the same type.
+Return the canonical image of `g` as an immutable graph.
 
-Two graphs are isomorphic exactly when their canonical forms are equal.
-See also [`canonicalize`](@ref) and [`canonical_form(g, c)`](@ref).
+For a [`ColoredGraph`](@ref) or [`ColoredDiGraph`](@ref), returns a graph of the same type; for
+a [`GraphBuilder`](@ref)`{G}`, returns a graph of type `G`. Two graphs are isomorphic exactly
+when their canonical forms are equal. Pass an existing [`Canonicalization`](@ref) via
+[`canonical_form(::ColoredMultigraph, ::Canonicalization)`](@ref) to avoid a second search.
+
+# Examples
+
+```jldoctest
+julia> g = ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]);
+
+julia> h = relabel(g, [2, 3, 1]);
+
+julia> canonical_form(g) == canonical_form(h)
+true
+```
+
+See also [`canonicalize`](@ref), [`relabel`](@ref), [`is_isomorphic`](@ref).
 """
 canonical_form(g::ColoredMultigraph) = canonical_form(g, canonicalize(g))
 
@@ -250,16 +277,22 @@ end
 
 """
     automorphism_group!(ws, g)
+    automorphism_group!(st::DynamicCanonicalState)
 
-Compute the automorphism group of `g` using the reusable workspace `ws` and return an
-[`AutomorphismGroup`](@ref) viewing `ws`.
+Compute the automorphism group of `g` using `ws`, or update and return the cached
+[`AutomorphismGroup`](@ref) of `st`.
 
-The result equals that of [`automorphism_group`](@ref) and is valid until the next call on
-`ws`; `copy` detaches it. After warmup, repeated calls allocate zero bytes across connected,
-structural, twin-rich, disconnected, directed, multi-edge-color and large graphs.
+For `automorphism_group!(ws, g)`, `g` is a [`ColoredMultigraph`](@ref) or a
+[`GraphBuilder`](@ref); a builder is not mutated. The result equals that of
+[`automorphism_group`](@ref) and views `ws` until the next call on `ws`; `copy` detaches it.
+After warmup, repeated calls allocate zero bytes across connected, structural, twin-rich,
+disconnected, directed, multi-edge-color and large graphs.
+
+For `automorphism_group!(st)`, returns a zero-allocation view backed by `st`'s internal cache
+buffers.
 
 See also [`CanonicalizationWorkspace`](@ref), [`automorphism_group`](@ref),
-[`canonicalize_with_group!`](@ref).
+[`canonicalize_with_group!`](@ref), [`DynamicCanonicalState`](@ref).
 """
 function automorphism_group!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
@@ -279,21 +312,26 @@ end
 
 """
     automorphism_group(g)
+    automorphism_group(st::DynamicCanonicalState)
 
-Return the automorphism group of the graph `g` as an [`AutomorphismGroup`](@ref).
+Return the automorphism group of `g` as an [`AutomorphismGroup`](@ref).
 
 `g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated.
-Automorphisms preserve vertex and edge colors. The group holds its exact order, the orbits of the
-vertices and a sparse-support generating set. Loops use [`automorphism_group!`](@ref) with a
-reusable [`CanonicalizationWorkspace`](@ref).
+Automorphisms preserve vertex and edge colors. The group holds its exact order, the orbits of
+the vertices and a sparse-support generating set. Loops use [`automorphism_group!`](@ref) with
+a reusable [`CanonicalizationWorkspace`](@ref). On a [`DynamicCanonicalState`](@ref) `st`,
+returns a detached copy that survives subsequent edits to `st`.
 
 # Examples
+
 ```jldoctest
 julia> G = automorphism_group(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]));
 
 julia> group_order(G), orbits(G)
 (8, [1, 1, 1, 1])
 ```
+
+See also [`automorphism_group!`](@ref), [`canonicalize_with_group`](@ref), [`bsgs`](@ref).
 """
 function automorphism_group(g::Union{ColoredMultigraph,GraphBuilder})
     n = g isa ColoredMultigraph ? num_vertices(g) : length(g.colors)
@@ -306,15 +344,20 @@ end
 
 """
     canonicalize_with_group!(ws, g) -> Tuple{Canonicalization, AutomorphismGroup}
+    canonicalize_with_group!(st::DynamicCanonicalState) -> Tuple{Canonicalization, AutomorphismGroup}
 
-Compute both the canonical labeling and the full automorphism group of `g` in a single pass
-using the reusable workspace `ws`.
+Compute both the canonical labeling and the full automorphism group of `g` in a single pass.
 
-Both returned objects view `ws` and are valid until the next call on `ws`; `copy` detaches
-either one. After warmup, repeated calls allocate zero bytes.
+For `canonicalize_with_group!(ws, g)`, `g` is a [`ColoredMultigraph`](@ref) or a
+[`GraphBuilder`](@ref); a builder is not mutated. Both returned objects view `ws` and are
+valid until the next call on `ws`; `copy` detaches either one. After warmup, repeated calls
+allocate zero bytes.
+
+For `canonicalize_with_group!(st)`, updates `st`'s cache if needed and returns views backed by
+`st`'s internal cache buffers.
 
 See also [`canonicalize_with_group`](@ref), [`canonicalize!`](@ref),
-[`automorphism_group!`](@ref).
+[`automorphism_group!`](@ref), [`DynamicCanonicalState`](@ref).
 """
 function canonicalize_with_group!(
     ws::CanonicalizationWorkspace, g::ColoredMultigraph{D}
@@ -341,15 +384,18 @@ end
 
 """
     canonicalize_with_group(g) -> Tuple{Canonicalization, AutomorphismGroup}
+    canonicalize_with_group(st::DynamicCanonicalState) -> Tuple{Canonicalization, AutomorphismGroup}
 
 Return `(c, G)`, the canonical labeling and the automorphism group of `g`, computed in a
 single search pass.
 
 `g` is a [`ColoredMultigraph`](@ref) or a [`GraphBuilder`](@ref); a builder is not mutated.
 Each call allocates its own workspace and returns detached copies; loops use
-[`canonicalize_with_group!`](@ref).
+[`canonicalize_with_group!`](@ref). On a [`DynamicCanonicalState`](@ref) `st`, returns
+detached copies that survive subsequent edits to `st`.
 
 # Examples
+
 ```jldoctest
 julia> g = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
 
@@ -358,6 +404,9 @@ julia> c, G = canonicalize_with_group(g);
 julia> group_order(c) == group_order(G) == 8
 true
 ```
+
+See also [`canonicalize_with_group!`](@ref), [`canonicalize`](@ref),
+[`automorphism_group`](@ref).
 """
 function canonicalize_with_group(g::Union{ColoredMultigraph,GraphBuilder})
     c, G = canonicalize_with_group!(CanonicalizationWorkspace(), g)

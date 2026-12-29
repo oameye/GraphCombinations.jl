@@ -1,9 +1,9 @@
 # # Symbolic Tensor Canonicalization via Butler-Portugal Double Cosets
 #
-# Canonicalizing a tensor monoterm minimizes an index assignment $g$ under two simultaneous
-# signed group actions: **slot symmetries** $S$ (character $\chi_S$) on the left and
-# **dummy-index symmetries** $D$ (character $\chi_D$) on the right, forming the double coset
-# $S \cdot g \cdot D$ [Portugal1998, Manssur2002, MartinGarcia2008](@cite).
+# Canonicalizing a tensor monoterm minimizes an index assignment ``g`` under two simultaneous
+# signed group actions: **slot symmetries** ``S`` (character ``\chi_S``) on the left and
+# **dummy-index symmetries** ``D`` (character ``\chi_D``) on the right, forming the double coset
+# ``S \cdot g \cdot D`` [Portugal1998, Manssur2002, MartinGarcia2008](@cite).
 # `GraphCombinations.jl` provides signed Butler-Portugal canonicalization through
 # [`bsgs`](@ref) ([`PermutationBSGS`](@ref)), [`is_vanishing`](@ref),
 # [`PairSymmetry`](@ref) ([`PairFlip`](@ref)), and [`double_coset_canonicalize`](@ref),
@@ -22,11 +22,11 @@ S_riemann = bsgs(4, riemann_gens; signs=riemann_signs)
 #
 # [`double_coset_canonicalize`](@ref)`(S, D, g)` returns `(canonical_g, sign)` and certifies
 # zero (`sign == 0`) whenever [`is_vanishing`](@ref)`(S)` is `true` or a stabilizer pair
-# $(s, d) \in S \times D$ fixes $g$ with $\chi_S(s)\chi_D(d) = -1$. [`PairSymmetry`](@ref)
-# supports `SymmetricPair` ($+1$), `AntisymmetricPair` ($-1$), and `OrientedPair` (no flip).
-# For $T^a{}_b U^b{}_a$, slots `(1, 4)` carry $(a^{\mathrm{up}}, a_{\mathrm{down}})$ and
-# `(3, 2)` carry $(b^{\mathrm{up}}, b_{\mathrm{down}})$, so
-# `PairSymmetry([(1, 4), (3, 2)], OrientedPair)` identifies $a \leftrightarrow b$ while
+# ``(s, d) \in S \times D`` fixes ``g`` with ``\chi_S(s)\chi_D(d) = -1``. [`PairSymmetry`](@ref)
+# supports `SymmetricPair` (``+1``), `AntisymmetricPair` (``-1``), and `OrientedPair` (no flip).
+# For ``T^a{}_b U^b{}_a``, slots `(1, 4)` carry ``(a^{\mathrm{up}}, a_{\mathrm{down}})`` and
+# `(3, 2)` carry ``(b^{\mathrm{up}}, b_{\mathrm{down}})``, so
+# `PairSymmetry([(1, 4), (3, 2)], OrientedPair)` identifies ``a \leftrightarrow b`` while
 # forbidding upper/lower flips.
 
 ## 1) Inconsistent slot character: cyclic-antisymmetric T_{abc} = -T_{bca} forces T = 0.
@@ -60,10 +60,10 @@ oriented_ok = c_d1 == c_d2 && c_d1 != c_flip && s_d1 == 1 && s_d2 == 1
 
 # ## 2. Polynomial-Time Symmetric-Block Collapse (Niehoff 2017)
 #
-# Naive double-coset search hits $k!$ blowup on large totally symmetric tensors contracted
+# Naive double-coset search hits ``k!`` blowup on large totally symmetric tensors contracted
 # with many dummy pairs. [`double_coset_canonicalize`](@ref) collapses symmetric and
 # antisymmetric blocks during candidate pruning [Niehoff2017](@cite): a scrambled rank-12
-# contraction ($|S_{12}| = 12! = 479{,}001{,}600$) with 6 dummy pairs collapses directly to
+# contraction (``|S_{12}| = 12! = 479{,}001{,}600``) with 6 dummy pairs collapses directly to
 # `1:12` when symmetric and vanishes immediately when antisymmetric.
 
 n_blk = 12
@@ -84,12 +84,12 @@ _, s_asym12 = double_coset_canonicalize(S_asym12, D_6pairs, g_scrambled)
     antisymmetric_sign=Int(s_asym12),
 )
 
-# ## 3. Classifying Cubic Riemann Scalar Invariants ($R^3$)
+# ## 3. Classifying Cubic Riemann Scalar Invariants (``R^3``)
 #
-# For $k$ identical Riemann factors, the slot group is the wreath product $S_k \wr D_4$ of
-# order $k! \cdot 8^k$ (3072 for $R^3$). We classify six cubic contractions into exact
-# equivalence classes, separating $I_1 = R_{ab}{}^{cd} R_{cd}{}^{ef} R_{ef}{}^{ab}$ and
-# $I_2 = R_{acbd} R^{ce}{}_{df} R^{ea}{}_{fb}$ from a vanishing contraction.
+# For ``k`` identical Riemann factors, the slot group is the wreath product ``S_k \wr D_4`` of
+# order ``k! \cdot 8^k`` (3072 for ``R^3``). We classify six cubic contractions into exact
+# equivalence classes, separating ``I_1 = R_{ab}{}^{cd} R_{cd}{}^{ef} R_{ef}{}^{ab}`` and
+# ``I_2 = R_{acbd} R^{ce}{}_{df} R^{ea}{}_{fb}`` from a vanishing contraction.
 
 function riemann_product_bsgs(k::Int)
     n = 4 * k
@@ -140,7 +140,7 @@ dc_classified = map(cubic_expressions) do (label, syms)
     end
 end
 
-# Visual breakdown of the $R^3$ equivalence class sizes and exact relative signs:
+# Visual breakdown of the ``R^3`` equivalence class sizes and exact relative signs:
 
 colors = [RGBf(0.0, 0.45, 0.70), RGBf(0.0, 0.62, 0.45), RGBf(0.60, 0.63, 0.67)]
 counts = [

@@ -163,14 +163,30 @@ end
     project_invariant(G::Union{AutomorphismGroup,PermutationBSGS}, x::AbstractVector)
     project_invariant(G::Union{AutomorphismGroup,PermutationBSGS}, M::AbstractMatrix)
 
-Project a vector `x` onto the `G`-invariant vertex-orbit subspace, or an `n x n` matrix `M`
-onto the `G`-invariant 2-orbit subspace, via exact Reynolds orbit averaging:
+Project a vector `x` onto the `G`-invariant vertex-orbit subspace, or an ``n \\times n`` matrix
+`M` onto the `G`-invariant 2-orbit subspace, via exact Reynolds orbit averaging.
 
-- `(P_G x)_i = mean_{j in orbit(G, i)} x_j`
-- `(P_G M)_{i, j} = mean_{(u, v) in 2-orbit(G, (i, j))} M_{u, v}`
+Each entry is replaced by the average over its orbit under `G`:
+- ``(P_G x)_i = \\frac{1}{|G \\cdot i|} \\sum_{j \\in G \\cdot i} x_j``
+- ``(P_G M)_{i,j} = \\frac{1}{|G \\cdot (i, j)|} \\sum_{(u, v) \\in G \\cdot (i, j)} M_{u, v}``
 
 Preserves generic element types (including `Float64`, `ComplexF64`, and forward-mode dual
 numbers).
+
+# Examples
+
+```jldoctest
+julia> G = automorphism_group(ColoredGraph([1, 2, 1], [1 => 2, 2 => 3]));
+
+julia> project_invariant(G, [1.0, 4.0, 3.0])
+3-element Vector{Float64}:
+ 2.0
+ 4.0
+ 2.0
+```
+
+See also [`orbits`](@ref), [`vertex_orbits`](@ref), [`AutomorphismGroup`](@ref),
+[`PermutationBSGS`](@ref).
 """
 function project_invariant(G::AutomorphismGroup, x::AbstractVector)
     return project_vector_by_orbits(orbits(G), x)

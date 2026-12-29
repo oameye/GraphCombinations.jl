@@ -128,7 +128,18 @@ Return whether the graphs `g` and `h` are isomorphic, preserving vertex and edge
 
 Loops use [`is_isomorphic!`](@ref) with a reusable [`CanonicalizationWorkspace`](@ref).
 
-See also [`is_isomorphic!`](@ref), [`isomorphism`](@ref).
+# Examples
+
+```jldoctest
+julia> g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3]);
+
+julia> h = ColoredGraph([2, 1, 1], [1 => 2, 1 => 3]);
+
+julia> is_isomorphic(g, h)
+true
+```
+
+See also [`is_isomorphic!`](@ref), [`isomorphism`](@ref), [`canonical_form`](@ref).
 """
 function is_isomorphic(g::ColoredMultigraph{D}, h::ColoredMultigraph{D})::Bool where {D}
     return is_isomorphic!(CanonicalizationWorkspace(), g, h)

@@ -32,7 +32,7 @@ Generation problem of all undirected simple graphs on `n` vertices up to color-p
 isomorphism.
 
 `colors` assigns a color in `1:C` to each vertex (every color used; default all 1). `allowed` is
-[`AllPairs`](@ref)`()` or a symmetric `C × C` boolean matrix saying which color pairs may be
+[`AllPairs`](@ref)`()` or a symmetric ``C \\times C`` boolean matrix saying which color pairs may be
 joined. `edges` is an integer or unit range bounding [`num_edges`](@ref) (default all feasible
 counts). `min_degree` and `max_degree` bound every vertex degree, `min_girth` sets the minimum
 cycle length (at least 3, default 3), and `connectivity` is `Connected` (default) or
@@ -166,7 +166,7 @@ Generation problem of all undirected multigraphs on `n` vertices up to color-pre
 isomorphism.
 
 `colors` assigns a color in `1:C` to each vertex (every color used; default all 1). `allowed` is
-[`AllPairs`](@ref)`()` or a symmetric `C × C` boolean matrix. Each distinct non-loop edge has
+[`AllPairs`](@ref)`()` or a symmetric ``C \\times C`` boolean matrix. Each distinct non-loop edge has
 multiplicity in `1:max_multiplicity` (default `max_multiplicity = 2`). When `allow_loops = true`
 (default `false`), each vertex `v` whose color allows self-edges (`allowed[c, c]`) may carry
 `0:max_multiplicity` self-loops; each loop adds 1 to [`num_edges`](@ref) and 2 to the vertex

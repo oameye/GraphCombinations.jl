@@ -3,8 +3,8 @@
 # The 1-dimensional Weisfeiler-Leman (1-WL) color refinement algorithm drives standard
 # message-passing graph neural networks, yet it fails on every pair of regular graphs with
 # the same vertex count and degree. Strongly regular graphs
-# $\mathrm{SRG}(n, k, \lambda, \mu)$ are even harder because every adjacent pair shares
-# $\lambda$ common neighbors and every non-adjacent pair shares $\mu$. Exact
+# ``\mathrm{SRG}(n, k, \lambda, \mu)`` are even harder because every adjacent pair shares
+# ``\lambda`` common neighbors and every non-adjacent pair shares ``\mu``. Exact
 # individualization-refinement in `GraphCombinations.jl` [McKay1981, McKay2014](@cite)
 # separates them via [`ColoredGraph`](@ref), [`is_isomorphic`](@ref), and
 # [`canonicalize_with_group`](@ref).
@@ -69,16 +69,16 @@ function compare_srg_pair(family::String, pair::String, g1::ColoredGraph, g2::Co
     )
 end
 
-# ## Latin Squares $L_{12}$ and Steiner Triple Systems $\mathrm{STS}(15)$
+# ## Latin Squares ``L_{12}`` and Steiner Triple Systems ``\mathrm{STS}(15)``
 #
-# - **Latin squares $L_{12}$ ($\mathrm{SRG}(144, 33, 12, 6)$):** Any $s \times s$ Latin
-#   square defines an $\mathrm{SRG}(s^2, 3(s-1), s, 6)$ with cells adjacent when sharing a
-#   row, column, or symbol. Swapping one $2 \times 2$ intercalate in the cyclic addition
-#   table of $\mathbb{Z}_{12}$ gives a non-isomorphic Latin square with the same parameters.
-# - **Steiner Triple Systems $\mathrm{STS}(15)$ ($\mathrm{SRG}(35, 18, 9, 9)$):** The 35
-#   lines of $\mathrm{PG}(3, 2)$ have automorphism group $S_8$ ($|\mathrm{Aut}| = 40320$).
+# - **Latin squares ``L_{12}`` (``\mathrm{SRG}(144, 33, 12, 6)``):** Any ``s \times s`` Latin
+#   square defines an ``\mathrm{SRG}(s^2, 3(s-1), s, 6)`` with cells adjacent when sharing a
+#   row, column, or symbol. Swapping one ``2 \times 2`` intercalate in the cyclic addition
+#   table of ``\mathbb{Z}_{12}`` gives a non-isomorphic Latin square with the same parameters.
+# - **Steiner Triple Systems ``\mathrm{STS}(15)`` (``\mathrm{SRG}(35, 18, 9, 9)``):** The 35
+#   lines of ``\mathrm{PG}(3, 2)`` have automorphism group ``S_8`` (``|\mathrm{Aut}| = 40320``).
 #   Switching a single 6-point, 4-triple Pasch configuration yields a non-isomorphic
-#   $\mathrm{STS}(15)$ with $|\mathrm{Aut}| = 192$.
+#   ``\mathrm{STS}(15)`` with ``|\mathrm{Aut}| = 192``.
 
 function latin_square_graph(L::Matrix{Int})
     s = size(L, 1)
@@ -122,10 +122,10 @@ g_sts_sw = block_intersection_graph(triples_sw)
     ),
 ]
 
-# ## Geometric Separation in the Induced Open Neighborhood $N(v)$
+# ## Geometric Separation in the Induced Open Neighborhood ``N(v)``
 #
-# In $\mathrm{Rook}(4)$, the 6 neighbors of any vertex induce two disjoint triangles
-# $2 K_3$, whereas in $\mathrm{Shrikhande}$ they induce a single 6-cycle $C_6$.
+# In ``\mathrm{Rook}(4)``, the 6 neighbors of any vertex induce two disjoint triangles
+# ``2 K_3``, whereas in ``\mathrm{Shrikhande}`` they induce a single 6-cycle ``C_6``.
 
 function induced_neighborhood(g::ColoredGraph, v::Int)
     sg = Graphs.SimpleGraph(g)

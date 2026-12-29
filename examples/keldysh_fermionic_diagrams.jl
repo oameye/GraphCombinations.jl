@@ -2,16 +2,16 @@
 #
 # Perturbative many-body quantum field theory tames the factorial growth of Wick
 # contractions by collapsing vacuum graphs into two-particle-irreducible (2PI) skeletons
-# for the Luttinger-Ward functional $\Phi[G]$ [Luttinger1960, Cornwall1974](@cite), and by
+# for the Luttinger-Ward functional ``\Phi[G]`` [Luttinger1960, Cornwall1974](@cite), and by
 # enforcing Grassmann antisymmetry and real-time causality on directed fermionic diagrams.
 #
 # ## 1. 2PI Luttinger-Ward Topologies and Self-Energy Cuts
 #
-# A $\phi^4$ vacuum diagram with $k$ quartic vertices has $2k$ propagators and $L = k + 1$
+# A ``\phi^4`` vacuum diagram with ``k`` quartic vertices has ``2k`` propagators and ``L = k + 1``
 # loops. Passing `min_edge_connectivity=3` to [`generate_graphs`](@ref) activates McKay's
 # canonical construction path [McKay1998](@cite) with monotone 3-edge-connectivity pruning.
-# Because every vertex has even degree $4$, connected and 1PI counts coincide; imposing 2PI
-# connectivity collapses $187$ total ($97$ connected) topologies at $7$ loops to $11$ skeletons.
+# Because every vertex has even degree ``4``, connected and 1PI counts coincide; imposing 2PI
+# connectivity collapses ``187`` total (``97`` connected) topologies at ``7`` loops to ``11`` skeletons.
 
 using GraphCombinations, CairoMakie
 import GraphCombinations as GC
@@ -33,10 +33,10 @@ lw_table = map(1:6) do k
 end
 lw_table
 
-# Differentiating $\Phi[G]$ with respect to $G$ cuts one line per edge orbit, producing the
-# skeleton self-energy $\Sigma[G] = 2\,\delta\Phi/\delta G$. Using [`edge_orbits`](@ref),
+# Differentiating ``\Phi[G]`` with respect to ``G`` cuts one line per edge orbit, producing the
+# skeleton self-energy ``\Sigma[G] = 2\,\delta\Phi/\delta G``. Using [`edge_orbits`](@ref),
 # [`canonical_form`](@ref), and [`symmetry_factor`](@ref), we generate every self-energy
-# topology through $L = 5$ ($k = 1 \dots 4$). Across the five 2PI vacuum diagrams, cutting
+# topology through ``L = 5`` (``k = 1 \dots 4``). Across the five 2PI vacuum diagrams, cutting
 # orbits yields all six unique 1PI ([`is_2edge_connected`](@ref)) self-energy topologies.
 
 function cut_edge_orbits(g::ColoredGraph)
@@ -81,8 +81,8 @@ sigma_terms = sort!(collect(sigma_accum); by=p -> (num_vertices(p[1]), -p[2]))
 #
 # Directed fermionic diagrams match creation and annihilation ports with [`PortMatching`](@ref),
 # where [`GraphCombinations.MatchingSigns`](@ref) tracks Grassmann exchange signs. When a
-# spinless vertex carries two identical ports ($\bar{\psi}_c \bar{\psi}_c \psi_c \psi_q$),
-# bosonic counting retains $15$ topologies while `MatchingSigns` cancels all $15$ to zero:
+# spinless vertex carries two identical ports (``\bar{\psi}_c \bar{\psi}_c \psi_c \psi_q``),
+# bosonic counting retains ``15`` topologies while `MatchingSigns` cancels all ``15`` to zero:
 
 p_pauli = PortMatching(
     [1 0; 0 0; 2 0; 1 1], [0 0; 0 1; 1 1; 1 1], [1, 2, 3, 4], Bool[true true; true false]
@@ -92,12 +92,12 @@ p_pauli = PortMatching(
     fermionic_classes=length(generate_graphs(p_pauli; transport=GC.MatchingSigns(p_pauli))),
 )
 
-# For a spin-$\frac{1}{2}$ Hubbard interaction on the Keldysh contour in the $(c, q)$ basis
-# (port colors $1: c_\uparrow$, $2: q_\uparrow$, $3: c_\downarrow$, $4: q_\downarrow$),
-# spin conservation and causality allow $G^K = (c \to c)$, $G^R = (c \to q)$, and
-# $G^A = (q \to c)$ while forbidding $(q \to q)$. Below we build the third-order retarded
-# propagator $G^R_\uparrow(1, 2)$ from two $V_{R,\uparrow}$ vertices and one $V_{R,\downarrow}$
-# vertex. Any closed cycle of retarded ($u \to v$) and advanced ($v \to u$) causal arrows
+# For a spin-``\frac{1}{2}`` Hubbard interaction on the Keldysh contour in the ``(c, q)`` basis
+# (port colors ``1: c_\uparrow``, ``2: q_\uparrow``, ``3: c_\downarrow``, ``4: q_\downarrow``),
+# spin conservation and causality allow ``G^K = (c \to c)``, ``G^R = (c \to q)``, and
+# ``G^A = (q \to c)`` while forbidding ``(q \to q)``. Below we build the third-order retarded
+# propagator ``G^R_\uparrow(1, 2)`` from two ``V_{R,\uparrow}`` vertices and one ``V_{R,\downarrow}``
+# vertex. Any closed cycle of retarded (``u \to v``) and advanced (``v \to u``) causal arrows
 # integrates to zero; a custom [`GraphCombinations.AbstractTransport`](@ref) prunes acausal
 # transitions online in [`GraphCombinations.keep`](@ref) while delegating signs to `MatchingSigns`.
 
@@ -167,7 +167,7 @@ end
 
 # Comparing [`GraphCombinations.generation_statistics`](@ref) with and without online causal
 # pruning confirms a >2.5x reduction in canonicalization calls while retaining the exact
-# $12$ physical causal diagrams and their signed fermionic weights.
+# ``12`` physical causal diagrams and their signed fermionic weights.
 
 unpruned, stats_u = GC.generation_statistics(
     p_hubbard; connectivity=Connected, transport=GC.MatchingSigns(p_hubbard)

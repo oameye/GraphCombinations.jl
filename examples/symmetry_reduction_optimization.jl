@@ -1,23 +1,27 @@
 # # Symmetry Reduction in Semidefinite, SAT, and Mixed-Integer Optimization
 #
 # Across continuous and discrete optimization, one graph-theoretic mechanism shrinks problem
-# size: encode an instance as a colored graph, compute $\Gamma = \operatorname{Aut}(G)$ via
+# size: encode an instance as a colored graph, compute ``\Gamma = \operatorname{Aut}(G)`` via
 # [`automorphism_group`](@ref), and collapse redundant matrix entries or isomorphic search
 # branches using [`edge_orbits`](@ref) and [`project_invariant`](@ref).
 
 using GraphCombinations, CairoMakie, LinearAlgebra
 
-# ## 1. Lovász $\vartheta$ SDP 2-Orbit Reduction via Reynolds Projection
+# ## 1. Lovász ``\vartheta`` SDP 2-Orbit Reduction via Reynolds Projection
 #
-# For an $n$-vertex graph $G = (V, E)$, the Lovász theta number solves the primal-dual SDP
+# For an ``n``-vertex graph ``G = (V, E)``, the Lovász theta number solves the primal-dual SDP
 #
-# $$\vartheta(G) = \max \{ \langle J, X \rangle : X \in \mathcal{S}^n_+,\; \operatorname{tr}(X) = 1,\; X_{ij} = 0 \text{ for } \{i, j\} \in E \},$$
-# $$\vartheta(G) = \min \{ \lambda_{\max}(Z) : Z \in \mathcal{S}^n,\; Z_{ij} = 1 \text{ whenever } i = j \text{ or } \{i, j\} \notin E \}.$$
+# ```math
+# \vartheta(G) = \max \{ \langle J, X \rangle : X \in \mathcal{S}^n_+,\; \operatorname{tr}(X) = 1,\; X_{ij} = 0 \text{ for } \{i, j\} \in E \},
+# ```
+# ```math
+# \vartheta(G) = \min \{ \lambda_{\max}(Z) : Z \in \mathcal{S}^n,\; Z_{ij} = 1 \text{ whenever } i = j \text{ or } \{i, j\} \notin E \}.
+# ```
 #
-# By Reynolds averaging over $\Gamma = \operatorname{Aut}(G)$ [Gatermann2004](@cite), an
-# optimal matrix exists in the $\Gamma$-invariant 2-orbit subspace returned by
-# [`project_invariant`](@ref). We build the 5-cycle $C_5$ and the 10-vertex Petersen graph
-# $K(5, 2)$ and compute their automorphism groups.
+# By Reynolds averaging over ``\Gamma = \operatorname{Aut}(G)`` [Gatermann2004](@cite), an
+# optimal matrix exists in the ``\Gamma``-invariant 2-orbit subspace returned by
+# [`project_invariant`](@ref). We build the 5-cycle ``C_5`` and the 10-vertex Petersen graph
+# ``K(5, 2)`` and compute their automorphism groups.
 
 g_c5 = ColoredGraph(5, [i => mod1(i + 1, 5) for i in 1:5])
 G_c5 = automorphism_group(g_c5)
@@ -30,11 +34,11 @@ G_pet = automorphism_group(g_pet)
 (; c5_order=group_order(G_c5), petersen_order=group_order(G_pet))
 
 # Both graphs are distance-transitive of diameter 2, so [`edge_orbits`](@ref)`(g, G)` finds 1
-# edge orbit, and [`project_invariant`](@ref)`(G, M)` collapses all $n^2$ entries of any
-# $n \times n$ matrix $M$ onto just **3** constant 2-orbit classes (diagonal $I$, edges $A$,
-# and non-edges $J - I - A$). Because $X_{ij} = 0$ on edges and $\operatorname{tr}(X) = 1$,
-# the primal reduces to 1 scalar variable ($X = \frac{1}{n} I + c(J - I - A)$) and the dual to
-# 1 scalar variable ($Z = J + y A$).
+# edge orbit, and [`project_invariant`](@ref)`(G, M)` collapses all ``n^2`` entries of any
+# ``n \times n`` matrix ``M`` onto just **3** constant 2-orbit classes (diagonal ``I``, edges ``A``,
+# and non-edges ``J - I - A``). Because ``X_{ij} = 0`` on edges and ``\operatorname{tr}(X) = 1``,
+# the primal reduces to 1 scalar variable (``X = \frac{1}{n} I + c(J - I - A)``) and the dual to
+# 1 scalar variable (``Z = J + y A``).
 
 function adjacency_from_orbits(g::ColoredGraph, G::AutomorphismGroup)
     n = num_vertices(g)
@@ -77,7 +81,7 @@ end
     lovasz_summary("Petersen", g_pet, G_pet, 1 / 20, -2.0),
 ]
 
-# Plotting an asymmetric $10 \times 10$ matrix $M$ alongside `project_invariant(G_pet, M)`
+# Plotting an asymmetric ``10 \times 10`` matrix ``M`` alongside `project_invariant(G_pet, M)`
 # visualizes the collapse from 100 entries to 3 block-constant 2-orbits:
 
 M_pet = asymmetric_probe(10)
@@ -108,8 +112,8 @@ fig
 # ## 2. Unified SAT and MIP Symmetry Detection
 #
 # In both Boolean satisfiability (SAT) and binary mixed-integer programming (MIP), a formula
-# or constraint system on variables $x_1, \dots, x_N$ maps to one edge-colored literal
-# incidence graph: each variable $x_i$ has positive and negated literal vertices joined by a
+# or constraint system on variables ``x_1, \dots, x_N`` maps to one edge-colored literal
+# incidence graph: each variable ``x_i`` has positive and negated literal vertices joined by a
 # negation/reflection edge (edge color 2), and each clause/constraint vertex (vertex color 2)
 # connects to its literals by incidence edges (edge color 1). Distinct edge colors prevent
 # binary clauses from masquerading as negation edges, eliminating spurious automorphisms
@@ -135,9 +139,9 @@ function literal_incidence_graph(
     return ColoredGraph(colors, edges)
 end
 
-# On the Pigeonhole Principle $\mathrm{PHP}(4, 3)$ (4 pigeons, 3 holes; 12 Boolean variables,
-# 22 clauses), `literal_incidence_graph` recovers the exact symmetry group $S_4 \times S_3$ of
-# order $4! \cdot 3! = 144$.
+# On the Pigeonhole Principle ``\mathrm{PHP}(4, 3)`` (4 pigeons, 3 holes; 12 Boolean variables,
+# 22 clauses), `literal_incidence_graph` recovers the exact symmetry group ``S_4 \times S_3`` of
+# order ``4! \cdot 3! = 144``.
 
 function php_cnf(m::Int)
     holes = m - 1
@@ -154,8 +158,8 @@ G_php = automorphism_group(literal_incidence_graph(nvars_php, clauses_php))
 (; order=group_order(G_php), generators=num_generators(G_php))
 
 # Applying the same helper to a balanced 4-variable binary MIP with 8 parity-pair inequalities
-# ($x_i + x_j \le 1$ and $(1 - x_i) + (1 - x_j) \le 1$ along the 4-cycle 1-2-4-3) compares
-# permutation-only symmetry ($D_4$, order 8) against reflection symmetry ($x_i \mapsto 1 - x_i$,
+# (``x_i + x_j \le 1`` and ``(1 - x_i) + (1 - x_j) \le 1`` along the 4-cycle 1-2-4-3) compares
+# permutation-only symmetry (``D_4``, order 8) against reflection symmetry (``x_i \mapsto 1 - x_i``,
 # order 16). Any generator mapping a positive literal `i in 1:nvars` to a negated literal
 # `p[i] > nvars` witnesses a reflection symmetry; [`group_order`](@ref) and
 # [`num_generators`](@ref) report the group size and sparse generating set count.

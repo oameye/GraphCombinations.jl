@@ -5,13 +5,27 @@
 Transport whose weight is the signed number of labeled matchings of a class.
 
 `sources` and `targets` list the source and the target ports as `(vertex, port_color)` pairs, in
-the order that defines the sign: the labeled matching that pairs the `i`th source with the
-`σ(i)`th target counts `sign(σ)`. `MatchingSigns(p)` orders the ports of `p` by vertex, then by
-port color.
+the order that defines the sign: the labeled matching that pairs the ``i``-th source with the
+``\\sigma(i)``-th target counts ``\\operatorname{sgn}(\\sigma)``. `MatchingSigns(p)` orders the
+ports of `p` by vertex, then by port color.
 
 The weight type is `BigInt`. A class whose signs cancel is dropped, as is every class of a problem
 in which two interchangeable ports make all signs cancel. Lists that do not name every port of the
 problem exactly once raise `ArgumentError` when the generation starts.
+
+# Examples
+
+```jldoctest
+julia> using GraphCombinations: MatchingSigns
+
+julia> p = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1));
+
+julia> only(generate_graphs(p; transport=MatchingSigns(p))).weight
+-1
+```
+
+See also [`PortMatching`](@ref), [`AbstractTransport`](@ref), [`Multiplicities`](@ref),
+[`generate_graphs`](@ref).
 """
 struct MatchingSigns <: AbstractTransport{BigInt}
     sources::Vector{NTuple{2,Int}}

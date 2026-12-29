@@ -37,6 +37,18 @@ positional bundle by [`generate_graphs`](@ref) and [`foreach_graph`](@ref).
   requires 3-edge-connectivity after contracting boundary attachments).
 - `min_girth`: minimum undirected cycle length (`0` disables the girth check).
 - `max_degree`: maximum total vertex degree (`typemax(Int)` disables the degree bound).
+
+# Examples
+
+```jldoctest
+julia> c = GraphConstraints(; allow_loops=false, min_edge_connectivity=2)
+GraphConstraints(connectivity=Connected, allow_loops=false, min_edge_connectivity=2)
+
+julia> satisfies_constraints(ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]), c)
+true
+```
+
+See also [`satisfies_constraints`](@ref), [`Connectivity`](@ref), [`generate_graphs`](@ref).
 """
 struct GraphConstraints
     connectivity::Connectivity
@@ -137,10 +149,11 @@ end
 """
     PruningScratch()
 
-Reusable storage for linear-time edge-connectivity and constraint checks
-([`is_bridge_free`](@ref), [`is_2edge_connected`](@ref), [`is_3edge_connected`](@ref),
-[`satisfies_constraints`](@ref)). After warmup on graphs of a given size, repeated calls allocate
-nothing. A `PruningScratch` belongs to one task.
+Create reusable scratch storage for linear-time edge-connectivity and constraint checks.
+
+Used with [`is_bridge_free`](@ref), [`is_2edge_connected`](@ref),
+[`is_3edge_connected`](@ref), and [`satisfies_constraints`](@ref). After warmup on graphs of a
+given size, repeated calls allocate zero bytes. A `PruningScratch` belongs to one task.
 """
 mutable struct PruningScratch
     is_bnd::Vector{Bool}
@@ -713,7 +726,19 @@ Return whether `g` is loopless and contains no interior bridge isolating a compo
 `boundary_vertices`.
 
 When `isempty(boundary_vertices)`, every bridge isolates components disjoint from the boundary, so
-`is_bridge_free` forbids both self-loops and bridges. Runs in `O(V + E)` time.
+`is_bridge_free` forbids both self-loops and bridges. Runs in ``O(V + E)`` time.
+
+# Examples
+
+```jldoctest
+julia> p3 = ColoredGraph(3, [1 => 2, 2 => 3]);
+
+julia> is_bridge_free(p3), is_bridge_free(p3; boundary_vertices=[1, 3])
+(false, true)
+```
+
+See also [`is_2edge_connected`](@ref), [`is_3edge_connected`](@ref),
+[`satisfies_constraints`](@ref).
 """
 function is_bridge_free(
     scratch::PruningScratch,
@@ -783,8 +808,24 @@ end
     is_2edge_connected(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
     is_2edge_connected(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether `g` is weakly connected and its interior subgraph (after stripping degree-1 vertices
-in `boundary_vertices`) is 2-edge-connected (has no bridge). Runs in `O(V + E)` time.
+Return whether `g` is weakly connected and its interior subgraph is 2-edge-connected.
+
+Degree-1 vertices listed in `boundary_vertices` are stripped before checking that the remaining
+interior subgraph has no bridge. Runs in ``O(V + E)`` time.
+
+# Examples
+
+```jldoctest
+julia> c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> p4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4]);
+
+julia> is_2edge_connected(c4), is_2edge_connected(p4)
+(true, false)
+```
+
+See also [`is_bridge_free`](@ref), [`is_3edge_connected`](@ref),
+[`satisfies_constraints`](@ref).
 """
 function is_2edge_connected(
     scratch::PruningScratch,
@@ -821,13 +862,27 @@ end
     is_3edge_connected(g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
     is_3edge_connected(scratch::PruningScratch, g::ColoredMultigraph; boundary_vertices=Int[]) -> Bool
 
-Return whether the interior subgraph of `g` is 3-edge-connected in `O(V + E)` time.
+Return whether the interior subgraph of `g` is 3-edge-connected in ``O(V + E)`` time.
 
 Checks that the interior subgraph is 2-edge-connected and that, after contracting all vertices
 attached to `boundary_vertices` into a single supervertex (when `boundary_vertices` is non-empty),
 no 1-edge or 2-edge cut isolates a non-empty subset of interior vertices. When
 `isempty(boundary_vertices)`, a 1-vertex multigraph has no non-empty proper bipartition and is
 vacuously 3-edge-connected.
+
+# Examples
+
+```jldoctest
+julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
+
+julia> c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> is_3edge_connected(k4), is_3edge_connected(c4)
+(true, false)
+```
+
+See also [`is_2edge_connected`](@ref), [`is_bridge_free`](@ref),
+[`satisfies_constraints`](@ref).
 """
 function is_3edge_connected(
     scratch::PruningScratch,
@@ -954,6 +1009,22 @@ end
     satisfies_constraints(scratch::PruningScratch, g::ColoredMultigraph, c::GraphConstraints; boundary_vertices=Int[]) -> Bool
 
 Return whether `g` satisfies all constraints specified in `c`.
+
+# Examples
+
+```jldoctest
+julia> c = GraphConstraints(; allow_loops=false, min_girth=4);
+
+julia> c3 = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
+
+julia> c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> satisfies_constraints(c3, c), satisfies_constraints(c4, c)
+(false, true)
+```
+
+See also [`GraphConstraints`](@ref), [`is_bridge_free`](@ref), [`is_2edge_connected`](@ref),
+[`is_3edge_connected`](@ref).
 """
 function satisfies_constraints(
     scratch::PruningScratch,

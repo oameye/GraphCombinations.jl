@@ -20,7 +20,7 @@ sample_hash = canonical_hash128!(ws, sample_ego)
 #
 # From the 20,000-vertex Watts-Strogatz network [WattsStrogatz1998](@cite), we extract each
 # vertex's induced 2-hop ego-net in BFS order, capped at `max_ego = 14` vertices. Every
-# subgraph satisfies $n \le 64$, so it executes on the single-word 64-bit packed refinement
+# subgraph satisfies ``n \le 64``, so it executes on the single-word 64-bit packed refinement
 # kernel [McKay2014](@cite).
 
 function extract_ego_nets(host::Graphs.SimpleGraph{Int}; max_ego::Int=14)

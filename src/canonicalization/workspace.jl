@@ -38,14 +38,14 @@ const SLOT_STRIP = UInt8(6)
 """
     CanonicalizationWorkspace()
 
-Create reusable search storage for [`canonicalize!`](@ref), [`automorphism_group!`](@ref),
-[`canonicalize_with_group!`](@ref), [`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref)
-and [`isomorphism!`](@ref).
+Create reusable search storage for zero-allocation canonicalization and isomorphism queries.
 
-Creation is cheap: the kernels are built on first use and grow with the largest graph seen. One
-workspace serves directed and undirected graphs, with or without edge colors and multi-edges. A
-workspace, and every [`Canonicalization`](@ref) or [`AutomorphismGroup`](@ref) it returns,
-belongs to one task.
+Pass the workspace to [`canonicalize!`](@ref), [`automorphism_group!`](@ref),
+[`canonicalize_with_group!`](@ref), [`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref),
+and [`isomorphism!`](@ref). Creation is cheap: the kernels are built on first use and grow
+with the largest graph seen. One workspace serves directed and undirected graphs, with or
+without edge colors and multi-edges. A workspace, and every [`Canonicalization`](@ref) or
+[`AutomorphismGroup`](@ref) it returns, belongs to one task.
 """
 mutable struct CanonicalizationWorkspace
     capacity::Int
@@ -235,12 +235,14 @@ canonical_rank(c::Canonicalization, v::Integer)::Int = c.rank[v]
     group_order(x)
     group_order(Int, x)
 
-Return the order of the automorphism group recorded in `x`, as a `BigInt` or as an `Int`.
+Return the order of the group recorded in `x`, as a `BigInt` or as an `Int`.
 
-`x` is a [`Canonicalization`](@ref) or an [`AutomorphismGroup`](@ref). The order is exact for every
-graph; `group_order(Int, x)` raises `OverflowError` when it exceeds `typemax(Int)`.
+`x` is a [`Canonicalization`](@ref), an [`AutomorphismGroup`](@ref), or a
+[`PermutationBSGS`](@ref). The order is exact; `group_order(Int, x)` raises `OverflowError`
+when it exceeds `typemax(Int)`.
 
 # Examples
+
 ```jldoctest
 julia> K6 = ColoredGraph(6, [i => j for i in 1:6 for j in (i + 1):6]);
 
@@ -260,7 +262,9 @@ end
 """
     has_trivial_automorphisms(x)
 
-Return whether the identity is the only automorphism recorded in `x`, a
-[`Canonicalization`](@ref) or an [`AutomorphismGroup`](@ref).
+Return whether the group recorded in `x` is trivial (has order 1).
+
+`x` is a [`Canonicalization`](@ref), an [`AutomorphismGroup`](@ref), or a
+[`PermutationBSGS`](@ref).
 """
 has_trivial_automorphisms(c::Canonicalization)::Bool = isone(c.order)

@@ -4,7 +4,26 @@ CurrentModule = GraphCombinations
 
 # Graphs and builders
 
-Every graph in the package is a value: a list of vertex colors and a multiset of colored edges. A color is a label that symmetries must respect. In a Feynman diagram, external legs get colors of their own so that no relabeling exchanges them, and edge colors can carry propagator types. Parallel edges and loops are ordinary edges of multiplicity larger than one.
+Every graph in `GraphCombinations.jl` is an immutable value consisting of a list of vertex
+colors and a multiset of colored edges. Vertex and edge colors specify which elements a
+symmetry may exchange: chemical elements, qubit roles, boundary ports, or bond types.
+Parallel edges and self-loops are first-class edges with multiplicity greater than one.
+
+```@contents
+Pages = ["graphs.md"]
+Depth = 2:3
+```
+
+## Colored graphs and digraphs
+
+We construct a small colored multigraph with three vertices (colors `1`, `2`, and `3`), a
+parallel edge between vertices `1` and `3`, and a self-loop on vertex `3`:
+
+```@example graphs
+using GraphCombinations
+
+g = ColoredGraph([1, 2, 3], [1 => 3, 1 => 3, 2 => 3, 3 => 3])
+```
 
 ```@docs
 ColoredMultigraph
@@ -12,17 +31,15 @@ ColoredGraph
 ColoredDiGraph
 ```
 
-We build the ``\phi^4`` tadpole of [Getting started](@ref) by hand: two legs of distinct colors attached to one vertex that carries a loop.
-
-```@example graphs
-using GraphCombinations
-
-g = ColoredGraph([1, 2, 3], [1 => 3, 2 => 3, 3 => 3])
-```
-
 ## Reading a graph
 
-The accessors read the graph back without exposing its storage layout. Distinct edges come once with their multiplicity, which is the natural form for counting, and expanded edges repeat them, which is the natural form for drawing.
+Accessors inspect vertices, colors, and edges without exposing internal CSR storage.
+[`edge_entries`](@ref) lists each distinct `(u, v, color)` once with its multiplicity, while
+[`expanded_edges`](@ref) repeats parallel edges for iteration or plotting:
+
+```@example graphs
+num_edges(g), multiplicity(g, 1, 3), edge_entries(g)
+```
 
 ```@docs
 num_vertices
@@ -34,25 +51,31 @@ expanded_edges
 multiplicity
 ```
 
-```@example graphs
-num_edges(g), multiplicity(g, 3, 3), edge_entries(g)
-```
-
 ## Relabeling
 
-Symmetries act on graphs by moving vertices. [`relabel`](@ref) is that action, and the canonical forms and automorphisms of the next pages are all stated in terms of it.
-
-```@docs
-relabel
-```
+Permutations act on graphs by moving vertex labels via [`relabel`](@ref). Canonical forms
+and automorphisms on the following pages are defined directly in terms of this action:
 
 ```@example graphs
 relabel(g, [3, 1, 2])
 ```
 
+```@docs
+relabel
+```
+
 ## Builders
 
-A graph value is immutable, which suits results and keys of dictionaries. Code that canonicalizes millions of small graphs needs the opposite: one buffer, refilled for every graph. A [`GraphBuilder`](@ref) is that buffer, and [Workspaces and performance](@ref) uses it.
+Immutable graph values suit dictionary keys and return values, whereas hot loops that
+canonicalize millions of small graphs benefit from refilling a single mutable
+[`GraphBuilder`](@ref) (see [Workspaces and performance](@ref)):
+
+```@example graphs
+b = GraphBuilder{ColoredGraph}()
+foreach(color -> push_vertex!(b, color), [1, 2, 3])
+foreach(edge -> push!(b, edge), [1 => 3, 1 => 3, 2 => 3, 3 => 3])
+ColoredGraph(b) == g
+```
 
 ```@docs
 GraphBuilder
@@ -60,24 +83,29 @@ push_vertex!
 set_vertex_color!
 ```
 
+## Interoperability with `Graphs.jl`
+
+When `Graphs.jl` is loaded, [`ColoredGraph`](@ref) and [`ColoredDiGraph`](@ref) convert
+directly from any [`Graphs.AbstractGraph`](@extref) (with optional vertex colors), and
+[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) / [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) convert simple graphs
+back.
+
+All canonicalization, hashing, isomorphism, and automorphism verbs accept
+[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) and [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) directly (with optional
+vertex color vectors). The mutating `!` workspace verbs ([`canonicalize!`](@ref),
+[`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref), [`isomorphism!`](@ref),
+[`automorphism_group!`](@ref), and [`canonicalize_with_group!`](@ref)) load adjacency lists
+directly into a [`CanonicalizationWorkspace`](@ref) with `0 B` warmed allocations, while the
+non-mutating convenience verbs and [`canonical_form`](@ref) allocate fresh return values.
+All non-mutating verbs, including the [Subgraph matching](@ref) API ([`has_embedding`](@ref),
+[`find_embedding`](@ref), [`count_embeddings`](@ref), and [`foreach_embedding`](@ref)), also
+work on arbitrary [`Graphs.AbstractGraph`](@extref) subtypes:
+
 ```@example graphs
-b = GraphBuilder{ColoredGraph}()
-foreach(color -> push_vertex!(b, color), [1, 2, 3])
-foreach(edge -> push!(b, edge), [1 => 3, 2 => 3, 3 => 3])
-ColoredGraph(b) == g
+using Graphs
+
+sg = path_graph(4)
+ws = CanonicalizationWorkspace()
+canonical_hash128!(ws, sg) == canonical_hash128(ColoredGraph(sg)),
+has_embedding(path_graph(3), sg)
 ```
-
-## Interoperability with Graphs.jl
-
-When `Graphs.jl` is loaded, `ColoredGraph(g[, colors])` and `ColoredDiGraph(g[, colors])`
-convert from `Graphs.AbstractGraph`, and `Graphs.SimpleGraph(g)` / `Graphs.SimpleDiGraph(g)`
-convert simple graphs back. The canonicalization and symmetry verbs (`canonicalize`,
-`canonicalize!`, `canonical_form`, `canonical_hash128`, `canonical_hash128!`, `is_isomorphic`,
-`is_isomorphic!`, `isomorphism`, `isomorphism!`, `automorphism_group`, `automorphism_group!`,
-`canonicalize_with_group`, and `canonicalize_with_group!`) accept `Graphs.SimpleGraph` and
-`Graphs.SimpleDiGraph` directly (with optional vertex color vectors), loading their adjacency
-lists into a [`CanonicalizationWorkspace`](@ref) without allocating on warmed calls.
-`canonical_form` is specialized for `Graphs.SimpleGraph` and `Graphs.SimpleDiGraph`, while the
-other non-mutating verbs (including [`count_embeddings`](@ref), [`has_embedding`](@ref),
-[`find_embedding`](@ref), and [`foreach_embedding`](@ref)) also provide fallback methods on
-any `Graphs.AbstractGraph` subtype via automatic conversion to `ColoredGraph`/`ColoredDiGraph`.

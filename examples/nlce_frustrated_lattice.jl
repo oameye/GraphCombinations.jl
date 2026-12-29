@@ -2,17 +2,19 @@
 #
 # Numerical linked-cluster expansions (NLCE) compute thermodynamic-limit lattice observables
 # from exact finite-cluster calculations [Rigol2006, Tang2013](@cite). Any extensive
-# observable per unit cell expands over connected cluster topologies $C$,
+# observable per unit cell expands over connected cluster topologies ``C``,
 #
-# $$O_{\text{lattice}} = \sum_C L(C)\, W_O(C), \qquad W_O(C) = O(C) - \sum_{S \subsetneq C} M(S, C)\, W_O(S),$$
+# ```math
+# O_{\text{lattice}} = \sum_C L(C)\, W_O(C), \qquad W_O(C) = O(C) - \sum_{S \subsetneq C} M(S, C)\, W_O(S),
+# ```
 #
-# where $L(C)$ counts embeddings of $C$ per unit cell and $M(S, C)$ counts induced embeddings
-# of $S$ in $C$. Solving $M W_{\text{top}} = L$ yields the topological weights once per
-# lattice so that $O_{\text{lattice}} = \sum_C W_{\text{top}}(C)\, O(C)$.
+# where ``L(C)`` counts embeddings of ``C`` per unit cell and ``M(S, C)`` counts induced embeddings
+# of ``S`` in ``C``. Solving ``M W_{\text{top}} = L`` yields the topological weights once per
+# lattice so that ``O_{\text{lattice}} = \sum_C W_{\text{top}}(C)\, O(C)``.
 #
 # [`count_embeddings`](@ref) computes exact induced subcluster multiplicities via
-# Grochow-Kellis BSGS symmetry-breaking [Grochow2007](@cite); for example, a dimer embeds
-# four ways into a square plaquette:
+# Grochow–Kellis BSGS symmetry breaking [Grochow2007](@cite) (see [Subgraph matching](@ref));
+# for example, a dimer embeds four ways into a square plaquette:
 
 using GraphCombinations, CairoMakie
 
@@ -138,11 +140,11 @@ end
 
 # ## 2. 2D Square Ising NLCE vs. Onsager's Exact Solution
 #
-# Connected square-lattice clusters through order $6$ reproduce OEIS A001168
+# Connected square-lattice clusters through order ``6`` reproduce OEIS A001168
 # [Redelmeier1981, Tang2013](@cite). Evaluating the classical ferromagnetic Ising model
-# $H = -\sum_{\langle u, v \rangle} s_u s_v$ on each cluster yields the NLCE free energy
-# $-\beta f(\beta)$ and internal energy $u(\beta)$, converging onto Onsager's exact
-# solution [Onsager1944](@cite) as the $4$-site plaquette and $6$-site double plaquette enter.
+# ``H = -\sum_{\langle u, v \rangle} s_u s_v`` on each cluster yields the NLCE free energy
+# ``-\beta f(\beta)`` and internal energy ``u(\beta)``, converging onto Onsager's exact
+# solution [Onsager1944](@cite) as the ``4``-site plaquette and ``6``-site double plaquette enter.
 
 sq_graphs, L_sq = enumerate_clusters(1, [(1, 1, 1, 0, 1), (1, 1, 0, 1, 1)], 6)
 M_sq = embedding_matrix(sq_graphs)
@@ -234,10 +236,10 @@ fig
 
 # ## 3. Kitaev Honeycomb 3-Color Cluster Splitting
 #
-# In the Kitaev honeycomb model [Kitaev2006](@cite), anisotropic couplings $J_x, J_y, J_z$
-# map to native `ColoredGraph` edge colors `1`, `2`, `3`. Breaking $C_3$ rotational
-# symmetry splits each isotropic cluster $C$ into colored classes $C'$ while conserving
-# total embeddings per unit cell, $\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C)$.
+# In the Kitaev honeycomb model [Kitaev2006](@cite), anisotropic couplings ``J_x, J_y, J_z``
+# map to native `ColoredGraph` edge colors `1`, `2`, `3`. Breaking ``C_3`` rotational
+# symmetry splits each isotropic cluster ``C`` into colored classes ``C'`` while conserving
+# total embeddings per unit cell, ``\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C)``.
 
 hc_bonds(c::Bool) = [(1, 2, 0, 0, 1), (1, 2, 1, 0, c ? 2 : 1), (1, 2, 0, 1, c ? 3 : 1)]
 iso_graphs, L_iso = enumerate_clusters(2, hc_bonds(false), 5)

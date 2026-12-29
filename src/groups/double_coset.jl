@@ -28,6 +28,15 @@ by `class_flips[c]::PairFlip`:
 - `OrientedPair`: disallowed (oriented pair symmetry, `S_m`).
 
 Points not appearing in `pairs` are fixed by every element of `D`.
+
+# Examples
+
+```jldoctest
+julia> PairSymmetry([(1, 2), (3, 4)], AntisymmetricPair)
+PairSymmetry(pairs=2, classes=1)
+```
+
+See also [`PairFlip`](@ref), [`double_coset_canonicalize`](@ref), [`PermutationBSGS`](@ref).
 """
 struct PairSymmetry
     pairs::Vector{Tuple{Int,Int}}
@@ -692,6 +701,22 @@ The left symmetry `s in S` and paired-slot symmetry `d in D` act by
 `(s * g * d)[i] = d[g[s[i]]]`. Returns `(canonical_g, Int8(0))` if and only if the signed double
 coset vanishes identically, i.e., [`is_vanishing`](@ref)`(S)` is `true` or there exist `s in S`
 and `d in D` with `s * g * d == g` and `chi_S(s) * chi_D(d) == -1`.
+
+# Examples
+
+```jldoctest
+julia> S = bsgs(4, [[2, 1, 3, 4]]; signs=[-1]);
+
+julia> D = PairSymmetry([(1, 2), (3, 4)], SymmetricPair);
+
+julia> double_coset_canonicalize(S, D, [3, 1, 2, 4])
+([1, 3, 2, 4], -1)
+
+julia> last(double_coset_canonicalize(S, D, [3, 4, 1, 2]))
+0
+```
+
+See also [`PairSymmetry`](@ref), [`PairFlip`](@ref), [`bsgs`](@ref), [`is_vanishing`](@ref).
 """
 function double_coset_canonicalize(
     S::PermutationBSGS, D::PairSymmetry, g::AbstractVector{<:Integer}

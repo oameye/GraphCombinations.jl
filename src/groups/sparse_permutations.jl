@@ -123,8 +123,11 @@ end
 """
     SparseGeneratorList{V,V32,S} <: AbstractVector{SparsePermutation{S}}
 
-Zero-allocation indexable list of [`SparsePermutation`](@ref) generators backed by the flat
-CSR buffers of an [`AutomorphismGroup`](@ref).
+Zero-allocation indexable list of [`SparsePermutation`](@ref) generators backed by flat CSR
+buffers.
+
+Returned by [`sparse_generators`](@ref) and [`generators`](@ref) for an
+[`AutomorphismGroup`](@ref) or [`PermutationBSGS`](@ref).
 
 See also [`sparse_generators`](@ref), [`generators`](@ref), [`generator`](@ref).
 """

@@ -1,4 +1,5 @@
 JULIA ?= julia
+DOCUMENTER_LITERATE_WORKERS ?= 4
 SHELL := /bin/bash
 comma := ,
 empty :=
@@ -19,7 +20,11 @@ format:
 	${JULIA} -e 'using JuliaFormatter; format(".")'
 
 servedocs:
-	${JULIA} --project=docs -e 'using LiveServer; LiveServer.servedocs()'
+	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make_md_examples.jl
+	${JULIA} --project=docs -e 'using LiveServer; LiveServer.servedocs(skip_files=[joinpath("docs", "src", "changelog.md")])'
+
+changelog:
+	${JULIA} -e 'using Changelog; Changelog.generate(Changelog.CommonMark(), "Changelog.md"; repo = "oameye/GraphCombinations.jl")'
 
 test:
 	${JULIA} --project -e 'using Pkg; Pkg.resolve(); Pkg.test()'
@@ -38,7 +43,7 @@ gates:
 
 docs:
 	${JULIA} --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-	${JULIA} --project=docs docs/make.jl
+	DOCUMENTER_LITERATE_WORKERS=${DOCUMENTER_LITERATE_WORKERS} ${JULIA} --project=docs docs/make.jl
 
 benchmarks:
 	${JULIA} --project=benchmarks -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
@@ -78,6 +83,7 @@ help:
 	@echo "The following make commands are available:"
 	@echo " - make setup: install the dependencies for make command"
 	@echo " - make format: format codes with JuliaFormatter"
+	@echo " - make changelog: format Changelog.md with Changelog.jl"
 	@echo " - make test: run the tests"
 	@echo " - make quality: run all quality gates in test/quality/ (one: make quality/<name>)"
 	@echo " - make gates: print quality gates as a JSON array for CI"
@@ -89,4 +95,4 @@ help:
 	@echo " - make servedocs: serve the documentation locally"
 	@echo " - make all: run every commands in the above order"
 
-.PHONY: default setup format test quality gates trim cabi lean docs servedocs benchmark benchmarks all help
+.PHONY: default setup format changelog test quality gates trim cabi lean docs servedocs benchmark benchmarks all help

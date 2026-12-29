@@ -73,6 +73,16 @@ In all modes, setting `shard = (res, mod)` with `0 <= res < mod` restricts trave
 deterministic disjoint partition of the search tree whose union over `res = 0:(mod - 1)` covers
 every class once.
 
+# Examples
+
+```jldoctest
+julia> let n = Ref(0)
+           foreach_graph(_ -> (n[] += 1), SimpleGraphs(4))
+           n[]
+       end
+6
+```
+
 See also [`generate_graphs`](@ref), [`GraphConstraints`](@ref).
 """
 Base.@constprop :aggressive function foreach_graph(

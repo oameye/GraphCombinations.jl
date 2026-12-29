@@ -1810,9 +1810,9 @@ Optional VF2-style predicates and constraints:
 
 Custom `vertex_relation`, `edge_relation`, `mandatory`, or `forbidden` constraints may break
 `Aut(pattern)` symmetry and therefore require `labeled=true`.
-See also [`has_embedding`](@ref), [`find_embedding`](@ref), and [`foreach_embedding`](@ref).
 
 # Examples
+
 ```jldoctest
 julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
 
@@ -1821,6 +1821,8 @@ julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
 julia> count_embeddings(tri, k4), count_embeddings(tri, k4; labeled=true)
 (4, 24)
 ```
+
+See also [`has_embedding`](@ref), [`find_embedding`](@ref), [`foreach_embedding`](@ref).
 """
 function count_embeddings(
     pattern::ColoredMultigraph{D},
@@ -1894,9 +1896,9 @@ Supports custom `vertex_relation(u, h)`, `edge_relation(u, v, hu, hv)`, `mandato
 `forbidden` vertex-pair constraints, and `timeout` (in seconds). When no custom constraints
 are given, Grochow-Kellis BSGS symmetry-breaking accelerates unsatisfiable searches by
 `|Aut(pattern)|`.
-See also [`find_embedding`](@ref), [`foreach_embedding`](@ref), and [`count_embeddings`](@ref).
 
 # Examples
+
 ```jldoctest
 julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
 
@@ -1907,6 +1909,8 @@ julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
 julia> has_embedding(tri, c4), has_embedding(tri, k4)
 (false, true)
 ```
+
+See also [`find_embedding`](@ref), [`foreach_embedding`](@ref), [`count_embeddings`](@ref).
 """
 function has_embedding(
     pattern::ColoredMultigraph{D},
@@ -1951,9 +1955,9 @@ On success, `mapping[u]` is the host vertex matched to pattern vertex `u`. Retur
 (`induced=true`) and edge-monomorphic (`induced=false`) matching, custom
 `vertex_relation(u, h)`, `edge_relation(u, v, hu, hv)`, `mandatory` and `forbidden`
 constraints, and `timeout` (in seconds).
-See also [`has_embedding`](@ref), [`foreach_embedding`](@ref), and [`count_embeddings`](@ref).
 
 # Examples
+
 ```jldoctest
 julia> p3 = ColoredGraph(3, [1 => 2, 2 => 3]);
 
@@ -1964,6 +1968,8 @@ julia> ok, phi = find_embedding(p3, k4; induced=false, mandatory=[1 => 4]);
 julia> ok && phi[1] == 4 && length(unique(phi)) == 3
 true
 ```
+
+See also [`has_embedding`](@ref), [`foreach_embedding`](@ref), [`count_embeddings`](@ref).
 """
 function find_embedding(
     pattern::ColoredMultigraph{D},
@@ -2035,9 +2041,9 @@ The vector `mapping` is reused across calls to `f`; copy it if you retain it. Wh
 `Aut(pattern)` via Grochow-Kellis BSGS symmetry-breaking; when `labeled=true`, visits every
 injective mapping `phi: V(pattern) -> V(host)`. Custom `vertex_relation`, `edge_relation`,
 `mandatory`, or `forbidden` constraints require `labeled=true`.
-See also [`find_embedding`](@ref), [`has_embedding`](@ref), and [`count_embeddings`](@ref).
 
 # Examples
+
 ```jldoctest
 julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
 
@@ -2049,6 +2055,8 @@ julia> let found = Vector{Int}[]
        end
 4
 ```
+
+See also [`find_embedding`](@ref), [`has_embedding`](@ref), [`count_embeddings`](@ref).
 """
 function foreach_embedding(
     f,

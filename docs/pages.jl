@@ -33,5 +33,5 @@ pages = [
         "Building on the package" => "dev/extending.md",
     ],
     "References" => "references.md",
-    "Changelog" => "release-notes.md",
+    "Changelog" => "changelog.md",
 ]

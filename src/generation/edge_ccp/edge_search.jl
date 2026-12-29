@@ -671,10 +671,13 @@ by default [`Multiplicities`](@ref)`()`). Pass `threads=true` for deterministic 
 traversal, or `shard=(res, mod)` for deterministic disjoint sharding.
 
 # Examples
+
 ```jldoctest
 julia> length(generate_graphs(DegreeHistogram([2, 0, 0, 2])))
 3
 ```
+
+See also [`foreach_graph`](@ref), [`GraphConstraints`](@ref), [`GeneratedGraph`](@ref).
 """
 Base.@constprop :aggressive function generate_graphs(
     p::AbstractDegreeProblem,
