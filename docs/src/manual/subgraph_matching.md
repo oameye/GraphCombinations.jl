@@ -69,8 +69,9 @@ When matching the same pattern against many host graphs (for example, filtering 
 of generated graphs for forbidden induced subgraphs), precompile the pattern once with
 [`EmbeddingPattern`](@ref) and pass a task-owned [`EmbeddingWorkspace`](@ref) to
 [`has_embedding!`](@ref), [`find_embedding!`](@ref), [`count_embeddings!`](@ref), or
-[`foreach_embedding!`](@ref). On simple single-edge-color hosts up to 128 vertices, repeated
-calls after warmup allocate zero bytes:
+[`foreach_embedding!`](@ref). On simple single-edge-color hosts up to 128 vertices,
+repeated calls after warmup allocate zero bytes for `has_embedding!`, `find_embedding!`,
+and `foreach_embedding!` (and only the returned `BigInt` for `count_embeddings!`):
 
 ```@example submatch
 pat = EmbeddingPattern(c4; induced=true)

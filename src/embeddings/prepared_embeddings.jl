@@ -211,7 +211,9 @@ Reusable scratch storage for hot-loop subgraph embedding queries with
 Pass a task-owned `EmbeddingWorkspace` to [`has_embedding!`](@ref),
 [`find_embedding!`](@ref), [`count_embeddings!`](@ref), or [`foreach_embedding!`](@ref).
 For simple single-edge-color hosts up to 128 vertices, repeated calls after warmup allocate
-zero bytes. Do not share one `EmbeddingWorkspace` concurrently across tasks.
+zero bytes for `has_embedding!`, `find_embedding!`, and `foreach_embedding!` (and only the
+returned `BigInt` for `count_embeddings!`). Do not share one `EmbeddingWorkspace`
+concurrently across tasks.
 
 See also [`EmbeddingPattern`](@ref), [`has_embedding!`](@ref), [`find_embedding!`](@ref),
 [`count_embeddings!`](@ref), [`foreach_embedding!`](@ref).
@@ -382,6 +384,7 @@ function run_prepared_general!(
     ws::EmbeddingWorkspace,
     pat::EmbeddingPattern{D},
     host::ColoredMultigraph{D},
+    host_uniform::Bool,
     ::Val{Induced},
     ::Val{Unlimited},
     ::Val{HasTimeout},
@@ -396,6 +399,7 @@ function run_prepared_general!(
         length(mh1) < 1 && resize!(mh1, 1)
         @inbounds mh1[1] = 0
         for h in 1:n_host
+            check_timeout!(ws.state, Val(HasTimeout)) && break
             vertex_compatible(DefaultVertexRelation(), pat_csr, host_csr, 1, h) || continue
             loop_compatible(DefaultEdgeRelation(), pat_csr, host_csr, 1, h, Val(Induced)) ||
                 continue
@@ -405,17 +409,16 @@ function run_prepared_general!(
         return nothing
     end
 
-    uniform_both = pat.uniform_colors && uniform_edge_colors(host)
-    need_color_tables = !uniform_both
+    need_color_tables = !(pat.uniform_colors && host_uniform)
     p_out_col_tbl = if need_color_tables
         if isempty(pat.out_col_tbl)
             build_color_multiplicity_table(
-            k,
-            pat_csr.out_nbr_offsets,
-            pat_csr.out_edge_offsets,
-            pat_csr.out_edge_colors,
-            pat_csr.out_edge_mults,
-        )
+                k,
+                pat_csr.out_nbr_offsets,
+                pat_csr.out_edge_offsets,
+                pat_csr.out_edge_colors,
+                pat_csr.out_edge_mults,
+            )
         else
             pat.out_col_tbl
         end
@@ -436,12 +439,12 @@ function run_prepared_general!(
     p_in_col_tbl = if need_color_tables && D
         if isempty(pat.in_col_tbl)
             build_color_multiplicity_table(
-            k,
-            pat_csr.in_nbr_offsets,
-            pat_csr.in_edge_offsets,
-            pat_csr.in_edge_colors,
-            pat_csr.in_edge_mults,
-        )
+                k,
+                pat_csr.in_nbr_offsets,
+                pat_csr.in_edge_offsets,
+                pat_csr.in_edge_colors,
+                pat_csr.in_edge_mults,
+            )
         else
             pat.in_col_tbl
         end
@@ -603,7 +606,7 @@ function dispatch_prepared_search!(
         return nothing
     end
     run_prepared_general!(
-        sink, ws, pat, host, Val(Induced), Val(Unlimited), Val(HasTimeout)
+        sink, ws, pat, host, host_uniform, Val(Induced), Val(Unlimited), Val(HasTimeout)
     )
     return nothing
 end
@@ -737,7 +740,7 @@ function find_embedding(
 )::Tuple{Bool,Vector{Int}} where {D}
     out = Int[]
     ok = find_embedding!(out, EmbeddingWorkspace(), pat, host; timeout)
-    return ok ? (true, out) : (false, Int[])
+    return (ok, out)
 end
 
 """

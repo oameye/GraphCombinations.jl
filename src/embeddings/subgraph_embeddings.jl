@@ -1857,6 +1857,12 @@ end
         forbidden=(),
         timeout=Inf,
     ) -> BigInt
+    count_embeddings(
+        pat::EmbeddingPattern{D},
+        host::ColoredMultigraph{D};
+        max_matches=typemax(Int),
+        timeout=Inf,
+    ) -> BigInt
 
 Return the exact number of subgraph embeddings of `pattern` in `host`, preserving vertex
 colors, edge colors, and multiplicities.
@@ -1956,6 +1962,11 @@ end
         forbidden=(),
         timeout=Inf,
     ) -> Bool
+    has_embedding(
+        pat::EmbeddingPattern{D},
+        host::ColoredMultigraph{D};
+        timeout=Inf,
+    ) -> Bool
 
 Return whether `pattern` embeds into `host` as an induced (`induced=true`) or edge-monomorphic
 (`induced=false`) subgraph, stopping immediately on the first match.
@@ -2032,6 +2043,11 @@ end
         edge_relation=DefaultEdgeRelation(),
         mandatory=(),
         forbidden=(),
+        timeout=Inf,
+    ) -> Tuple{Bool,Vector{Int}}
+    find_embedding(
+        pat::EmbeddingPattern{D},
+        host::ColoredMultigraph{D};
         timeout=Inf,
     ) -> Tuple{Bool,Vector{Int}}
 
@@ -2118,6 +2134,13 @@ end
         edge_relation=DefaultEdgeRelation(),
         mandatory=(),
         forbidden=(),
+        timeout=Inf,
+    ) -> Nothing
+    foreach_embedding(
+        f,
+        pat::EmbeddingPattern{D},
+        host::ColoredMultigraph{D};
+        max_matches=typemax(Int),
         timeout=Inf,
     ) -> Nothing
 

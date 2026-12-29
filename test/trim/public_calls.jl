@@ -236,6 +236,30 @@ h_big = ColoredGraph(70, [i => mod1(i + 1, 70) for i in 1:70])
 count_embeddings(p_simple, h_big; induced=true)
 h_huge = ColoredGraph(135, [i => mod1(i + 1, 135) for i in 1:135])
 count_embeddings(p_simple, h_huge; induced=true)
+
+ews = EmbeddingWorkspace()
+for pat in (
+    EmbeddingPattern(p_simple; induced=true),
+    EmbeddingPattern(p_simple; induced=false, labeled=true),
+)
+    show(devnull, pat)
+    for host in (h_simple, h_big, h_huge)
+        has_embedding(pat, host)
+        has_embedding!(ews, pat, host)
+        find_embedding(pat, host)
+        out_emb = Vector{Int}(undef, num_vertices(p_simple))
+        find_embedding!(out_emb, ews, pat, host)
+        count_embeddings(pat, host)
+        count_embeddings!(ews, pat, host)
+        foreach_embedding(m -> (length(m); nothing), pat, host; max_matches=2)
+        foreach_embedding!(ews, m -> (length(m); nothing), pat, host; max_matches=2)
+    end
+end
+pat_colored = EmbeddingPattern(p_colored; induced=true)
+has_embedding!(ews, pat_colored, h_colored)
+pat_dir = EmbeddingPattern(p_dir; induced=true)
+has_embedding!(ews, pat_dir, h_dir)
+count_embeddings!(ews, pat_dir, h_dir)
 # --- PermutationBSGS and Butler-Portugal double-coset canonicalization ---
 
 g_c6 = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
