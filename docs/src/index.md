@@ -27,7 +27,7 @@ features:
   - icon: "≅"
     title: Zero-allocation canonicalization & hashing
     details: Canonical forms, 128-bit digests, and isomorphism witnesses for colored multigraphs, digraphs, and Graphs.jl graphs.
-  - icon: "|Aut|"
+  - icon: "↻"
     title: Exact automorphism groups & BSGS
     details: Arbitrary-precision group orders, vertex and edge orbits, certified stabilizers, orbit projection, and signed double-coset canonicalization.
   - icon: "⬡"
