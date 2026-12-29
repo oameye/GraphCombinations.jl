@@ -7,6 +7,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.8.3]
+
+### Added
+
+- **Reusable compiled subgraph patterns & zero-allocation hot loops:** exported
+  `EmbeddingPattern`, `EmbeddingWorkspace`, `has_embedding!`, `find_embedding!`,
+  `count_embeddings!`, and `foreach_embedding!` (alongside non-mutating overloads on
+  `EmbeddingPattern`). Precomputes pattern CSR, RI matching order, back-edge tables, and
+  Grochow-Kellis BSGS symmetry constraints once per pattern, with a direct zero-allocation
+  `UInt64`/`UInt128` bitset host loader for simple single-edge-color hosts up to 128
+  vertices.
+
+### Changed
+
+- **Faster one-shot `has_embedding`:** switched `has_embedding` to a zero-allocation
+  decision sink and added a domain-union early rejection before BSGS construction.
+
 ## [v0.8.2]
 
 ### Added
@@ -208,6 +225,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.8.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.0
 [v0.8.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.1
 [v0.8.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.2
+[v0.8.3]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.3
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350

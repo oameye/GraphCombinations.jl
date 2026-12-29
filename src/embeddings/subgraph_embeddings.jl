@@ -68,7 +68,23 @@ end
     return false
 end
 
+function reset_search_state!(
+    state::EmbeddingSearchState, max_matches::Int, deadline_ns::UInt64
+)::Nothing
+    state.count.lo = UInt128(0)
+    iszero(state.count.hi) || (state.count.hi = BigInt(0))
+    state.matches_found = 0
+    state.max_matches = max_matches
+    state.deadline_ns = deadline_ns
+    state.nodes_visited = UInt64(0)
+    state.stopped = (max_matches == 0)
+    state.timed_out = false
+    return nothing
+end
+
 struct CountSink end
+
+struct DecisionSink end
 
 struct FirstMatchSink
     out::Vector{Int}
@@ -730,6 +746,19 @@ end
 end
 
 @inline function record_leaf_bitset!(
+    ::DecisionSink,
+    state::EmbeddingSearchState,
+    ::Vector{Int},
+    ::Vector{Int},
+    ::U,
+    ::Val{Unlimited},
+)::Nothing where {U<:Unsigned,Unlimited}
+    state.matches_found = 1
+    state.stopped = true
+    return nothing
+end
+
+@inline function record_leaf_bitset!(
     sink::FirstMatchSink,
     state::EmbeddingSearchState,
     order::Vector{Int},
@@ -794,6 +823,19 @@ end
             state.stopped = true
         end
     end
+    return nothing
+end
+
+@inline function record_leaf_single!(
+    ::DecisionSink,
+    state::EmbeddingSearchState,
+    ::Vector{Int},
+    ::Vector{Int},
+    ::Int,
+    ::Val{Unlimited},
+)::Nothing where {Unlimited}
+    state.matches_found = 1
+    state.stopped = true
     return nothing
 end
 
@@ -1511,6 +1553,9 @@ function run_embeddings_core!(
         if sink isa CountSink
             add_count!(state.count, 1)
             state.matches_found = 1
+        elseif sink isa DecisionSink
+            state.matches_found = 1
+            state.stopped = true
         elseif sink isa FirstMatchSink
             empty!(sink.out)
             state.matches_found = 1
@@ -1653,6 +1698,29 @@ function run_embeddings_core!(
     if !isempty(mandatory) || !isempty(forbidden)
         validate_and_apply_pins!(domain_lists, k, n_host, mandatory, forbidden) ||
             return state
+    end
+
+    # Reject early if fewer than k distinct host vertices appear across all domains.
+    if n_host <= 64
+        union_mask = UInt64(0)
+        @inbounds for u in 1:k
+            for h in domain_lists[u]
+                union_mask |= UInt64(1) << (h - 1)
+            end
+        end
+        count_ones(union_mask) < k && return state
+    else
+        seen_host = falses(n_host)
+        seen_count = 0
+        @inbounds for u in 1:k
+            for h in domain_lists[u]
+                if !seen_host[h]
+                    seen_host[h] = true
+                    seen_count += 1
+                end
+            end
+        end
+        seen_count < k && return state
     end
 
     dom_sizes = Vector{Int}(undef, k)
@@ -1922,17 +1990,37 @@ function has_embedding(
     forbidden=(),
     timeout::Real=Inf,
 )::Bool where {D}
-    found, _ = find_embedding(
-        pattern,
-        host;
-        induced,
-        vertex_relation,
-        edge_relation,
-        mandatory,
-        forbidden,
-        timeout,
-    )
-    return found
+    use_sym = !has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
+    state = if induced
+        run_embeddings_core!(
+            DecisionSink(),
+            pattern,
+            host,
+            Val(true),
+            use_sym,
+            1,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    else
+        run_embeddings_core!(
+            DecisionSink(),
+            pattern,
+            host,
+            Val(false),
+            use_sym,
+            1,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    end
+    return state.matches_found > 0
 end
 
 """

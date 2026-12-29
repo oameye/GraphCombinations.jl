@@ -48,6 +48,7 @@ include("groups/bsgs_queries.jl")
 include("groups/bsgs_sampling_projection.jl")
 include("groups/double_coset.jl")
 include("embeddings/subgraph_embeddings.jl")
+include("embeddings/prepared_embeddings.jl")
 include("dynamic/dynamic_state.jl")
 include("dynamic/canonical_cache.jl")
 include("generation/port_dag/port_types.jl")
@@ -129,7 +130,16 @@ export DegreeHistogram,
     source_ports,
     target_ports
 export count_embeddings,
-    has_embedding, find_embedding, foreach_embedding, GraphCombinationsAlg
+    count_embeddings!,
+    has_embedding,
+    has_embedding!,
+    find_embedding,
+    find_embedding!,
+    foreach_embedding,
+    foreach_embedding!,
+    EmbeddingPattern,
+    EmbeddingWorkspace,
+    GraphCombinationsAlg
 export PermutationBSGS,
     bsgs,
     group_degree,
@@ -200,6 +210,9 @@ if ccall(:jl_generating_output, Cint, ()) == 1
         remove_edge!(st, 1, 3)
         bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]])
         generate_graphs(SimpleGraphs(4))
+        pat = EmbeddingPattern(ColoredGraph(3, [1 => 2, 2 => 3]))
+        ews = EmbeddingWorkspace()
+        has_embedding!(ews, pat, g_u)
     end
 end
 

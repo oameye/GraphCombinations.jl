@@ -63,6 +63,30 @@ count_embeddings
 foreach_embedding
 ```
 
+## Reusable patterns and zero-allocation hot loops
+
+When matching the same pattern against many host graphs (for example, filtering a stream
+of generated graphs for forbidden induced subgraphs), precompile the pattern once with
+[`EmbeddingPattern`](@ref) and pass a task-owned [`EmbeddingWorkspace`](@ref) to
+[`has_embedding!`](@ref), [`find_embedding!`](@ref), [`count_embeddings!`](@ref), or
+[`foreach_embedding!`](@ref). On simple single-edge-color hosts up to 128 vertices, repeated
+calls after warmup allocate zero bytes:
+
+```@example submatch
+pat = EmbeddingPattern(c4; induced=true)
+ews = EmbeddingWorkspace()
+has_embedding!(ews, pat, skeleton), count_embeddings!(ews, pat, skeleton)
+```
+
+```@docs
+EmbeddingPattern
+EmbeddingWorkspace
+has_embedding!
+find_embedding!
+count_embeddings!
+foreach_embedding!
+```
+
 ## Induced vs. edge-monomorphic matching
 
 Induced matching (`induced=true`, default) forbids extra host edges between matched vertices;
