@@ -5,6 +5,7 @@ pages = [
         "Graphs and builders" => "manual/graphs.md",
         "Canonical forms and isomorphism" => "manual/canonical_forms.md",
         "Automorphism groups" => "manual/automorphisms.md",
+        "Subgraph matching" => "manual/subgraph_matching.md",
         "Generating graphs" => "manual/generation.md",
         "Weights and transports" => "manual/transports.md",
         "Workspaces and performance" => "manual/performance.md",

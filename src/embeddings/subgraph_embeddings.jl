@@ -1,4 +1,20 @@
-# --- Exact subgraph embedding counting with Grochow-Kellis BSGS symmetry-breaking ---
+# --- Exact subgraph embedding counting, decision, and enumeration ---
+
+"""
+    DefaultVertexRelation()
+
+Default `vertex_relation` sentinel for subgraph embedding queries, requiring exact vertex-color
+equality between matched pattern and host vertices.
+"""
+struct DefaultVertexRelation end
+
+"""
+    DefaultEdgeRelation()
+
+Default `edge_relation` sentinel for subgraph embedding queries, requiring exact edge-color and
+multiplicity agreement (`induced=true`) or host multiplicity dominance (`induced=false`).
+"""
+struct DefaultEdgeRelation end
 
 mutable struct BigCounter
     lo::UInt128
@@ -20,6 +36,49 @@ end
     return iszero(counter.hi) ? BigInt(counter.lo) : counter.hi + BigInt(counter.lo)
 end
 
+mutable struct EmbeddingSearchState
+    count::BigCounter
+    matches_found::Int
+    max_matches::Int
+    deadline_ns::UInt64
+    nodes_visited::UInt64
+    stopped::Bool
+    timed_out::Bool
+end
+
+function EmbeddingSearchState(max_matches::Int, deadline_ns::UInt64)
+    return EmbeddingSearchState(
+        BigCounter(), 0, max_matches, deadline_ns, UInt64(0), max_matches == 0, false
+    )
+end
+
+@inline function check_timeout!(
+    state::EmbeddingSearchState, ::Val{HasTimeout}
+)::Bool where {HasTimeout}
+    HasTimeout || return false
+    n = state.nodes_visited
+    state.nodes_visited = n + UInt64(1)
+    if (n & UInt64(1023)) == UInt64(0)
+        if time_ns() >= state.deadline_ns
+            state.timed_out = true
+            state.stopped = true
+            return true
+        end
+    end
+    return false
+end
+
+struct CountSink end
+
+struct FirstMatchSink
+    out::Vector{Int}
+end
+
+struct CallbackSink{F}
+    f::F
+    mapping::Vector{Int}
+end
+
 # --- Grochow-Kellis BSGS symmetry-breaking via `PermutationBSGS` ---
 
 struct SymmetryConstraints
@@ -28,13 +87,17 @@ struct SymmetryConstraints
     ub_margin::Vector{Int}
 end
 
+function trivial_symmetry_constraints(k::Int)::SymmetryConstraints
+    return SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
+end
+
 function compute_symmetry_constraints(
     pattern::ColoredMultigraph{D}, order::Vector{Int}, pos::Vector{Int}
 )::SymmetryConstraints where {D}
     k = num_vertices(pattern)
     aut = automorphism_group(pattern)
     if has_trivial_automorphisms(aut)
-        return SymmetryConstraints(ones(Int, k + 1), Int[], zeros(Int, k))
+        return trivial_symmetry_constraints(k)
     end
 
     G = bsgs(aut)
@@ -235,7 +298,7 @@ function build_embedding_csr(g::ColoredMultigraph{D})::EmbeddingGraphCSR where {
 
     # For directed graphs, out-rows are already sorted by `(target, color)` from `g`.
     # In-rows receive entries in ascending `u` and ascending `col` order per `u`, so they
-    # are also already sorted by `(source, color)`!
+    # are also already sorted by `(source, color)`.
     # For undirected graphs, rows may interleave `v < u` and `v > u`, so sort each row.
     out_nbr_offsets, out_nbrs, out_edge_offsets, out_edge_colors, out_edge_mults, out_deg_distinct, out_mult_sum = pack_flat_adjacency_csr(
         n, out_raw_offsets, out_raw_targets, out_raw_colors, out_raw_mults, !D
@@ -330,6 +393,60 @@ end
     end
 end
 
+@inline function vertex_compatible(
+    ::DefaultVertexRelation,
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
+    u::Int,
+    h::Int,
+)::Bool
+    return @inbounds host_csr.colors[h] == pat_csr.colors[u]
+end
+
+@inline function vertex_compatible(
+    vertex_relation, ::EmbeddingGraphCSR, ::EmbeddingGraphCSR, u::Int, h::Int
+)::Bool
+    return Bool(vertex_relation(u, h))
+end
+
+@inline function loop_compatible(
+    ::DefaultEdgeRelation,
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
+    u::Int,
+    h::Int,
+    ::Val{Induced},
+)::Bool where {Induced}
+    return profile_matches(
+        host_csr.loop_colors,
+        host_csr.loop_mults,
+        @inbounds(host_csr.loop_offsets[h]),
+        @inbounds(host_csr.loop_offsets[h + 1]) - 1,
+        pat_csr.loop_colors,
+        pat_csr.loop_mults,
+        @inbounds(pat_csr.loop_offsets[u]),
+        @inbounds(pat_csr.loop_offsets[u + 1]) - 1,
+        Val(Induced),
+    )
+end
+
+@inline function loop_compatible(
+    edge_relation,
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
+    u::Int,
+    h::Int,
+    ::Val{Induced},
+)::Bool where {Induced}
+    p_has_loop = @inbounds pat_csr.loop_offsets[u] < pat_csr.loop_offsets[u + 1]
+    h_has_loop = @inbounds host_csr.loop_offsets[h] < host_csr.loop_offsets[h + 1]
+    if p_has_loop
+        h_has_loop || return false
+        return Bool(edge_relation(u, u, h, h))
+    end
+    return Induced ? !h_has_loop : true
+end
+
 function build_color_multiplicity_table(
     n::Int,
     nbr_offsets::Vector{Int},
@@ -353,6 +470,78 @@ end
 function color_multiplicity_compatible(h_tbl::Dict{Int,Int}, p_tbl::Dict{Int,Int})::Bool
     for (col, pm) in p_tbl
         get(h_tbl, col, 0) >= pm || return false
+    end
+    return true
+end
+
+# --- Pin (`mandatory` / `forbidden`) validation and domain filtering ---
+
+function validate_and_apply_pins!(
+    domain_lists::Vector{Vector{Int}}, k::Int, n_host::Int, mandatory, forbidden
+)::Bool
+    pinned_host = zeros(Int, k)
+    used_pin_hosts = falses(n_host)
+    for (u_raw, h_raw) in mandatory
+        u = Int(u_raw)
+        h = Int(h_raw)
+        (1 <= u <= k) ||
+            throw(ArgumentError("Mandatory pattern vertex $u is outside 1:$k."))
+        (1 <= h <= n_host) ||
+            throw(ArgumentError("Mandatory host vertex $h is outside 1:$n_host."))
+        prev = pinned_host[u]
+        if prev != 0
+            prev == h || return false
+        else
+            used_pin_hosts[h] && return false
+            pinned_host[u] = h
+            used_pin_hosts[h] = true
+        end
+    end
+
+    forbidden_lists = [Int[] for _ in 1:k]
+    for (u_raw, h_raw) in forbidden
+        u = Int(u_raw)
+        h = Int(h_raw)
+        (1 <= u <= k) ||
+            throw(ArgumentError("Forbidden pattern vertex $u is outside 1:$k."))
+        (1 <= h <= n_host) ||
+            throw(ArgumentError("Forbidden host vertex $h is outside 1:$n_host."))
+        pinned_host[u] == h && return false
+        push!(forbidden_lists[u], h)
+    end
+
+    for u in 1:k
+        dom = domain_lists[u]
+        ph = pinned_host[u]
+        if ph != 0
+            idx = searchsortedfirst(dom, ph)
+            (idx <= length(dom) && dom[idx] == ph) || return false
+            resize!(dom, 1)
+            dom[1] = ph
+        else
+            forb = forbidden_lists[u]
+            if !isempty(forb)
+                sort!(forb)
+                unique!(forb)
+            end
+            write_pos = 1
+            forb_pos = 1
+            n_forb = length(forb)
+            @inbounds for i in eachindex(dom)
+                h = dom[i]
+                used_pin_hosts[h] && continue
+                while forb_pos <= n_forb && forb[forb_pos] < h
+                    forb_pos += 1
+                end
+                if forb_pos <= n_forb && forb[forb_pos] == h
+                    continue
+                end
+                dom[write_pos] = h
+                write_pos += 1
+            end
+            resize!(dom, write_pos - 1)
+            isempty(dom) && return false
+        end
     end
     return true
 end
@@ -515,11 +704,147 @@ function build_back_edge_tables(
     )
 end
 
+# --- Sink leaf handlers ---
+
+@inline function record_leaf_bitset!(
+    ::CountSink,
+    state::EmbeddingSearchState,
+    order::Vector{Int},
+    matched_host::Vector{Int},
+    cand::U,
+    ::Val{Unlimited},
+)::Nothing where {U<:Unsigned,Unlimited}
+    n_hit = count_ones(cand)
+    if Unlimited
+        add_count!(state.count, n_hit)
+    else
+        rem = state.max_matches - state.matches_found
+        take = n_hit < rem ? n_hit : rem
+        add_count!(state.count, take)
+        state.matches_found += take
+        if state.matches_found >= state.max_matches
+            state.stopped = true
+        end
+    end
+    return nothing
+end
+
+@inline function record_leaf_bitset!(
+    sink::FirstMatchSink,
+    state::EmbeddingSearchState,
+    order::Vector{Int},
+    matched_host::Vector{Int},
+    cand::U,
+    ::Val{Unlimited},
+)::Nothing where {U<:Unsigned,Unlimited}
+    k = length(order)
+    out = sink.out
+    resize!(out, k)
+    @inbounds for s in 1:(k - 1)
+        out[order[s]] = matched_host[s]
+    end
+    @inbounds out[order[k]] = trailing_zeros(cand) + 1
+    state.matches_found = 1
+    state.stopped = true
+    return nothing
+end
+
+@inline function record_leaf_bitset!(
+    sink::CallbackSink,
+    state::EmbeddingSearchState,
+    order::Vector{Int},
+    matched_host::Vector{Int},
+    cand::U,
+    ::Val{Unlimited},
+)::Nothing where {U<:Unsigned,Unlimited}
+    k = length(order)
+    mapping = sink.mapping
+    @inbounds for s in 1:(k - 1)
+        mapping[order[s]] = matched_host[s]
+    end
+    last_pat = @inbounds order[k]
+    rem_cand = cand
+    while !iszero(rem_cand)
+        bit = rem_cand & -rem_cand
+        h = trailing_zeros(rem_cand) + 1
+        rem_cand ⊻= bit
+        @inbounds mapping[last_pat] = h
+        sink.f(mapping)
+        state.matches_found += 1
+        if !Unlimited && state.matches_found >= state.max_matches
+            state.stopped = true
+            return nothing
+        end
+    end
+    return nothing
+end
+
+@inline function record_leaf_single!(
+    ::CountSink,
+    state::EmbeddingSearchState,
+    ::Vector{Int},
+    ::Vector{Int},
+    ::Int,
+    ::Val{Unlimited},
+)::Nothing where {Unlimited}
+    add_count!(state.count, 1)
+    if !Unlimited
+        state.matches_found += 1
+        if state.matches_found >= state.max_matches
+            state.stopped = true
+        end
+    end
+    return nothing
+end
+
+@inline function record_leaf_single!(
+    sink::FirstMatchSink,
+    state::EmbeddingSearchState,
+    order::Vector{Int},
+    matched_host::Vector{Int},
+    h::Int,
+    ::Val{Unlimited},
+)::Nothing where {Unlimited}
+    k = length(order)
+    out = sink.out
+    resize!(out, k)
+    @inbounds for s in 1:(k - 1)
+        out[order[s]] = matched_host[s]
+    end
+    @inbounds out[order[k]] = h
+    state.matches_found = 1
+    state.stopped = true
+    return nothing
+end
+
+@inline function record_leaf_single!(
+    sink::CallbackSink,
+    state::EmbeddingSearchState,
+    order::Vector{Int},
+    matched_host::Vector{Int},
+    h::Int,
+    ::Val{Unlimited},
+)::Nothing where {Unlimited}
+    k = length(order)
+    mapping = sink.mapping
+    @inbounds for s in 1:(k - 1)
+        mapping[order[s]] = matched_host[s]
+    end
+    @inbounds mapping[order[k]] = h
+    sink.f(mapping)
+    state.matches_found += 1
+    if !Unlimited && state.matches_found >= state.max_matches
+        state.stopped = true
+    end
+    return nothing
+end
+
 # --- Fast UInt64 / UInt128 bitset search for simple single-edge-color hosts (n_host <= 128) ---
 
 struct BitsetPlan{U<:Unsigned}
     k::Int
     n_host::Int
+    order::Vector{Int}
     out_adj::Vector{U}
     in_adj::Vector{U}
     domain_mask::Vector{U}
@@ -536,14 +861,19 @@ struct BitsetPlan{U<:Unsigned}
 end
 
 function bitset_dfs!(
-    counter::BigCounter,
+    sink::S,
+    state::EmbeddingSearchState,
     plan::BitsetPlan{U},
     matched_host::Vector{Int},
     step::Int,
     used_mask::U,
     ::Val{D},
     ::Val{Induced},
-)::Nothing where {U<:Unsigned,D,Induced}
+    ::Val{Unlimited},
+    ::Val{HasTimeout},
+)::Nothing where {S,U<:Unsigned,D,Induced,Unlimited,HasTimeout}
+    check_timeout!(state, Val(HasTimeout)) && return nothing
+
     cand = (@inbounds plan.domain_mask[step]) & ~used_mask
     iszero(cand) && return nothing
 
@@ -592,7 +922,7 @@ function bitset_dfs!(
     end
 
     if step == plan.k
-        add_count!(counter, count_ones(cand))
+        record_leaf_bitset!(sink, state, plan.order, matched_host, cand, Val(Unlimited))
         return nothing
     end
 
@@ -603,13 +933,25 @@ function bitset_dfs!(
         cand ⊻= bit
         @inbounds matched_host[step] = h
         bitset_dfs!(
-            counter, plan, matched_host, next_step, used_mask | bit, Val(D), Val(Induced)
+            sink,
+            state,
+            plan,
+            matched_host,
+            next_step,
+            used_mask | bit,
+            Val(D),
+            Val(Induced),
+            Val(Unlimited),
+            Val(HasTimeout),
         )
+        state.stopped && return nothing
     end
     return nothing
 end
 
-function count_embeddings_bitset(
+function run_embeddings_bitset!(
+    sink::S,
+    state::EmbeddingSearchState,
     ::Type{U},
     ::Val{D},
     pat_csr::EmbeddingGraphCSR,
@@ -618,7 +960,9 @@ function count_embeddings_bitset(
     order::Vector{Int},
     sym::SymmetryConstraints,
     ::Val{Induced},
-)::BigInt where {U<:Unsigned,D,Induced}
+    ::Val{Unlimited},
+    ::Val{HasTimeout},
+)::Nothing where {S,U<:Unsigned,D,Induced,Unlimited,HasTimeout}
     k = pat_csr.n
     n_host = host_csr.n
 
@@ -653,7 +997,7 @@ function count_embeddings_bitset(
             h <= max_h || break
             mask |= U(1) << (h - 1)
         end
-        iszero(mask) && return BigInt(0)
+        iszero(mask) && return nothing
         domain_mask[step] = mask
     end
 
@@ -664,6 +1008,7 @@ function count_embeddings_bitset(
     plan = BitsetPlan{U}(
         k,
         n_host,
+        order,
         out_adj,
         in_adj,
         domain_mask,
@@ -678,18 +1023,30 @@ function count_embeddings_bitset(
         back_non_in_off,
         back_non_in_step,
     )
-    counter = BigCounter()
     matched_host = zeros(Int, k)
-    bitset_dfs!(counter, plan, matched_host, 1, U(0), Val(D), Val(Induced))
-    return counter_value(counter)
+    bitset_dfs!(
+        sink,
+        state,
+        plan,
+        matched_host,
+        1,
+        U(0),
+        Val(D),
+        Val(Induced),
+        Val(Unlimited),
+        Val(HasTimeout),
+    )
+    return nothing
 end
 
-# --- General CSR backtracking search (arbitrary size, edge colors, multigraphs, directed/undirected) ---
+# --- General CSR backtracking search (arbitrary size, edge colors, multigraphs, custom edge predicates) ---
 
-struct GeneralPlan
+struct GeneralPlan{ER}
     k::Int
+    order::Vector{Int}
     pat::EmbeddingGraphCSR
     host::EmbeddingGraphCSR
+    edge_relation::ER
     domain_lists::Vector{Vector{Int}}
     in_domain::BitMatrix
     max_host::Vector{Int}
@@ -721,6 +1078,68 @@ end
     return l
 end
 
+@inline function back_out_edge_ok(
+    plan::GeneralPlan{DefaultEdgeRelation},
+    ::Int,
+    ::Int,
+    pidx::Int,
+    ::Int,
+    ::Int,
+    hidx::Int,
+    ::Val{Induced},
+)::Bool where {Induced}
+    host = plan.host
+    pat = plan.pat
+    return profile_matches(
+        host.out_edge_colors,
+        host.out_edge_mults,
+        @inbounds(host.out_edge_offsets[hidx]),
+        @inbounds(host.out_edge_offsets[hidx + 1]) - 1,
+        pat.out_edge_colors,
+        pat.out_edge_mults,
+        @inbounds(pat.out_edge_offsets[pidx]),
+        @inbounds(pat.out_edge_offsets[pidx + 1]) - 1,
+        Val(Induced),
+    )
+end
+
+@inline function back_out_edge_ok(
+    plan::GeneralPlan{ER}, pw::Int, pu::Int, ::Int, hw::Int, h::Int, ::Int, ::Val{Induced}
+)::Bool where {ER,Induced}
+    return Bool(plan.edge_relation(pw, pu, hw, h))
+end
+
+@inline function back_in_edge_ok(
+    plan::GeneralPlan{DefaultEdgeRelation},
+    ::Int,
+    ::Int,
+    pidx::Int,
+    ::Int,
+    ::Int,
+    hidx::Int,
+    ::Val{Induced},
+)::Bool where {Induced}
+    host = plan.host
+    pat = plan.pat
+    return profile_matches(
+        host.in_edge_colors,
+        host.in_edge_mults,
+        @inbounds(host.in_edge_offsets[hidx]),
+        @inbounds(host.in_edge_offsets[hidx + 1]) - 1,
+        pat.out_edge_colors,
+        pat.out_edge_mults,
+        @inbounds(pat.out_edge_offsets[pidx]),
+        @inbounds(pat.out_edge_offsets[pidx + 1]) - 1,
+        Val(Induced),
+    )
+end
+
+@inline function back_in_edge_ok(
+    plan::GeneralPlan{ER}, pu::Int, pw::Int, ::Int, h::Int, hw::Int, ::Int, ::Val{Induced}
+)::Bool where {ER,Induced}
+    return Bool(plan.edge_relation(pu, pw, h, hw))
+end
+
 function general_candidate_ok(
     plan::GeneralPlan,
     matched_host::Vector{Int},
@@ -729,8 +1148,8 @@ function general_candidate_ok(
     ::Val{D},
     ::Val{Induced},
 )::Bool where {D,Induced}
-    pat = plan.pat
     host = plan.host
+    pu = @inbounds plan.order[step]
 
     @inbounds for idx in plan.back_out_off[step]:(plan.back_out_off[step + 1] - 1)
         prev = plan.back_out_step[idx]
@@ -738,17 +1157,8 @@ function general_candidate_ok(
         hw = matched_host[prev]
         hidx = find_neighbor_entry(host.out_nbr_offsets, host.out_nbrs, hw, h)
         hidx == 0 && return false
-        profile_matches(
-            host.out_edge_colors,
-            host.out_edge_mults,
-            host.out_edge_offsets[hidx],
-            host.out_edge_offsets[hidx + 1] - 1,
-            pat.out_edge_colors,
-            pat.out_edge_mults,
-            pat.out_edge_offsets[pidx],
-            pat.out_edge_offsets[pidx + 1] - 1,
-            Val(Induced),
-        ) || return false
+        back_out_edge_ok(plan, plan.order[prev], pu, pidx, hw, h, hidx, Val(Induced)) ||
+            return false
     end
 
     if D
@@ -758,17 +1168,8 @@ function general_candidate_ok(
             hw = matched_host[prev]
             hidx = find_neighbor_entry(host.in_nbr_offsets, host.in_nbrs, hw, h)
             hidx == 0 && return false
-            profile_matches(
-                host.in_edge_colors,
-                host.in_edge_mults,
-                host.in_edge_offsets[hidx],
-                host.in_edge_offsets[hidx + 1] - 1,
-                pat.out_edge_colors,
-                pat.out_edge_mults,
-                pat.out_edge_offsets[pidx],
-                pat.out_edge_offsets[pidx + 1] - 1,
-                Val(Induced),
-            ) || return false
+            back_in_edge_ok(plan, pu, plan.order[prev], pidx, h, hw, hidx, Val(Induced)) ||
+                return false
         end
     end
 
@@ -794,14 +1195,19 @@ function general_candidate_ok(
 end
 
 function general_dfs!(
-    counter::BigCounter,
+    sink::S,
+    state::EmbeddingSearchState,
     plan::GeneralPlan,
     matched_host::Vector{Int},
     used::Vector{Bool},
     step::Int,
     ::Val{D},
     ::Val{Induced},
-)::Nothing where {D,Induced}
+    ::Val{Unlimited},
+    ::Val{HasTimeout},
+)::Nothing where {S,D,Induced,Unlimited,HasTimeout}
+    check_timeout!(state, Val(HasTimeout)) && return nothing
+
     lb = 0
     @inbounds for idx in plan.lb_offsets[step]:(plan.lb_offsets[step + 1] - 1)
         v = matched_host[plan.lb_sources[idx]]
@@ -857,26 +1263,44 @@ function general_dfs!(
         in_dom[h, step] || continue
         general_candidate_ok(plan, matched_host, step, h, Val(D), Val(Induced)) || continue
         if is_leaf
-            add_count!(counter, 1)
+            record_leaf_single!(sink, state, plan.order, matched_host, h, Val(Unlimited))
+            state.stopped && return nothing
         else
             used[h] = true
             matched_host[step] = h
-            general_dfs!(counter, plan, matched_host, used, step + 1, Val(D), Val(Induced))
+            general_dfs!(
+                sink,
+                state,
+                plan,
+                matched_host,
+                used,
+                step + 1,
+                Val(D),
+                Val(Induced),
+                Val(Unlimited),
+                Val(HasTimeout),
+            )
             used[h] = false
+            state.stopped && return nothing
         end
     end
     return nothing
 end
 
-function count_embeddings_general(
+function run_embeddings_general!(
+    sink::S,
+    state::EmbeddingSearchState,
     pat_csr::EmbeddingGraphCSR,
     host_csr::EmbeddingGraphCSR,
+    edge_relation::ER,
     domain_lists_by_pat::Vector{Vector{Int}},
     order::Vector{Int},
     sym::SymmetryConstraints,
     ::Val{D},
     ::Val{Induced},
-)::BigInt where {D,Induced}
+    ::Val{Unlimited},
+    ::Val{HasTimeout},
+)::Nothing where {S,ER,D,Induced,Unlimited,HasTimeout}
     k = pat_csr.n
     n_host = host_csr.n
 
@@ -893,7 +1317,7 @@ function count_embeddings_general(
             push!(filtered, h)
             in_domain[h, step] = true
         end
-        isempty(filtered) && return BigInt(0)
+        isempty(filtered) && return nothing
         domain_lists[step] = filtered
     end
 
@@ -901,10 +1325,12 @@ function count_embeddings_general(
         pat_csr, order, Val(D), Val(Induced), Val(true)
     )
 
-    plan = GeneralPlan(
+    plan = GeneralPlan{ER}(
         k,
+        order,
         pat_csr,
         host_csr,
+        edge_relation,
         domain_lists,
         in_domain,
         max_host,
@@ -921,58 +1347,229 @@ function count_embeddings_general(
         back_non_in_off,
         back_non_in_step,
     )
-    counter = BigCounter()
     matched_host = zeros(Int, k)
     used = fill(false, n_host)
-    general_dfs!(counter, plan, matched_host, used, 1, Val(D), Val(Induced))
-    return counter_value(counter)
+    general_dfs!(
+        sink,
+        state,
+        plan,
+        matched_host,
+        used,
+        1,
+        Val(D),
+        Val(Induced),
+        Val(Unlimited),
+        Val(HasTimeout),
+    )
+    return nothing
 end
 
-# --- Public count_embeddings ---
+# --- Unified embedding search driver ---
 
-function count_embeddings_core(
-    pattern::ColoredMultigraph{D}, host::ColoredMultigraph{D}, ::Val{Induced}
-)::BigInt where {D,Induced}
+@inline function has_custom_constraints(
+    vertex_relation, edge_relation, mandatory, forbidden
+)::Bool
+    return !(vertex_relation isa DefaultVertexRelation) ||
+           !(edge_relation isa DefaultEdgeRelation) ||
+           !isempty(mandatory) ||
+           !isempty(forbidden)
+end
+
+function compute_deadline_ns(timeout::Real)::Tuple{UInt64,Bool}
+    t = Float64(timeout)
+    if isnan(t) || t <= 0.0
+        throw(ArgumentError("timeout must be positive or Inf."))
+    end
+    if isinf(t)
+        return typemax(UInt64), false
+    end
+    delta_ns = floor(UInt64, min(t, 1e9) * 1.0e9)
+    now = time_ns()
+    deadline = now > typemax(UInt64) - delta_ns ? typemax(UInt64) : now + delta_ns
+    return deadline, true
+end
+
+function dispatch_embeddings_bitset!(
+    sink::S,
+    state::EmbeddingSearchState,
+    ::Type{U},
+    ::Val{D},
+    pat_csr::EmbeddingGraphCSR,
+    host_csr::EmbeddingGraphCSR,
+    domain_lists::Vector{Vector{Int}},
+    order::Vector{Int},
+    sym::SymmetryConstraints,
+    ::Val{Induced},
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,U<:Unsigned,D,Induced}
+    if unlimited && !has_timeout
+        run_embeddings_bitset!(
+            sink,
+            state,
+            U,
+            Val(D),
+            pat_csr,
+            host_csr,
+            domain_lists,
+            order,
+            sym,
+            Val(Induced),
+            Val(true),
+            Val(false),
+        )
+    elseif !unlimited && !has_timeout
+        run_embeddings_bitset!(
+            sink,
+            state,
+            U,
+            Val(D),
+            pat_csr,
+            host_csr,
+            domain_lists,
+            order,
+            sym,
+            Val(Induced),
+            Val(false),
+            Val(false),
+        )
+    elseif unlimited && has_timeout
+        run_embeddings_bitset!(
+            sink,
+            state,
+            U,
+            Val(D),
+            pat_csr,
+            host_csr,
+            domain_lists,
+            order,
+            sym,
+            Val(Induced),
+            Val(true),
+            Val(true),
+        )
+    else
+        run_embeddings_bitset!(
+            sink,
+            state,
+            U,
+            Val(D),
+            pat_csr,
+            host_csr,
+            domain_lists,
+            order,
+            sym,
+            Val(Induced),
+            Val(false),
+            Val(true),
+        )
+    end
+    return nothing
+end
+
+function run_embeddings_core!(
+    sink::S,
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D},
+    ::Val{Induced},
+    use_symmetry_breaking::Bool,
+    max_matches::Int,
+    vertex_relation::VR,
+    edge_relation::ER,
+    mandatory,
+    forbidden,
+    timeout::Real,
+)::EmbeddingSearchState where {S,D,Induced,VR,ER}
+    max_matches >= 0 || throw(ArgumentError("max_matches must be non-negative."))
+    deadline_ns, has_timeout = compute_deadline_ns(timeout)
+    state = EmbeddingSearchState(max_matches, deadline_ns)
+
     k = num_vertices(pattern)
     n_host = num_vertices(host)
-    k == 0 && return BigInt(1)
-    k > n_host && return BigInt(0)
-    num_edges(pattern) > num_edges(host) && return BigInt(0)
+
+    # Validate pin bounds even when early exits trigger.
+    if !isempty(mandatory) || !isempty(forbidden)
+        for (u_raw, h_raw) in mandatory
+            u, h = Int(u_raw), Int(h_raw)
+            (1 <= u <= k) ||
+                throw(ArgumentError("Mandatory pattern vertex $u is outside 1:$k."))
+            (1 <= h <= n_host) ||
+                throw(ArgumentError("Mandatory host vertex $h is outside 1:$n_host."))
+        end
+        for (u_raw, h_raw) in forbidden
+            u, h = Int(u_raw), Int(h_raw)
+            (1 <= u <= k) ||
+                throw(ArgumentError("Forbidden pattern vertex $u is outside 1:$k."))
+            (1 <= h <= n_host) ||
+                throw(ArgumentError("Forbidden host vertex $h is outside 1:$n_host."))
+        end
+    end
+
+    state.stopped && return state
+
+    if k == 0
+        if sink isa CountSink
+            add_count!(state.count, 1)
+            state.matches_found = 1
+        elseif sink isa FirstMatchSink
+            empty!(sink.out)
+            state.matches_found = 1
+            state.stopped = true
+        elseif sink isa CallbackSink
+            empty!(sink.mapping)
+            sink.f(sink.mapping)
+            state.matches_found = 1
+        end
+        return state
+    end
+
+    k > n_host && return state
+    if edge_relation isa DefaultEdgeRelation && num_edges(pattern) > num_edges(host)
+        return state
+    end
 
     pat_csr = build_embedding_csr(pattern)
     host_csr = build_embedding_csr(host)
 
-    # Fast 1-vertex path: check vertex color and self-loop profile only.
+    # Fast 1-vertex path: check vertex compatibility, self-loop compatibility, and pins.
     if k == 1
-        pcol = pat_csr.colors[1]
-        p_lo = pat_csr.loop_offsets[1]
-        p_hi = pat_csr.loop_offsets[2] - 1
-        cnt = 0
+        domain1 = [Int[]]
+        dom1 = domain1[1]
         for h in 1:n_host
-            host_csr.colors[h] == pcol || continue
-            profile_matches(
-                host_csr.loop_colors,
-                host_csr.loop_mults,
-                host_csr.loop_offsets[h],
-                host_csr.loop_offsets[h + 1] - 1,
-                pat_csr.loop_colors,
-                pat_csr.loop_mults,
-                p_lo,
-                p_hi,
-                Val(Induced),
-            ) && (cnt += 1)
+            vertex_compatible(vertex_relation, pat_csr, host_csr, 1, h) || continue
+            loop_compatible(edge_relation, pat_csr, host_csr, 1, h, Val(Induced)) ||
+                continue
+            push!(dom1, h)
         end
-        return BigInt(cnt)
+        isempty(dom1) && return state
+        if !isempty(mandatory) || !isempty(forbidden)
+            validate_and_apply_pins!(domain1, 1, n_host, mandatory, forbidden) ||
+                return state
+        end
+        order1 = Int[1]
+        mh1 = Int[0]
+        unlimited = (max_matches == typemax(Int))
+        for h in domain1[1]
+            if unlimited
+                record_leaf_single!(sink, state, order1, mh1, h, Val(true))
+            else
+                record_leaf_single!(sink, state, order1, mh1, h, Val(false))
+            end
+            state.stopped && break
+        end
+        return state
     end
 
-    # Per-color incident edge multiplicity tables for domain pruning.
-    uniform_colors = uniform_edge_colors(pattern) && uniform_edge_colors(host)
+    default_edge = (edge_relation isa DefaultEdgeRelation)
+    uniform_colors =
+        default_edge && uniform_edge_colors(pattern) && uniform_edge_colors(host)
     if uniform_colors && !isempty(pattern.edge_colors) && !isempty(host.edge_colors)
         if pattern.edge_colors[1] != host.edge_colors[1]
-            return BigInt(0)
+            return state
         end
     end
-    need_color_tables = !uniform_colors
+    need_color_tables = default_edge && !uniform_colors
+
     p_out_col_tbl = if need_color_tables
         build_color_multiplicity_table(
             k,
@@ -1020,35 +1617,26 @@ function count_embeddings_core(
 
     # Build initial domains (sorted host vertices per pattern vertex).
     domain_lists = [Int[] for _ in 1:k]
-    dom_sizes = Vector{Int}(undef, k)
     for u in 1:k
-        ucol = pat_csr.colors[u]
-        p_lo = pat_csr.loop_offsets[u]
-        p_hi = pat_csr.loop_offsets[u + 1] - 1
         p_odeg = pat_csr.out_deg_distinct[u]
         p_omult = pat_csr.out_mult_sum[u]
         p_ideg = D ? pat_csr.in_deg_distinct[u] : 0
         p_imult = D ? pat_csr.in_mult_sum[u] : 0
         dom = domain_lists[u]
         for h in 1:n_host
-            host_csr.colors[h] == ucol || continue
+            vertex_compatible(vertex_relation, pat_csr, host_csr, u, h) || continue
             host_csr.out_deg_distinct[h] >= p_odeg || continue
-            host_csr.out_mult_sum[h] >= p_omult || continue
+            if default_edge
+                host_csr.out_mult_sum[h] >= p_omult || continue
+            end
             if D
                 host_csr.in_deg_distinct[h] >= p_ideg || continue
-                host_csr.in_mult_sum[h] >= p_imult || continue
+                if default_edge
+                    host_csr.in_mult_sum[h] >= p_imult || continue
+                end
             end
-            profile_matches(
-                host_csr.loop_colors,
-                host_csr.loop_mults,
-                host_csr.loop_offsets[h],
-                host_csr.loop_offsets[h + 1] - 1,
-                pat_csr.loop_colors,
-                pat_csr.loop_mults,
-                p_lo,
-                p_hi,
-                Val(Induced),
-            ) || continue
+            loop_compatible(edge_relation, pat_csr, host_csr, u, h, Val(Induced)) ||
+                continue
             if need_color_tables
                 color_multiplicity_compatible(h_out_col_tbl[h], p_out_col_tbl[u]) ||
                     continue
@@ -1059,47 +1647,170 @@ function count_embeddings_core(
             end
             push!(dom, h)
         end
-        isempty(dom) && return BigInt(0)
-        dom_sizes[u] = length(dom)
+        isempty(dom) && return state
     end
 
+    if !isempty(mandatory) || !isempty(forbidden)
+        validate_and_apply_pins!(domain_lists, k, n_host, mandatory, forbidden) ||
+            return state
+    end
+
+    dom_sizes = Vector{Int}(undef, k)
+    @inbounds for u in 1:k
+        dom_sizes[u] = length(domain_lists[u])
+    end
     order, pos = ri_matching_order(pat_csr, Val(D), dom_sizes)
-    sym = compute_symmetry_constraints(pattern, order, pos)
+    sym = if use_symmetry_breaking
+        compute_symmetry_constraints(pattern, order, pos)
+    else
+        trivial_symmetry_constraints(k)
+    end
 
     use_bitset =
+        default_edge &&
         n_host <= 128 &&
         uniform_colors &&
         all_unit_multiplicities(pattern.multiplicities) &&
         all_unit_multiplicities(host.multiplicities)
 
+    unlimited = (max_matches == typemax(Int))
+
     if use_bitset
         if n_host <= 64
-            return count_embeddings_bitset(
-                UInt64, Val(D), pat_csr, host_csr, domain_lists, order, sym, Val(Induced)
+            dispatch_embeddings_bitset!(
+                sink,
+                state,
+                UInt64,
+                Val(D),
+                pat_csr,
+                host_csr,
+                domain_lists,
+                order,
+                sym,
+                Val(Induced),
+                unlimited,
+                has_timeout,
             )
         else
-            return count_embeddings_bitset(
-                UInt128, Val(D), pat_csr, host_csr, domain_lists, order, sym, Val(Induced)
+            dispatch_embeddings_bitset!(
+                sink,
+                state,
+                UInt128,
+                Val(D),
+                pat_csr,
+                host_csr,
+                domain_lists,
+                order,
+                sym,
+                Val(Induced),
+                unlimited,
+                has_timeout,
             )
         end
+        return state
     end
 
-    return count_embeddings_general(
-        pat_csr, host_csr, domain_lists, order, sym, Val(D), Val(Induced)
-    )
+    if unlimited && !has_timeout
+        run_embeddings_general!(
+            sink,
+            state,
+            pat_csr,
+            host_csr,
+            edge_relation,
+            domain_lists,
+            order,
+            sym,
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(false),
+        )
+    elseif !unlimited && !has_timeout
+        run_embeddings_general!(
+            sink,
+            state,
+            pat_csr,
+            host_csr,
+            edge_relation,
+            domain_lists,
+            order,
+            sym,
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(false),
+        )
+    elseif unlimited && has_timeout
+        run_embeddings_general!(
+            sink,
+            state,
+            pat_csr,
+            host_csr,
+            edge_relation,
+            domain_lists,
+            order,
+            sym,
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(true),
+        )
+    else
+        run_embeddings_general!(
+            sink,
+            state,
+            pat_csr,
+            host_csr,
+            edge_relation,
+            domain_lists,
+            order,
+            sym,
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(true),
+        )
+    end
+    return state
 end
 
+# --- Public subgraph embedding API ---
+
 """
-    count_embeddings(pattern::ColoredMultigraph{D}, host::ColoredMultigraph{D}; induced=true) -> BigInt
+    count_embeddings(
+        pattern::ColoredMultigraph{D},
+        host::ColoredMultigraph{D};
+        induced=true,
+        labeled=false,
+        max_matches=typemax(Int),
+        vertex_relation=DefaultVertexRelation(),
+        edge_relation=DefaultEdgeRelation(),
+        mandatory=(),
+        forbidden=(),
+        timeout=Inf,
+    ) -> BigInt
 
-Return the exact number of distinct unlabeled subgraphs of `host` isomorphic to `pattern`,
-preserving vertex colors, edge colors, and multiplicities.
+Return the exact number of subgraph embeddings of `pattern` in `host`, preserving vertex
+colors, edge colors, and multiplicities.
 
-- When `induced=true`, counts vertex-induced subgraphs (`H[im(phi)] == P`).
-- When `induced=false`, counts edge-monomorphic subgraphs (`m_H(phi(u), phi(v), c) >= m_P(u, v, c)`).
+- When `induced=true`, matches vertex-induced subgraphs (`H[im(phi)] == P`).
+- When `induced=false`, matches edge-monomorphic subgraphs (`m_H(phi(u), phi(v), c) >= m_P(u, v, c)`).
+- When `labeled=false` (default), counts distinct unlabeled embeddings modulo `Aut(pattern)`
+  using Grochow-Kellis BSGS symmetry-breaking for an exact `|Aut(pattern)|` speedup.
+- When `labeled=true`, counts all injective mappings `phi: V(pattern) -> V(host)`.
 
-Uses Grochow-Kellis BSGS symmetry-breaking derived from `automorphism_group(pattern)` so every
-unlabeled embedding is visited once with exact `|Aut(pattern)|` speedup and zero post-division.
+Optional VF2-style predicates and constraints:
+- `vertex_relation(u, h) -> Bool` replaces vertex-color equality between pattern vertex `u`
+  and host vertex `h`.
+- `edge_relation(u, v, hu, hv) -> Bool` replaces edge-color/multiplicity matching on matched
+  edges `(u, v) -> (hu, hv)` (symmetric in `(u, v)` and `(hu, hv)` for undirected graphs).
+- `mandatory` and `forbidden` accept iterables of `(u, h)` / `u => h` pairs pinning or
+  forbidding pattern vertex `u` from mapping to host vertex `h`.
+- `max_matches` caps the count, and `timeout` (in seconds) stops the search early.
+
+Custom `vertex_relation`, `edge_relation`, `mandatory`, or `forbidden` constraints may break
+`Aut(pattern)` symmetry and therefore require `labeled=true`.
+See also [`has_embedding`](@ref), [`find_embedding`](@ref), and [`foreach_embedding`](@ref).
 
 # Examples
 ```jldoctest
@@ -1107,16 +1818,290 @@ julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
 
 julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
 
-julia> count_embeddings(tri, k4)
-4
+julia> count_embeddings(tri, k4), count_embeddings(tri, k4; labeled=true)
+(4, 24)
 ```
 """
 function count_embeddings(
-    pattern::ColoredMultigraph{D}, host::ColoredMultigraph{D}; induced::Bool=true
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D};
+    induced::Bool=true,
+    labeled::Bool=false,
+    max_matches::Int=typemax(Int),
+    vertex_relation=DefaultVertexRelation(),
+    edge_relation=DefaultEdgeRelation(),
+    mandatory=(),
+    forbidden=(),
+    timeout::Real=Inf,
 )::BigInt where {D}
-    return if induced
-        count_embeddings_core(pattern, host, Val(true))
-    else
-        count_embeddings_core(pattern, host, Val(false))
+    custom = has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
+    if custom && !labeled
+        throw(
+            ArgumentError(
+                "Custom vertex_relation, edge_relation, mandatory, or forbidden constraints require labeled=true.",
+            ),
+        )
     end
+    use_sym = !labeled && !custom
+    state = if induced
+        run_embeddings_core!(
+            CountSink(),
+            pattern,
+            host,
+            Val(true),
+            use_sym,
+            max_matches,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    else
+        run_embeddings_core!(
+            CountSink(),
+            pattern,
+            host,
+            Val(false),
+            use_sym,
+            max_matches,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    end
+    return counter_value(state.count)
+end
+
+"""
+    has_embedding(
+        pattern::ColoredMultigraph{D},
+        host::ColoredMultigraph{D};
+        induced=true,
+        vertex_relation=DefaultVertexRelation(),
+        edge_relation=DefaultEdgeRelation(),
+        mandatory=(),
+        forbidden=(),
+        timeout=Inf,
+    ) -> Bool
+
+Return whether `pattern` embeds into `host` as an induced (`induced=true`) or edge-monomorphic
+(`induced=false`) subgraph, stopping immediately on the first match.
+
+Supports custom `vertex_relation(u, h)`, `edge_relation(u, v, hu, hv)`, `mandatory` and
+`forbidden` vertex-pair constraints, and `timeout` (in seconds). When no custom constraints
+are given, Grochow-Kellis BSGS symmetry-breaking accelerates unsatisfiable searches by
+`|Aut(pattern)|`.
+See also [`find_embedding`](@ref), [`foreach_embedding`](@ref), and [`count_embeddings`](@ref).
+
+# Examples
+```jldoctest
+julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
+
+julia> c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
+
+julia> has_embedding(tri, c4), has_embedding(tri, k4)
+(false, true)
+```
+"""
+function has_embedding(
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D};
+    induced::Bool=true,
+    vertex_relation=DefaultVertexRelation(),
+    edge_relation=DefaultEdgeRelation(),
+    mandatory=(),
+    forbidden=(),
+    timeout::Real=Inf,
+)::Bool where {D}
+    found, _ = find_embedding(
+        pattern,
+        host;
+        induced,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
+    return found
+end
+
+"""
+    find_embedding(
+        pattern::ColoredMultigraph{D},
+        host::ColoredMultigraph{D};
+        induced=true,
+        vertex_relation=DefaultVertexRelation(),
+        edge_relation=DefaultEdgeRelation(),
+        mandatory=(),
+        forbidden=(),
+        timeout=Inf,
+    ) -> Tuple{Bool,Vector{Int}}
+
+Find one subgraph embedding of `pattern` into `host`, returning `(true, mapping)` or
+`(false, Int[])`.
+
+On success, `mapping[u]` is the host vertex matched to pattern vertex `u`. Returns
+`(false, Int[])` if no embedding exists or `timeout` is reached. Supports induced
+(`induced=true`) and edge-monomorphic (`induced=false`) matching, custom
+`vertex_relation(u, h)`, `edge_relation(u, v, hu, hv)`, `mandatory` and `forbidden`
+constraints, and `timeout` (in seconds).
+See also [`has_embedding`](@ref), [`foreach_embedding`](@ref), and [`count_embeddings`](@ref).
+
+# Examples
+```jldoctest
+julia> p3 = ColoredGraph(3, [1 => 2, 2 => 3]);
+
+julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
+
+julia> ok, phi = find_embedding(p3, k4; induced=false, mandatory=[1 => 4]);
+
+julia> ok && phi[1] == 4 && length(unique(phi)) == 3
+true
+```
+"""
+function find_embedding(
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D};
+    induced::Bool=true,
+    vertex_relation=DefaultVertexRelation(),
+    edge_relation=DefaultEdgeRelation(),
+    mandatory=(),
+    forbidden=(),
+    timeout::Real=Inf,
+)::Tuple{Bool,Vector{Int}} where {D}
+    out = Int[]
+    use_sym = !has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
+    state = if induced
+        run_embeddings_core!(
+            FirstMatchSink(out),
+            pattern,
+            host,
+            Val(true),
+            use_sym,
+            1,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    else
+        run_embeddings_core!(
+            FirstMatchSink(out),
+            pattern,
+            host,
+            Val(false),
+            use_sym,
+            1,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    end
+    if state.matches_found > 0
+        return (true, out)
+    end
+    return (false, Int[])
+end
+
+"""
+    foreach_embedding(
+        f,
+        pattern::ColoredMultigraph{D},
+        host::ColoredMultigraph{D};
+        induced=true,
+        labeled=false,
+        max_matches=typemax(Int),
+        vertex_relation=DefaultVertexRelation(),
+        edge_relation=DefaultEdgeRelation(),
+        mandatory=(),
+        forbidden=(),
+        timeout=Inf,
+    ) -> Nothing
+
+Stream subgraph embeddings of `pattern` into `host`, calling `f(mapping)` for each match
+where `mapping::Vector{Int}` maps pattern vertex `u` to host vertex `mapping[u]`.
+
+The vector `mapping` is reused across calls to `f`; copy it if you retain it. When
+`labeled=false` (default), visits one representative per unlabeled embedding modulo
+`Aut(pattern)` via Grochow-Kellis BSGS symmetry-breaking; when `labeled=true`, visits every
+injective mapping `phi: V(pattern) -> V(host)`. Custom `vertex_relation`, `edge_relation`,
+`mandatory`, or `forbidden` constraints require `labeled=true`.
+See also [`find_embedding`](@ref), [`has_embedding`](@ref), and [`count_embeddings`](@ref).
+
+# Examples
+```jldoctest
+julia> tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1]);
+
+julia> k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4]);
+
+julia> let found = Vector{Int}[]
+           foreach_embedding(m -> push!(found, copy(m)), tri, k4)
+           length(found)
+       end
+4
+```
+"""
+function foreach_embedding(
+    f,
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D};
+    induced::Bool=true,
+    labeled::Bool=false,
+    max_matches::Int=typemax(Int),
+    vertex_relation=DefaultVertexRelation(),
+    edge_relation=DefaultEdgeRelation(),
+    mandatory=(),
+    forbidden=(),
+    timeout::Real=Inf,
+)::Nothing where {D}
+    custom = has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
+    if custom && !labeled
+        throw(
+            ArgumentError(
+                "Custom vertex_relation, edge_relation, mandatory, or forbidden constraints require labeled=true.",
+            ),
+        )
+    end
+    use_sym = !labeled && !custom
+    mapping = Vector{Int}(undef, num_vertices(pattern))
+    sink = CallbackSink(f, mapping)
+    if induced
+        run_embeddings_core!(
+            sink,
+            pattern,
+            host,
+            Val(true),
+            use_sym,
+            max_matches,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    else
+        run_embeddings_core!(
+            sink,
+            pattern,
+            host,
+            Val(false),
+            use_sym,
+            max_matches,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
+        )
+    end
+    return nothing
 end

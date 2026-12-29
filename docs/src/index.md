@@ -31,8 +31,8 @@ features:
     title: Isomorphism-free multigraph generation
     details: McKay edge- and vertex-augmentation canonical construction paths enumerate degree sequences, port matchings, and simple/bipartite graphs with in-flight edge-connectivity and girth pruning, custom AbstractTransport weights, threading, and sharding.
   - icon: "⬡"
-    title: Exact subgraph embeddings
-    details: count_embeddings counts induced and non-induced unlabeled embeddings on colored multigraphs and digraphs using Grochow-Kellis BSGS symmetry-breaking, RI matching order, and bitset intersection.
+    title: Exact subgraph matching
+    details: has_embedding, find_embedding, foreach_embedding, and count_embeddings solve induced and monomorphic matching on colored multigraphs and digraphs with Grochow-Kellis symmetry breaking, custom vertex/edge predicates, mandatory/forbidden pins, and bitset intersection.
   - icon: "⚡"
     title: Faster than native C/C++ solvers
     details: 0.60x geometric mean vs the fastest of nauty, Traces, and bliss on the 195-run core suite and 0.48x on the 44-graph extreme frontier (up to 50,000 vertices), plus a standalone --trim=safe C-ABI library in cabi/.
