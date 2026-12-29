@@ -55,6 +55,7 @@ jobs:
       fail-fast: false
       matrix:
         version:
+          - '1.10'
           - '1.12'
           - '1.13'
         os:
@@ -74,6 +75,9 @@ jobs:
         with:
           cache-name: julia-cache-portable;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: julia-actions/julia-buildpkg@v1
+      - name: Prepare StrictModeTest environment (Julia 1.12+)
+        if: matrix.version != '1.10'
+        run: julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
@@ -99,6 +103,8 @@ jobs:
         with:
           cache-name: julia-cache-portable;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: julia-actions/julia-buildpkg@v1
+      - name: Prepare StrictModeTest environment (Julia 1.12+)
+        run: julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
       - uses: julia-actions/julia-runtest@v1
       - uses: julia-actions/julia-processcoverage@v1
       - uses: actions/upload-artifact@v7

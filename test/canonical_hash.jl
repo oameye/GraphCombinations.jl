@@ -22,7 +22,7 @@ using GraphCombinations
         @test out2 == [4, 5]
         out_empty = Int[]
         isomorphism!(out_empty, ws, g0, h0)
-        if iszero(Base.JLOptions().code_coverage)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
             @test (@allocated isomorphism!(out_empty, ws, g0, h0)) == 0
         end
     end
@@ -55,7 +55,7 @@ using GraphCombinations
         @test_throws MethodError isomorphism!(ws, g, g)
 
         # Warmed zero-allocation checks for mixed directedness.
-        if iszero(Base.JLOptions().code_coverage)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
             @test (@allocated is_isomorphic(g, d)) == 0
             @test (@allocated is_isomorphic(d, g)) == 0
             @test (@allocated is_isomorphic!(ws, g, d)) == 0

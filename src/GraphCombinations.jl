@@ -163,42 +163,10 @@ export DynamicCanonicalState,
     equivalent_edge_orbit,
     CanonicalCache,
     cache_stats
-public AbstractDegreeProblem,
-    AutoBoundary,
-    DefaultVertexRelation,
-    DefaultEdgeRelation,
-    NoKnownOrder,
-    NoSigns,
-    CacheStats,
-    Canonicalization,
-    ColoredMultigraph,
-    SparseGeneratorList,
-    support_size,
-    support_domain,
-    support_images,
-    run_simple_adjacency_list!,
-    run_pair_simple_adjacency_list!,
-    sample_permutation!
-public ColoredPortState,
-    UndirectedPortState,
-    ColoredPortEdge,
-    PortRelabeling,
-    PortGenerationStats,
-    port_edges,
-    port_counts,
-    source_port_counts,
-    target_port_counts,
-    AbstractTransport,
-    Multiplicities,
-    PrunedMultiplicities,
-    MatchingSigns,
-    PrunedMatchingSigns,
-    PfaffianSigns,
-    PrunedPfaffianSigns,
-    initial_weight,
-    transport_weight,
-    keep,
-    generation_statistics
+
+@static if VERSION >= v"1.11"
+    include("public_api.jl")
+end
 
 if ccall(:jl_generating_output, Cint, ()) == 1
     let ws = CanonicalizationWorkspace()

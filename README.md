@@ -19,7 +19,7 @@ It supports vertex-colored, edge-colored, directed, and undirected multigraphs w
 
 ## Installation
 
-Requires Julia `>= 1.12`. GraphCombinations.jl has zero hard dependencies; optional integrations load automatically as package extensions.
+Requires Julia `>= 1.10`. GraphCombinations.jl has zero hard dependencies; optional integrations load automatically as package extensions.
 
 ```julia-repl
 pkg> add GraphCombinations
