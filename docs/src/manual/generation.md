@@ -82,6 +82,8 @@ A [`PortMatching`](@ref) describes each vertex by its typed source and target po
 PortMatching
 source_ports
 target_ports
+UndirectedPortMatching
+vertex_ports
 ```
 
 Three vertices, each with one source and one target port, give the directed graphs in which every vertex has one edge out and one edge in: a 3-cycle, a 2-cycle beside a loop, or three loops.

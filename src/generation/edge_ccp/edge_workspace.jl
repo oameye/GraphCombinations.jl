@@ -1,6 +1,6 @@
 # --- Reusable task-local workspace for McKay edge-augmentation CCP ---
 
-mutable struct AugmentationWorkspace{D}
+mutable struct AugmentationWorkspace{D,M}
     # Dynamic edge entries (1:num_dist); for undirected always e_src[i] <= e_dst[i].
     e_src::Vector{Int}
     e_dst::Vector{Int}
@@ -85,7 +85,7 @@ mutable struct AugmentationWorkspace{D}
     pruning_scratch::PruningScratch
 end
 
-function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
+function AugmentationWorkspace(spec::EdgeProblemSpec{D,M}) where {D,M}
     n = spec.n
     total_e = max(spec.total_edges, 0)
     ce = max(spec.num_edge_colors, 1)
@@ -98,7 +98,7 @@ function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
     in_deg = zeros(Int, n)
     rem_deg = copy(spec.target_deg)
     rem_src = D ? copy(spec.target_src) : EMPTY_INT_MATRIX
-    rem_tgt = D ? copy(spec.target_tgt) : EMPTY_INT_MATRIX
+    rem_tgt = (D && !M) ? copy(spec.target_tgt) : EMPTY_INT_MATRIX
     active = fill(false, n)
     active_list = Int[]
     sizehint!(active_list, n)
@@ -112,7 +112,7 @@ function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
         active_rem_deg = rem_deg[rv]
     end
 
-    ws = AugmentationWorkspace{D}(
+    ws = AugmentationWorkspace{D,M}(
         Vector{Int}(undef, total_e),
         Vector{Int}(undef, total_e),
         Vector{Int}(undef, total_e),
@@ -180,7 +180,9 @@ function AugmentationWorkspace(spec::EdgeProblemSpec{D}) where {D}
     return ws
 end
 
-function reset_workspace!(ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}) where {D}
+function reset_workspace!(
+    ws::AugmentationWorkspace{D,M}, spec::EdgeProblemSpec{D,M}
+) where {D,M}
     if ws.use_lookup
         @inbounds for i in 1:ws.num_dist
             key =
@@ -198,7 +200,9 @@ function reset_workspace!(ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
     copyto!(ws.rem_deg, spec.target_deg)
     if D
         copyto!(ws.rem_src, spec.target_src)
-        copyto!(ws.rem_tgt, spec.target_tgt)
+        if !M
+            copyto!(ws.rem_tgt, spec.target_tgt)
+        end
     end
     fill!(ws.active, false)
     empty!(ws.active_list)
@@ -222,10 +226,18 @@ end
 
 # --- O(1) Edge lookup, push, and undo ---
 
+@inline function edge_is_symmetric(
+    ::Val{D}, ::Val{M}, spec::EdgeProblemSpec{D,M}, gamma::Int
+)::Bool where {D,M}
+    !D && return true
+    !M && return false
+    return @inbounds spec.pair_is_sym[gamma]
+end
+
 @inline function lookup_edge(
-    ws::AugmentationWorkspace{D}, u::Int, v::Int, gamma::Int
-)::Int where {D}
-    src, dst = (!D && u > v) ? (v, u) : (u, v)
+    ws::AugmentationWorkspace{D,M}, spec::EdgeProblemSpec{D,M}, u::Int, v::Int, gamma::Int
+)::Int where {D,M}
+    src, dst = (edge_is_symmetric(Val(D), Val(M), spec, gamma) && u > v) ? (v, u) : (u, v)
     if ws.use_lookup
         key = (src - 1) * ws.lookup_stride_u + (dst - 1) * ws.lookup_stride_v + gamma
         return @inbounds ws.edge_lookup[key]
@@ -242,8 +254,8 @@ end
 end
 
 @inline function has_any_pair_edge(
-    ws::AugmentationWorkspace{D}, u::Int, v::Int
-)::Bool where {D}
+    ws::AugmentationWorkspace{D,M}, u::Int, v::Int
+)::Bool where {D,M}
     e_src = ws.e_src
     e_dst = ws.e_dst
     @inbounds for i in 1:ws.num_dist
@@ -257,10 +269,11 @@ end
 end
 
 @inline function push_augmentation_edge!(
-    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}, u::Int, v::Int, gamma::Int
-)::Tuple{Int,Bool,Bool,Bool} where {D}
-    src, dst = (!D && u > v) ? (v, u) : (u, v)
-    idx = lookup_edge(ws, src, dst, gamma)
+    ws::AugmentationWorkspace{D,M}, spec::EdgeProblemSpec{D,M}, u::Int, v::Int, gamma::Int
+)::Tuple{Int,Bool,Bool,Bool} where {D,M}
+    sym = edge_is_symmetric(Val(D), Val(M), spec, gamma)
+    src, dst = (sym && u > v) ? (v, u) : (u, v)
+    idx = lookup_edge(ws, spec, src, dst, gamma)
     is_new = idx == 0
     @inbounds if is_new
         idx = ws.num_dist + 1
@@ -300,21 +313,30 @@ end
         ws.rem_deg[src] -= 1
         ws.rem_deg[dst] -= 1
         ws.active_rem_deg -= 2
-        if D
+        if D && !M
             ws.out_deg[src] += 1
             ws.in_deg[dst] += 1
             sc = mod1(gamma, spec.ns)
             tc = div(gamma - 1, spec.ns) + 1
             ws.rem_src[src, sc] -= 1
             ws.rem_tgt[dst, tc] -= 1
+        elseif M
+            p1 = spec.pair_p1[gamma]
+            p2 = spec.pair_p2[gamma]
+            ws.rem_src[src, p1] -= 1
+            ws.rem_src[dst, p2] -= 1
+            if !sym
+                ws.out_deg[src] += 1
+                ws.in_deg[dst] += 1
+            end
         end
     end
     return (idx, is_new, pushed_u, pushed_v)
 end
 
 @inline function pop_augmentation_edge!(
-    ws::AugmentationWorkspace{D},
-    spec::EdgeProblemSpec{D},
+    ws::AugmentationWorkspace{D,M},
+    spec::EdgeProblemSpec{D,M},
     u::Int,
     v::Int,
     gamma::Int,
@@ -322,16 +344,26 @@ end
     is_new::Bool,
     pushed_u::Bool,
     pushed_v::Bool,
-)::Nothing where {D}
-    src, dst = (!D && u > v) ? (v, u) : (u, v)
+)::Nothing where {D,M}
+    sym = edge_is_symmetric(Val(D), Val(M), spec, gamma)
+    src, dst = (sym && u > v) ? (v, u) : (u, v)
     @inbounds begin
-        if D
+        if D && !M
             ws.out_deg[src] -= 1
             ws.in_deg[dst] -= 1
             sc = mod1(gamma, spec.ns)
             tc = div(gamma - 1, spec.ns) + 1
             ws.rem_src[src, sc] += 1
             ws.rem_tgt[dst, tc] += 1
+        elseif M
+            p1 = spec.pair_p1[gamma]
+            p2 = spec.pair_p2[gamma]
+            ws.rem_src[src, p1] += 1
+            ws.rem_src[dst, p2] += 1
+            if !sym
+                ws.out_deg[src] -= 1
+                ws.in_deg[dst] -= 1
+            end
         end
         ws.active_rem_deg += 2
         ws.rem_deg[src] += 1
@@ -368,8 +400,8 @@ end
 # --- Exact Removable Edge Set R(Y) via iterative Tarjan bridge detection ---
 
 function compute_removable_edges!(
-    ws::AugmentationWorkspace{D}, spec::EdgeProblemSpec{D}
-)::Nothing where {D}
+    ws::AugmentationWorkspace{D,M}, spec::EdgeProblemSpec{D,M}
+)::Nothing where {D,M}
     num_dist = ws.num_dist
     removable = ws.removable
     if spec.connectivity == AnyConnectivity || ws.num_edges == 1

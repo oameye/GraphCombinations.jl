@@ -235,6 +235,35 @@ vertex and one column per target port color.
 target_port_counts(state::ColoredPortState) = ReadOnlyArray(state.state.target_ports)
 
 """
+    UndirectedPortState
+
+Read-only view of a partial [`UndirectedPortMatching`](@ref), as a pruning rule sees it.
+
+Read it with [`port_edges`](@ref) and [`port_counts`](@ref); the views cannot mutate the
+traversal's arrays. States passed to [`keep`](@ref) are backed by scratch storage reused across
+transitions and must be copied if retained beyond the callback.
+"""
+struct UndirectedPortState
+    edges::Vector{ColoredPortEdge}
+    ports::Matrix{Int}
+end
+
+"""
+    port_edges(state::UndirectedPortState)
+
+Return a read-only view of the placed [`ColoredPortEdge`](@ref)s of `state`.
+"""
+port_edges(state::UndirectedPortState) = ReadOnlyArray(state.edges)
+
+"""
+    port_counts(state::UndirectedPortState)
+
+Return a read-only view of the free ports of `state`, one row per vertex and one column per port
+color.
+"""
+port_counts(state::UndirectedPortState) = ReadOnlyArray(state.ports)
+
+"""
     PortRelabeling
 
 Vertex relabeling that maps a raw port state to its canonical state.

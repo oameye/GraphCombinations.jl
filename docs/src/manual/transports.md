@@ -65,6 +65,9 @@ GC.keep(::NoLoops, _, edge) = edge.source != edge.target
 
 ```@docs
 MatchingSigns
+PrunedMatchingSigns
+PfaffianSigns
+PrunedPfaffianSigns
 ```
 
 The 2-cycle on two vertices and the pair of loops each consist of one labeled matching, of opposite signs:
@@ -81,9 +84,11 @@ A transport sees the partial matchings through read-only views, and the relabeli
 ```@docs
 ColoredPortEdge
 ColoredPortState
+UndirectedPortState
 port_edges
 source_port_counts
 target_port_counts
+port_counts
 PortRelabeling
 canonical_rank(::PortRelabeling, ::Integer)
 canonical_permutation(::PortRelabeling)

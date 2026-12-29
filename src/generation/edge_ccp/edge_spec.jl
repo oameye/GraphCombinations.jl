@@ -1,5 +1,7 @@
 # --- McKay (1998) Edge-Augmentation Canonical Construction Path ---
 
+const EMPTY_INT_VECTOR = Int[]
+const EMPTY_BIT_VECTOR = BitVector()
 const EMPTY_INT_MATRIX = Matrix{Int}(undef, 0, 0)
 const EMPTY_BIT_MATRIX = BitMatrix(undef, 0, 0)
 const EMPTY_BIT_ARRAY4 = BitArray{4}(undef, 0, 0, 0, 0)
@@ -126,7 +128,10 @@ function select_root_vertex(
 end
 
 # Immutable problem specification for McKay edge-augmentation CCP.
-struct EdgeProblemSpec{D}
+# D = false, M = false: undirected single-color DegreeSequence.
+# D = true,  M = false: bipartite directed PortMatching.
+# D = true,  M = true : general mixed/undirected colored-port UndirectedPortMatching.
+struct EdgeProblemSpec{D,M}
     n::Int
     total_edges::Int
     num_edge_colors::Int
@@ -143,6 +148,10 @@ struct EdgeProblemSpec{D}
     allowed_undir::BitMatrix
     allowed_dir::BitArray{4}
     loops_dir::BitArray{3}
+    pair_p1::Vector{Int}
+    pair_p2::Vector{Int}
+    pair_is_sym::BitVector
+    pair_color_mat::Matrix{Int}
     connectivity::Connectivity
     root_vertex::Int
     constraints::GraphConstraints
@@ -156,7 +165,7 @@ end
 
 function build_undirected_spec(
     p::DegreeSequence, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
-)::EdgeProblemSpec{false} where {B}
+)::EdgeProblemSpec{false,false} where {B}
     n = length(p.degrees)
     total_deg = sum(p.degrees; init=0)
     total_edges = isodd(total_deg) ? -1 : (total_deg >> 1)
@@ -185,7 +194,7 @@ function build_undirected_spec(
     eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
-    return EdgeProblemSpec{false}(
+    return EdgeProblemSpec{false,false}(
         n,
         total_edges,
         1,
@@ -202,6 +211,10 @@ function build_undirected_spec(
         p.allowed,
         EMPTY_BIT_ARRAY4,
         EMPTY_BIT_ARRAY3,
+        EMPTY_INT_VECTOR,
+        EMPTY_INT_VECTOR,
+        EMPTY_BIT_VECTOR,
+        EMPTY_INT_MATRIX,
         c.connectivity,
         root_v,
         c,
@@ -216,7 +229,7 @@ end
 
 function build_directed_spec(
     p::PortMatching, c::GraphConstraints, has_constraints::Bool, boundary_vertices::B
-)::EdgeProblemSpec{true} where {B}
+)::EdgeProblemSpec{true,false} where {B}
     sources = p.problem.source_ports
     targets = p.problem.target_ports
     n = length(p.colors)
@@ -254,7 +267,7 @@ function build_directed_spec(
     eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
     eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
     forbid_parallel = c.min_girth >= 3
-    return EdgeProblemSpec{true}(
+    return EdgeProblemSpec{true,false}(
         n,
         total_edges,
         num_edge_colors,
@@ -271,6 +284,95 @@ function build_directed_spec(
         EMPTY_BIT_MATRIX,
         p.allowed,
         p.loops,
+        EMPTY_INT_VECTOR,
+        EMPTY_INT_VECTOR,
+        EMPTY_BIT_VECTOR,
+        EMPTY_INT_MATRIX,
+        c.connectivity,
+        root_v,
+        c,
+        has_constraints,
+        eff_allow_loops,
+        eff_max_mult,
+        forbid_parallel,
+        bnd,
+        combinatoric_factor(p),
+    )
+end
+
+function build_mixed_port_spec(
+    p::UndirectedPortMatching,
+    c::GraphConstraints,
+    has_constraints::Bool,
+    boundary_vertices::B,
+)::EdgeProblemSpec{true,true} where {B}
+    ports = p.ports
+    n, np = size(ports)
+    total_deg = sum(ports; init=0)
+    total_edges = isodd(total_deg) ? -1 : (total_deg >> 1)
+    num_edge_colors = (np * (np + 1)) >> 1
+
+    pair_p1 = Vector{Int}(undef, num_edge_colors)
+    pair_p2 = Vector{Int}(undef, num_edge_colors)
+    pair_is_sym = BitVector(undef, num_edge_colors)
+    pair_color_mat = zeros(Int, np, np)
+    gamma = 0
+    @inbounds for p1 in 1:np, p2 in p1:np
+        gamma += 1
+        pair_p1[gamma] = p1
+        pair_p2[gamma] = p2
+        pair_is_sym[gamma] = (p1 == p2)
+        pair_color_mat[p1, p2] = gamma
+        pair_color_mat[p2, p1] = gamma
+    end
+
+    target_deg = Vector{Int}(undef, n)
+    key_map = Dict{Tuple{Int,Vector{Int}},Int}()
+    kappa = Vector{Int}(undef, n)
+    num_kappa = 0
+    @inbounds for v in 1:n
+        row = Int[ports[v, a] for a in 1:np]
+        target_deg[v] = sum(row; init=0)
+        key = (p.colors[v], row)
+        k = get(key_map, key, 0)
+        if k == 0
+            num_kappa += 1
+            key_map[key] = num_kappa
+            k = num_kappa
+        end
+        kappa[v] = k
+    end
+    kappa_offsets, kappa_members = group_kappa_classes(kappa, num_kappa)
+    bnd = resolve_boundary_vertices(
+        p.colors, target_deg, kappa, num_kappa, boundary_vertices
+    )
+    root_v = select_root_vertex(
+        c.connectivity, kappa_offsets, kappa_members, target_deg, num_kappa
+    )
+    eff_allow_loops = c.allow_loops && !c.bridge_free && c.min_girth <= 1
+    eff_max_mult = c.min_girth >= 3 ? min(c.max_multiplicity, 1) : c.max_multiplicity
+    forbid_parallel = c.min_girth >= 3
+    return EdgeProblemSpec{true,true}(
+        n,
+        total_edges,
+        num_edge_colors,
+        np,
+        np,
+        p.colors,
+        kappa,
+        num_kappa,
+        kappa_offsets,
+        kappa_members,
+        target_deg,
+        ports,
+        EMPTY_INT_MATRIX,
+        EMPTY_BIT_MATRIX,
+        p.allowed,
+        p.loops,
+        pair_p1,
+        pair_p2,
+        pair_is_sym,
+        pair_color_mat,
         c.connectivity,
         root_v,
         c,
@@ -292,9 +394,18 @@ struct PrunedPortEmitter{R}
     rule::R
 end
 
+struct MixedPortMultiplicityEmitter end
+
+struct PrunedMixedPortEmitter{R}
+    rule::R
+end
+
 @inline has_edge_keep(::Any)::Bool = false
 @inline has_edge_keep(::PrunedPortEmitter)::Bool = true
+@inline has_edge_keep(::PrunedMixedPortEmitter)::Bool = true
 
 @inline result_type(::UndirectedEmitter) = GeneratedGraph{ColoredGraph,BigInt}
 @inline result_type(::PortMultiplicityEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
 @inline result_type(::PrunedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline result_type(::MixedPortMultiplicityEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
+@inline result_type(::PrunedMixedPortEmitter) = GeneratedGraph{ColoredDiGraph,BigInt}
