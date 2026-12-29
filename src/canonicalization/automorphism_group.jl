@@ -3,15 +3,16 @@
 """
     AutomorphismGroup
 
-Result of [`automorphism_group`](@ref), [`automorphism_group!`](@ref),
-[`canonicalize_with_group`](@ref) and [`restrict_to`](@ref): the automorphism group of a graph
-with sparse-support generators stored in flat CSR buffers.
+Automorphism group of a graph with sparse-support generators stored in flat CSR buffers.
 
-Read it with [`group_order`](@ref), [`has_trivial_automorphisms`](@ref), [`orbits`](@ref),
-[`vertex_orbits`](@ref), [`edge_orbits`](@ref), [`num_generators`](@ref),
-[`generator`](@ref), [`sparse_generators`](@ref) and [`generators`](@ref). A result of
-`automorphism_group!` or `canonicalize_with_group!` views its workspace and is valid until the
-next call on it; `copy` detaches it.
+Returned by [`automorphism_group`](@ref), [`automorphism_group!`](@ref),
+[`canonicalize_with_group`](@ref), [`canonicalize_with_group!`](@ref), and
+[`restrict_to`](@ref). Read it with [`group_order`](@ref),
+[`has_trivial_automorphisms`](@ref), [`orbits`](@ref), [`vertex_orbits`](@ref),
+[`edge_orbits`](@ref), [`num_generators`](@ref), [`generator`](@ref),
+[`sparse_generators`](@ref), and [`generators`](@ref). A result of `automorphism_group!` or
+`canonicalize_with_group!` views its workspace and is valid until the next call on it; `copy`
+detaches it.
 """
 struct AutomorphismGroup{V<:AbstractVector{Int},V32<:AbstractVector{Int32}}
     num_vertices::Int
@@ -57,7 +58,8 @@ Return the degree (number of acted-on points / vertices) of the [`AutomorphismGr
 """
     orbits(G)
 
-Return, for each vertex, the smallest vertex of its orbit under the automorphism group `G`.
+Return, for each point, the smallest point of its orbit under the [`AutomorphismGroup`](@ref)
+or [`PermutationBSGS`](@ref) `G`.
 """
 orbits(G::AutomorphismGroup) = G.orbits
 

@@ -769,6 +769,18 @@ is not known in advance.
 When `signs` (a vector of `+1`/`-1` values matching `gens`) is supplied, tracks the `Z_2`
 character on the group (`has_character(G) == true`) and marks [`is_vanishing`](@ref)`(G)` as
 `true` if any word in the generators sifts to the identity with sign `-1`.
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]);
+
+julia> group_order(G), [4, 3, 2, 1] in G
+(24, true)
+```
+
+See also [`PermutationBSGS`](@ref), [`automorphism_group`](@ref), [`stabilizer`](@ref),
+[`orbit`](@ref).
 """
 function bsgs(G::AutomorphismGroup)::PermutationBSGS
     n = length(orbits(G))

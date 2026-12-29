@@ -1,0 +1,18 @@
+[files]
+extend-exclude = ["CLAUDE.md", "AGENTS.md", "verification/lean/**"]
+
+[default.extend-words]
+ba = "ba"
+nauty = "nauty"
+densenauty = "densenauty"
+sparsenauty = "sparsenauty"
+dejavu = "dejavu"
+sassy = "sassy"
+bliss = "bliss"
+bsgs = "bsgs"
+BSGS = "BSGS"
+NLCE = "NLCE"
+QLDPC = "QLDPC"
+SRGs = "SRGs"
+aut = "aut"
+canon = "canon"

@@ -1,7 +1,7 @@
 # # Automorphisms and Logical Clifford Gates of Quantum LDPC Codes
 #
 # Symmetry-induced qubit permutations give zero-depth logical Clifford gates on CSS quantum
-# codes [Breuckmann2024](@cite). For parity-check matrices $H_X, H_Z$ ($H_X H_Z^T = 0 \pmod 2$),
+# codes [Breuckmann2024](@cite). For parity-check matrices ``H_X, H_Z`` (``H_X H_Z^T = 0 \pmod 2``),
 # these symmetries are automorphisms of the colored Tanner graph via [`automorphism_group`](@ref).
 
 using GraphCombinations, CairoMakie
@@ -31,15 +31,15 @@ group_order(G_steane_basis)
 
 # ## 1. The Check-Basis Trap on Steane `[[7, 1, 3]]` and Reed-Muller `[[15, 1, 3]]`
 #
-# Pure CSS symmetry (`zx_duality=false`) colors data qubits (1), $X$-checks (2), and
-# $Z$-checks (3); `zx_duality=true` merges checks into color 2 and adds two color-3 hubs
-# $(h_X, h_Z)$ so hub-swapping automorphisms detect fold-transversal ZX-dualities
+# Pure CSS symmetry (`zx_duality=false`) colors data qubits (1), ``X``-checks (2), and
+# ``Z``-checks (3); `zx_duality=true` merges checks into color 2 and adds two color-3 hubs
+# ``(h_X, h_Z)`` so hub-swapping automorphisms detect fold-transversal ZX-dualities
 # [Breuckmann2024](@cite). Because automorphisms permute explicit check vertices, a minimal
 # 3-row Steane basis exposes only 6 symmetries, whereas all 7 nonzero weight-4 stabilizers
-# recover $|\mathrm{GL}(3, \mathbb{F}_2)| = 168$ (336 with the ZX hub). Calling
+# recover ``|\mathrm{GL}(3, \mathbb{F}_2)| = 168`` (336 with the ZX hub). Calling
 # [`restrict_to`](@ref)`(G, 1:n)` isolates the data-qubit action: its [`group_order`](@ref)
-# drops back from 336 to 168 because transversal $H^{\otimes 7}$ swaps $X_i \leftrightarrow
-# Z_i$ while fixing every qubit.
+# drops back from 336 to 168 because transversal ``H^{\otimes 7}`` swaps ``X_i \leftrightarrow
+# Z_i`` while fixing every qubit.
 
 H_steane_full = mod.([1 0 0; 0 1 0; 0 0 1; 1 1 0; 1 0 1; 0 1 1; 1 1 1] * H_hamming, 2)
 G_steane_css = automorphism_group(css_tanner_graph(H_steane_full, H_steane_full))
@@ -97,10 +97,10 @@ G_rm_zx = automorphism_group(css_tanner_graph(HX_rm_full, HZ_rm_full; zx_duality
 
 # ## 2. Bivariate Bicycle `[[72, 12, 6]]` and Gross `[[144, 12, 12]]` Codes
 #
-# IBM's bivariate bicycle codes [Bravyi2024](@cite) set $H_X = [A \mid B]$ and
-# $H_Z = [B^T \mid A^T]$ from $A(x, y) = x^3 + y + y^2$ and $B(x, y) = y^3 + x + x^2$ over
-# $\mathbb{Z}_\ell \times \mathbb{Z}_m$: $(\ell, m) = (6, 6)$ gives `[[72, 12, 6]]` and
-# $(12, 6)$ gives the Gross `[[144, 12, 12]]` code.
+# IBM's bivariate bicycle codes [Bravyi2024](@cite) set ``H_X = [A \mid B]`` and
+# ``H_Z = [B^T \mid A^T]`` from ``A(x, y) = x^3 + y + y^2`` and ``B(x, y) = y^3 + x + x^2`` over
+# ``\mathbb{Z}_\ell \times \mathbb{Z}_m``: ``(\ell, m) = (6, 6)`` gives `[[72, 12, 6]]` and
+# ``(12, 6)`` gives the Gross `[[144, 12, 12]]` code.
 
 function bivariate_bicycle_code(l::Int, m::Int, A_terms, B_terms)
     idx(i, j) = mod(i, l) * m + mod(j, m) + 1
@@ -124,7 +124,7 @@ G_gross_css = automorphism_group(css_tanner_graph(HX_gross, HZ_gross))
 G_gross_zx = automorphism_group(css_tanner_graph(HX_gross, HZ_gross; zx_duality=true))
 (; biv72_zx=group_order(G_biv72_zx), gross_zx=group_order(G_gross_zx))
 
-# Comparing $\log_{10}|\mathrm{Aut}|$ across all four code families highlights the exact
+# Comparing ``\log_{10}|\mathrm{Aut}|`` across all four code families highlights the exact
 # factor-of-2 ZX-duality extension on the three self-dual families (absent on Reed-Muller due
 # to its asymmetric check weights 8 vs. 4):
 
@@ -179,13 +179,13 @@ xlims!(ax, 0.0, 5.1)
 axislegend(ax; position=:rb)
 fig
 
-# ## 3. Extracting Logical Clifford Matrices over $\mathbb{F}_2$
+# ## 3. Extracting Logical Clifford Matrices over ``\mathbb{F}_2``
 #
-# Given a symplectic logical basis $(L_X, L_Z)$ with $L_X L_Z^T = I_k \pmod 2$, each generator
-# $p$ of an already-computed group `G_zx` acts on data qubits via `qperm = p[1:n]`: CSS
-# generators yield $M_X = L_X P L_Z^T \in \mathrm{GL}(k, \mathbb{F}_2)$ (logical CNOT/SWAP
+# Given a symplectic logical basis ``(L_X, L_Z)`` with ``L_X L_Z^T = I_k \pmod 2``, each generator
+# ``p`` of an already-computed group `G_zx` acts on data qubits via `qperm = p[1:n]`: CSS
+# generators yield ``M_X = L_X P L_Z^T \in \mathrm{GL}(k, \mathbb{F}_2)`` (logical CNOT/SWAP
 # circuits), while hub-swapping generators yield fold-transversal Hadamard maps
-# $M_{XZ} = L_X P L_X^T$ and $M_{ZX} = L_Z P L_Z^T$. We also report [`num_generators`](@ref).
+# ``M_{XZ} = L_X P L_X^T`` and ``M_{ZX} = L_Z P L_Z^T``. We also report [`num_generators`](@ref).
 
 function f2_nullspace(M::AbstractMatrix{Int})
     R, pivots = f2_rref(M)
@@ -263,8 +263,8 @@ acts = [
 ]
 
 # Concrete logical actions: Steane's hub-swapping generator gives transversal logical Hadamard
-# ($M_{XZ} = M_{ZX} = [1]$), while a Bivariate Bicycle `[[72, 12, 6]]` qubit permutation gives
-# a nontrivial $12 \times 12$ logical CNOT/SWAP matrix:
+# (``M_{XZ} = M_{ZX} = [1]``), while a Bivariate Bicycle `[[72, 12, 6]]` qubit permutation gives
+# a nontrivial ``12 \times 12`` logical CNOT/SWAP matrix:
 
 (;
     steane_hadamard=first(acts[1][2].zx_mats),

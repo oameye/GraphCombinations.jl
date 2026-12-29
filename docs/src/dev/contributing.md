@@ -15,10 +15,11 @@ Common tasks are targets of the `Makefile`:
 
 | Command | Effect |
 | :-- | :-- |
-| `make setup` | install JuliaFormatter, Changelog and LiveServer |
+| `make setup` | install JuliaFormatter, Changelog, and LiveServer |
 | `make test` | run the test suite |
 | `make quality` | run all CI quality gates in `test/quality/` (or `make quality/<gate>`) |
 | `make format` | format all Julia files with JuliaFormatter |
+| `make changelog` | format `Changelog.md` with `Changelog.jl` |
 | `make trim` | compile the public calls in `test/trim/public_calls.jl` with `--trim=safe` |
 | `make cabi` | build `libgraphcombinations.so` with `--trim=safe` and run `cabi/test/smoke.c` |
 | `make lean` | build and audit the Lean 4 formal verification suite in `verification/lean/` |
@@ -34,17 +35,17 @@ The tests have their own environment in `test/Project.toml`, which `Pkg.test()` 
 
 Beyond the semantic tests, a pull request passes quality gates under `test/quality/` (run via `make quality` or `make quality/<gate>`):
 
-- **Type stability & allocations (`strictmode`, `inference`, `allocations`, `concrete`):** verifies `StrictMode` type stability, inference across public methods, `0 B` warmed allocation contracts, and concrete struct fields (`CheckConcreteStructs`).
-- **Package & API hygiene (`aqua`, `jet`, `explicit_imports`, `hygiene`):** runs `Aqua`, `JET`, `ExplicitImports`, and source/extension boundary checks.
+- **Type stability, inference & allocations (`allocations`, `concrete_types`, `inference`, `invalidations`):** verifies `0 B` warmed allocation contracts, concrete struct fields (`CheckConcreteStructs`), type inference across public methods, and method-invalidation hygiene.
+- **Package & API hygiene (`aqua`, `explicit_imports`, `hygiene`, `jet`):** runs `Aqua`, `ExplicitImports`, source/extension boundary checks, and `JET` static analysis (plus `StrictMode` in the test suite).
 - **Doctests:** examples in docstrings run as part of `make docs`.
 
 ## Code style
 
-The code follows the Blue style, enforced by JuliaFormatter in continuous integration; run `make format` before committing. Struct fields have concrete types and imports are explicit.
+The code follows the Blue style, enforced by JuliaFormatter in continuous integration; run `make format` before committing. Struct fields have concrete types, imports are explicit, internal names avoid leading underscores, and `Union{Nothing, T}` is avoided in favor of dispatch or concrete policies.
 
-The public API takes primary data as positional arguments, expresses discrete modes as enums such as [`Connectivity`](@ref) and [`PairFlip`](@ref), and lets users customize behavior by subtyping, as with [`AbstractTransport`](@ref). Optional settings such as structural constraints (`min_edge_connectivity`, `bridge_free`, `min_girth`, `allow_loops`, `max_multiplicity`, or a positional [`GraphConstraints`](@ref)), parallel execution (`threads`, `shard`), embedding mode (`induced`), and symmetry options (`seed`, `signs`) are passed explicitly rather than via symbol flags.
+The public API takes primary data as positional arguments, expresses discrete modes as enums such as [`Connectivity`](@ref) and [`PairFlip`](@ref), and lets users customize behavior by subtyping, as with [`AbstractTransport`](@ref). Optional settings such as structural constraints (`min_edge_connectivity`, `bridge_free`, `min_girth`, `allow_loops`, `max_multiplicity`, or a positional [`GraphConstraints`](@ref)), parallel execution (`threads`, `shard`), embedding options (`induced`, `labeled`, `mandatory`, `forbidden`, `vertex_relation`, `edge_relation`), and BSGS options (`known_order`, `signs`) are passed explicitly rather than via symbol flags.
 
-Docstrings carry the rules of the API: a signature, a one-sentence summary, a paragraph with the semantics, invariants and errors, and an example where it helps. The manual pages embed them and tell the story around them, without repeating them.
+Docstrings carry the API specification: 4-space indented signatures, a single concise opening sentence (under 200 characters), concise semantics and invariants, runnable `jldoctest` `# Examples` for user-facing APIs, and a closing inline ``See also [`...`](@ref).`` line. The manual pages embed them after connective prose and worked `@example` blocks without duplicating docstring content.
 
 ## Performance changes
 
@@ -52,4 +53,4 @@ A change made for speed is accepted on an interleaved comparison: both builds ru
 
 ## Release notes
 
-Every user-facing change gets an entry in `docs/src/release-notes.md` under the unreleased version: what changed and where it matters, not how.
+Every user-facing change gets an entry in `Changelog.md` under `## [Unreleased]`: what changed and where it matters, not how. Run `make changelog` to format links and headings.

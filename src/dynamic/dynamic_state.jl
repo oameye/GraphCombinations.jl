@@ -58,6 +58,23 @@ query verbs ([`canonicalize!`](@ref), [`automorphism_group!`](@ref), and
 [`automorphism_group`](@ref), and [`canonicalize_with_group`](@ref)) return detached copies that
 survive subsequent edits to `st`. [`vertex_colors`](@ref)`(st)` also returns a detached copy of
 the current vertex colors.
+
+# Examples
+
+```jldoctest
+julia> st = DynamicCanonicalState(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]));
+
+julia> mark = checkpoint!(st);
+
+julia> insert_edge!(st, 1, 3); num_edges(st)
+5
+
+julia> rollback!(st, mark); num_edges(st)
+4
+```
+
+See also [`current_graph`](@ref), [`insert_edge!`](@ref), [`remove_edge!`](@ref),
+[`checkpoint!`](@ref), [`rollback!`](@ref).
 """
 mutable struct DynamicCanonicalState{D}
     n::Int
@@ -329,8 +346,13 @@ end
 """
     insert_edge!(st::DynamicCanonicalState{D}, u::Integer, v::Integer, edge_color::Integer=1)
 
-Add one copy of edge `(u, v)` with color `edge_color` to `st`, incrementing its multiplicity if
-already present. For undirected states (`D == false`), endpoints are normalized to `min(u, v) <= max(u, v)`.
+Add one copy of edge `(u, v)` with color `edge_color` to `st`, returning `st`.
+
+Increments the multiplicity if the edge is already present and invalidates cached canonicalization
+and automorphism data. For undirected states (`D == false`), endpoints are normalized to
+`min(u, v) <= max(u, v)`.
+
+See also [`remove_edge!`](@ref), [`checkpoint!`](@ref), [`rollback!`](@ref).
 """
 function insert_edge!(
     st::DynamicCanonicalState{D}, u::Integer, v::Integer, edge_color::Integer=1
@@ -353,9 +375,13 @@ end
 """
     remove_edge!(st::DynamicCanonicalState{D}, u::Integer, v::Integer, edge_color::Integer=1)
 
-Remove one copy of edge `(u, v)` with color `edge_color` from `st`, decrementing its multiplicity
-or deleting the edge entry when multiplicity reaches zero. Throws `ArgumentError` if no such edge
-is present.
+Remove one copy of edge `(u, v)` with color `edge_color` from `st`, returning `st`.
+
+Decrements the edge multiplicity or deletes the edge entry when multiplicity reaches zero,
+invalidating cached canonicalization and automorphism data. Throws `ArgumentError` if no such
+edge is present.
+
+See also [`insert_edge!`](@ref), [`checkpoint!`](@ref), [`rollback!`](@ref).
 """
 function remove_edge!(
     st::DynamicCanonicalState{D}, u::Integer, v::Integer, edge_color::Integer=1
@@ -714,6 +740,24 @@ colors and incident edges of the edited graph.
 
 Every returned permutation `p` is a certified automorphism of `current_graph(st)`, satisfying
 `relabel(current_graph(st), p) == current_graph(st)`.
+
+# Examples
+
+```jldoctest
+julia> st = DynamicCanonicalState(ColoredGraph([1, 1, 2, 2], [1 => 3, 2 => 3, 3 => 4]));
+
+julia> automorphism_group!(st);
+
+julia> insert_edge!(st, 1, 2); surviving_automorphisms(st)
+1-element Vector{Vector{Int64}}:
+ [2, 1, 3, 4]
+
+julia> insert_edge!(st, 1, 4); isempty(surviving_automorphisms(st))
+true
+```
+
+See also [`DynamicCanonicalState`](@ref), [`automorphism_group!`](@ref),
+[`edge_stabilizer`](@ref).
 """
 function surviving_automorphisms(
     st::DynamicCanonicalState{D}
@@ -782,10 +826,23 @@ Compute the exact multigraph symmetry-factor ratio `symmetry_factor(g') // symme
 for adding or removing one copy of an edge.
 
 Adding (`add=true`) or removing (`add=false`) one copy of `(u, v, edge_color)` leaves `st`
-unchanged via [`checkpoint!`](@ref) and [`rollback!`](@ref). When the edited edge attains a
-unique positive multiplicity among edges of color `edge_color`,
-`Aut(g') == edge_stabilizer(Aut(g), u, v; directed=D)` by the Single-Edge Stabilizer Invariance
-Theorem, allowing direct stabilizer evaluation without re-canonicalizing `g'`.
+unchanged: when the edited edge attains a unique positive multiplicity among edges of color
+`edge_color`, ``\\operatorname{Aut}(g')`` equals
+[`edge_stabilizer`](@ref)`(bsgs(automorphism_group(g)), u, v; directed=D)` by the Single-Edge
+Stabilizer Invariance Theorem and is evaluated without mutating `st`; otherwise the single-edge
+edit is applied temporarily in place and restored before returning.
+
+# Examples
+
+```jldoctest
+julia> st = DynamicCanonicalState(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]));
+
+julia> symmetry_factor_ratio(st, 1, 3)
+1//2
+```
+
+See also [`symmetry_factor`](@ref), [`edge_stabilizer`](@ref),
+[`DynamicCanonicalState`](@ref).
 """
 function symmetry_factor_ratio(
     st::DynamicCanonicalState{D},
@@ -861,6 +918,18 @@ the automorphism group of `st`.
 For undirected states (`D == false`), pairs are unordered (`a <= b`); for directed states
 (`D == true`), pairs are ordered. Two candidate edge edits lie in the same symmetry orbit if and
 only if they return the same representative.
+
+# Examples
+
+```jldoctest
+julia> st = DynamicCanonicalState(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]));
+
+julia> equivalent_edge_orbit(st, 3, 4), equivalent_edge_orbit(st, 2, 4)
+((1, 2), (1, 3))
+```
+
+See also [`edge_orbits`](@ref), [`DynamicCanonicalState`](@ref),
+[`symmetry_factor_ratio`](@ref).
 """
 function equivalent_edge_orbit(
     st::DynamicCanonicalState{D}, u::Integer, v::Integer

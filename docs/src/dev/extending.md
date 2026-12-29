@@ -51,7 +51,7 @@ The relabeling witness passed to [`transport_weight`](@ref) lets a weight depend
 
 ## Extension hooks
 
-Package extensions (`GraphsExt`, `RandomExt`) integrate with the core workspace and BSGS storage through sealed public hooks rather than private internals:
+The `GraphsExt` and `RandomExt` package extensions integrate with the core workspace and BSGS storage through sealed public hooks rather than private internals (while `ChainRulesCoreExt` and `PermutationGroupsExt` build solely on standard public APIs and require no extra hooks):
 
 ```@docs
 run_simple_adjacency_list!

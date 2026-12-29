@@ -1,7 +1,7 @@
 # # Molecular Isomer Enumeration, Graph Symmetry, and Reaction Deduplication
 #
 # Constitutional isomers are non-isomorphic colored multigraphs with element-prescribed
-# valencies (carbon degree $\le 4$, hydrogen degree $1$). This example enumerates hydrocarbon
+# valencies (carbon degree ``\le 4``, hydrogen degree ``1``). This example enumerates hydrocarbon
 # isomers natively with [`SimpleGraphs`](@ref), [`Multigraphs`](@ref), and
 # [`generate_graphs`](@ref), then carries them into exact automorphism counts via
 # [`canonicalize`](@ref) and reaction-network deduplication via [`CanonicalizationWorkspace`](@ref).
@@ -9,18 +9,18 @@
 using GraphCombinations, Graphs, GraphMakie, CairoMakie
 import GraphMakie.NetworkLayout as NL
 
-# ## 1. Alkane ($\mathrm{C}_k\mathrm{H}_{2k+2}$) and Unsaturated ($\mathrm{C}_4\mathrm{H}_6$) Isomers
+# ## 1. Alkane (``\mathrm{C}_k\mathrm{H}_{2k+2}``) and Unsaturated (``\mathrm{C}_4\mathrm{H}_6``) Isomers
 #
-# An alkane carbon skeleton is a connected tree on $k$ vertices with $k - 1$ edges and maximum
+# An alkane carbon skeleton is a connected tree on ``k`` vertices with ``k - 1`` edges and maximum
 # degree 4 (remaining valencies attach uniquely to hydrogens). Calling [`SimpleGraphs`](@ref)
-# directly reproduces OEIS A000602 ($1, 1, 1, 2, 3, 5, 9, 18, 35$) for $k = 1, \dots, 9$.
+# directly reproduces OEIS A000602 (``1, 1, 1, 2, 3, 5, 9, 18, 35``) for ``k = 1, \dots, 9``.
 
 alkanes = [generate_graphs(SimpleGraphs(k; edges=k - 1, max_degree=4)) for k in 1:9]
 [(; formula="C$(k)H$(2k + 2)", isomers=length(alkanes[k])) for k in 1:9]
 
-# For $\mathrm{C}_4\mathrm{H}_6$ (degree of unsaturation 2, so 5 total C-C bonds across rings,
+# For ``\mathrm{C}_4\mathrm{H}_6`` (degree of unsaturation 2, so 5 total C-C bonds across rings,
 # double bonds, and triple bonds), [`Multigraphs`](@ref) enforces tetravalent carbons, bond
-# multiplicity $\le 3$, and no self-loops in one call, returning all 9 constitutional isomers.
+# multiplicity ``\le 3``, and no self-loops in one call, returning all 9 constitutional isomers.
 
 c4h6 = generate_graphs(
     Multigraphs(4; edges=5, max_multiplicity=3, allow_loops=false, max_degree=4)
@@ -34,8 +34,8 @@ c4h6 = generate_graphs(
     ) for g in c4h6
 ]
 
-# Plotting the 5 enumerated hexane ($\mathrm{C}_6\mathrm{H}_{14}$) skeletons from `alkanes[6]`
-# alongside their exact skeleton automorphism orders $|\mathrm{Aut}(G)|$:
+# Plotting the 5 enumerated hexane (``\mathrm{C}_6\mathrm{H}_{14}``) skeletons from `alkanes[6]`
+# alongside their exact skeleton automorphism orders ``|\mathrm{Aut}(G)|``:
 
 fig = Figure(; size=(860, 220))
 for (idx, g) in enumerate(alkanes[6])
@@ -71,14 +71,14 @@ fig
 
 # ## 2. Graph Automorphism Order vs. 3D Rotational Symmetry Number
 #
-# Attaching $4 - d_v$ hydrogen vertices (color 2) to each carbon (color 1) converts any
+# Attaching ``4 - d_v`` hydrogen vertices (color 2) to each carbon (color 1) converts any
 # enumerated skeleton into its full molecular graph. The graph automorphism order
-# $|\mathrm{Aut}(G)|$ from [`group_order`](@ref) is strictly larger than the 3D rigid-rotor
-# rotational symmetry number $\sigma$ used in statistical mechanics because $|\mathrm{Aut}(G)|$
+# ``|\mathrm{Aut}(G)|`` from [`group_order`](@ref) is strictly larger than the 3D rigid-rotor
+# rotational symmetry number ``\sigma`` used in statistical mechanics because ``|\mathrm{Aut}(G)|``
 # also counts improper reflections and independent internal methyl-hydrogen permutations (e.g.,
-# methane $|\mathrm{Aut}| = 4! = 24$ vs. $\sigma = 12$; ethane $|\mathrm{Aut}| = 2 \cdot (3!)^2
-# = 72$ vs. staggered $\sigma = 6$; neopentane $|\mathrm{Aut}| = 4! \cdot (3!)^4 = 31{,}104$
-# vs. rigid $\sigma = 12$).
+# methane ``|\mathrm{Aut}| = 4! = 24`` vs. ``\sigma = 12``; ethane ``|\mathrm{Aut}| = 2 \cdot (3!)^2
+# = 72`` vs. staggered ``\sigma = 6``; neopentane ``|\mathrm{Aut}| = 4! \cdot (3!)^4 = 31{,}104``
+# vs. rigid ``\sigma = 12``).
 
 function add_hydrogens(g::ColoredGraph)
     n = num_vertices(g)
@@ -148,3 +148,20 @@ ws = CanonicalizationWorkspace()
         )
     end for (name, mol) in zip(("n-pentane", "isopentane", "neopentane"), pentane_mols)
 ]
+
+# ## 4. Substructure Screening Across Enumerated Isomers
+#
+# Exact subgraph matching (see [Subgraph matching](@ref)) screens all 35 nonane
+# (``\mathrm{C}_9\mathrm{H}_{20}``) carbon skeletons in `alkanes[9]` for branching motifs
+# such as a quaternary carbon center (star ``K_{1,4}``) or a 6-carbon backbone chain using
+# [`has_embedding`](@ref) and [`count_embeddings`](@ref) with `induced=false`:
+
+quat = ColoredGraph(5, [1 => 2, 1 => 3, 1 => 4, 1 => 5])
+chain6 = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6])
+
+(
+    nonane_isomers=length(alkanes[9]),
+    with_quaternary_carbon=count(g -> has_embedding(quat, g; induced=false), alkanes[9]),
+    total_quaternary_centers=sum(g -> count_embeddings(quat, g; induced=false), alkanes[9]),
+    with_six_carbon_chain=count(g -> has_embedding(chain6, g; induced=false), alkanes[9]),
+)

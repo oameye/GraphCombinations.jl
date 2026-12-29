@@ -37,7 +37,7 @@ Generation problem of all undirected multigraphs, loops included, in which verte
 
 A loop adds 2 to the degree of its vertex. `colors` are the vertex colors, `1:C` with every value
 used (default all 1); relabelings preserve colors, so a vertex with a color of its own is fixed.
-`allowed` is [`AllPairs`](@ref)`()` or a symmetric `C × C` matrix: an edge `u -- v` needs
+`allowed` is [`AllPairs`](@ref)`()` or a symmetric ``C \\times C`` matrix: an edge `u -- v` needs
 `allowed[colors[u], colors[v]]`. Invalid input raises `ArgumentError`.
 
 # Examples
@@ -108,7 +108,7 @@ function to_degree_sequence(p::DegreeHistogram)::DegreeSequence
 end
 
 """
-    PortMatching(source_ports, target_ports[, colors[, allowed]])
+    PortMatching(source_ports, target_ports[, colors[, allowed[, loops]]])
 
 Generation problem of all directed multigraphs that match every source port to one target port.
 
@@ -122,6 +122,18 @@ may be matched to each other: a port-color matrix `loops[s, t]` or an array
 generated graph the edge of port colors `(s, t)` has edge color
 `LinearIndices((size(source_ports, 2), size(target_ports, 2)))[s, t]`. Invalid input raises
 `ArgumentError`.
+
+# Examples
+
+```jldoctest
+julia> p = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1));
+
+julia> length(generate_graphs(p)), length(generate_graphs(p; connectivity=AnyConnectivity))
+(1, 2)
+```
+
+See also [`generate_graphs`](@ref), [`foreach_graph`](@ref), [`source_ports`](@ref),
+[`target_ports`](@ref), [`allowed_pairs`](@ref), [`allowed_loops`](@ref).
 """
 struct PortMatching
     problem::PortMatchingProblem
@@ -251,7 +263,7 @@ total_degree(p::DegreeHistogram)::Int = total_degree(to_degree_sequence(p))
 
 Return the admissibility of the generation problem `p`, indexed by colors.
 
-It is a `C × C` matrix for an undirected problem and an array
+It is a ``C \\times C`` matrix for an undirected problem and an array
 `[source_vertex_color, source_port_color, target_vertex_color, target_port_color]` for a
 [`PortMatching`](@ref), where it holds for two different vertices; [`allowed_loops`](@ref) gives
 the ports of one vertex.
@@ -288,14 +300,22 @@ target_ports(p::PortMatching)::Matrix{Int} = copy(p.problem.target_ports)
 Return the combinatoric prefactor of the generation problem `p`, as a `BigInt`.
 
 For an undirected problem ([`DegreeSequence`](@ref) or [`DegreeHistogram`](@ref)), this is
-`|G| ∏ᵥ dᵥ!`, where `G` is the group of relabelings preserving colors and degrees, and `dᵥ` is the
-degree of vertex `v`.
+``|G| \\prod_v d_v!``, where ``G`` is the group of relabelings preserving colors and degrees,
+and ``d_v`` is the degree of vertex ``v``.
 
-For a [`PortMatching`](@ref), this is `|G| (∏_{v,a} s_{v,a}!) (∏_{v,b} t_{v,b}!)`, where `G`
+For a [`PortMatching`](@ref), this is
+``|G| \\left(\\prod_{v,a} s_{v,a}!\\right) \\left(\\prod_{v,b} t_{v,b}!\\right)``, where ``G``
 permutes vertices sharing the same `(color, source_ports[v, :], target_ports[v, :])`.
 
-In both cases, a generated graph of symmetry factor `S` has multiplicity weight
+In both cases, a generated graph of symmetry factor ``S`` has multiplicity weight
 `combinatoric_factor(p) / S`.
+
+# Examples
+
+```jldoctest
+julia> combinatoric_factor(DegreeHistogram([2, 0, 0, 2]))
+1152
+```
 
 See also [`symmetry_factor`](@ref).
 """
@@ -462,21 +482,24 @@ end
 
 Return the exact multigraph symmetry factor as a `BigInt`.
 
-For an undirected [`ColoredGraph`](@ref) `g`, this is
-`|Aut(g)| ∏_e (m_e! * (u == v ? 2^m_e : 1))` over distinct edge entries. For a directed
-[`ColoredDiGraph`](@ref) `g`, this is `|Aut(g)| ∏_e m_e!` (no `2^m_e` factor on directed
-self-loops).
+For an undirected [`ColoredGraph`](@ref) `g`, this is ``|\\operatorname{Aut}(g)| \\prod_e m_e!``
+times ``2^{m_e}`` for each self-loop edge entry ``e`` of multiplicity ``m_e``. For a directed
+[`ColoredDiGraph`](@ref) `g`, this is ``|\\operatorname{Aut}(g)| \\prod_e m_e!`` (no ``2^{m_e}``
+factor on directed self-loops).
 
 For a generated result `r` of problem `p`, `symmetry_factor(p, r) * r.weight == combinatoric_factor(p)`
 under the default [`Multiplicities`](@ref) transport.
 
 # Examples
+
 ```jldoctest
 julia> p = DegreeHistogram([2, 0, 0, 1]);
 
 julia> symmetry_factor(p, only(generate_graphs(p)))
 2
 ```
+
+See also [`combinatoric_factor`](@ref), [`symmetry_factor_ratio`](@ref).
 """
 function symmetry_factor(g::ColoredMultigraph{D})::BigInt where {D}
     return symmetry_factor_from_canonicalization(g, canonicalize(g))

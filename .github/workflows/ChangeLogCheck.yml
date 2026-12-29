@@ -1,0 +1,59 @@
+# Enforces the update of Changelog.md on pull requests that change user-facing
+# code. PRs that only touch CI, docs, tests, or benchmarks do not need a
+# changelog entry. Can also be skipped explicitly with the `Skip ChangeLog` label.
+name: ChangeLog Update Check
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: changes
+        with:
+          filters: |
+            user_facing:
+              - 'src/**'
+              - 'ext/**'
+              - 'Project.toml'
+            changelog:
+              - 'Changelog.md'
+
+      - uses: dangoslen/changelog-enforcer@v3
+        if: ${{ steps.changes.outputs.user_facing == 'true' }}
+        with:
+          changeLogPath: 'Changelog.md'
+          skipLabels: 'Skip ChangeLog'
+
+      - uses: actions/checkout@v7
+        if: ${{ steps.changes.outputs.changelog == 'true' }}
+      - uses: julia-actions/setup-julia@v3
+        if: ${{ steps.changes.outputs.changelog == 'true' }}
+        with:
+          version: '1'
+      - name: Install and Run Changelog
+        if: ${{ steps.changes.outputs.changelog == 'true' }}
+        run: |
+          julia -e 'import Pkg; Pkg.add("Changelog")'
+          julia -e 'using Changelog; Changelog.generate(Changelog.CommonMark(), "Changelog.md"; repo = "oameye/GraphCombinations.jl")'
+
+      - name: Changelog Format Check
+        if: ${{ steps.changes.outputs.changelog == 'true' }}
+        run: |
+          julia -e '
+            output = Cmd(`git diff --name-only`) |> read |> String
+            if output == ""
+                exit(0)
+            else
+                @error "The format of Changelog.md is not correct!"
+                write(stdout, "Please format it by running:\n")
+                write(stdout, "make changelog\n")
+                exit(1)
+            end'

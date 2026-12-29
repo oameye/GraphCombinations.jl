@@ -1,15 +1,15 @@
-# # $\phi^4$ Feynman Diagram Topologies
+# # ``\phi^4`` Feynman Diagram Topologies
 #
 # In perturbative quantum field theory, the two-point correlation function of real scalar
-# $\phi^4$ theory at order $k$ in $\mathcal{L}_{\mathrm{int}} = \frac{\lambda}{4!}\phi^4$
+# ``\phi^4`` theory at order ``k`` in ``\mathcal{L}_{\mathrm{int}} = \frac{\lambda}{4!}\phi^4``
 # is the free-theory expectation value
-# $\langle \phi(1)\,\phi(2)\,\mathcal{L}_{\mathrm{int}}^k \rangle_0$. Wick's theorem
-# expands this correlator as multigraphs with $2$ fixed external legs (degree $1$) and $k$
-# interchangeable quartic interaction vertices (degree $4$).
+# ``\langle \phi(1)\,\phi(2)\,\mathcal{L}_{\mathrm{int}}^k \rangle_0``. Wick's theorem
+# expands this correlator as multigraphs with ``2`` fixed external legs (degree ``1``) and ``k``
+# interchangeable quartic interaction vertices (degree ``4``).
 #
 # [`DegreeHistogram`](@ref) encodes this degree profile (`counts[d]` vertices of degree `d`,
 # with degree-1 vertices assigned distinct fixed colors), and [`generate_graphs`](@ref)
-# enumerates every non-isomorphic connected topology with its exact Wick weight $w_r$.
+# enumerates every non-isomorphic connected topology with its exact Wick weight ``w_r``.
 
 using GraphCombinations, CairoMakie
 
@@ -26,17 +26,17 @@ cf2 = combinatoric_factor(p2)
     ) for r in topos2
 ]
 
-# At second order ($k = 2$), three connected topologies appear: the double tadpole, cactus,
+# At second order (``k = 2``), three connected topologies appear: the double tadpole, cactus,
 # and sunset diagrams. Each multigraph's [`symmetry_factor`](@ref) computed directly from
-# `r.graph` matches the Wick-weight ratio $\mathrm{combinatoric\_factor}(p) / w_r$ from
+# `r.graph` matches the Wick-weight ratio ``\mathrm{combinatoric\_factor}(p) / w_r`` from
 # [`combinatoric_factor`](@ref).
 #
-# ## Wick-Theorem Verification Through Fourth Order ($k = 1 \dots 4$)
+# ## Wick-Theorem Verification Through Fourth Order (``k = 1 \dots 4``)
 #
-# Summing `r.weight` over all (`AnyConnectivity`) diagrams of order $k$ must equal the total
-# number of pairings of $4k + 2$ half-edges, $(4k + 1)!!$. On the connected subset, we also
+# Summing `r.weight` over all (`AnyConnectivity`) diagrams of order ``k`` must equal the total
+# number of pairings of ``4k + 2`` half-edges, ``(4k + 1)!!``. On the connected subset, we also
 # verify `symmetry_factor(r.graph) == div(combinatoric_factor(p), r.weight)` on every
-# topology and exact rational conservation $\sum_r 1 / S_r = (\sum_r w_r) / \mathrm{combinatoric\_factor}(p)$.
+# topology and exact rational conservation ``\sum_r 1 / S_r = (\sum_r w_r) / \mathrm{combinatoric\_factor}(p)``.
 
 double_factorial(n::Int) = prod(big(1):2:big(n))
 

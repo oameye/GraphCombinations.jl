@@ -1,52 +1,85 @@
 ```@meta
 CurrentModule = GraphCombinations
+CollapsedDocStrings = true
 ```
 
 # Generating graphs
 
-A generation problem fixes the vertices and how many edge ends each one carries. Its graphs are all ways of joining those ends, taken up to relabelings that preserve colors. The package never builds all pairings and sorts them afterwards; it grows graphs edge by edge and merges partial graphs that are already equivalent, so the work follows the number of classes rather than the number of pairings.
+`GraphCombinations.jl` enumerates non-isomorphic graphs directly without generating all
+labeled graphs and deduplicating afterward. Two families of problem descriptions cover
+global structural bounds (vertex-augmentation canonical construction paths
+[McKay1998](@cite) via [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and
+[`Multigraphs`](@ref)) and prescribed vertex degrees or typed ports (edge-by-edge canonical
+generation via [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), and
+[`PortMatching`](@ref)).
+
+```@contents
+Pages = ["generation.md"]
+Depth = 2:3
+```
+
+## Simple, bipartite, and multigraph generation
+
+When only vertex counts, degree or edge bounds, girth, or color admissibility are prescribed,
+[`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref) stream
+isomorphism classes in ``O(\text{depth})`` memory via [`foreach_graph`](@ref) or collect
+them with [`generate_graphs`](@ref), with optional multithreading and sharding:
+
+```@example gen
+using GraphCombinations
+
+length(generate_graphs(SimpleGraphs(5; min_girth=4))),
+length(generate_graphs(BipartiteGraphs(3, 3; edges=5:7)))
+```
 
 ```@docs
 generate_graphs
 foreach_graph
 GeneratedGraph
 Connectivity
-```
-
-## Simple, bipartite, and multigraph generation
-
-When only vertex counts, degree or edge bounds, girth, or color admissibility are prescribed, [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref) enumerate isomorphism classes by vertex-augmentation canonical construction paths in `O(depth)` memory via [`foreach_graph`](@ref), with optional sharding and multithreading.
-
-```@docs
 SimpleGraphs
 BipartiteGraphs
 Multigraphs
 ```
 
-```@example gen
-using GraphCombinations
-
-length(generate_graphs(SimpleGraphs(5; min_girth=4)))
-```
-
 ## Degree histograms
 
-A degree histogram prescribes only the count of vertices of each degree, keeping every degree-1 boundary vertex distinguishable by assigning it a unique vertex color.
-
-```@docs
-DegreeHistogram
-```
-
-With two degree-1 vertices and two degree-4 vertices, there are three connected multigraph topologies. Dropping the connectivity requirement adds the disconnected ones:
+A [`DegreeHistogram`](@ref) prescribes the count of vertices of each degree, keeping every
+degree-1 boundary vertex distinguishable by assigning it a unique vertex color. With two
+degree-1 vertices and two degree-4 vertices, there are three connected multigraph
+topologies; dropping connectivity adds the disconnected ones:
 
 ```@example gen
 p = DegreeHistogram([2, 0, 0, 2])
 length(generate_graphs(p)), length(generate_graphs(p; connectivity=AnyConnectivity))
 ```
 
+```@docs
+DegreeHistogram
+```
+
 ## Degree sequences
 
-When vertices of the same degree must stay apart, we give every vertex its degree and a color. Colors decide which vertices may be exchanged, and an admissibility matrix decides which colors may be joined.
+When vertices of the same degree must remain distinguishable, [`DegreeSequence`](@ref) pairs
+each vertex's degree with an explicit color and an optional admissibility matrix governing
+which colors may connect. A histogram is a degree sequence with a fixed coloring, so the
+two yield identical classes, while forbidding edges between colors `1` and `2` removes the
+disconnected topologies where those boundary vertices join directly:
+
+```@example gen
+q = DegreeSequence(vertex_degrees(p), vertex_colors(p))
+same_as_hist = [r.graph for r in generate_graphs(q)] == [r.graph for r in generate_graphs(p)]
+
+allowed = trues(3, 3)
+allowed[1, 2] = allowed[2, 1] = false
+filtered = length(
+    generate_graphs(
+        DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed);
+        connectivity=AnyConnectivity,
+    ),
+)
+same_as_hist, filtered
+```
 
 ```@docs
 AbstractDegreeProblem
@@ -59,24 +92,19 @@ allowed_pairs
 allowed_loops
 ```
 
-A histogram is a degree sequence with a fixed coloring, so the two give the same graphs:
-
-```@example gen
-q = DegreeSequence(vertex_degrees(p), vertex_colors(p))
-[r.graph for r in generate_graphs(q)] == [r.graph for r in generate_graphs(p)]
-```
-
-Forbidding an edge between the two degree-1 vertices, colors 1 and 2, removes the multigraphs in which they join directly. All of them are disconnected:
-
-```@example gen
-allowed = trues(3, 3)
-allowed[1, 2] = allowed[2, 1] = false
-length(generate_graphs(DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed); connectivity=AnyConnectivity))
-```
-
 ## Port matchings
 
-A [`PortMatching`](@ref) describes each vertex by its typed source and target ports and generates the directed multigraphs that match every source port to one target port.
+A [`PortMatching`](@ref) describes each vertex by its typed source and target ports and
+generates the directed multigraphs matching every source port to one target port. Three
+vertices with one source and one target port each yield three classes (a 3-cycle, a 2-cycle
+plus a loop, and three loops) whose weights sum to ``3! = 6``:
+
+```@example gen
+m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+[r.weight for r in generate_graphs(m; connectivity=AnyConnectivity)]
+```
+
+[Weights and transports](@ref) explains what these weights count and how to customize them.
 
 ```@docs
 PortMatching
@@ -84,18 +112,17 @@ source_ports
 target_ports
 ```
 
-Three vertices, each with one source and one target port, give the directed graphs in which every vertex has one edge out and one edge in: a 3-cycle, a 2-cycle beside a loop, or three loops.
-
-```@example gen
-m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-[r.weight for r in generate_graphs(m; connectivity=AnyConnectivity)]
-```
-
-The weights add up to ``3! = 6``, the number of labeled matchings. [Weights and transports](@ref) explains what the weights count and how to replace them.
-
 ## Structural constraints and edge connectivity
 
-Generated multigraphs can be constrained in-flight or checked in linear time by edge connectivity (1-, 2-, or 3-edge-connected interior subgraphs), bridge absence, girth, multiplicity, and degree bounds using a reusable [`PruningScratch`](@ref).
+Generation problems accept structural constraints either as keyword arguments or bundled
+into a reusable [`GraphConstraints`](@ref) value (with [`AutoBoundary`](@ref) inferring
+degree-1 boundary vertices automatically). The same predicates can test existing graphs in
+linear time, reusing a [`PruningScratch`](@ref) buffer across repeated calls:
+
+```@example gen
+vac4 = DegreeHistogram([0, 0, 0, 4])
+length(generate_graphs(vac4)), length(generate_graphs(vac4; min_edge_connectivity=3))
+```
 
 ```@docs
 GraphConstraints
@@ -105,9 +132,4 @@ is_bridge_free
 is_2edge_connected
 is_3edge_connected
 satisfies_constraints
-```
-
-```@example gen
-vac4 = DegreeHistogram([0, 0, 0, 4])
-length(generate_graphs(vac4)), length(generate_graphs(vac4; min_edge_connectivity=3))
 ```

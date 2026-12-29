@@ -44,13 +44,14 @@ function transport_weight end
 """
     keep(t, state, added_edge)
 
-Return whether the transport `t` keeps the raw child `state`, reached by adding `added_edge`;
-`true` by default. `t` may also be the rule of a [`PrunedMultiplicities`](@ref), which has no
-default.
+Return whether the transport or rule `t` keeps the raw child `state` reached by adding
+`added_edge`.
 
-The rule must be invariant under the problem's relabelings and monotone: a rejected state has no
-kept extension. Rejected states are not canonicalized. The traversal reuses the storage backing
-`state` across transitions; copy any data that must outlive the call.
+Defaults to `true` for subtypes of [`AbstractTransport`](@ref); for the rule of a
+[`PrunedMultiplicities`](@ref), there is no default. The rule must be invariant under the
+problem's relabelings and monotone: a rejected state has no kept extension. Rejected states are
+not canonicalized. The traversal reuses the storage backing `state` across transitions; copy any
+data that must outlive the call.
 """
 keep(::AbstractTransport, state, added_edge) = true
 

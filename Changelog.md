@@ -1,24 +1,42 @@
-# Release notes
+# Changelog
 
-## v0.8.0
+All notable changes to `GraphCombinations.jl` are documented in this file.
 
-`v0.8.0` turns GraphCombinations.jl into a full multi-kernel canonical labeling, exact
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
+project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- **VF2-superset subgraph matching:** exported `has_embedding`, `find_embedding`, and
+  `foreach_embedding` alongside extended `count_embeddings`, with public sentinel policies
+  `DefaultVertexRelation` and `DefaultEdgeRelation`. Supports induced (`induced=true`) and
+  edge-monomorphic (`induced=false`) matching, unlabeled (`labeled=false`) vs. labeled
+  (`labeled=true`) enumeration, custom `vertex_relation` and `edge_relation` predicates,
+  `mandatory` and `forbidden` vertex pins, `max_matches`, and `timeout`, across colored
+  multigraphs, digraphs, and `Graphs.AbstractGraph` inputs.
+
+## [v0.8.0]
+
+`v0.8.0` turns `GraphCombinations.jl` into a full multi-kernel canonical labeling, exact
 permutation-group, subgraph-embedding, and isomorphism-free generation engine that outperforms
 native `nauty`, `Traces`, `bliss`, and `dejavu` across core and frontier benchmarks with `0 B`
 warmed allocations.
 
-### Breaking and API changes
+### Changed
 
-- **`isomorphism` and `isomorphism!`:** `isomorphism(g, h)` now returns `(true, perm)` on
-  match (including `(true, Int[])` on 0-vertex graphs) and `(false, Int[])` on mismatch.
-  `isomorphism!(out, ws, g, h)` is the single `0 B` workspace-reusing form (allocating 3- and
-  5-arg overloads removed).
-- **Generation signatures:** `generate_graphs` and `foreach_graph` use disjoint keyword-only
-  and positional `GraphConstraints` forms (`constraints=` keyword removed; `connectivity` and
-  `transport` are keywords; `min_edge_connectivity >= 1` with `AnyConnectivity` is rejected).
-  `DegreeSequence` and `DegreeHistogram` share `AbstractDegreeProblem`, `GeneratedGraph.port_edges`
-  is always concrete `Vector{ColoredPortEdge}`, and `shard` defaults to `(0, 1)`.
-- **Concrete return and policy types:** `PairSymmetry` takes the `PairFlip` enum
+- **`isomorphism` and `isomorphism!` (breaking):** `isomorphism(g, h)` now returns
+  `(true, perm)` on match (including `(true, Int[])` on 0-vertex graphs) and `(false, Int[])`
+  on mismatch. `isomorphism!(out, ws, g, h)` is the single `0 B` workspace-reusing form
+  (allocating 3- and 5-arg overloads removed).
+- **Generation signatures (breaking):** `generate_graphs` and `foreach_graph` use disjoint
+  keyword-only and positional `GraphConstraints` forms (`constraints=` keyword removed;
+  `connectivity` and `transport` are keywords; `min_edge_connectivity >= 1` with
+  `AnyConnectivity` is rejected). `DegreeSequence` and `DegreeHistogram` share
+  `AbstractDegreeProblem`, `GeneratedGraph.port_edges` is always concrete
+  `Vector{ColoredPortEdge}`, and `shard` defaults to `(0, 1)`.
+- **Concrete return and policy types (breaking):** `PairSymmetry` takes the `PairFlip` enum
   (`SymmetricPair`, `AntisymmetricPair`, `OrientedPair`); `cache_stats` returns a concrete
   `CacheStats` struct; `DynamicCanonicalState` exposes symmetric mutating (`!`) and detached
   non-`!` verbs; `group_degree` works on both `AutomorphismGroup` and `PermutationBSGS`, and
@@ -30,33 +48,33 @@ warmed allocations.
 
 ### Added
 
-- **Canonical hashing and direct `Graphs.jl` fast paths:** `0 B` `canonical_hash128` /
-  `canonical_hash128!`, 5-stage `is_isomorphic!` / `isomorphism!`, native multi-edge-color
+- **Canonical hashing and direct `Graphs.jl` fast paths:** `0 B` `canonical_hash128!` (and
+  `canonical_hash128`), 5-stage `is_isomorphic!` / `isomorphism!`, native multi-edge-color
   canonicalization without subdivision, and `0 B` `GraphBuilder` and `GraphsExt` paths.
 - **Sparse automorphism groups, BSGS, and tensor canonicalization:** sparse-support
   `AutomorphismGroup`, `0 B` `automorphism_group!` and `canonicalize_with_group!`,
   `vertex_orbits`, `edge_orbits`, `restrict_to`, certified `PermutationBSGS` (`bsgs`, `orbit`,
   `stabilizer`, `setwise_pair_stabilizer`, `project_invariant`), `PairSymmetry`, and signed
-  Butler-Portugal `double_coset_canonicalize` with exact zero-tensor certificates.
+  Butler–Portugal `double_coset_canonicalize` with exact zero-tensor certificates.
 - **Isomorphism-free generation and constraints:** McKay vertex- and edge-augmentation
   generators for `SimpleGraphs`, `BipartiteGraphs`, `Multigraphs`, and degree problems;
   streaming `foreach_graph`, multithreading (`threads=true`), and sharding (`shard=(r, m)`);
   `GraphConstraints` with in-flight connectivity, bridge, girth, loop, and multiplicity pruning.
 - **Exact subgraph embeddings:** `count_embeddings` for induced and non-induced unlabeled
-  embeddings on colored multigraphs and digraphs using Grochow-Kellis BSGS symmetry-breaking.
+  embeddings on colored multigraphs and digraphs using Grochow–Kellis BSGS symmetry breaking.
 - **Dynamic canonical states and caching:** `DynamicCanonicalState` (`checkpoint!`, `rollback!`,
   `insert_edge!`, `remove_edge!`, `surviving_automorphisms`, `edge_stabilizer`,
   `symmetry_factor_ratio`, `equivalent_edge_orbit`) and 1-WL-indexed `CanonicalCache`.
 - **Extensions, C-ABI, formal proofs, and examples:** `PermutationGroupsExt`, `RandomExt`, and
   `ChainRulesCoreExt`; standalone `--trim=safe` C-ABI library in `cabi/` (`make cabi`); Lean 4
   proof suite in `verification/lean/` (`make lean`); reproducible 8-solver benchmark suite in
-  `benchmarks/solver_suite/`; and nine streamlined domain examples in `examples/`.
+  `benchmarks/solver_suite/`; and nine domain examples in `examples/`.
 
 ### Performance
 
 - **Multi-kernel canonicalization:** `O(n)` tree/cycle kernels, `O(n + m)` twin-module
   quotienting, 2-core leaf peeling, `Packed64`/`128`/`256`/`512` bitset kernels, 2-queue sparse
-  refinement, Traces-style early trace aborts, and incremental Schreier-Sims reach `0.60x`
+  refinement, Traces-style early trace aborts, and incremental Schreier–Sims reach `0.60x`
   geomean on the 195-run core suite and `0.48x` on the 44-graph extreme frontier vs. the fastest
   native C/C++ canonicalizer (`0 B` warmed allocations).
 - **Automorphism groups and BSGS:** automorphism-only search (`automorphism_group`) reaches
@@ -65,28 +83,25 @@ warmed allocations.
 - **Memory and startup latency:** dynamic `O(n + m)` workspaces cut cold memory by `> 100x` at
   `n = 2000`, with `~32 ms` package load and `< 50 ms` first `canonicalize!`.
 
-## v0.7.1
+## [v0.7.1]
 
 - Added a two-word `UInt128` bitset refinement kernel (`65 <= n <= 128`) and faster sparse
   splitter-queue refinement, bringing canonicalization above 64 vertices to parity with or
   faster than native `nauty` and `Traces`.
 - Made sub-workspaces lazy and removed allocations from warmed `canonicalize!` calls above 64
   vertices.
-- Replaced the 50,000-element test closure cap with exact Schreier-Sims verification.
+- Replaced the 50,000-element test closure cap with exact Schreier–Sims verification.
 
-## v0.7.0
-
-### Breaking
-
-- Replaced `AbstractMultiplicities` with `PrunedMultiplicities(rule)` so pruning rules define
-  `keep(rule, state, added_edge)` without subtyping a fixed-weight transport.
+## [v0.7.0]
 
 ### Changed
 
-- `generate_graphs` and `generation_statistics` reuse a single canonicalization workspace across
-  results (~80% fewer allocations on fourth-order Wick contractions).
+- Replaced `AbstractMultiplicities` with `PrunedMultiplicities(rule)` (breaking) so pruning
+  rules define `keep(rule, state, added_edge)` without subtyping a fixed-weight transport.
+- `generate_graphs` and `generation_statistics` reuse a single canonicalization workspace
+  across results (~80% fewer allocations on fourth-order Wick contractions).
 
-## v0.6.1
+## [v0.6.1]
 
 - Added `MatchingSigns` for signed anticommuting `PortMatching` Wick contractions (canceling
   zero-weight classes).
@@ -94,53 +109,70 @@ warmed allocations.
 - Added `AbstractMultiplicities` for fast multiplicity-weighted pruning rules (superseded by
   `PrunedMultiplicities` in `v0.7.0`).
 
-## v0.6.0
+## [v0.6.0]
 
 `v0.6.0` replaced the public API and raised the minimum Julia version to 1.12. Canonical forms
 stored with `v0.5.0` must be recomputed.
 
-### Breaking
+### Changed
 
 - Replaced the legacy graph types, generators, and canonicalization entry points (`allgraphs`,
   `GCGraph`, `DirectedGCGraph`, `canonicalize_directed!`, `generate_weighted`, etc.) with
   unified `ColoredGraph`, `ColoredDiGraph`, `GraphBuilder`, `CanonicalizationWorkspace`,
   `canonicalize`/`canonicalize!`, `canonical_form`, `is_isomorphic`, `isomorphism`,
   `automorphism_group`, and `generate_graphs` over `DegreeHistogram`, `DegreeSequence`, and
-  `PortMatching`.
+  `PortMatching` (breaking).
 - Dropped the `DispatchDoctor` dependency in favor of `StrictModeTest` in `test/Project.toml`.
 
-### Added and Changed
+### Added
 
 - Exact arbitrary-precision `group_order`, weak-component canonicalization for disconnected
   graphs, `automorphism_group` orbits and generators, and custom `AbstractTransport{W}` weights.
 - Major simple-graph, sparse-input, and general-route search speedups with automorphism pruning,
   node invariants, and a full Documenter manual and benchmark comparison.
-- Fixed colored-port relabelings so they preserve every vertex's source and target port counts
-  ([#242](https://github.com/oameye/GraphCombinations.jl/issues/242)).
 
-## v0.5.0
+### Fixed
+
+- Fixed colored-port relabelings so they preserve every vertex's source and target port counts
+  ([#242]).
+
+## [v0.5.0]
 
 - Added reusable capacity-sized workspaces (`DirectedGCGraphBuffer`,
-  `DirectedCanonicalizationWorkspace`, `DirectedCanonicalizationBuffer`) and `materialize_canonical=false`
-  witness-only mode.
+  `DirectedCanonicalizationWorkspace`, `DirectedCanonicalizationBuffer`) and
+  `materialize_canonical=false` witness-only mode.
 - Added fast `UInt64` simple-graph kernels (`<= 64` vertices), weak-component canonicalization,
   native multi-relation directed graphs (`DirectedRelationGraph`), and a 3x-5x faster default
   weighted colored-port traversal.
 
-## v0.4.0
+## [v0.4.0]
 
 - Added exact colored directed multigraph canonical labeling (`DirectedGCGraph`,
   `canonicalize_directed`, and zero-allocation warmed `canonicalize_directed!`) with loops,
   parallel edges, and bidirectional relabeling witnesses.
 
-## v0.3.0
+## [v0.3.0]
 
 - Added the weighted colored-port matching backend (`ColoredPortProblem`, `generate_weighted`,
   `PortRelabeling`, monotone pruning policies, and custom weight transports).
 
-## v0.2.0
+## [v0.2.0]
 
 - Rewrote degree-constrained multigraph generation to enumerate residual degrees directly rather
   than materializing all Wick pairings first.
-- Switched symmetry denominators from `Float64` to exact `BigInt`, made `allgraphs` non-mutating,
-  and preserved sparse labels, loops, and parallel multiplicities in `build_graph`.
+- Switched symmetry denominators from `Float64` to exact `BigInt`, made `allgraphs`
+  non-mutating, and preserved sparse labels, loops, and parallel multiplicities in `build_graph`.
+
+
+<!-- Links generated by Changelog.jl -->
+
+[v0.2.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.2.0
+[v0.3.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.3.0
+[v0.4.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.4.0
+[v0.5.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.5.0
+[v0.6.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.6.0
+[v0.6.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.6.1
+[v0.7.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.7.0
+[v0.7.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.7.1
+[v0.8.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.0
+[#242]: https://github.com/oameye/GraphCombinations.jl/issues/242

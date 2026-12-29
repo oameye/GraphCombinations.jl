@@ -29,12 +29,16 @@ converts an undirected `Graphs.AbstractGraph` (a directed one raises `ArgumentEr
 edges all have color 1.
 
 # Examples
+
 ```jldoctest
 julia> g = ColoredGraph([1, 1, 2], [1 => 3, 2 => 3, (3, 3, 2)]);
 
 julia> num_edges(g), multiplicity(g, 3, 3)
 (3, 1)
 ```
+
+See also [`ColoredGraph`](@ref), [`ColoredDiGraph`](@ref), [`GraphBuilder`](@ref),
+[`relabel`](@ref).
 """
 struct ColoredMultigraph{Directed}
     colors::Vector{Int}
@@ -174,32 +178,38 @@ end
 """
     num_vertices(g)
 
-Return the number of vertices of the graph `g`.
+Return the number of vertices of `g`, a [`ColoredMultigraph`](@ref), [`GraphBuilder`](@ref),
+or [`DynamicCanonicalState`](@ref).
 """
 num_vertices(g::ColoredMultigraph)::Int = length(g.colors)
 
 """
     num_edges(g)
 
-Return the number of edges of the graph `g`, counted with multiplicity.
+Return the number of edges of `g`, counted with multiplicity.
 
-A loop counts once.
+Accepts a [`ColoredMultigraph`](@ref), [`GraphBuilder`](@ref), or
+[`DynamicCanonicalState`](@ref). A loop counts once.
 """
 num_edges(g::ColoredMultigraph)::Int = g.num_edges
 
 """
     vertex_colors(g)
 
-Return the vertex colors of the graph `g`.
+Return the vertex colors of `g`, a [`ColoredMultigraph`](@ref), [`GraphBuilder`](@ref), or
+[`DynamicCanonicalState`](@ref).
 
-The vector aliases the graph's storage and must not be mutated.
+For a [`ColoredMultigraph`](@ref) or [`GraphBuilder`](@ref), the returned vector aliases
+internal storage and must not be mutated. For a [`DynamicCanonicalState`](@ref), it returns a
+detached copy.
 """
 vertex_colors(g::ColoredMultigraph)::Vector{Int} = g.colors
 
 """
     vertex_color(g, v)
 
-Return the color of vertex `v` of the graph `g`.
+Return the color of vertex `v` of `g`, a [`ColoredMultigraph`](@ref), [`GraphBuilder`](@ref),
+or [`DynamicCanonicalState`](@ref).
 """
 vertex_color(g::ColoredMultigraph, v::Integer)::Int = g.colors[v]
 
@@ -344,6 +354,7 @@ This is `g[p]` in Graphs.jl: colors and edges move with their vertices. `p` is a
 vertices; a wrong length raises `ArgumentError`.
 
 # Examples
+
 ```jldoctest
 julia> g = ColoredGraph([1, 2], [1 => 2]);
 
@@ -352,6 +363,8 @@ julia> vertex_colors(relabel(g, [2, 1]))
  2
  1
 ```
+
+See also [`ColoredMultigraph`](@ref), [`canonical_form`](@ref), [`isomorphism`](@ref).
 """
 function relabel(g::ColoredMultigraph{D}, p::AbstractVector{<:Integer}) where {D}
     n = num_vertices(g)
@@ -592,9 +605,15 @@ function push_vertex!(b::GraphBuilder, color::Integer=1)::Int
 end
 
 """
-    set_vertex_color!(b, v, color)
+    set_vertex_color!(b::GraphBuilder, v, color)
+    set_vertex_color!(st::DynamicCanonicalState, v, color)
 
-Set the color of vertex `v` in the builder `b`.
+Set the color of vertex `v` in a [`GraphBuilder`](@ref) or [`DynamicCanonicalState`](@ref).
+
+On a [`DynamicCanonicalState`](@ref), changing a color records an edit and invalidates cached
+canonicalization and automorphism data.
+
+See also [`vertex_color`](@ref), [`vertex_colors`](@ref).
 """
 function set_vertex_color!(b::GraphBuilder, v::Integer, color::Integer)
     b.colors[v] = color

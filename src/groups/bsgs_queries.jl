@@ -121,6 +121,17 @@ end
     orbit(G::PermutationBSGS, v::Integer) -> Vector{Int}
 
 Return the sorted orbit of point `v` under the permutation group `G`.
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(4, [[2, 3, 1, 4]]);
+
+julia> orbit(G, 1), orbit(G, 4)
+([1, 2, 3], [4])
+```
+
+See also [`orbits`](@ref), [`vertex_orbits`](@ref), [`stabilizer`](@ref).
 """
 function orbit(G::PermutationBSGS, v::Integer)::Vector{Int}
     n = G.n
@@ -194,6 +205,17 @@ end
 
 Return the pointwise stabilizer of `v` (or of every point in `pts`) in `G` as a certified
 [`PermutationBSGS`](@ref).
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]);
+
+julia> group_order(stabilizer(G, 1)), group_order(stabilizer(G, [1, 2]))
+(6, 2)
+```
+
+See also [`setwise_pair_stabilizer`](@ref), [`edge_stabilizer`](@ref), [`orbit`](@ref).
 """
 function stabilizer(G::PermutationBSGS, v::Integer)::PermutationBSGS
     n = G.n
@@ -345,8 +367,21 @@ end
 """
     setwise_pair_stabilizer(G::PermutationBSGS, u::Integer, v::Integer) -> PermutationBSGS
 
-Return the setwise stabilizer `G_{\\{u, v\\}} = {g in G : {g(u), g(v)} = {u, v}}` as a
+Return the setwise stabilizer ``G_{\\{u, v\\}} = \\{g \\in G : \\{g(u), g(v)\\} = \\{u, v\\}\\}`` as a
 certified [`PermutationBSGS`](@ref).
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]);
+
+julia> H = setwise_pair_stabilizer(G, 1, 2);
+
+julia> group_order(H), [2, 1, 3, 4] in H
+(4, true)
+```
+
+See also [`stabilizer`](@ref), [`edge_stabilizer`](@ref), [`bsgs`](@ref).
 """
 function setwise_pair_stabilizer(
     G::PermutationBSGS, u::Integer, v::Integer
@@ -409,10 +444,23 @@ end
 
 Return the exact stabilizer of edge `(u, v)` in `G` as a certified [`PermutationBSGS`](@ref).
 
-For `directed=true`, returns the pointwise stabilizer `stabilizer(G, [u, v])`. For
-`directed=false`, returns the setwise pair stabilizer `setwise_pair_stabilizer(G, u, v)`.
-By the Single-Edge Stabilizer Invariance Theorem, when `G' = G +/- e` differs from `G` by a single
-edge `e = (u, v)`, `Aut(G) intersect Aut(G') == edge_stabilizer(Aut(G), u, v; directed)`.
+For `directed=true`, returns the pointwise stabilizer [`stabilizer`](@ref)`(G, [u, v])`. For
+`directed=false`, returns [`setwise_pair_stabilizer`](@ref)`(G, u, v)`. By the Single-Edge
+Stabilizer Invariance Theorem, when a graph ``g' = g \\pm e`` differs from ``g`` by a single
+edge ``e = (u, v)``, ``\\operatorname{Aut}(g) \\cap \\operatorname{Aut}(g')`` equals
+`edge_stabilizer(bsgs(automorphism_group(g)), u, v; directed)`.
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(automorphism_group(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])));
+
+julia> group_order(edge_stabilizer(G, 1, 2)), group_order(edge_stabilizer(G, 1, 2; directed=true))
+(2, 1)
+```
+
+See also [`setwise_pair_stabilizer`](@ref), [`stabilizer`](@ref),
+[`symmetry_factor_ratio`](@ref).
 """
 function edge_stabilizer(
     G::PermutationBSGS, u::Integer, v::Integer; directed::Bool=false
