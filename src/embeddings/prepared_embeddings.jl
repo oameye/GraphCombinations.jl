@@ -34,8 +34,6 @@ struct EmbeddingPattern{D}
     labeled::Bool
     pat_csr::EmbeddingGraphCSR
     uniform_colors::Bool
-    has_edges::Bool
-    single_edge_color::Int
     unit_multiplicities::Bool
     out_col_tbl::Vector{Dict{Int,Int}}
     in_col_tbl::Vector{Dict{Int,Int}}
@@ -45,16 +43,7 @@ struct EmbeddingPattern{D}
     step_out_deg::Vector{Int}
     step_in_deg::Vector{Int}
     step_has_loop::BitVector
-    back_out_off::Vector{Int}
-    back_out_step::Vector{Int}
-    back_out_pidx::Vector{Int}
-    back_in_off::Vector{Int}
-    back_in_step::Vector{Int}
-    back_in_pidx::Vector{Int}
-    back_non_out_off::Vector{Int}
-    back_non_out_step::Vector{Int}
-    back_non_in_off::Vector{Int}
-    back_non_in_step::Vector{Int}
+    back::BackEdgeTables
 end
 
 function EmbeddingPattern(
@@ -63,73 +52,14 @@ function EmbeddingPattern(
     k = num_vertices(pattern)
     pat_csr = build_embedding_csr(pattern)
     uniform_colors = uniform_edge_colors(pattern)
-    has_edges = !isempty(pattern.edge_colors)
-    single_edge_color = has_edges ? @inbounds(pattern.edge_colors[1]) : 0
     unit_mults = all_unit_multiplicities(pattern.multiplicities)
+    has_edges = !isempty(pattern.edge_colors)
 
-    out_col_tbl = if !uniform_colors && k > 1
-        build_color_multiplicity_table(
-            k,
-            pat_csr.out_nbr_offsets,
-            pat_csr.out_edge_offsets,
-            pat_csr.out_edge_colors,
-            pat_csr.out_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
-    in_col_tbl = if !uniform_colors && D && k > 1
-        build_color_multiplicity_table(
-            k,
-            pat_csr.in_nbr_offsets,
-            pat_csr.in_edge_offsets,
-            pat_csr.in_edge_colors,
-            pat_csr.in_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
+    out_col_tbl = (k > 1 && has_edges) ? build_out_color_table(pat_csr) : Dict{Int,Int}[]
+    in_col_tbl = (k > 1 && has_edges && D) ? build_in_color_table(pat_csr) : Dict{Int,Int}[]
 
-    if k == 0
-        order = Int[]
-        sym = trivial_symmetry_constraints(0)
-        step_colors = Int[]
-        step_out_deg = Int[]
-        step_in_deg = Int[]
-        step_has_loop = BitVector()
-        empty_off = Int[1]
-        return EmbeddingPattern{D}(
-            pattern,
-            induced,
-            labeled,
-            pat_csr,
-            uniform_colors,
-            has_edges,
-            single_edge_color,
-            unit_mults,
-            out_col_tbl,
-            in_col_tbl,
-            order,
-            sym,
-            step_colors,
-            step_out_deg,
-            step_in_deg,
-            step_has_loop,
-            empty_off,
-            Int[],
-            Int[],
-            empty_off,
-            Int[],
-            Int[],
-            empty_off,
-            Int[],
-            empty_off,
-            Int[],
-        )
-    end
-
-    order, pos = if k == 1
-        (Int[1], Int[1])
+    order, pos = if k <= 1
+        (collect(1:k), collect(1:k))
     else
         ri_matching_order(pat_csr, Val(D), ones(Int, k))
     end
@@ -151,16 +81,7 @@ function EmbeddingPattern(
         step_has_loop[step] = pat_csr.loop_offsets[u] < pat_csr.loop_offsets[u + 1]
     end
 
-    back_out_off,
-    back_out_step,
-    back_out_pidx,
-    back_in_off,
-    back_in_step,
-    back_in_pidx,
-    back_non_out_off,
-    back_non_out_step,
-    back_non_in_off,
-    back_non_in_step = if induced
+    back = if induced
         build_back_edge_tables(pat_csr, order, Val(D), Val(true), Val(true))
     else
         build_back_edge_tables(pat_csr, order, Val(D), Val(false), Val(true))
@@ -172,8 +93,6 @@ function EmbeddingPattern(
         labeled,
         pat_csr,
         uniform_colors,
-        has_edges,
-        single_edge_color,
         unit_mults,
         out_col_tbl,
         in_col_tbl,
@@ -183,16 +102,7 @@ function EmbeddingPattern(
         step_out_deg,
         step_in_deg,
         step_has_loop,
-        back_out_off,
-        back_out_step,
-        back_out_pidx,
-        back_in_off,
-        back_in_step,
-        back_in_pidx,
-        back_non_out_off,
-        back_non_out_step,
-        back_non_in_off,
-        back_non_in_step,
+        back,
     )
 end
 
@@ -201,6 +111,14 @@ function Base.show(io::IO, pat::EmbeddingPattern{D}) where {D}
     mode = pat.labeled ? "labeled" : "unlabeled"
     return print(io, "EmbeddingPattern(", pat.pattern, "; ", kind, ", ", mode, ")")
 end
+
+struct BitsetScratch{U<:Unsigned}
+    out_adj::Vector{U}
+    in_adj::Vector{U}
+    domain_mask::Vector{U}
+end
+
+BitsetScratch{U}() where {U<:Unsigned} = BitsetScratch{U}(U[], U[], U[])
 
 """
     EmbeddingWorkspace()
@@ -220,14 +138,8 @@ See also [`EmbeddingPattern`](@ref), [`has_embedding!`](@ref), [`find_embedding!
 """
 mutable struct EmbeddingWorkspace
     state::EmbeddingSearchState
-    out_adj64::Vector{UInt64}
-    in_adj64::Vector{UInt64}
-    domain_mask64::Vector{UInt64}
-    out_adj128::Vector{UInt128}
-    in_adj128::Vector{UInt128}
-    domain_mask128::Vector{UInt128}
-    out_deg::Vector{Int}
-    in_deg::Vector{Int}
+    bitset64::BitsetScratch{UInt64}
+    bitset128::BitsetScratch{UInt128}
     matched_host::Vector{Int}
     callback_mapping::Vector{Int}
 end
@@ -235,14 +147,8 @@ end
 function EmbeddingWorkspace()
     return EmbeddingWorkspace(
         EmbeddingSearchState(0, typemax(UInt64)),
-        UInt64[],
-        UInt64[],
-        UInt64[],
-        UInt128[],
-        UInt128[],
-        UInt128[],
-        Int[],
-        Int[],
+        BitsetScratch{UInt64}(),
+        BitsetScratch{UInt128}(),
         Int[],
         Int[],
     )
@@ -255,35 +161,25 @@ function run_prepared_bitset!(
     ws::EmbeddingWorkspace,
     pat::EmbeddingPattern{D},
     host::ColoredMultigraph{D},
-    ::Type{U},
-    out_adj::Vector{U},
-    in_adj::Vector{U},
-    domain_mask::Vector{U},
+    buf::BitsetScratch{U},
     ::Val{Induced},
-    ::Val{Unlimited},
-    ::Val{HasTimeout},
-)::Nothing where {S,D,U<:Unsigned,Induced,Unlimited,HasTimeout}
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,D,U<:Unsigned,Induced}
     k = num_vertices(pat.pattern)
     n_host = num_vertices(host)
 
+    out_adj = buf.out_adj
+    in_adj = buf.in_adj
+    domain_mask = buf.domain_mask
     length(out_adj) < n_host && resize!(out_adj, n_host)
-    length(ws.out_deg) < n_host && resize!(ws.out_deg, n_host)
-    if D
-        length(in_adj) < n_host && resize!(in_adj, n_host)
-        length(ws.in_deg) < n_host && resize!(ws.in_deg, n_host)
-    end
+    D && length(in_adj) < n_host && resize!(in_adj, n_host)
     length(domain_mask) < k && resize!(domain_mask, k)
     length(ws.matched_host) < k && resize!(ws.matched_host, k)
 
-    out_deg = ws.out_deg
-    in_deg = ws.in_deg
     @inbounds for u in 1:n_host
         out_adj[u] = U(0)
-        out_deg[u] = 0
-        if D
-            in_adj[u] = U(0)
-            in_deg[u] = 0
-        end
+        D && (in_adj[u] = U(0))
     end
 
     loop_mask = U(0)
@@ -298,13 +194,10 @@ function run_prepared_bitset!(
             else
                 v_bit = U(1) << (v - 1)
                 out_adj[u] |= v_bit
-                out_deg[u] += 1
                 if D
                     in_adj[v] |= u_bit
-                    in_deg[v] += 1
                 else
                     out_adj[v] |= u_bit
-                    out_deg[v] += 1
                 end
             end
         end
@@ -321,22 +214,22 @@ function run_prepared_bitset!(
     @inbounds for step in 1:k
         max_h = n_host - ub_margin[step]
         max_h <= 0 && return nothing
+        ploop = step_has_loop[step]
+        ploop && iszero(loop_mask) && return nothing
         pc = step_colors[step]
         po = step_out_deg[step]
         pi = D ? step_in_deg[step] : 0
-        ploop = step_has_loop[step]
         mask = U(0)
         for h in 1:max_h
             hcolors[h] == pc || continue
-            out_deg[h] >= po || continue
-            D && in_deg[h] < pi && continue
-            hloop = !iszero(loop_mask & (U(1) << (h - 1)))
-            if Induced
-                hloop == ploop || continue
-            else
-                (ploop && !hloop) && continue
-            end
+            count_ones(out_adj[h]) >= po || continue
+            D && count_ones(in_adj[h]) < pi && continue
             mask |= U(1) << (h - 1)
+        end
+        if ploop
+            mask &= loop_mask
+        elseif Induced
+            mask &= ~loop_mask
         end
         iszero(mask) && return nothing
         domain_mask[step] = mask
@@ -353,26 +246,10 @@ function run_prepared_bitset!(
         domain_mask,
         pat.sym.lb_offsets,
         pat.sym.lb_sources,
-        pat.back_out_off,
-        pat.back_out_step,
-        pat.back_in_off,
-        pat.back_in_step,
-        pat.back_non_out_off,
-        pat.back_non_out_step,
-        pat.back_non_in_off,
-        pat.back_non_in_step,
+        pat.back,
     )
-    bitset_dfs!(
-        sink,
-        ws.state,
-        plan,
-        ws.matched_host,
-        1,
-        U(0),
-        Val(D),
-        Val(Induced),
-        Val(Unlimited),
-        Val(HasTimeout),
+    dispatch_bitset_dfs!(
+        sink, ws.state, plan, ws.matched_host, Val(D), Val(Induced), unlimited, has_timeout
     )
     return nothing
 end
@@ -386,9 +263,9 @@ function run_prepared_general!(
     host::ColoredMultigraph{D},
     host_uniform::Bool,
     ::Val{Induced},
-    ::Val{Unlimited},
-    ::Val{HasTimeout},
-)::Nothing where {S,D,Induced,Unlimited,HasTimeout}
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,D,Induced}
     pat_csr = pat.pat_csr
     k = pat_csr.n
     n_host = num_vertices(host)
@@ -399,75 +276,29 @@ function run_prepared_general!(
         length(mh1) < 1 && resize!(mh1, 1)
         @inbounds mh1[1] = 0
         for h in 1:n_host
-            check_timeout!(ws.state, Val(HasTimeout)) && break
+            has_timeout && check_timeout!(ws.state, Val(true)) && break
             vertex_compatible(DefaultVertexRelation(), pat_csr, host_csr, 1, h) || continue
             loop_compatible(DefaultEdgeRelation(), pat_csr, host_csr, 1, h, Val(Induced)) ||
                 continue
-            record_leaf_single!(sink, ws.state, pat.order, mh1, h, Val(Unlimited))
+            if unlimited
+                record_leaf_single!(sink, ws.state, pat.order, mh1, h, Val(true))
+            else
+                record_leaf_single!(sink, ws.state, pat.order, mh1, h, Val(false))
+            end
             ws.state.stopped && break
         end
         return nothing
     end
 
-    need_color_tables = !(pat.uniform_colors && host_uniform)
-    p_out_col_tbl = if need_color_tables
-        if isempty(pat.out_col_tbl)
-            build_color_multiplicity_table(
-                k,
-                pat_csr.out_nbr_offsets,
-                pat_csr.out_edge_offsets,
-                pat_csr.out_edge_colors,
-                pat_csr.out_edge_mults,
-            )
-        else
-            pat.out_col_tbl
-        end
-    else
-        Dict{Int,Int}[]
-    end
-    h_out_col_tbl = if need_color_tables
-        build_color_multiplicity_table(
-            n_host,
-            host_csr.out_nbr_offsets,
-            host_csr.out_edge_offsets,
-            host_csr.out_edge_colors,
-            host_csr.out_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
-    p_in_col_tbl = if need_color_tables && D
-        if isempty(pat.in_col_tbl)
-            build_color_multiplicity_table(
-                k,
-                pat_csr.in_nbr_offsets,
-                pat_csr.in_edge_offsets,
-                pat_csr.in_edge_colors,
-                pat_csr.in_edge_mults,
-            )
-        else
-            pat.in_col_tbl
-        end
-    else
-        Dict{Int,Int}[]
-    end
-    h_in_col_tbl = if need_color_tables && D
-        build_color_multiplicity_table(
-            n_host,
-            host_csr.in_nbr_offsets,
-            host_csr.in_edge_offsets,
-            host_csr.in_edge_colors,
-            host_csr.in_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
+    need_color_tables =
+        !isempty(pat.pattern.edge_colors) && !(pat.uniform_colors && host_uniform)
+    h_out_col_tbl = need_color_tables ? build_out_color_table(host_csr) : Dict{Int,Int}[]
+    h_in_col_tbl =
+        (need_color_tables && D) ? build_in_color_table(host_csr) : Dict{Int,Int}[]
 
     domain_lists = Vector{Vector{Int}}(undef, k)
     in_domain = falses(n_host, k)
     max_host = Vector{Int}(undef, k)
-    seen_host = falses(n_host)
-    seen_count = 0
 
     for step in 1:k
         u = pat.order[step]
@@ -490,24 +321,20 @@ function run_prepared_general!(
             loop_compatible(DefaultEdgeRelation(), pat_csr, host_csr, u, h, Val(Induced)) ||
                 continue
             if need_color_tables
-                color_multiplicity_compatible(h_out_col_tbl[h], p_out_col_tbl[u]) ||
+                color_multiplicity_compatible(h_out_col_tbl[h], pat.out_col_tbl[u]) ||
                     continue
                 if D
-                    color_multiplicity_compatible(h_in_col_tbl[h], p_in_col_tbl[u]) ||
+                    color_multiplicity_compatible(h_in_col_tbl[h], pat.in_col_tbl[u]) ||
                         continue
                 end
             end
             push!(dom, h)
             in_domain[h, step] = true
-            if !seen_host[h]
-                seen_host[h] = true
-                seen_count += 1
-            end
         end
         isempty(dom) && return nothing
         domain_lists[step] = dom
     end
-    seen_count < k && return nothing
+    domains_cover_at_least_k(domain_lists, k, n_host) || return nothing
 
     plan = GeneralPlan{DefaultEdgeRelation}(
         k,
@@ -520,93 +347,51 @@ function run_prepared_general!(
         max_host,
         pat.sym.lb_offsets,
         pat.sym.lb_sources,
-        pat.back_out_off,
-        pat.back_out_step,
-        pat.back_out_pidx,
-        pat.back_in_off,
-        pat.back_in_step,
-        pat.back_in_pidx,
-        pat.back_non_out_off,
-        pat.back_non_out_step,
-        pat.back_non_in_off,
-        pat.back_non_in_step,
+        pat.back,
     )
     length(ws.matched_host) < k && resize!(ws.matched_host, k)
     used = fill(false, n_host)
-    general_dfs!(
+    dispatch_general_dfs!(
         sink,
         ws.state,
         plan,
         ws.matched_host,
         used,
-        1,
         Val(D),
         Val(Induced),
-        Val(Unlimited),
-        Val(HasTimeout),
+        unlimited,
+        has_timeout,
     )
     return nothing
 end
 
-# --- Unified prepared search dispatch ---
+# --- Unified prepared search driver ---
 
 function dispatch_prepared_search!(
     sink::S,
     ws::EmbeddingWorkspace,
     pat::EmbeddingPattern{D},
     host::ColoredMultigraph{D},
+    host_uniform::Bool,
+    use_bitset::Bool,
     ::Val{Induced},
-    ::Val{Unlimited},
-    ::Val{HasTimeout},
-)::Nothing where {S,D,Induced,Unlimited,HasTimeout}
-    n_host = num_vertices(host)
-    host_uniform = uniform_edge_colors(host)
-    if pat.uniform_colors && host_uniform && pat.has_edges && !isempty(host.edge_colors)
-        if pat.single_edge_color != @inbounds(host.edge_colors[1])
-            return nothing
-        end
-    end
-    use_bitset =
-        n_host <= 128 &&
-        pat.uniform_colors &&
-        host_uniform &&
-        pat.unit_multiplicities &&
-        all_unit_multiplicities(host.multiplicities)
-
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,D,Induced}
     if use_bitset
-        if n_host <= 64
+        if num_vertices(host) <= 64
             run_prepared_bitset!(
-                sink,
-                ws,
-                pat,
-                host,
-                UInt64,
-                ws.out_adj64,
-                ws.in_adj64,
-                ws.domain_mask64,
-                Val(Induced),
-                Val(Unlimited),
-                Val(HasTimeout),
+                sink, ws, pat, host, ws.bitset64, Val(Induced), unlimited, has_timeout
             )
         else
             run_prepared_bitset!(
-                sink,
-                ws,
-                pat,
-                host,
-                UInt128,
-                ws.out_adj128,
-                ws.in_adj128,
-                ws.domain_mask128,
-                Val(Induced),
-                Val(Unlimited),
-                Val(HasTimeout),
+                sink, ws, pat, host, ws.bitset128, Val(Induced), unlimited, has_timeout
             )
         end
         return nothing
     end
     run_prepared_general!(
-        sink, ws, pat, host, host_uniform, Val(Induced), Val(Unlimited), Val(HasTimeout)
+        sink, ws, pat, host, host_uniform, Val(Induced), unlimited, has_timeout
     )
     return nothing
 end
@@ -627,58 +412,44 @@ function run_prepared_embeddings!(
 
     k = num_vertices(pat.pattern)
     n_host = num_vertices(host)
-
     if k == 0
-        if sink isa CountSink
-            add_count!(state.count, 1)
-            state.matches_found = 1
-        elseif sink isa DecisionSink
-            state.matches_found = 1
-            state.stopped = true
-        elseif sink isa FirstMatchSink
-            resize!(sink.out, 0)
-            state.matches_found = 1
-            state.stopped = true
-        elseif sink isa CallbackSink
-            resize!(sink.mapping, 0)
-            sink.f(sink.mapping)
-            state.matches_found = 1
-        end
+        record_empty_pattern!(sink, state)
         return state
     end
 
     k > n_host && return state
     num_edges(pat.pattern) > num_edges(host) && return state
 
+    host_uniform = pat.uniform_colors && uniform_edge_colors(host)
+    if host_uniform && !isempty(pat.pattern.edge_colors) && !isempty(host.edge_colors)
+        if @inbounds(pat.pattern.edge_colors[1]) != @inbounds(host.edge_colors[1])
+            return state
+        end
+    end
+
+    use_bitset =
+        n_host <= 128 &&
+        host_uniform &&
+        pat.unit_multiplicities &&
+        all_unit_multiplicities(host.multiplicities)
+
     unlimited = (max_matches == typemax(Int))
     if pat.induced
-        if unlimited && !has_timeout
-            dispatch_prepared_search!(sink, ws, pat, host, Val(true), Val(true), Val(false))
-        elseif !unlimited && !has_timeout
-            dispatch_prepared_search!(
-                sink, ws, pat, host, Val(true), Val(false), Val(false)
-            )
-        elseif unlimited && has_timeout
-            dispatch_prepared_search!(sink, ws, pat, host, Val(true), Val(true), Val(true))
-        else
-            dispatch_prepared_search!(sink, ws, pat, host, Val(true), Val(false), Val(true))
-        end
+        dispatch_prepared_search!(
+            sink, ws, pat, host, host_uniform, use_bitset, Val(true), unlimited, has_timeout
+        )
     else
-        if unlimited && !has_timeout
-            dispatch_prepared_search!(
-                sink, ws, pat, host, Val(false), Val(true), Val(false)
-            )
-        elseif !unlimited && !has_timeout
-            dispatch_prepared_search!(
-                sink, ws, pat, host, Val(false), Val(false), Val(false)
-            )
-        elseif unlimited && has_timeout
-            dispatch_prepared_search!(sink, ws, pat, host, Val(false), Val(true), Val(true))
-        else
-            dispatch_prepared_search!(
-                sink, ws, pat, host, Val(false), Val(false), Val(true)
-            )
-        end
+        dispatch_prepared_search!(
+            sink,
+            ws,
+            pat,
+            host,
+            host_uniform,
+            use_bitset,
+            Val(false),
+            unlimited,
+            has_timeout,
+        )
     end
     return state
 end

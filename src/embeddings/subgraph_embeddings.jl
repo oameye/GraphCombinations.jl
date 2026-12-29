@@ -483,6 +483,26 @@ function build_color_multiplicity_table(
     return tables
 end
 
+function build_out_color_table(csr::EmbeddingGraphCSR)::Vector{Dict{Int,Int}}
+    return build_color_multiplicity_table(
+        csr.n,
+        csr.out_nbr_offsets,
+        csr.out_edge_offsets,
+        csr.out_edge_colors,
+        csr.out_edge_mults,
+    )
+end
+
+function build_in_color_table(csr::EmbeddingGraphCSR)::Vector{Dict{Int,Int}}
+    return build_color_multiplicity_table(
+        csr.n,
+        csr.in_nbr_offsets,
+        csr.in_edge_offsets,
+        csr.in_edge_colors,
+        csr.in_edge_mults,
+    )
+end
+
 function color_multiplicity_compatible(h_tbl::Dict{Int,Int}, p_tbl::Dict{Int,Int})::Bool
     for (col, pm) in p_tbl
         get(h_tbl, col, 0) >= pm || return false
@@ -655,13 +675,26 @@ function ri_matching_order(
     return order, pos
 end
 
+struct BackEdgeTables
+    out_off::Vector{Int}
+    out_step::Vector{Int}
+    out_pidx::Vector{Int}
+    in_off::Vector{Int}
+    in_step::Vector{Int}
+    in_pidx::Vector{Int}
+    non_out_off::Vector{Int}
+    non_out_step::Vector{Int}
+    non_in_off::Vector{Int}
+    non_in_step::Vector{Int}
+end
+
 function build_back_edge_tables(
     pat_csr::EmbeddingGraphCSR,
     order::Vector{Int},
     ::Val{D},
     ::Val{Induced},
     ::Val{NeedPidx},
-) where {D,Induced,NeedPidx}
+)::BackEdgeTables where {D,Induced,NeedPidx}
     k = pat_csr.n
     back_out_off = Vector{Int}(undef, k + 1)
     back_out_step = Int[]
@@ -706,7 +739,7 @@ function build_back_edge_tables(
         back_non_out_off[step + 1] = length(back_non_out_step) + 1
         back_non_in_off[step + 1] = length(back_non_in_step) + 1
     end
-    return (
+    return BackEdgeTables(
         back_out_off,
         back_out_step,
         back_out_pidx,
@@ -881,6 +914,36 @@ end
     return nothing
 end
 
+@inline function record_empty_pattern!(::CountSink, state::EmbeddingSearchState)::Nothing
+    add_count!(state.count, 1)
+    state.matches_found = 1
+    return nothing
+end
+
+@inline function record_empty_pattern!(::DecisionSink, state::EmbeddingSearchState)::Nothing
+    state.matches_found = 1
+    state.stopped = true
+    return nothing
+end
+
+@inline function record_empty_pattern!(
+    sink::FirstMatchSink, state::EmbeddingSearchState
+)::Nothing
+    resize!(sink.out, 0)
+    state.matches_found = 1
+    state.stopped = true
+    return nothing
+end
+
+@inline function record_empty_pattern!(
+    sink::CallbackSink, state::EmbeddingSearchState
+)::Nothing
+    resize!(sink.mapping, 0)
+    sink.f(sink.mapping)
+    state.matches_found = 1
+    return nothing
+end
+
 # --- Fast UInt64 / UInt128 bitset search for simple single-edge-color hosts (n_host <= 128) ---
 
 struct BitsetPlan{U<:Unsigned}
@@ -892,14 +955,7 @@ struct BitsetPlan{U<:Unsigned}
     domain_mask::Vector{U}
     lb_offsets::Vector{Int}
     lb_sources::Vector{Int}
-    back_out_off::Vector{Int}
-    back_out_step::Vector{Int}
-    back_in_off::Vector{Int}
-    back_in_step::Vector{Int}
-    back_non_out_off::Vector{Int}
-    back_non_out_step::Vector{Int}
-    back_non_in_off::Vector{Int}
-    back_non_in_step::Vector{Int}
+    back::BackEdgeTables
 end
 
 function bitset_dfs!(
@@ -933,31 +989,28 @@ function bitset_dfs!(
         iszero(cand) && return nothing
     end
 
+    back = plan.back
     out_adj = plan.out_adj
-    @inbounds for idx in plan.back_out_off[step]:(plan.back_out_off[step + 1] - 1)
-        cand &= out_adj[matched_host[plan.back_out_step[idx]]]
+    @inbounds for idx in back.out_off[step]:(back.out_off[step + 1] - 1)
+        cand &= out_adj[matched_host[back.out_step[idx]]]
         iszero(cand) && return nothing
     end
     if D
         in_adj = plan.in_adj
-        @inbounds for idx in plan.back_in_off[step]:(plan.back_in_off[step + 1] - 1)
-            cand &= in_adj[matched_host[plan.back_in_step[idx]]]
+        @inbounds for idx in back.in_off[step]:(back.in_off[step + 1] - 1)
+            cand &= in_adj[matched_host[back.in_step[idx]]]
             iszero(cand) && return nothing
         end
     end
     if Induced
-        @inbounds for idx in
-                      plan.back_non_out_off[step]:(plan.back_non_out_off[step + 1] - 1)
-
-            cand &= ~out_adj[matched_host[plan.back_non_out_step[idx]]]
+        @inbounds for idx in back.non_out_off[step]:(back.non_out_off[step + 1] - 1)
+            cand &= ~out_adj[matched_host[back.non_out_step[idx]]]
             iszero(cand) && return nothing
         end
         if D
             in_adj = plan.in_adj
-            @inbounds for idx in
-                          plan.back_non_in_off[step]:(plan.back_non_in_off[step + 1] - 1)
-
-                cand &= ~in_adj[matched_host[plan.back_non_in_step[idx]]]
+            @inbounds for idx in back.non_in_off[step]:(back.non_in_off[step + 1] - 1)
+                cand &= ~in_adj[matched_host[back.non_in_step[idx]]]
                 iszero(cand) && return nothing
             end
         end
@@ -991,6 +1044,72 @@ function bitset_dfs!(
     return nothing
 end
 
+function dispatch_bitset_dfs!(
+    sink::S,
+    state::EmbeddingSearchState,
+    plan::BitsetPlan{U},
+    matched_host::Vector{Int},
+    ::Val{D},
+    ::Val{Induced},
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,U<:Unsigned,D,Induced}
+    if unlimited && !has_timeout
+        bitset_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            1,
+            U(0),
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(false),
+        )
+    elseif !unlimited && !has_timeout
+        bitset_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            1,
+            U(0),
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(false),
+        )
+    elseif unlimited && has_timeout
+        bitset_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            1,
+            U(0),
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(true),
+        )
+    else
+        bitset_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            1,
+            U(0),
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(true),
+        )
+    end
+    return nothing
+end
+
 function run_embeddings_bitset!(
     sink::S,
     state::EmbeddingSearchState,
@@ -1002,9 +1121,9 @@ function run_embeddings_bitset!(
     order::Vector{Int},
     sym::SymmetryConstraints,
     ::Val{Induced},
-    ::Val{Unlimited},
-    ::Val{HasTimeout},
-)::Nothing where {S,U<:Unsigned,D,Induced,Unlimited,HasTimeout}
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,U<:Unsigned,D,Induced}
     k = pat_csr.n
     n_host = host_csr.n
 
@@ -1043,40 +1162,13 @@ function run_embeddings_bitset!(
         domain_mask[step] = mask
     end
 
-    back_out_off, back_out_step, _, back_in_off, back_in_step, _, back_non_out_off, back_non_out_step, back_non_in_off, back_non_in_step = build_back_edge_tables(
-        pat_csr, order, Val(D), Val(Induced), Val(false)
-    )
-
+    back = build_back_edge_tables(pat_csr, order, Val(D), Val(Induced), Val(false))
     plan = BitsetPlan{U}(
-        k,
-        n_host,
-        order,
-        out_adj,
-        in_adj,
-        domain_mask,
-        sym.lb_offsets,
-        sym.lb_sources,
-        back_out_off,
-        back_out_step,
-        back_in_off,
-        back_in_step,
-        back_non_out_off,
-        back_non_out_step,
-        back_non_in_off,
-        back_non_in_step,
+        k, n_host, order, out_adj, in_adj, domain_mask, sym.lb_offsets, sym.lb_sources, back
     )
     matched_host = zeros(Int, k)
-    bitset_dfs!(
-        sink,
-        state,
-        plan,
-        matched_host,
-        1,
-        U(0),
-        Val(D),
-        Val(Induced),
-        Val(Unlimited),
-        Val(HasTimeout),
+    dispatch_bitset_dfs!(
+        sink, state, plan, matched_host, Val(D), Val(Induced), unlimited, has_timeout
     )
     return nothing
 end
@@ -1094,16 +1186,7 @@ struct GeneralPlan{ER}
     max_host::Vector{Int}
     lb_offsets::Vector{Int}
     lb_sources::Vector{Int}
-    back_out_off::Vector{Int}
-    back_out_step::Vector{Int}
-    back_out_pidx::Vector{Int}
-    back_in_off::Vector{Int}
-    back_in_step::Vector{Int}
-    back_in_pidx::Vector{Int}
-    back_non_out_off::Vector{Int}
-    back_non_out_step::Vector{Int}
-    back_non_in_off::Vector{Int}
-    back_non_in_step::Vector{Int}
+    back::BackEdgeTables
 end
 
 @inline function first_greater_index(vec::Vector{Int}, lo::Int, hi::Int, target::Int)::Int
@@ -1191,11 +1274,12 @@ function general_candidate_ok(
     ::Val{Induced},
 )::Bool where {D,Induced}
     host = plan.host
+    back = plan.back
     pu = @inbounds plan.order[step]
 
-    @inbounds for idx in plan.back_out_off[step]:(plan.back_out_off[step + 1] - 1)
-        prev = plan.back_out_step[idx]
-        pidx = plan.back_out_pidx[idx]
+    @inbounds for idx in back.out_off[step]:(back.out_off[step + 1] - 1)
+        prev = back.out_step[idx]
+        pidx = back.out_pidx[idx]
         hw = matched_host[prev]
         hidx = find_neighbor_entry(host.out_nbr_offsets, host.out_nbrs, hw, h)
         hidx == 0 && return false
@@ -1204,9 +1288,9 @@ function general_candidate_ok(
     end
 
     if D
-        @inbounds for idx in plan.back_in_off[step]:(plan.back_in_off[step + 1] - 1)
-            prev = plan.back_in_step[idx]
-            pidx = plan.back_in_pidx[idx]
+        @inbounds for idx in back.in_off[step]:(back.in_off[step + 1] - 1)
+            prev = back.in_step[idx]
+            pidx = back.in_pidx[idx]
             hw = matched_host[prev]
             hidx = find_neighbor_entry(host.in_nbr_offsets, host.in_nbrs, hw, h)
             hidx == 0 && return false
@@ -1216,18 +1300,14 @@ function general_candidate_ok(
     end
 
     if Induced
-        @inbounds for idx in
-                      plan.back_non_out_off[step]:(plan.back_non_out_off[step + 1] - 1)
-
-            hw = matched_host[plan.back_non_out_step[idx]]
+        @inbounds for idx in back.non_out_off[step]:(back.non_out_off[step + 1] - 1)
+            hw = matched_host[back.non_out_step[idx]]
             find_neighbor_entry(host.out_nbr_offsets, host.out_nbrs, hw, h) == 0 ||
                 return false
         end
         if D
-            @inbounds for idx in
-                          plan.back_non_in_off[step]:(plan.back_non_in_off[step + 1] - 1)
-
-                hw = matched_host[plan.back_non_in_step[idx]]
+            @inbounds for idx in back.non_in_off[step]:(back.non_in_off[step + 1] - 1)
+                hw = matched_host[back.non_in_step[idx]]
                 find_neighbor_entry(host.in_nbr_offsets, host.in_nbrs, hw, h) == 0 ||
                     return false
             end
@@ -1259,14 +1339,15 @@ function general_dfs!(
     lb >= max_h && return nothing
 
     host = plan.host
+    back = plan.back
     # Pick the smallest sorted candidate slice among domain and incident neighbor lists.
     cand_vec = @inbounds plan.domain_lists[step]
     cand_lo = 1
     cand_hi = length(cand_vec)
     best_len = cand_hi
 
-    @inbounds for idx in plan.back_out_off[step]:(plan.back_out_off[step + 1] - 1)
-        hw = matched_host[plan.back_out_step[idx]]
+    @inbounds for idx in back.out_off[step]:(back.out_off[step + 1] - 1)
+        hw = matched_host[back.out_step[idx]]
         lo = host.out_nbr_offsets[hw]
         hi = host.out_nbr_offsets[hw + 1] - 1
         len = hi - lo + 1
@@ -1279,8 +1360,8 @@ function general_dfs!(
     end
 
     if D
-        @inbounds for idx in plan.back_in_off[step]:(plan.back_in_off[step + 1] - 1)
-            hw = matched_host[plan.back_in_step[idx]]
+        @inbounds for idx in back.in_off[step]:(back.in_off[step + 1] - 1)
+            hw = matched_host[back.in_step[idx]]
             lo = host.in_nbr_offsets[hw]
             hi = host.in_nbr_offsets[hw + 1] - 1
             len = hi - lo + 1
@@ -1329,6 +1410,73 @@ function general_dfs!(
     return nothing
 end
 
+function dispatch_general_dfs!(
+    sink::S,
+    state::EmbeddingSearchState,
+    plan::GeneralPlan,
+    matched_host::Vector{Int},
+    used::Vector{Bool},
+    ::Val{D},
+    ::Val{Induced},
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,D,Induced}
+    if unlimited && !has_timeout
+        general_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            used,
+            1,
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(false),
+        )
+    elseif !unlimited && !has_timeout
+        general_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            used,
+            1,
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(false),
+        )
+    elseif unlimited && has_timeout
+        general_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            used,
+            1,
+            Val(D),
+            Val(Induced),
+            Val(true),
+            Val(true),
+        )
+    else
+        general_dfs!(
+            sink,
+            state,
+            plan,
+            matched_host,
+            used,
+            1,
+            Val(D),
+            Val(Induced),
+            Val(false),
+            Val(true),
+        )
+    end
+    return nothing
+end
+
 function run_embeddings_general!(
     sink::S,
     state::EmbeddingSearchState,
@@ -1340,9 +1488,9 @@ function run_embeddings_general!(
     sym::SymmetryConstraints,
     ::Val{D},
     ::Val{Induced},
-    ::Val{Unlimited},
-    ::Val{HasTimeout},
-)::Nothing where {S,ER,D,Induced,Unlimited,HasTimeout}
+    unlimited::Bool,
+    has_timeout::Bool,
+)::Nothing where {S,ER,D,Induced}
     k = pat_csr.n
     n_host = host_csr.n
 
@@ -1363,10 +1511,7 @@ function run_embeddings_general!(
         domain_lists[step] = filtered
     end
 
-    back_out_off, back_out_step, back_out_pidx, back_in_off, back_in_step, back_in_pidx, back_non_out_off, back_non_out_step, back_non_in_off, back_non_in_step = build_back_edge_tables(
-        pat_csr, order, Val(D), Val(Induced), Val(true)
-    )
-
+    back = build_back_edge_tables(pat_csr, order, Val(D), Val(Induced), Val(true))
     plan = GeneralPlan{ER}(
         k,
         order,
@@ -1378,30 +1523,12 @@ function run_embeddings_general!(
         max_host,
         sym.lb_offsets,
         sym.lb_sources,
-        back_out_off,
-        back_out_step,
-        back_out_pidx,
-        back_in_off,
-        back_in_step,
-        back_in_pidx,
-        back_non_out_off,
-        back_non_out_step,
-        back_non_in_off,
-        back_non_in_step,
+        back,
     )
     matched_host = zeros(Int, k)
     used = fill(false, n_host)
-    general_dfs!(
-        sink,
-        state,
-        plan,
-        matched_host,
-        used,
-        1,
-        Val(D),
-        Val(Induced),
-        Val(Unlimited),
-        Val(HasTimeout),
+    dispatch_general_dfs!(
+        sink, state, plan, matched_host, used, Val(D), Val(Induced), unlimited, has_timeout
     )
     return nothing
 end
@@ -1431,82 +1558,84 @@ function compute_deadline_ns(timeout::Real)::Tuple{UInt64,Bool}
     return deadline, true
 end
 
-function dispatch_embeddings_bitset!(
+function domains_cover_at_least_k(
+    domain_lists::Vector{Vector{Int}}, k::Int, n_host::Int
+)::Bool
+    @inbounds for u in 1:k
+        length(domain_lists[u]) >= k && return true
+    end
+    if n_host <= 64
+        union_mask = UInt64(0)
+        @inbounds for u in 1:k
+            for h in domain_lists[u]
+                union_mask |= UInt64(1) << (h - 1)
+            end
+        end
+        return count_ones(union_mask) >= k
+    elseif n_host <= 128
+        union_mask128 = UInt128(0)
+        @inbounds for u in 1:k
+            for h in domain_lists[u]
+                union_mask128 |= UInt128(1) << (h - 1)
+            end
+        end
+        return count_ones(union_mask128) >= k
+    end
+    seen_host = falses(n_host)
+    seen_count = 0
+    @inbounds for u in 1:k
+        for h in domain_lists[u]
+            if !seen_host[h]
+                seen_host[h] = true
+                seen_count += 1
+                seen_count >= k && return true
+            end
+        end
+    end
+    return false
+end
+
+function run_embeddings_core!(
     sink::S,
-    state::EmbeddingSearchState,
-    ::Type{U},
-    ::Val{D},
-    pat_csr::EmbeddingGraphCSR,
-    host_csr::EmbeddingGraphCSR,
-    domain_lists::Vector{Vector{Int}},
-    order::Vector{Int},
-    sym::SymmetryConstraints,
-    ::Val{Induced},
-    unlimited::Bool,
-    has_timeout::Bool,
-)::Nothing where {S,U<:Unsigned,D,Induced}
-    if unlimited && !has_timeout
-        run_embeddings_bitset!(
+    pattern::ColoredMultigraph{D},
+    host::ColoredMultigraph{D},
+    induced::Bool,
+    use_symmetry_breaking::Bool,
+    max_matches::Int,
+    vertex_relation::VR,
+    edge_relation::ER,
+    mandatory,
+    forbidden,
+    timeout::Real,
+)::EmbeddingSearchState where {S,D,VR,ER}
+    if induced
+        return run_embeddings_core!(
             sink,
-            state,
-            U,
-            Val(D),
-            pat_csr,
-            host_csr,
-            domain_lists,
-            order,
-            sym,
-            Val(Induced),
+            pattern,
+            host,
             Val(true),
-            Val(false),
-        )
-    elseif !unlimited && !has_timeout
-        run_embeddings_bitset!(
-            sink,
-            state,
-            U,
-            Val(D),
-            pat_csr,
-            host_csr,
-            domain_lists,
-            order,
-            sym,
-            Val(Induced),
-            Val(false),
-            Val(false),
-        )
-    elseif unlimited && has_timeout
-        run_embeddings_bitset!(
-            sink,
-            state,
-            U,
-            Val(D),
-            pat_csr,
-            host_csr,
-            domain_lists,
-            order,
-            sym,
-            Val(Induced),
-            Val(true),
-            Val(true),
-        )
-    else
-        run_embeddings_bitset!(
-            sink,
-            state,
-            U,
-            Val(D),
-            pat_csr,
-            host_csr,
-            domain_lists,
-            order,
-            sym,
-            Val(Induced),
-            Val(false),
-            Val(true),
+            use_symmetry_breaking,
+            max_matches,
+            vertex_relation,
+            edge_relation,
+            mandatory,
+            forbidden,
+            timeout,
         )
     end
-    return nothing
+    return run_embeddings_core!(
+        sink,
+        pattern,
+        host,
+        Val(false),
+        use_symmetry_breaking,
+        max_matches,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
 end
 
 function run_embeddings_core!(
@@ -1550,21 +1679,7 @@ function run_embeddings_core!(
     state.stopped && return state
 
     if k == 0
-        if sink isa CountSink
-            add_count!(state.count, 1)
-            state.matches_found = 1
-        elseif sink isa DecisionSink
-            state.matches_found = 1
-            state.stopped = true
-        elseif sink isa FirstMatchSink
-            empty!(sink.out)
-            state.matches_found = 1
-            state.stopped = true
-        elseif sink isa CallbackSink
-            empty!(sink.mapping)
-            sink.f(sink.mapping)
-            state.matches_found = 1
-        end
+        record_empty_pattern!(sink, state)
         return state
     end
 
@@ -1613,52 +1728,14 @@ function run_embeddings_core!(
             return state
         end
     end
-    need_color_tables = default_edge && !uniform_colors
+    need_color_tables = default_edge && !uniform_colors && !isempty(pattern.edge_colors)
 
-    p_out_col_tbl = if need_color_tables
-        build_color_multiplicity_table(
-            k,
-            pat_csr.out_nbr_offsets,
-            pat_csr.out_edge_offsets,
-            pat_csr.out_edge_colors,
-            pat_csr.out_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
-    h_out_col_tbl = if need_color_tables
-        build_color_multiplicity_table(
-            n_host,
-            host_csr.out_nbr_offsets,
-            host_csr.out_edge_offsets,
-            host_csr.out_edge_colors,
-            host_csr.out_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
-    p_in_col_tbl = if (need_color_tables && D)
-        build_color_multiplicity_table(
-            k,
-            pat_csr.in_nbr_offsets,
-            pat_csr.in_edge_offsets,
-            pat_csr.in_edge_colors,
-            pat_csr.in_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
-    h_in_col_tbl = if (need_color_tables && D)
-        build_color_multiplicity_table(
-            n_host,
-            host_csr.in_nbr_offsets,
-            host_csr.in_edge_offsets,
-            host_csr.in_edge_colors,
-            host_csr.in_edge_mults,
-        )
-    else
-        Dict{Int,Int}[]
-    end
+    p_out_col_tbl = need_color_tables ? build_out_color_table(pat_csr) : Dict{Int,Int}[]
+    h_out_col_tbl = need_color_tables ? build_out_color_table(host_csr) : Dict{Int,Int}[]
+    p_in_col_tbl =
+        (need_color_tables && D) ? build_in_color_table(pat_csr) : Dict{Int,Int}[]
+    h_in_col_tbl =
+        (need_color_tables && D) ? build_in_color_table(host_csr) : Dict{Int,Int}[]
 
     # Build initial domains (sorted host vertices per pattern vertex).
     domain_lists = [Int[] for _ in 1:k]
@@ -1700,28 +1777,7 @@ function run_embeddings_core!(
             return state
     end
 
-    # Reject early if fewer than k distinct host vertices appear across all domains.
-    if n_host <= 64
-        union_mask = UInt64(0)
-        @inbounds for u in 1:k
-            for h in domain_lists[u]
-                union_mask |= UInt64(1) << (h - 1)
-            end
-        end
-        count_ones(union_mask) < k && return state
-    else
-        seen_host = falses(n_host)
-        seen_count = 0
-        @inbounds for u in 1:k
-            for h in domain_lists[u]
-                if !seen_host[h]
-                    seen_host[h] = true
-                    seen_count += 1
-                end
-            end
-        end
-        seen_count < k && return state
-    end
+    domains_cover_at_least_k(domain_lists, k, n_host) || return state
 
     dom_sizes = Vector{Int}(undef, k)
     @inbounds for u in 1:k
@@ -1745,7 +1801,7 @@ function run_embeddings_core!(
 
     if use_bitset
         if n_host <= 64
-            dispatch_embeddings_bitset!(
+            run_embeddings_bitset!(
                 sink,
                 state,
                 UInt64,
@@ -1760,7 +1816,7 @@ function run_embeddings_core!(
                 has_timeout,
             )
         else
-            dispatch_embeddings_bitset!(
+            run_embeddings_bitset!(
                 sink,
                 state,
                 UInt128,
@@ -1778,67 +1834,20 @@ function run_embeddings_core!(
         return state
     end
 
-    if unlimited && !has_timeout
-        run_embeddings_general!(
-            sink,
-            state,
-            pat_csr,
-            host_csr,
-            edge_relation,
-            domain_lists,
-            order,
-            sym,
-            Val(D),
-            Val(Induced),
-            Val(true),
-            Val(false),
-        )
-    elseif !unlimited && !has_timeout
-        run_embeddings_general!(
-            sink,
-            state,
-            pat_csr,
-            host_csr,
-            edge_relation,
-            domain_lists,
-            order,
-            sym,
-            Val(D),
-            Val(Induced),
-            Val(false),
-            Val(false),
-        )
-    elseif unlimited && has_timeout
-        run_embeddings_general!(
-            sink,
-            state,
-            pat_csr,
-            host_csr,
-            edge_relation,
-            domain_lists,
-            order,
-            sym,
-            Val(D),
-            Val(Induced),
-            Val(true),
-            Val(true),
-        )
-    else
-        run_embeddings_general!(
-            sink,
-            state,
-            pat_csr,
-            host_csr,
-            edge_relation,
-            domain_lists,
-            order,
-            sym,
-            Val(D),
-            Val(Induced),
-            Val(false),
-            Val(true),
-        )
-    end
+    run_embeddings_general!(
+        sink,
+        state,
+        pat_csr,
+        host_csr,
+        edge_relation,
+        domain_lists,
+        order,
+        sym,
+        Val(D),
+        Val(Induced),
+        unlimited,
+        has_timeout,
+    )
     return state
 end
 
@@ -1919,35 +1928,19 @@ function count_embeddings(
         )
     end
     use_sym = !labeled && !custom
-    state = if induced
-        run_embeddings_core!(
-            CountSink(),
-            pattern,
-            host,
-            Val(true),
-            use_sym,
-            max_matches,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    else
-        run_embeddings_core!(
-            CountSink(),
-            pattern,
-            host,
-            Val(false),
-            use_sym,
-            max_matches,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    end
+    state = run_embeddings_core!(
+        CountSink(),
+        pattern,
+        host,
+        induced,
+        use_sym,
+        max_matches,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
     return counter_value(state.count)
 end
 
@@ -2002,35 +1995,19 @@ function has_embedding(
     timeout::Real=Inf,
 )::Bool where {D}
     use_sym = !has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
-    state = if induced
-        run_embeddings_core!(
-            DecisionSink(),
-            pattern,
-            host,
-            Val(true),
-            use_sym,
-            1,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    else
-        run_embeddings_core!(
-            DecisionSink(),
-            pattern,
-            host,
-            Val(false),
-            use_sym,
-            1,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    end
+    state = run_embeddings_core!(
+        DecisionSink(),
+        pattern,
+        host,
+        induced,
+        use_sym,
+        1,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
     return state.matches_found > 0
 end
 
@@ -2087,39 +2064,20 @@ function find_embedding(
 )::Tuple{Bool,Vector{Int}} where {D}
     out = Int[]
     use_sym = !has_custom_constraints(vertex_relation, edge_relation, mandatory, forbidden)
-    state = if induced
-        run_embeddings_core!(
-            FirstMatchSink(out),
-            pattern,
-            host,
-            Val(true),
-            use_sym,
-            1,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    else
-        run_embeddings_core!(
-            FirstMatchSink(out),
-            pattern,
-            host,
-            Val(false),
-            use_sym,
-            1,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    end
-    if state.matches_found > 0
-        return (true, out)
-    end
-    return (false, Int[])
+    state = run_embeddings_core!(
+        FirstMatchSink(out),
+        pattern,
+        host,
+        induced,
+        use_sym,
+        1,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
+    return (state.matches_found > 0, out)
 end
 
 """
@@ -2192,36 +2150,19 @@ function foreach_embedding(
     end
     use_sym = !labeled && !custom
     mapping = Vector{Int}(undef, num_vertices(pattern))
-    sink = CallbackSink(f, mapping)
-    if induced
-        run_embeddings_core!(
-            sink,
-            pattern,
-            host,
-            Val(true),
-            use_sym,
-            max_matches,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    else
-        run_embeddings_core!(
-            sink,
-            pattern,
-            host,
-            Val(false),
-            use_sym,
-            max_matches,
-            vertex_relation,
-            edge_relation,
-            mandatory,
-            forbidden,
-            timeout,
-        )
-    end
+    run_embeddings_core!(
+        CallbackSink(f, mapping),
+        pattern,
+        host,
+        induced,
+        use_sym,
+        max_matches,
+        vertex_relation,
+        edge_relation,
+        mandatory,
+        forbidden,
+        timeout,
+    )
     return nothing
 end
 
