@@ -76,9 +76,9 @@ every class once.
 # Examples
 
 ```jldoctest
-julia> let n = 0
-           foreach_graph(_ -> (n += 1), SimpleGraphs(4))
-           n
+julia> let n = Ref(0)
+           foreach_graph(_ -> (n[] += 1), SimpleGraphs(4))
+           n[]
        end
 6
 ```
