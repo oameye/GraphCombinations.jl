@@ -219,13 +219,13 @@ GC.keep(t::GeneralCausalFermion, state, added) = GC.keep(t.rule, state, added)
     @test length(fast) == 12
 
     # Threaded and sharded parity
-    fast_thr = generate_graphs(
+    fast_threaded = generate_graphs(
         p_hubbard;
         connectivity=Connected,
         transport=GC.PrunedMatchingSigns(p_hubbard, rule),
         threads=true,
     )
-    @test fast_thr == fast
+    @test fast_threaded == fast
     sharded = vcat(
         [
             generate_graphs(

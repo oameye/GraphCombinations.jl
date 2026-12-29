@@ -555,8 +555,11 @@ function ColoredDiGraph(p::UndirectedPortMatching, edges::AbstractVector{Colored
                 "The edge $(e.source) -- $(e.target) names a vertex outside the problem.",
             ),
         )
-        1 <= e.source_port_color <= np && 1 <= e.target_port_color <= np ||
-            throw(ArgumentError("The edge $(e) names a port color outside 1:$np."))
+        1 <= e.source_port_color <= np && 1 <= e.target_port_color <= np || throw(
+            ArgumentError(
+                "The edge $(e.source) -- $(e.target) names a port color outside 1:$np."
+            ),
+        )
         u, v, p1, p2 = if e.source_port_color <= e.target_port_color
             (e.source, e.target, e.source_port_color, e.target_port_color)
         else
@@ -569,7 +572,7 @@ function ColoredDiGraph(p::UndirectedPortMatching, edges::AbstractVector{Colored
         else
             p.allowed[p.colors[u], p1, p.colors[v], p2]
         end
-        ok || throw(ArgumentError("The edge $(e) is not allowed."))
+        ok || throw(ArgumentError("The edge $(e.source) -- $(e.target) is not allowed."))
         gamma = undirected_port_pair_color(np, p1, p2)
         if p1 == p2 && u != v
             push!(di_edges, (u, v, gamma))
