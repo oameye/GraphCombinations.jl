@@ -1,20 +1,35 @@
 using Test, GraphCombinations
 include("internal_names.jl")
 
+const STRICTMODE_ENV = joinpath(@__DIR__, "strictmode")
+if VERSION >= v"1.12" &&
+    isfile(joinpath(STRICTMODE_ENV, "Manifest.toml")) &&
+    !(STRICTMODE_ENV in LOAD_PATH)
+    push!(LOAD_PATH, STRICTMODE_ENV)
+end
 const HAS_STRICTMODE = VERSION >= v"1.12" && Base.find_package("StrictModeTest") !== nothing
+if VERSION >= v"1.12" && get(ENV, "CI", "") == "true"
+    @assert HAS_STRICTMODE "StrictModeTest must be active on Julia 1.12+ in CI"
+end
 if HAS_STRICTMODE
     using StrictMode: nfailures
     using StrictModeTest: @test_allocated_zero, test_compiled
 else
-    macro test_allocated_zero(expr)
-        return quote
-            $(esc(expr))
-            if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
-                @test (@allocated $(esc(expr))) == 0
-            else
-                @test true
-            end
+    function fallback_check_zero_alloc(f::F, args...) where {F}
+        f(args...)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+            @test (@allocated f(args...)) == 0
+        else
+            @test true
         end
+        return f(args...)
+    end
+    macro test_allocated_zero(call)
+        Meta.isexpr(call, :call) ||
+            throw(ArgumentError("@test_allocated_zero needs a call expression"))
+        fn = esc(call.args[1])
+        args = esc.(call.args[2:end])
+        return :($(fallback_check_zero_alloc)($fn, $(args...)))
     end
 end
 

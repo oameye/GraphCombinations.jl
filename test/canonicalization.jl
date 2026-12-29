@@ -5,15 +5,21 @@ if !isdefined(@__MODULE__, Symbol("@test_allocated_zero"))
     if VERSION >= v"1.12" && Base.find_package("StrictModeTest") !== nothing
         using StrictModeTest: @test_allocated_zero
     else
-        macro test_allocated_zero(expr)
-            return quote
-                $(esc(expr))
-                if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
-                    @test (@allocated $(esc(expr))) == 0
-                else
-                    @test true
-                end
+        function fallback_check_zero_alloc(f::F, args...) where {F}
+            f(args...)
+            if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+                @test (@allocated f(args...)) == 0
+            else
+                @test true
             end
+            return f(args...)
+        end
+        macro test_allocated_zero(call)
+            Meta.isexpr(call, :call) ||
+                throw(ArgumentError("@test_allocated_zero needs a call expression"))
+            fn = esc(call.args[1])
+            args = esc.(call.args[2:end])
+            return :($(fallback_check_zero_alloc)($fn, $(args...)))
         end
     end
 end

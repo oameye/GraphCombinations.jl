@@ -77,9 +77,7 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - name: Prepare StrictModeTest environment (Julia 1.12+)
         if: matrix.version != '1.10'
-        run: |
-          julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
-          echo "JULIA_LOAD_PATH=@:@v#.#:@stdlib:${PWD}/test/strictmode" >> "$GITHUB_ENV"
+        run: julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
@@ -106,9 +104,7 @@ jobs:
           cache-name: julia-cache-portable;workflow=${{ github.workflow }};job=${{ github.job }}
       - uses: julia-actions/julia-buildpkg@v1
       - name: Prepare StrictModeTest environment (Julia 1.12+)
-        run: |
-          julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
-          echo "JULIA_LOAD_PATH=@:@v#.#:@stdlib:${PWD}/test/strictmode" >> "$GITHUB_ENV"
+        run: julia --project=test/strictmode -e 'using Pkg; Pkg.instantiate()'
       - uses: julia-actions/julia-runtest@v1
       - uses: julia-actions/julia-processcoverage@v1
       - uses: actions/upload-artifact@v7
