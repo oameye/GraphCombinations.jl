@@ -104,6 +104,9 @@ c = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
 
 ```@docs
 MatchingSigns
+PrunedMatchingSigns
+PfaffianSigns
+PrunedPfaffianSigns
 ```
 
 ## Writing a transport
@@ -121,9 +124,11 @@ first(generate_graphs(m; connectivity=AnyConnectivity)).port_edges
 ```@docs
 ColoredPortEdge
 ColoredPortState
+UndirectedPortState
 port_edges
 source_port_counts
 target_port_counts
+port_counts
 PortRelabeling
 canonical_rank(::PortRelabeling, ::Integer)
 canonical_permutation(::PortRelabeling)

@@ -411,9 +411,40 @@ foreach_graph(r -> (ccp_count[] += 1), ccp_port; transport=GC.MatchingSigns(ccp_
 foreach_graph(
     r -> (ccp_count[] += 1), ccp_port; transport=GC.PrunedMultiplicities(TrimNoLoops())
 )
+foreach_graph(
+    r -> (ccp_count[] += 1),
+    ccp_port;
+    transport=GC.PrunedMatchingSigns(ccp_port, TrimNoLoops()),
+)
 generate_graphs(ccp_hist; min_edge_connectivity=3, threads=false)
 generate_graphs(ccp_hist; min_edge_connectivity=3, threads=true)
 generate_graphs(ccp_hist; bridge_free=true, shard=(0, 2))
 generate_graphs(ccp_port, constraints; threads=true, shard=(0, 2))
+
+ccp_uport = UndirectedPortMatching([1 0; 0 1; 3 1], [1, 2, 3], Bool[1 1; 1 0])
+ccp_uport_loops = UndirectedPortMatching(
+    [1 0; 0 1; 3 1], [1, 2, 3], Bool[1 1; 1 0], Bool[1 0; 0 0]
+)
+vertex_colors(ccp_uport), vertex_ports(ccp_uport)
+allowed_pairs(ccp_uport), allowed_loops(ccp_uport), allowed_loops(ccp_uport_loops)
+combinatoric_factor(ccp_uport)
+for r in generate_graphs(ccp_uport; connectivity=Connected)
+    ColoredDiGraph(ccp_uport, r.port_edges)
+    symmetry_factor(ccp_uport, r)
+end
+foreach_graph(
+    r -> (ccp_count[] += 1),
+    ccp_uport;
+    connectivity=Connected,
+    transport=GC.PrunedMultiplicities(TrimNoLoops()),
+)
+ccp_maj = UndirectedPortMatching([1 1; 1 1], [1, 1], Bool[1 1; 1 0])
+generate_graphs(ccp_maj; connectivity=Connected, transport=GC.PfaffianSigns(ccp_maj))
+generate_graphs(
+    ccp_maj;
+    connectivity=Connected,
+    transport=GC.PrunedPfaffianSigns(ccp_maj, TrimNoLoops()),
+)
+generate_graphs(ccp_uport, constraints; threads=true, shard=(0, 2))
 show(devnull, constraints)
 GraphConstraints(Connected; min_edge_connectivity=2)

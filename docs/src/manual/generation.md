@@ -110,6 +110,8 @@ m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
 PortMatching
 source_ports
 target_ports
+UndirectedPortMatching
+vertex_ports
 ```
 
 ## Structural constraints and edge connectivity

@@ -229,6 +229,116 @@ function PortMatching(
     return finish_port_matching(source_ports, target_ports, c, by_color, loops_by_color)
 end
 
+"""
+    UndirectedPortMatching(ports[, colors[, allowed[, loops]]])
+
+Generation problem of all multigraphs that match every colored half-edge port of `ports` in pairs.
+
+`ports[v, p]` counts the half-edge ports of port color `p` at vertex `v`. `colors` are the vertex
+colors, `1:C` with every value used (default all 1); relabelings preserve colors, so a vertex with
+a color of its own is fixed. `allowed` is [`AllPairs`](@ref)`()`, a symmetric `P × P` port-color
+matrix `allowed[p1, p2]`, or a symmetric `C × P × C × P` array `allowed[c1, p1, c2, p2]`. `loops`
+says which ports of one vertex may be matched to each other: a symmetric `P × P` matrix
+`loops[p1, p2]` or a symmetric `C × P × P` array `loops[c, p1, p2]`, by default what `allowed`
+gives for two vertices of color `c`.
+
+Each matched pair of ports `(u, p1)` and `(v, p2)` is stored with canonical port ordering
+`p1 <= p2`:
+- When `p1 == p2`, the edge is symmetric (undirected) between `u` and `v` (`u <= v`), encoded in
+  the canonical [`ColoredDiGraph`](@ref) as a symmetric pair of arcs `u -> v` and `v -> u` (or a
+  single self-loop `u -> u` when `u == v`, contributing a `2^m` self-loop symmetry factor).
+- When `p1 < p2`, the edge is oriented from the `p1`-endpoint `u` to the `p2`-endpoint `v` with no
+  self-loop factor `2`.
+
+Invalid or asymmetric inputs raise `ArgumentError`.
+"""
+struct UndirectedPortMatching
+    ports::Matrix{Int}
+    colors::Vector{Int}
+    allowed::BitArray{4}
+    loops::BitArray{3}
+end
+
+function prepare_undirected_port_allowed(
+    ports::AbstractMatrix{<:Integer},
+    colors::AbstractVector{<:Integer},
+    allowed::Union{AllPairs,AbstractArray{Bool}},
+)
+    n, np = size(ports)
+    pm = Matrix{Int}(ports)
+    any(<(0), pm) && throw(ArgumentError("Port counts must be non-negative."))
+    c = collect(Int, colors)
+    num_colors = check_problem_colors(c, n)
+    by_color = if allowed isa AllPairs
+        trues(num_colors, np, num_colors, np)
+    elseif ndims(allowed) == 2
+        size(allowed) == (np, np) ||
+            throw(ArgumentError("A port-color allowed matrix must be $np × $np."))
+        allowed == transpose(allowed) || throw(
+            ArgumentError("allowed must be symmetric for UndirectedPortMatching.")
+        )
+        BitArray(
+            allowed[p1, p2] for
+            _ in 1:num_colors, p1 in 1:np, _ in 1:num_colors, p2 in 1:np
+        )
+    elseif ndims(allowed) == 4
+        size(allowed) == (num_colors, np, num_colors, np) || throw(
+            ArgumentError("allowed must be indexed by (vertex color, port color) twice."),
+        )
+        for c1 in 1:num_colors, p1 in 1:np, c2 in 1:num_colors, p2 in 1:np
+            allowed[c1, p1, c2, p2] == allowed[c2, p2, c1, p1] || throw(
+                ArgumentError("allowed must be symmetric under (c1, p1) <-> (c2, p2)."),
+            )
+        end
+        BitArray(allowed)
+    else
+        throw(ArgumentError("allowed must be AllPairs(), a matrix or a rank-4 array."))
+    end
+    return pm, c, by_color
+end
+
+function UndirectedPortMatching(
+    ports::AbstractMatrix{<:Integer},
+    colors::AbstractVector{<:Integer}=ones(Int, size(ports, 1)),
+    allowed::Union{AllPairs,AbstractArray{Bool}}=AllPairs(),
+)
+    pm, c, by_color = prepare_undirected_port_allowed(ports, colors, allowed)
+    num_colors, np, _, _ = size(by_color)
+    loops_by_color = BitArray(
+        by_color[k, p1, k, p2] for k in 1:num_colors, p1 in 1:np, p2 in 1:np
+    )
+    return UndirectedPortMatching(pm, c, by_color, loops_by_color)
+end
+
+function UndirectedPortMatching(
+    ports::AbstractMatrix{<:Integer},
+    colors::AbstractVector{<:Integer},
+    allowed::Union{AllPairs,AbstractArray{Bool}},
+    loops::AbstractArray{Bool},
+)
+    pm, c, by_color = prepare_undirected_port_allowed(ports, colors, allowed)
+    num_colors, np, _, _ = size(by_color)
+    loops_by_color = if ndims(loops) == 2
+        size(loops) == (np, np) ||
+            throw(ArgumentError("A port-color loops matrix must be $np × $np."))
+        loops == transpose(loops) ||
+            throw(ArgumentError("loops must be symmetric for UndirectedPortMatching."))
+        BitArray(loops[p1, p2] for _ in 1:num_colors, p1 in 1:np, p2 in 1:np)
+    elseif ndims(loops) == 3
+        size(loops) == (num_colors, np, np) || throw(
+            ArgumentError("loops must be indexed by vertex color and the two port colors."),
+        )
+        for k in 1:num_colors, p1 in 1:np, p2 in 1:np
+            loops[k, p1, p2] == loops[k, p2, p1] ||
+                throw(ArgumentError("loops must be symmetric in its two port colors."))
+        end
+        BitArray(loops)
+    else
+        throw(ArgumentError("loops must be a matrix or a rank-3 array."))
+    end
+    return UndirectedPortMatching(pm, c, by_color, loops_by_color)
+end
+
 # --- Accessors ---
 
 """
@@ -239,6 +349,14 @@ Return the color of each vertex of the generation problem `p`.
 vertex_colors(p::DegreeSequence)::Vector{Int} = copy(p.colors)
 vertex_colors(p::DegreeHistogram)::Vector{Int} = to_degree_sequence(p).colors
 vertex_colors(p::PortMatching)::Vector{Int} = copy(p.colors)
+vertex_colors(p::UndirectedPortMatching)::Vector{Int} = copy(p.colors)
+
+"""
+    vertex_ports(p::UndirectedPortMatching)
+
+Return the port counts of `p`, one row per vertex and one column per port color.
+"""
+vertex_ports(p::UndirectedPortMatching)::Matrix{Int} = copy(p.ports)
 
 """
     vertex_degrees(p)
@@ -271,14 +389,17 @@ the ports of one vertex.
 allowed_pairs(p::DegreeSequence)::BitMatrix = copy(p.allowed)
 allowed_pairs(p::DegreeHistogram)::BitMatrix = to_degree_sequence(p).allowed
 allowed_pairs(p::PortMatching)::BitArray{4} = copy(p.allowed)
+allowed_pairs(p::UndirectedPortMatching)::BitArray{4} = copy(p.allowed)
 
 """
     allowed_loops(p::PortMatching)
+    allowed_loops(p::UndirectedPortMatching)
 
 Return which ports of one vertex of `p` may be matched to each other, indexed
-`[vertex_color, source_port_color, target_port_color]`.
+`[vertex_color, port_color_1, port_color_2]`.
 """
 allowed_loops(p::PortMatching)::BitArray{3} = copy(p.loops)
+allowed_loops(p::UndirectedPortMatching)::BitArray{3} = copy(p.loops)
 
 """
     source_ports(p::PortMatching)
@@ -362,6 +483,25 @@ function combinatoric_factor(p::PortMatching)::BigInt
     return factor
 end
 
+function combinatoric_factor(p::UndirectedPortMatching)::BigInt
+    ports = p.ports
+    n, np = size(ports)
+    classes = Dict{Tuple{Int,Vector{Int}},Int}()
+    for v in 1:n
+        row = Int[ports[v, a] for a in 1:np]
+        key = (p.colors[v], row)
+        classes[key] = get(classes, key, 0) + 1
+    end
+    factor = big(1)
+    for sz in values(classes)
+        sz > 1 && (factor *= factorial(big(sz)))
+    end
+    for val in ports
+        val > 1 && (factor *= factorial(big(val)))
+    end
+    return factor
+end
+
 # --- Graphs of a problem ---
 
 function check_degrees(p::DegreeSequence, g::ColoredGraph)
@@ -416,6 +556,53 @@ function ColoredDiGraph(p::PortMatching, edges::AbstractVector{ColoredPortEdge})
     sources == p.problem.source_ports && targets == p.problem.target_ports ||
         throw(ArgumentError("The edges do not use every port exactly once."))
     return port_graph(p, edges)
+end
+
+@inline function undirected_port_pair_color(np::Int, p1::Int, p2::Int)::Int
+    a, b = p1 <= p2 ? (p1, p2) : (p2, p1)
+    # Triangular index over 1 <= a <= b <= np.
+    return (a - 1) * np - div((a - 1) * (a - 2), 2) + (b - a) + 1
+end
+
+function ColoredDiGraph(p::UndirectedPortMatching, edges::AbstractVector{ColoredPortEdge})
+    n, np = size(p.ports)
+    used = zero(p.ports)
+    di_edges = NTuple{3,Int}[]
+    sizehint!(di_edges, 2 * length(edges))
+    for e in edges
+        1 <= e.source <= n && 1 <= e.target <= n || throw(
+            ArgumentError(
+                "The edge $(e.source) -- $(e.target) names a vertex outside the problem.",
+            ),
+        )
+        1 <= e.source_port_color <= np && 1 <= e.target_port_color <= np || throw(
+            ArgumentError(
+                "The edge $(e.source) -- $(e.target) names a port color outside 1:$np."
+            ),
+        )
+        u, v, p1, p2 = if e.source_port_color <= e.target_port_color
+            (e.source, e.target, e.source_port_color, e.target_port_color)
+        else
+            (e.target, e.source, e.target_port_color, e.source_port_color)
+        end
+        used[u, p1] += 1
+        used[v, p2] += 1
+        ok = if u == v
+            p.loops[p.colors[u], p1, p2]
+        else
+            p.allowed[p.colors[u], p1, p.colors[v], p2]
+        end
+        ok || throw(ArgumentError("The edge $(e.source) -- $(e.target) is not allowed."))
+        gamma = undirected_port_pair_color(np, p1, p2)
+        if p1 == p2 && u != v
+            push!(di_edges, (u, v, gamma))
+            push!(di_edges, (v, u, gamma))
+        else
+            push!(di_edges, (u, v, gamma))
+        end
+    end
+    used == p.ports || throw(ArgumentError("The edges do not use every port exactly once."))
+    return ColoredDiGraph(p.colors, di_edges)
 end
 
 # --- Results ---
@@ -511,6 +698,30 @@ end
 
 function symmetry_factor(::PortMatching, r::GeneratedGraph)::BigInt
     return symmetry_factor(r.graph)
+end
+
+function symmetry_factor(p::UndirectedPortMatching, r::GeneratedGraph)::BigInt
+    factor = group_order(canonicalize(r.graph))
+    counts = Dict{NTuple{4,Int},Int}()
+    for e in r.port_edges
+        u, v, p1, p2 = if e.source_port_color <= e.target_port_color
+            (e.source, e.target, e.source_port_color, e.target_port_color)
+        else
+            (e.target, e.source, e.target_port_color, e.source_port_color)
+        end
+        if p1 == p2 && u > v
+            u, v = v, u
+        end
+        key = (u, v, p1, p2)
+        counts[key] = get(counts, key, 0) + 1
+    end
+    for ((u, v, p1, p2), m) in counts
+        m > 1 && (factor *= factorial(big(m)))
+        if p1 == p2 && u == v
+            factor <<= m
+        end
+    end
+    return factor
 end
 
 function weakly_connected(g::ColoredMultigraph)::Bool

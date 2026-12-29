@@ -88,6 +88,10 @@ end
     include("pruned_multiplicities.jl")
 end
 
+@testset "undirected port matching and pruned signs" begin
+    include("undirected_port_matching.jl")
+end
+
 @testset "phi-four" begin
     include("phi-four.jl")
 end
