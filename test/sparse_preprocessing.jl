@@ -57,7 +57,7 @@ function _sp_verify_graph(
         @test canonical_hash128!(ws, gr) == h0
     end
 
-    if check_alloc && iszero(Base.JLOptions().code_coverage)
+    if check_alloc && VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
         canonicalize!(ws, g)
         @test (@allocated canonicalize!(ws, g)) == 0
         automorphism_group!(ws, g)

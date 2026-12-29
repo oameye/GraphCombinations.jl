@@ -7,6 +7,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Lowered minimum supported Julia version to `1.10` LTS (keeping zero hard dependencies by
+  gating `public` declarations on `VERSION >= v"1.11"`).
+
 ## [v0.8.1]
 
 ### Added

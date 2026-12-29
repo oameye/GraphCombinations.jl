@@ -2,7 +2,22 @@ using Test
 using GraphCombinations
 using GraphCombinations: ColoredMultigraph
 using Random: Random
-using StrictModeTest: @test_allocated_zero
+if !isdefined(@__MODULE__, Symbol("@test_allocated_zero"))
+    if VERSION >= v"1.12" && Base.find_package("StrictModeTest") !== nothing
+        using StrictModeTest: @test_allocated_zero
+    else
+        macro test_allocated_zero(expr)
+            return quote
+                $(esc(expr))
+                if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+                    @test (@allocated $(esc(expr))) == 0
+                else
+                    @test true
+                end
+            end
+        end
+    end
+end
 
 function _nec_compose(a::Vector{Int}, b::Vector{Int})
     n = length(a)

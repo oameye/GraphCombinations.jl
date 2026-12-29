@@ -689,16 +689,23 @@ end
         canonicalize_with_group!(st)
     end
     insert_edge!(st, 1, 3, 2)
-    @test (@allocated canonicalize!(st)) == 0
-    @test (@allocated automorphism_group!(st)) == 0
-    @test (@allocated canonicalize_with_group!(st)) == 0
-    remove_edge!(st, 1, 3, 2)
-    @test (@allocated automorphism_group!(st)) == 0
-    @test (@allocated canonicalize_with_group!(st)) == 0
-    insert_edge!(st, 1, 3, 2)
-    @test (@allocated canonicalize_with_group!(st)) == 0
-    remove_edge!(st, 1, 3, 2)
-    @test (@allocated canonicalize!(st)) == 0
+    if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+        @test (@allocated canonicalize!(st)) == 0
+        @test (@allocated automorphism_group!(st)) == 0
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        remove_edge!(st, 1, 3, 2)
+        @test (@allocated automorphism_group!(st)) == 0
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        insert_edge!(st, 1, 3, 2)
+        @test (@allocated canonicalize_with_group!(st)) == 0
+        remove_edge!(st, 1, 3, 2)
+        @test (@allocated canonicalize!(st)) == 0
+    else
+        @test group_order(canonicalize!(st)) > 0
+        @test group_order(automorphism_group!(st)) > 0
+        remove_edge!(st, 1, 3, 2)
+        @test group_order(canonicalize!(st)) > 0
+    end
 
     # CanonicalCache promoted bucket lookups allocate 0 B (including 1-WL-colliding pair).
     rook4 = _dyn_rook4()

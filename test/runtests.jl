@@ -1,6 +1,23 @@
 using Test, GraphCombinations
 include("internal_names.jl")
 
+const HAS_STRICTMODE = VERSION >= v"1.12" && Base.find_package("StrictModeTest") !== nothing
+if HAS_STRICTMODE
+    using StrictMode: nfailures
+    using StrictModeTest: @test_allocated_zero, test_compiled
+else
+    macro test_allocated_zero(expr)
+        return quote
+            $(esc(expr))
+            if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+                @test (@allocated $(esc(expr))) == 0
+            else
+                @test true
+            end
+        end
+    end
+end
+
 include(joinpath(@__DIR__, "..", "reference", "ReferenceGraphCombinations.jl"))
 const ReferenceGC = ReferenceGraphCombinations
 
@@ -132,13 +149,15 @@ end
     Documenter.doctest(GraphCombinations; manual=false)
 end
 
-# The suite is the workload: StrictModeTest proves every method it compiled type-stable.
-using StrictMode: nfailures
-using StrictModeTest: test_compiled
-@testset "StrictMode type stability" begin
-    # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
-    # constant; `indexed_iterate` on a runtime index cannot be.
-    exempt = (Base.indexed_iterate,)
-    @test nfailures(test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)) ==
-        0
+# The suite is the workload: on Julia 1.12+, when StrictModeTest is available on LOAD_PATH,
+# prove every method compiled during the suite is type-stable.
+if HAS_STRICTMODE
+    @testset "StrictMode type stability" begin
+        # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
+        # constant; `indexed_iterate` on a runtime index cannot be.
+        exempt = (Base.indexed_iterate,)
+        @test nfailures(
+            test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)
+        ) == 0
+    end
 end

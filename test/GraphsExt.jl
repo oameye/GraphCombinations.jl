@@ -169,7 +169,7 @@ end
         @test !isomorphism!(out_mix, ws_mix, ug, c_mix, dg, c_mix)
         @test !isomorphism!(out_mix, ws_mix, dg, c_mix, ug, c_mix)
 
-        if iszero(Base.JLOptions().code_coverage)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
             @test (@allocated is_isomorphic(ug, dg)) == 0
             @test (@allocated is_isomorphic(dg, ug)) == 0
             @test (@allocated is_isomorphic!(ws_mix, ug, dg)) == 0
@@ -301,7 +301,7 @@ end
         a_iso_c = @allocated is_isomorphic!(ws, sg, colors, sg_perm, colors_perm)
         a_map_c = @allocated isomorphism!(out, ws, sg, colors, sg_perm, colors_perm)
 
-        if iszero(Base.JLOptions().code_coverage)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
             @test a_can == 0
             @test a_aut == 0
             @test a_cwg == 0

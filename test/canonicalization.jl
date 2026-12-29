@@ -1,7 +1,22 @@
 using Test
 using GraphCombinations
 using Random: Random
-using StrictModeTest: @test_allocated_zero
+if !isdefined(@__MODULE__, Symbol("@test_allocated_zero"))
+    if VERSION >= v"1.12" && Base.find_package("StrictModeTest") !== nothing
+        using StrictModeTest: @test_allocated_zero
+    else
+        macro test_allocated_zero(expr)
+            return quote
+                $(esc(expr))
+                if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+                    @test (@allocated $(esc(expr))) == 0
+                else
+                    @test true
+                end
+            end
+        end
+    end
+end
 
 function _random_graph(rng, ::Type{G}, n, m, num_colors, num_edge_colors) where {G}
     colors = rand(rng, 1:num_colors, n)
@@ -393,7 +408,7 @@ end
     g = ColoredGraph(80, [i => mod1(i + 1, 80) for i in 1:80])
     canonicalize!(ws, g)
     allocated = @allocated canonicalize!(ws, g)
-    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+    @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
     @test group_order(Int, canonicalize!(ws, g)) == 160
 end
 
@@ -434,7 +449,7 @@ end
     for (g, expected_order) in ((paley, big(48828)), (dir_graph, big(1)))
         c = copy(canonicalize!(ws, g))
         allocated = @allocated canonicalize!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
         @test group_order(c) == expected_order
         cf = canonical_form(g, c)
         gp = relabel(g, Random.randperm(rng, num_vertices(g)))
@@ -491,7 +506,7 @@ end
     )
         c = copy(canonicalize!(ws, g))
         allocated = @allocated canonicalize!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
         @test group_order(c) == expected_order
         cf = canonical_form(g, c)
         @test issorted(vertex_colors(cf))
@@ -554,7 +569,7 @@ end
     for (g, expected_order) in ((latin12, big(96)), (sts27, big(486)))
         c = copy(canonicalize!(ws, g))
         allocated = @allocated canonicalize!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
         @test group_order(c) == expected_order
         cf = canonical_form(g, c)
         for _ in 1:3
@@ -757,12 +772,12 @@ end
         # Warm up both in-place paths.
         G_w = copy(automorphism_group!(ws, g))
         alloc_aut = @allocated automorphism_group!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || alloc_aut == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || alloc_aut == 0
 
         c_wg, G_wg = canonicalize_with_group!(ws, g)
         c_wg_copy, G_wg_copy = copy(c_wg), copy(G_wg)
         alloc_cwg = @allocated canonicalize_with_group!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || alloc_cwg == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || alloc_cwg == 0
 
         # Exact agreement across all three APIs.
         @test group_order(G_w) == group_order(G_ref) == group_order(c_ref)
@@ -1040,7 +1055,7 @@ end
         ws = CanonicalizationWorkspace()
         c = copy(canonicalize!(ws, g))
         allocated = @allocated canonicalize!(ws, g)
-        @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+        @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
         @test group_order(c) == expected_order
         cf = canonical_form(g, c)
         for _ in 1:trials
@@ -1213,7 +1228,7 @@ end
         alloc_iso_neg = @allocated is_isomorphic!(ws_alloc, g, g_diff)
         alloc_map_pos = @allocated isomorphism!(out, ws_alloc, g, gp)
         alloc_map_neg = @allocated isomorphism!(out, ws_alloc, g, g_diff)
-        if iszero(Base.JLOptions().code_coverage)
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
             @test alloc_hash == 0
             @test alloc_iso_pos == 0
             @test alloc_iso_neg == 0
@@ -1227,7 +1242,7 @@ end
     isomorphism!(out16, ws_alloc, rook4, shrikhande)
     alloc_srg_iso = @allocated is_isomorphic!(ws_alloc, rook4, shrikhande)
     alloc_srg_map = @allocated isomorphism!(out16, ws_alloc, rook4, shrikhande)
-    if iszero(Base.JLOptions().code_coverage)
+    if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
         @test alloc_srg_iso == 0
         @test alloc_srg_map == 0
     end
@@ -1304,7 +1319,7 @@ end
     canonicalize!(ws, g_dt)
     automorphism_group!(ws, g_dt)
     canonicalize_with_group!(ws, g_dt)
-    if iszero(Base.JLOptions().code_coverage)
+    if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
         @test (@allocated canonicalize!(ws, g_dt)) == 0
         @test (@allocated automorphism_group!(ws, g_dt)) == 0
         @test (@allocated canonicalize_with_group!(ws, g_dt)) == 0
@@ -1335,7 +1350,7 @@ end
     canonicalize!(ws, g_df)
     automorphism_group!(ws, g_df)
     canonicalize_with_group!(ws, g_df)
-    if iszero(Base.JLOptions().code_coverage)
+    if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
         @test (@allocated canonicalize!(ws, g_df)) == 0
         @test (@allocated automorphism_group!(ws, g_df)) == 0
         @test (@allocated canonicalize_with_group!(ws, g_df)) == 0
@@ -1361,7 +1376,7 @@ end
         @test group_order(c) == ref_hi_ord
     end
     canonicalize!(ws, g_hi)
-    if iszero(Base.JLOptions().code_coverage)
+    if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
         @test (@allocated canonicalize!(ws, g_hi)) == 0
     end
 
@@ -1389,7 +1404,7 @@ end
 
             # Zero warmed allocations on canonicalize!(ws, b).
             canonicalize!(ws, b)
-            if iszero(Base.JLOptions().code_coverage)
+            if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
                 @test (@allocated canonicalize!(ws, b)) == 0
             end
         end
@@ -1517,8 +1532,10 @@ end
             @test group_order(cw1) == expected_ord
             @test group_order(Gw1) == expected_ord
             @test canonical_form(g, cw1) == canonical_form(g, c1)
-            @test (@allocated canonicalize!(ws, g)) == 0
-            @test (@allocated canonicalize_with_group!(ws, g)) == 0
+            if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+                @test (@allocated canonicalize!(ws, g)) == 0
+                @test (@allocated canonicalize_with_group!(ws, g)) == 0
+            end
         end
     end
 end
@@ -1564,5 +1581,5 @@ end
     # Warmed repeated calls on the builder are allocation-free.
     canonicalize!(ws, builder)
     allocated = @allocated canonicalize!(ws, builder)
-    @test !iszero(Base.JLOptions().code_coverage) || allocated == 0
+    @test VERSION < v"1.11" || !iszero(Base.JLOptions().code_coverage) || allocated == 0
 end
