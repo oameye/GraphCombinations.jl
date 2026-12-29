@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.8.1]
+
 ### Added
 
 - **VF2-superset subgraph matching:** exported `has_embedding`, `find_embedding`, and
@@ -15,7 +17,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   edge-monomorphic (`induced=false`) matching, unlabeled (`labeled=false`) vs. labeled
   (`labeled=true`) enumeration, custom `vertex_relation` and `edge_relation` predicates,
   `mandatory` and `forbidden` vertex pins, `max_matches`, and `timeout`, across colored
-  multigraphs, digraphs, and `Graphs.AbstractGraph` inputs.
+  multigraphs, digraphs, and `Graphs.AbstractGraph` inputs ([#349]).
+
+### Changed
+
+- **Documentation & docstrings:** added a dedicated Subgraph matching manual page, a visual
+  colored-graph Getting Started guide, a geometric SVG logo and favicon, 24 new runnable
+  `jldoctest` examples across primary exported APIs, root `Changelog.md` with `Changelog.jl`,
+  and parallel isolated Literate example builds ([#350]).
 
 ## [v0.8.0]
 
@@ -175,4 +184,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.7.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.7.0
 [v0.7.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.7.1
 [v0.8.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.0
+[v0.8.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.1
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
+[#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
+[#350]: https://github.com/oameye/GraphCombinations.jl/issues/350
