@@ -128,7 +128,8 @@ export DegreeHistogram,
     allowed_loops,
     source_ports,
     target_ports
-export count_embeddings, has_embedding, find_embedding, foreach_embedding
+export count_embeddings,
+    has_embedding, find_embedding, foreach_embedding, GraphCombinationsAlg
 export PermutationBSGS,
     bsgs,
     group_degree,

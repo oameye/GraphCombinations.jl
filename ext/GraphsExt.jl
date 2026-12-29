@@ -541,4 +541,272 @@ function GC.foreach_embedding(
     return nothing
 end
 
+# --- Graphs.Experimental.IsomorphismAlgorithm backend ---
+
+struct GraphsIsomorphismAlgorithm <: Graphs.Experimental.IsomorphismAlgorithm end
+
+GC.GraphCombinationsAlg() = GraphsIsomorphismAlgorithm()
+
+struct SwappedVertexRelation{F,T1,T2}
+    f::F
+end
+
+@inline function (r::SwappedVertexRelation{F,T1,T2})(pu::Int, hu::Int)::Bool where {F,T1,T2}
+    return Bool(r.f(T1(hu), T2(pu)))
+end
+
+@inline adapt_vertex_relation(::Nothing, ::Graphs.AbstractGraph, ::Graphs.AbstractGraph) =
+    GC.DefaultVertexRelation()
+
+@inline function adapt_vertex_relation(
+    f, g1::Graphs.AbstractGraph, g2::Graphs.AbstractGraph
+)
+    return SwappedVertexRelation{typeof(f),eltype(g1),eltype(g2)}(f)
+end
+
+struct GraphsEdgeRelation{F,T1,T2,E1,E2,D}
+    f::F
+end
+
+@inline function (r::GraphsEdgeRelation{F,T1,T2,E1,E2,true})(
+    pu::Int, pv::Int, hu::Int, hv::Int
+)::Bool where {F,T1,T2,E1,E2}
+    return Bool(r.f(E1(T1(hu), T1(hv)), E2(T2(pu), T2(pv))))
+end
+
+@inline function (r::GraphsEdgeRelation{F,T1,T2,E1,E2,false})(
+    pu::Int, pv::Int, hu::Int, hv::Int
+)::Bool where {F,T1,T2,E1,E2}
+    if pu == pv
+        return Bool(r.f(E1(T1(hu), T1(hu)), E2(T2(pu), T2(pu))))
+    end
+    return Bool(r.f(E1(T1(hu), T1(hv)), E2(T2(pu), T2(pv)))) &&
+           Bool(r.f(E1(T1(hv), T1(hu)), E2(T2(pv), T2(pu))))
+end
+
+@inline adapt_edge_relation(::Nothing, ::Graphs.AbstractGraph, ::Graphs.AbstractGraph) =
+    GC.DefaultEdgeRelation()
+
+@inline function adapt_edge_relation(f, g1::Graphs.AbstractGraph, g2::Graphs.AbstractGraph)
+    T1 = eltype(g1)
+    T2 = eltype(g2)
+    E1 = Graphs.edgetype(g1)
+    E2 = Graphs.edgetype(g2)
+    return GraphsEdgeRelation{typeof(f),T1,T2,E1,E2,Graphs.is_directed(g1)}(f)
+end
+
+@inline function empty_isomorph_channel(
+    g1::Graphs.AbstractGraph, g2::Graphs.AbstractGraph
+)::Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+    ch = Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}(0)
+    close(ch)
+    return ch
+end
+
+function stream_graphs_embeddings(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::Val{Induced},
+    vertex_relation,
+    edge_relation,
+)::Channel{Vector{Tuple{eltype(g1),eltype(g2)}}} where {Induced}
+    if Graphs.nv(g1) < Graphs.nv(g2) || Graphs.ne(g1) < Graphs.ne(g2)
+        return empty_isomorph_channel(g1, g2)
+    end
+    T1 = eltype(g1)
+    T2 = eltype(g2)
+    PairVec = Vector{Tuple{T1,T2}}
+    vrel = adapt_vertex_relation(vertex_relation, g1, g2)
+    erel = adapt_edge_relation(edge_relation, g1, g2)
+    return Channel{PairVec}() do ch
+        GC.foreach_embedding(
+            g2, g1; induced=Induced, labeled=true, vertex_relation=vrel, edge_relation=erel
+        ) do mapping
+            n2 = length(mapping)
+            pairs = PairVec(undef, n2)
+            @inbounds for v in 1:n2
+                pairs[v] = (T1(mapping[v]), T2(v))
+            end
+            put!(ch, pairs)
+            return nothing
+        end
+    end
+end
+
+function Graphs.Experimental.has_isomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Bool
+    Graphs.is_directed(g1) == Graphs.is_directed(g2) || return false
+    if Graphs.nv(g1) != Graphs.nv(g2) || Graphs.ne(g1) != Graphs.ne(g2)
+        return false
+    end
+    if vertex_relation === nothing && edge_relation === nothing
+        return GC.is_isomorphic(g1, g2)
+    end
+    return GC.has_embedding(
+        g2,
+        g1;
+        induced=true,
+        vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+        edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+    )
+end
+
+function Graphs.Experimental.count_isomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Int
+    Graphs.is_directed(g1) == Graphs.is_directed(g2) || return 0
+    if Graphs.nv(g1) != Graphs.nv(g2) || Graphs.ne(g1) != Graphs.ne(g2)
+        return 0
+    end
+    if vertex_relation === nothing && edge_relation === nothing
+        GC.is_isomorphic(g1, g2) || return 0
+        return GC.group_order(Int, GC.automorphism_group(g2))
+    end
+    return Int(
+        GC.count_embeddings(
+            g2,
+            g1;
+            induced=true,
+            labeled=true,
+            vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+            edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+        ),
+    )
+end
+
+function Graphs.Experimental.all_isomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+    if Graphs.is_directed(g1) != Graphs.is_directed(g2) ||
+        Graphs.nv(g1) != Graphs.nv(g2) ||
+        Graphs.ne(g1) != Graphs.ne(g2)
+        return empty_isomorph_channel(g1, g2)
+    end
+    if vertex_relation === nothing && edge_relation === nothing && !GC.is_isomorphic(g1, g2)
+        return empty_isomorph_channel(g1, g2)
+    end
+    return stream_graphs_embeddings(g1, g2, Val(true), vertex_relation, edge_relation)
+end
+
+function Graphs.Experimental.has_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Bool
+    check_same_directedness(g2, g1)
+    if Graphs.nv(g1) < Graphs.nv(g2) || Graphs.ne(g1) < Graphs.ne(g2)
+        return false
+    end
+    return GC.has_embedding(
+        g2,
+        g1;
+        induced=false,
+        vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+        edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+    )
+end
+
+function Graphs.Experimental.count_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Int
+    check_same_directedness(g2, g1)
+    if Graphs.nv(g1) < Graphs.nv(g2) || Graphs.ne(g1) < Graphs.ne(g2)
+        return 0
+    end
+    return Int(
+        GC.count_embeddings(
+            g2,
+            g1;
+            induced=false,
+            labeled=true,
+            vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+            edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+        ),
+    )
+end
+
+function Graphs.Experimental.all_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+    check_same_directedness(g2, g1)
+    return stream_graphs_embeddings(g1, g2, Val(false), vertex_relation, edge_relation)
+end
+
+function Graphs.Experimental.has_induced_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Bool
+    check_same_directedness(g2, g1)
+    if Graphs.nv(g1) < Graphs.nv(g2) || Graphs.ne(g1) < Graphs.ne(g2)
+        return false
+    end
+    return GC.has_embedding(
+        g2,
+        g1;
+        induced=true,
+        vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+        edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+    )
+end
+
+function Graphs.Experimental.count_induced_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Int
+    check_same_directedness(g2, g1)
+    if Graphs.nv(g1) < Graphs.nv(g2) || Graphs.ne(g1) < Graphs.ne(g2)
+        return 0
+    end
+    return Int(
+        GC.count_embeddings(
+            g2,
+            g1;
+            induced=true,
+            labeled=true,
+            vertex_relation=adapt_vertex_relation(vertex_relation, g1, g2),
+            edge_relation=adapt_edge_relation(edge_relation, g1, g2),
+        ),
+    )
+end
+
+function Graphs.Experimental.all_induced_subgraphisomorph(
+    g1::Graphs.AbstractGraph,
+    g2::Graphs.AbstractGraph,
+    ::GraphsIsomorphismAlgorithm;
+    vertex_relation=nothing,
+    edge_relation=nothing,
+)::Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+    check_same_directedness(g2, g1)
+    return stream_graphs_embeddings(g1, g2, Val(true), vertex_relation, edge_relation)
+end
+
 end

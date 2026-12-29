@@ -2113,3 +2113,40 @@ function foreach_embedding(
     end
     return nothing
 end
+
+"""
+    GraphCombinationsAlg()
+
+Return a `Graphs.Experimental.IsomorphismAlgorithm` backed by `GraphCombinations.jl`.
+
+Requires `Graphs.jl` to be loaded (`using Graphs`). Pass `GraphCombinationsAlg()` as the
+third argument to any of the nine `Graphs.Experimental` isomorphism and subgraph-isomorphism
+functions:
+
+- `Graphs.Experimental.has_isomorph`, `count_isomorph`, `all_isomorph`
+- `Graphs.Experimental.has_subgraphisomorph`, `count_subgraphisomorph`, `all_subgraphisomorph`
+- `Graphs.Experimental.has_induced_subgraphisomorph`, `count_induced_subgraphisomorph`,
+  `all_induced_subgraphisomorph`
+
+Full-graph `has_isomorph` and `count_isomorph` (without custom `vertex_relation` or
+`edge_relation`) dispatch directly to [`is_isomorphic`](@ref) and [`automorphism_group`](@ref),
+avoiding exponential enumeration on symmetric or regular graphs. Subgraph and
+predicate-constrained queries delegate to [`has_embedding`](@ref), [`count_embeddings`](@ref),
+and [`foreach_embedding`](@ref), respecting `Graphs.Experimental`'s `(host, pattern)` argument
+order and `vertex_relation(u, v)` / `edge_relation(e1, e2)` conventions.
+
+# Examples
+
+```julia
+using GraphCombinations, Graphs
+
+alg = GraphCombinationsAlg()
+Graphs.Experimental.has_isomorph(grid([2, 3]), grid([3, 2]), alg)
+Graphs.Experimental.count_isomorph(complete_graph(12), complete_graph(12), alg)
+Graphs.Experimental.has_subgraphisomorph(complete_graph(5), cycle_graph(4), alg)
+```
+
+See also [`is_isomorphic`](@ref), [`has_embedding`](@ref), [`count_embeddings`](@ref),
+[`foreach_embedding`](@ref).
+"""
+function GraphCombinationsAlg end

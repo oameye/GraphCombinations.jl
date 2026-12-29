@@ -7,6 +7,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Exported `GraphCombinationsAlg()` in `GraphsExt`, implementing
+  `Graphs.Experimental.IsomorphismAlgorithm` across all nine `Graphs.Experimental`
+  isomorphism and subgraph-isomorphism functions (`has_isomorph`, `count_isomorph`,
+  `all_isomorph`, `has_subgraphisomorph`, `count_subgraphisomorph`, `all_subgraphisomorph`,
+  `has_induced_subgraphisomorph`, `count_induced_subgraphisomorph`,
+  `all_induced_subgraphisomorph`) with `vertex_relation` and `edge_relation` support.
+
 ### Changed
 
 - Lowered minimum supported Julia version to `1.10` LTS (keeping zero hard dependencies by

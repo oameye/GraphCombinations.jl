@@ -109,3 +109,21 @@ ws = CanonicalizationWorkspace()
 canonical_hash128!(ws, sg) == canonical_hash128(ColoredGraph(sg)),
 has_embedding(path_graph(3), sg)
 ```
+
+For drop-in use with `Graphs.Experimental`, pass [`GraphCombinationsAlg`](@ref) as the
+algorithm argument to any of the nine `Graphs.Experimental` isomorphism and
+subgraph-isomorphism functions:
+
+```@example graphs
+alg = GraphCombinationsAlg()
+(
+    iso=Graphs.Experimental.has_isomorph(grid([2, 3]), grid([3, 2]), alg),
+    aut_count=Graphs.Experimental.count_isomorph(complete_graph(12), complete_graph(12), alg),
+    sub=Graphs.Experimental.has_subgraphisomorph(complete_graph(5), cycle_graph(4), alg),
+    ind=Graphs.Experimental.has_induced_subgraphisomorph(complete_graph(5), cycle_graph(4), alg),
+)
+```
+
+```@docs
+GraphCombinationsAlg
+```
