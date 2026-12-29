@@ -72,7 +72,8 @@ canonical_hash128(cycle) == canonical_hash128(scrambled)
 Isomorphism tests filter non-isomorphic pairs through fast degree-multiset and 1-WL checks
 before canonicalizing, and verify candidate bijections directly against the adjacency lists.
 Loops reuse a [`CanonicalizationWorkspace`](@ref) via [`is_isomorphic!`](@ref) and
-[`isomorphism!`](@ref).
+[`isomorphism!`](@ref). For embedding a smaller pattern inside a larger host graph, see
+[Subgraph matching](@ref).
 
 ```@docs
 is_isomorphic
@@ -84,31 +85,6 @@ isomorphism!
 ```@example canon
 ok, p = isomorphism(cycle, scrambled)
 is_isomorphic(cycle, colored), ok && relabel(cycle, p) == scrambled
-```
-
-## Subgraph embeddings
-
-[`count_embeddings`](@ref), [`has_embedding`](@ref), [`find_embedding`](@ref), and
-[`foreach_embedding`](@ref) solve exact induced and edge-monomorphic subgraph matching on
-colored multigraphs, digraphs, and `Graphs.AbstractGraph` inputs. Grochow-Kellis
-symmetry-breaking constraints derived from [`automorphism_group`](@ref) give an exact
-`|Aut(pattern)|` speedup for unlabeled counting and unsatisfiable decision queries, while
-optional `vertex_relation`, `edge_relation`, `mandatory`, `forbidden`, `labeled`,
-`max_matches`, and `timeout` keywords provide full VF2-style pattern matching.
-
-```@docs
-count_embeddings
-has_embedding
-find_embedding
-foreach_embedding
-DefaultVertexRelation
-DefaultEdgeRelation
-```
-
-```@example canon
-tri = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
-k4 = ColoredGraph(4, [i => j for i in 1:4 for j in (i + 1):4])
-count_embeddings(tri, k4; induced=true), find_embedding(tri, k4; mandatory=[1 => 4])
 ```
 
 ## Dynamic canonicalization and incremental edits
@@ -158,6 +134,6 @@ cache[scrambled], cache_stats(cache)
 
 ## Automatic differentiation (`ChainRulesCore.jl`)
 
-When `ChainRulesCore.jl` is loaded, the `ChainRulesCoreExt` extension marks discrete combinatorial queries (`canonicalize`, `canonicalize!`, `canonical_form`, `canonical_permutation`, `canonical_rank`, `automorphism_group`, `group_order`, `is_isomorphic`, `isomorphism`, `generate_graphs`, `bsgs`, `count_embeddings`, `is_bridge_free`, `is_2edge_connected`, and `is_3edge_connected`) with `ChainRulesCore.@non_differentiable`. Reverse-mode automatic differentiation backends therefore treat graph symmetries, canonical labelings, and enumerated topologies as fixed discrete structure without differentiating through search internals.
+When `ChainRulesCore.jl` is loaded, the `ChainRulesCoreExt` extension marks discrete combinatorial queries (`canonicalize`, `canonicalize!`, `canonical_form`, `canonical_permutation`, `canonical_rank`, `automorphism_group`, `group_order`, `is_isomorphic`, `isomorphism`, `generate_graphs`, `bsgs`, `count_embeddings`, `has_embedding`, `find_embedding`, `foreach_embedding`, `is_bridge_free`, `is_2edge_connected`, and `is_3edge_connected`) with `ChainRulesCore.@non_differentiable`. Reverse-mode automatic differentiation backends therefore treat graph symmetries, canonical labelings, and enumerated topologies as fixed discrete structure without differentiating through search internals.
 
 Continuous calculations built on top of those discrete results remain end-to-end differentiable: [`project_invariant`](@ref) averages array entries over group orbits using standard differentiable indexing and arithmetic, and custom [`AbstractTransport`](@ref) implementations with generic numeric weights propagate gradients through accumulated diagram weights.
