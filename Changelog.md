@@ -7,19 +7,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.8.2]
+
 ### Added
 
-- Exported `GraphCombinationsAlg()` in `GraphsExt`, implementing
-  `Graphs.Experimental.IsomorphismAlgorithm` across all nine `Graphs.Experimental`
-  isomorphism and subgraph-isomorphism functions (`has_isomorph`, `count_isomorph`,
-  `all_isomorph`, `has_subgraphisomorph`, `count_subgraphisomorph`, `all_subgraphisomorph`,
-  `has_induced_subgraphisomorph`, `count_induced_subgraphisomorph`,
-  `all_induced_subgraphisomorph`) with `vertex_relation` and `edge_relation` support.
+- **Undirected port matching & pruned/Pfaffian signs:** exported `UndirectedPortMatching`
+  and `vertex_ports` alongside public `UndirectedPortState`, `port_counts`,
+  `PrunedMatchingSigns`, `PfaffianSigns`, and `PrunedPfaffianSigns` on the canonical
+  edge-augmentation engine ([#353]).
+- **`Graphs.Experimental` algorithm backend:** exported `GraphCombinationsAlg()` in
+  `GraphsExt`, implementing `Graphs.Experimental.IsomorphismAlgorithm` across all nine
+  `Graphs.Experimental` isomorphism and subgraph-isomorphism functions (`has_isomorph`,
+  `count_isomorph`, `all_isomorph`, `has_subgraphisomorph`, `count_subgraphisomorph`,
+  `all_subgraphisomorph`, `has_induced_subgraphisomorph`,
+  `count_induced_subgraphisomorph`, `all_induced_subgraphisomorph`) with `vertex_relation`
+  and `edge_relation` support ([#355]).
 
 ### Changed
 
-- Lowered minimum supported Julia version to `1.10` LTS (keeping zero hard dependencies by
-  gating `public` declarations on `VERSION >= v"1.11"`).
+- **Julia 1.10 LTS support:** lowered minimum supported Julia version to `1.10` LTS while
+  keeping zero hard dependencies by gating `public` declarations on `VERSION >= v"1.11"`
+  ([#354]).
 
 ## [v0.8.1]
 
@@ -199,6 +207,10 @@ stored with `v0.5.0` must be recomputed.
 [v0.7.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.7.1
 [v0.8.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.0
 [v0.8.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.1
+[v0.8.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.2
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350
+[#353]: https://github.com/oameye/GraphCombinations.jl/issues/353
+[#354]: https://github.com/oameye/GraphCombinations.jl/issues/354
+[#355]: https://github.com/oameye/GraphCombinations.jl/issues/355
