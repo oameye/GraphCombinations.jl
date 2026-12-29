@@ -154,11 +154,16 @@ DefaultEdgeRelation
 ## Working with `Graphs.jl` inputs
 
 All four verbs accept [`Graphs.AbstractGraph`](@extref) pairs (with optional vertex color
-vectors) when `Graphs.jl` is loaded; see [Graphs and builders](@ref):
+vectors) when `Graphs.jl` is loaded, and [`GraphCombinationsAlg`](@ref) plugs directly into
+all nine `Graphs.Experimental` isomorphism and subgraph-isomorphism functions; see
+[Graphs and builders](@ref):
 
 ```@example submatch
 using Graphs
 
 count_embeddings(cycle_graph(3), complete_graph(5)),
-has_embedding(path_graph(4), wheel_graph(6); induced=false)
+has_embedding(path_graph(4), wheel_graph(6); induced=false),
+Graphs.Experimental.has_subgraphisomorph(
+    wheel_graph(6), path_graph(4), GraphCombinationsAlg()
+)
 ```

@@ -423,3 +423,305 @@ end
     @test_throws ArgumentError find_embedding(tri, dk4)
     @test_throws ArgumentError foreach_embedding(_ -> nothing, tri, dk4)
 end
+
+struct VertexParityPredicate end
+(::VertexParityPredicate)(u, v) = isodd(u) == isodd(v)
+
+struct EdgeSumPredicate
+    modulus::Int
+end
+function (p::EdgeSumPredicate)(e1, e2)
+    return mod(Int(Graphs.src(e1)) + Int(Graphs.dst(e1)), p.modulus) ==
+           mod(Int(Graphs.src(e2)) + Int(Graphs.dst(e2)), p.modulus)
+end
+
+@testset "Graphs.Experimental GraphCombinationsAlg" begin
+    using Random: Random
+
+    alg = GraphCombinationsAlg()
+    vf2 = Graphs.Experimental.VF2()
+    @test alg isa Graphs.Experimental.IsomorphismAlgorithm
+
+    function check_all_nine_against_vf2(
+        g1::Graphs.AbstractGraph,
+        g2::Graphs.AbstractGraph;
+        vertex_relation=nothing,
+        edge_relation=nothing,
+    )
+        kw = (vertex_relation=vertex_relation, edge_relation=edge_relation)
+        @test Graphs.Experimental.has_isomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.has_isomorph(g1, g2, vf2; kw...)
+        @test Graphs.Experimental.count_isomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.count_isomorph(g1, g2, vf2; kw...)
+        ch_iso = Graphs.Experimental.all_isomorph(g1, g2, alg; kw...)
+        @test ch_iso isa Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+        got_iso = sort(collect(ch_iso))
+        ref_iso = sort(collect(Graphs.Experimental.all_isomorph(g1, g2, vf2; kw...)))
+        @test got_iso == ref_iso
+        @test length(got_iso) == Graphs.Experimental.count_isomorph(g1, g2, alg; kw...)
+
+        @test Graphs.Experimental.has_induced_subgraphisomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.has_induced_subgraphisomorph(g1, g2, vf2; kw...)
+        @test Graphs.Experimental.count_induced_subgraphisomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.count_induced_subgraphisomorph(g1, g2, vf2; kw...)
+        ch_ind = Graphs.Experimental.all_induced_subgraphisomorph(g1, g2, alg; kw...)
+        @test ch_ind isa Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+        got_ind = sort(collect(ch_ind))
+        ref_ind = sort(
+            collect(Graphs.Experimental.all_induced_subgraphisomorph(g1, g2, vf2; kw...))
+        )
+        @test got_ind == ref_ind
+        @test length(got_ind) ==
+            Graphs.Experimental.count_induced_subgraphisomorph(g1, g2, alg; kw...)
+
+        @test Graphs.Experimental.has_subgraphisomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.has_subgraphisomorph(g1, g2, vf2; kw...)
+        @test Graphs.Experimental.count_subgraphisomorph(g1, g2, alg; kw...) ==
+            Graphs.Experimental.count_subgraphisomorph(g1, g2, vf2; kw...)
+        ch_sub = Graphs.Experimental.all_subgraphisomorph(g1, g2, alg; kw...)
+        @test ch_sub isa Channel{Vector{Tuple{eltype(g1),eltype(g2)}}}
+        got_sub = sort(collect(ch_sub))
+        ref_sub = sort(
+            collect(Graphs.Experimental.all_subgraphisomorph(g1, g2, vf2; kw...))
+        )
+        @test got_sub == ref_sub
+        @test length(got_sub) ==
+            Graphs.Experimental.count_subgraphisomorph(g1, g2, alg; kw...)
+    end
+
+    # Undirected standard graphs, grids, cubic graphs, disconnected, smaller host.
+    @test Graphs.Experimental.has_isomorph(Graphs.grid([2, 3]), Graphs.grid([3, 2]), alg)
+    for (g1, g2) in (
+        (Graphs.complete_graph(5), Graphs.complete_graph(4)),
+        (Graphs.complete_graph(5), Graphs.cycle_graph(4)),
+        (Graphs.complete_graph(3), Graphs.complete_graph(4)),
+        (Graphs.path_graph(4), Graphs.path_graph(3)),
+        (Graphs.path_graph(3), Graphs.SimpleGraph(2)),
+        (Graphs.wheel_graph(6), Graphs.cycle_graph(4)),
+        (Graphs.star_graph(4), Graphs.star_graph(4)),
+        (Graphs.cycle_graph(5), Graphs.cycle_graph(5)),
+        (Graphs.SimpleGraph(0), Graphs.SimpleGraph(0)),
+        (Graphs.SimpleGraph(3), Graphs.SimpleGraph(0)),
+        (Graphs.SimpleGraph(0), Graphs.SimpleGraph(2)),
+        (Graphs.SimpleGraph(1), Graphs.SimpleGraph(1)),
+    )
+        check_all_nine_against_vf2(g1, g2)
+    end
+
+    # Directed graphs, empty/singleton digraphs, asymmetric digraphs.
+    d_asym = Graphs.SimpleDiGraph(4)
+    for (u, v) in ((1, 2), (2, 3), (3, 1), (3, 4), (4, 2))
+        Graphs.add_edge!(d_asym, u, v)
+    end
+    d_pat = Graphs.SimpleDiGraph(3)
+    for (u, v) in ((1, 2), (2, 3), (3, 1))
+        Graphs.add_edge!(d_pat, u, v)
+    end
+    d_single = Graphs.SimpleDiGraph(2)
+    Graphs.add_edge!(d_single, 2, 1)
+    for (g1, g2) in (
+        (d_asym, d_pat),
+        (d_asym, d_asym),
+        (d_pat, d_asym),
+        (Graphs.cycle_digraph(4), Graphs.path_digraph(3)),
+        (Graphs.path_digraph(4), Graphs.path_digraph(2)),
+        (Graphs.complete_digraph(4), Graphs.cycle_digraph(3)),
+        (d_single, d_single),
+        (Graphs.SimpleDiGraph(0), Graphs.SimpleDiGraph(0)),
+        (Graphs.SimpleDiGraph(3), Graphs.SimpleDiGraph(0)),
+        (Graphs.SimpleDiGraph(1), Graphs.SimpleDiGraph(1)),
+    )
+        check_all_nine_against_vf2(g1, g2)
+    end
+
+    # Self-loop semantics on undirected and directed graphs.
+    u_loop = Graphs.SimpleGraph(2)
+    Graphs.add_edge!(u_loop, 1, 1)
+    Graphs.add_edge!(u_loop, 1, 2)
+    u_loop1 = Graphs.SimpleGraph(1)
+    Graphs.add_edge!(u_loop1, 1, 1)
+    u_noloop1 = Graphs.SimpleGraph(1)
+    for (g1, g2) in (
+        (u_loop1, u_loop1),
+        (u_loop1, u_noloop1),
+        (u_noloop1, u_loop1),
+        (u_loop, u_loop1),
+        (u_loop, u_noloop1),
+        (u_loop, u_loop),
+    )
+        check_all_nine_against_vf2(g1, g2)
+    end
+
+    d_loop = Graphs.SimpleDiGraph(2)
+    Graphs.add_edge!(d_loop, 1, 1)
+    Graphs.add_edge!(d_loop, 1, 2)
+    d_loop1 = Graphs.SimpleDiGraph(1)
+    Graphs.add_edge!(d_loop1, 1, 1)
+    d_noloop1 = Graphs.SimpleDiGraph(1)
+    for (g1, g2) in (
+        (d_loop1, d_loop1),
+        (d_loop1, d_noloop1),
+        (d_noloop1, d_loop1),
+        (d_loop, d_loop1),
+        (d_loop, d_noloop1),
+    )
+        check_all_nine_against_vf2(g1, g2)
+    end
+
+    # Frucht graph exact mapping order: (u in g1, v in g2) ordered by v = 1..nv(g2).
+    rng = Random.Xoshiro(77)
+    frucht = Graphs.smallgraph(:frucht)
+    perm = Random.randperm(rng, Graphs.nv(frucht))
+    frucht_perm = Graphs.SimpleGraph(Graphs.nv(frucht))
+    for e in Graphs.edges(frucht)
+        Graphs.add_edge!(frucht_perm, perm[Graphs.src(e)], perm[Graphs.dst(e)])
+    end
+    got_perm = map(first, first(Graphs.Experimental.all_isomorph(frucht_perm, frucht, alg)))
+    @test got_perm == perm
+
+    # Custom vertex_relation and edge_relation (functions and callable structs).
+    col1 = [1, 1, 2, 1]
+    col2 = [1, 2, 1]
+    vrel_path(u, v) = col1[u] == col2[v]
+    check_all_nine_against_vf2(
+        Graphs.path_graph(4), Graphs.path_graph(3); vertex_relation=vrel_path
+    )
+    check_all_nine_against_vf2(
+        Graphs.path_digraph(4), Graphs.path_digraph(3); vertex_relation=vrel_path
+    )
+    check_all_nine_against_vf2(
+        Graphs.cycle_digraph(3),
+        Graphs.cycle_digraph(3);
+        vertex_relation=(u, v) -> [1, 1, 2][u] == [2, 1, 1][v],
+    )
+    check_all_nine_against_vf2(
+        Graphs.complete_graph(4), Graphs.complete_graph(4); vertex_relation=(u, v) -> false
+    )
+    check_all_nine_against_vf2(
+        Graphs.complete_graph(4), Graphs.complete_graph(3); edge_relation=(e1, e2) -> false
+    )
+
+    # Edge-weight predicates on undirected and directed graphs.
+    w_host = Dict(
+        Graphs.Edge(1, 2) => 2,
+        Graphs.Edge(2, 1) => 2,
+        Graphs.Edge(2, 3) => 1,
+        Graphs.Edge(3, 2) => 1,
+        Graphs.Edge(3, 4) => 2,
+        Graphs.Edge(4, 3) => 2,
+        Graphs.Edge(4, 1) => 1,
+        Graphs.Edge(1, 4) => 1,
+    )
+    w_pat = Dict(
+        Graphs.Edge(1, 2) => 2,
+        Graphs.Edge(2, 1) => 2,
+        Graphs.Edge(2, 3) => 1,
+        Graphs.Edge(3, 2) => 1,
+    )
+    erel_w(e1, e2) = get(w_host, e1, 0) == get(w_pat, e2, -1)
+    check_all_nine_against_vf2(
+        Graphs.cycle_graph(4), Graphs.path_graph(3); edge_relation=erel_w
+    )
+    check_all_nine_against_vf2(
+        Graphs.cycle_digraph(4), Graphs.path_digraph(3); edge_relation=erel_w
+    )
+    # Combined vertex_relation + edge_relation.
+    check_all_nine_against_vf2(
+        Graphs.cycle_graph(4),
+        Graphs.path_graph(3);
+        vertex_relation=(u, v) -> isodd(u) == isodd(v),
+        edge_relation=erel_w,
+    )
+    # Callable struct predicates (supported without Union{Nothing, Function} restriction).
+    @test Graphs.Experimental.count_induced_subgraphisomorph(
+        Graphs.cycle_graph(4),
+        Graphs.path_graph(3),
+        alg;
+        vertex_relation=VertexParityPredicate(),
+    ) == Graphs.Experimental.count_induced_subgraphisomorph(
+        Graphs.cycle_graph(4),
+        Graphs.path_graph(3),
+        vf2;
+        vertex_relation=(u, v) -> isodd(u) == isodd(v),
+    )
+    @test Graphs.Experimental.count_isomorph(
+        Graphs.cycle_graph(4), Graphs.cycle_graph(4), alg; edge_relation=EdgeSumPredicate(2)
+    ) == Graphs.Experimental.count_isomorph(
+        Graphs.cycle_graph(4),
+        Graphs.cycle_graph(4),
+        vf2;
+        edge_relation=(e1, e2) -> EdgeSumPredicate(2)(e1, e2),
+    )
+
+    # Non-Int64 vertex types and heterogeneous vertex eltypes (Int32 host, Int64 pattern).
+    g32 = Graphs.SimpleGraph{Int32}(4)
+    for (u, v) in ((1, 2), (2, 3), (3, 4), (4, 1))
+        Graphs.add_edge!(g32, Int32(u), Int32(v))
+    end
+    p64 = Graphs.path_graph(3)
+    @test Graphs.Experimental.has_isomorph(g32, Graphs.cycle_graph(4), alg)
+    @test Graphs.Experimental.count_isomorph(g32, Graphs.cycle_graph(4), alg) == 8
+    ch_het = Graphs.Experimental.all_induced_subgraphisomorph(g32, p64, alg)
+    @test ch_het isa Channel{Vector{Tuple{Int32,Int64}}}
+    @test length(collect(ch_het)) == 8
+    @test Graphs.Experimental.has_induced_subgraphisomorph(
+        g32,
+        p64,
+        alg;
+        vertex_relation=(u, v) -> (u isa Int32 && v isa Int64 && u == Int32(v)),
+        edge_relation=(e1, e2) ->
+            (e1 isa Graphs.SimpleEdge{Int32} && e2 isa Graphs.SimpleEdge{Int64}),
+    )
+
+    # Fast canonicalization/automorphism path on symmetric and strongly regular graphs.
+    k12 = Graphs.complete_graph(12)
+    @test Graphs.Experimental.has_isomorph(k12, k12, alg)
+    @test Graphs.Experimental.count_isomorph(k12, k12, alg) == factorial(12)
+
+    rook4 = Graphs.SimpleGraph(16)
+    shrikhande = Graphs.SimpleGraph(16)
+    for r in 0:3, c in 0:3
+        u = 4r + c + 1
+        for k in 0:3
+            k != c && Graphs.add_edge!(rook4, u, 4r + k + 1)
+            k != r && Graphs.add_edge!(rook4, u, 4k + c + 1)
+        end
+        for (dr, dc) in ((0, 1), (0, 3), (1, 0), (3, 0), (1, 1), (3, 3))
+            Graphs.add_edge!(shrikhande, u, 4 * mod(r + dr, 4) + mod(c + dc, 4) + 1)
+        end
+    end
+    @test !Graphs.Experimental.has_isomorph(rook4, shrikhande, alg)
+    @test Graphs.Experimental.count_isomorph(rook4, shrikhande, alg) == 0
+    @test isempty(Graphs.Experimental.all_isomorph(rook4, shrikhande, alg))
+
+    # Mixed directedness behavior.
+    @test !Graphs.Experimental.has_isomorph(
+        Graphs.cycle_graph(3), Graphs.cycle_digraph(3), alg
+    )
+    @test Graphs.Experimental.count_isomorph(
+        Graphs.cycle_graph(3), Graphs.cycle_digraph(3), alg
+    ) == 0
+    @test isempty(
+        Graphs.Experimental.all_isomorph(
+            Graphs.cycle_graph(3), Graphs.cycle_digraph(3), alg
+        ),
+    )
+    @test_throws ArgumentError Graphs.Experimental.has_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+    @test_throws ArgumentError Graphs.Experimental.count_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+    @test_throws ArgumentError Graphs.Experimental.all_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+    @test_throws ArgumentError Graphs.Experimental.has_induced_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+    @test_throws ArgumentError Graphs.Experimental.count_induced_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+    @test_throws ArgumentError Graphs.Experimental.all_induced_subgraphisomorph(
+        Graphs.cycle_graph(4), Graphs.path_digraph(3), alg
+    )
+end
