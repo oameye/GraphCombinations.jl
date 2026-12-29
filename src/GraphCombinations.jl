@@ -210,9 +210,6 @@ if ccall(:jl_generating_output, Cint, ()) == 1
         remove_edge!(st, 1, 3)
         bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]])
         generate_graphs(SimpleGraphs(4))
-        pat = EmbeddingPattern(ColoredGraph(3, [1 => 2, 2 => 3]))
-        ews = EmbeddingWorkspace()
-        has_embedding!(ews, pat, g_u)
     end
 end
 
