@@ -232,11 +232,7 @@ function colored_digraph_from_arc_slots(
         row_counts[edge_u[i]] += arc_vals[2 * i - 1]
         row_counts[edge_v[i]] += arc_vals[2 * i]
     end
-    offsets = Vector{Int}(undef, n + 1)
-    offsets[1] = 1
-    @inbounds for v in 1:n
-        offsets[v + 1] = offsets[v] + row_counts[v]
-    end
+    offsets = build_csr_offsets(row_counts)
     targets = Vector{Int}(undef, num_arcs)
     cursor = copy(view(offsets, 1:n))
     # Backward arcs v -> u (u < v) first, then forward arcs u -> v: both arrive sorted!

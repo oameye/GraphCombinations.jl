@@ -140,11 +140,7 @@ function colored_edge_graph_from_slots(
     @inbounds for i in 1:m
         row_counts[edge_u[i]] += 1
     end
-    offsets = Vector{Int}(undef, n + 1)
-    offsets[1] = 1
-    @inbounds for v in 1:n
-        offsets[v + 1] = offsets[v] + row_counts[v]
-    end
+    offsets = build_csr_offsets(row_counts)
     targets = Vector{Int}(undef, m)
     edge_colors = Vector{Int}(undef, m)
     cursor = copy(view(offsets, 1:n))

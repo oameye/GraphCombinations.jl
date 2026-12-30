@@ -24,25 +24,7 @@ end
 function try_small_decoration_group(
     n_slots::Int, slot_gens::Vector{Vector{Int}}
 )::Tuple{Bool,Vector{Vector{Int}}}
-    id = collect(1:n_slots)
-    if length(slot_gens) == 1
-        g = @inbounds slot_gens[1]
-        g == id && return (true, Vector{Vector{Int}}())
-        perms = Vector{Vector{Int}}()
-        cur = g
-        while true
-            push!(perms, cur)
-            length(perms) >= SMALL_DECORATION_GROUP_LIMIT &&
-                return (false, Vector{Vector{Int}}())
-            nxt = Vector{Int}(undef, n_slots)
-            @inbounds for i in 1:n_slots
-                nxt[i] = g[cur[i]]
-            end
-            nxt == id && return (true, perms)
-            cur = nxt
-        end
-    end
-    elems = Vector{Vector{Int}}([id])
+    elems = Vector{Vector{Int}}([collect(1:n_slots)])
     head = 1
     while head <= length(elems)
         cur = @inbounds elems[head]
@@ -54,10 +36,7 @@ function try_small_decoration_group(
             end
             found = false
             @inbounds for e in elems
-                if e == nxt
-                    found = true
-                    break
-                end
+                e == nxt && (found=true; break)
             end
             if !found
                 length(elems) >= SMALL_DECORATION_GROUP_LIMIT &&
@@ -74,28 +53,14 @@ end
     ::SmallDecorationGroup, ::Vector{Int}, ::Int, min_val::Int
 )::Int = min_val
 
-function is_lex_min_prefix!(
+function is_lex_min_prefix_small!(
     ws::SmallDecorationWorkspace,
     grp::SmallDecorationGroup,
     vals::Vector{Int},
     k::Int,
-    color_sym::Bool,
-)::Bool
-    k <= 0 && return true
-    if !color_sym
-        @inbounds for g in grp.perms
-            for pos in 1:k
-                q = g[pos]
-                q > k && break
-                vq, vp = vals[q], vals[pos]
-                vq < vp && return false
-                vq > vp && break
-            end
-        end
-        return true
-    end
-    cmap = ws.cmap
-    assigned = ws.assigned_colors
+    ::Val{CS},
+)::Bool where {CS}
+    cmap, assigned = ws.cmap, ws.assigned_colors
     @inbounds for g in grp.perms
         next_c = 1
         top = 0
@@ -104,13 +69,17 @@ function is_lex_min_prefix!(
             q = g[pos]
             q > k && break
             raw_c = vals[q]
-            mc = cmap[raw_c]
-            if iszero(mc)
-                mc = next_c
-                cmap[raw_c] = mc
-                next_c += 1
-                top += 1
-                assigned[top] = raw_c
+            if CS
+                mc = cmap[raw_c]
+                if iszero(mc)
+                    mc = next_c
+                    cmap[raw_c] = mc
+                    next_c += 1
+                    top += 1
+                    assigned[top] = raw_c
+                end
+            else
+                mc = raw_c
             end
             vp = vals[pos]
             if mc < vp
@@ -120,25 +89,46 @@ function is_lex_min_prefix!(
                 break
             end
         end
-        for i in 1:top
-            cmap[assigned[i]] = 0
+        if CS
+            for i in 1:top
+                cmap[assigned[i]] = 0
+            end
         end
         smaller && return false
     end
     return true
 end
 
-"""
-    StabilizerDecorationGroup
+@inline function is_lex_min_prefix!(
+    ws::SmallDecorationWorkspace,
+    grp::SmallDecorationGroup,
+    vals::Vector{Int},
+    k::Int,
+    color_sym::Bool,
+)::Bool
+    k <= 0 && return true
+    return if color_sym
+        is_lex_min_prefix_small!(ws, grp, vals, k, Val(true))
+    else
+        is_lex_min_prefix_small!(ws, grp, vals, k, Val(false))
+    end
+end
 
-Prepared canonical-base BSGS and prefix lower-bound tables for lex-min edge decoration
-modulo an induced slot-permutation group acting on `1:n_slots`.
-"""
+# Shared CSR prefix-sum helper for graph builders and lower-bound tables.
+function build_csr_offsets(row_counts::Vector{Int})::Vector{Int}
+    n = length(row_counts)
+    offsets = Vector{Int}(undef, n + 1)
+    @inbounds offsets[1] = 1
+    @inbounds for v in 1:n
+        offsets[v + 1] = offsets[v] + row_counts[v]
+    end
+    return offsets
+end
+
 struct StabilizerDecorationGroup
     n_slots::Int
     is_trivial::Bool
     G::PermutationBSGS
-    # For each slot `j in 1:n_slots`, base points `b < j` whose basic orbit contains `j`.
     orb_lower_offsets::Vector{Int}
     orb_lower_bases::Vector{Int}
 end
@@ -163,8 +153,6 @@ function build_stabilizer_decoration_group(
     end
     G = bsgs_rebase_increasing(G_raw)
 
-    # Since `G^(lvl)` fixes `1:(b - 1)`, any `t > b` in `orb(G^(lvl), b)` forces
-    # `vals[t] >= vals[b]` for fixed-palette lex-min assignments (including transpositions).
     L = length(G.base)
     counts = zeros(Int, n_slots)
     @inbounds for lvl in 1:L
@@ -174,12 +162,8 @@ function build_stabilizer_decoration_group(
             t > b && (counts[t] += 1)
         end
     end
-    orb_lower_offsets = Vector{Int}(undef, n_slots + 1)
-    orb_lower_offsets[1] = 1
-    @inbounds for j in 1:n_slots
-        orb_lower_offsets[j + 1] = orb_lower_offsets[j] + counts[j]
-    end
-    orb_lower_bases = Vector{Int}(undef, orb_lower_offsets[n_slots + 1] - 1)
+    orb_lower_offsets = build_csr_offsets(counts)
+    orb_lower_bases = Vector{Int}(undef, @inbounds(orb_lower_offsets[n_slots + 1]) - 1)
     cursor = copy(view(orb_lower_offsets, 1:n_slots))
     @inbounds for lvl in 1:L
         b = Int(G.base[lvl])
@@ -210,25 +194,83 @@ end
     return lo
 end
 
-struct DecorationLexWorkspace
+const MAX_PREFIX_STABILIZERS = 64
+
+mutable struct DecorationLexWorkspace
     perm_stack::Vector{Vector{Int32}}
     tmp_perm::Vector{Int32}
     ties_stack::Vector{Vector{Int}}
+    skip_stamp::Vector{Vector{Int}}
+    skip_stamp_val::Vector{Int}
+    bfs_queue::Vector{Int}
+    stab_buf::Matrix{Int32}
+    stab_count::Int
+    local_stab::Vector{Vector{Int}}
     cmap::Vector{Int}
     assigned_colors::Vector{Int}
 end
 
 function DecorationLexWorkspace(n_slots::Int, max_levels::Int, max_colors::Int)
-    cap_n = max(1, n_slots)
-    cap_l = max(1, max_levels)
-    cap_c = max(0, max_colors)
+    cap_n, cap_l, cap_c = max(1, n_slots), max(1, max_levels), max(0, max_colors)
     return DecorationLexWorkspace(
         [Vector{Int32}(undef, cap_n) for _ in 1:(cap_l + 1)],
         Vector{Int32}(undef, cap_n),
         [Int[] for _ in 1:cap_l],
+        [zeros(Int, cap_n) for _ in 1:cap_l],
+        zeros(Int, cap_l),
+        Vector{Int}(undef, cap_n),
+        Matrix{Int32}(undef, cap_n, MAX_PREFIX_STABILIZERS),
+        0,
+        [Int[] for _ in 1:cap_l],
         zeros(Int, cap_c),
         Vector{Int}(undef, cap_c > 0 ? cap_n : 0),
     )
+end
+
+@inline function refresh_local_stabs!(
+    local_ids::Vector{Int},
+    stab_buf::Matrix{Int32},
+    from_sid::Int,
+    to_sid::Int,
+    p::Vector{Int32},
+    b::Int,
+)::Int
+    @inbounds for sid in from_sid:to_sid
+        fixes = true
+        for i in 1:(b - 1)
+            pi = Int(p[i])
+            Int(stab_buf[pi, sid]) != pi && (fixes=false; break)
+        end
+        fixes && push!(local_ids, sid)
+    end
+    return to_sid
+end
+
+function mark_stab_orbit!(
+    stamps::Vector{Int},
+    stab_buf::Matrix{Int32},
+    q::Vector{Int},
+    start_q::Int,
+    local_ids::Vector{Int},
+    cur_stamp::Int,
+)::Nothing
+    @inbounds stamps[start_q] = cur_stamp
+    isempty(local_ids) && return nothing
+    @inbounds q[1] = start_q
+    head, tail = 1, 1
+    @inbounds while head <= tail
+        u = q[head]
+        head += 1
+        for sid in local_ids
+            v = Int(stab_buf[u, sid])
+            if stamps[v] != cur_stamp
+                stamps[v] = cur_stamp
+                tail += 1
+                q[tail] = v
+            end
+        end
+    end
+    return nothing
 end
 
 @inline function rollback_cmap!(
@@ -265,18 +307,11 @@ function bsgs_lex_search!(
     p = @inbounds ws.perm_stack[lvl]
     stop_pos = lvl <= L ? min(Int(@inbounds G.base[lvl]) - 1, k) : k
 
-    cmap = ws.cmap
-    assigned = ws.assigned_colors
-    cur_top = assigned_top
-    cur_next_c = next_color
-    pos = start_pos
-    status = 0 # 0 = tie, 1 = greater/inconclusive (prune), -1 = strictly smaller (witness)
+    cmap, assigned = ws.cmap, ws.assigned_colors
+    cur_top, cur_next_c, pos, status = assigned_top, next_color, start_pos, 0
     @inbounds while pos <= stop_pos
         q = Int(p[pos])
-        if q > k
-            status = 1
-            break
-        end
+        q > k && (status=1; break)
         raw_c = vals[q]
         if color_sym
             mc = cmap[raw_c]
@@ -302,16 +337,27 @@ function bsgs_lex_search!(
     end
 
     if status != 0 || pos > k
+        if status == 0 && ws.stab_count < MAX_PREFIX_STABILIZERS
+            is_id = true
+            @inbounds for i in 1:grp.n_slots
+                Int(p[i]) != i && (is_id=false; break)
+            end
+            if !is_id
+                cnt = ws.stab_count + 1
+                ws.stab_count = cnt
+                @inbounds for i in 1:grp.n_slots
+                    ws.stab_buf[i, cnt] = p[i]
+                end
+            end
+        end
         rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
         return status >= 0
     end
 
     b = Int(@inbounds G.base[lvl])
     vb = @inbounds vals[b]
-    ties = @inbounds ws.ties_stack[lvl]
-    empty!(ties)
+    ties = empty!(@inbounds ws.ties_stack[lvl])
 
-    # Read-only pass: detect any immediate witness before composing permutations.
     @inbounds for idx in G.orbit_offsets[lvl]:(G.orbit_offsets[lvl + 1] - 1)
         t = Int(G.orbit_pts[idx])
         q = Int(p[t])
@@ -326,29 +372,49 @@ function bsgs_lex_search!(
         end
     end
 
-    p_child = @inbounds ws.perm_stack[lvl + 1]
-    off = (lvl - 1) * G.n
-    @inbounds for t in ties
-        q = Int(p[t])
-        copyto!(p_child, 1, p, 1, grp.n_slots)
-        t != b && apply_coset_left!(p_child, ws.tmp_perm, G, off, b, t)
-
-        raw_c = vals[q]
-        added_c = false
-        child_next_c = cur_next_c
-        if color_sym && iszero(cmap[raw_c])
-            cmap[raw_c] = cur_next_c
-            child_next_c = cur_next_c + 1
-            added_c = true
+    if !isempty(ties)
+        local_ids = empty!(@inbounds ws.local_stab[lvl])
+        stab_buf = ws.stab_buf
+        known_stabs = refresh_local_stabs!(local_ids, stab_buf, 1, ws.stab_count, p, b)
+        stamps = @inbounds ws.skip_stamp[lvl]
+        cur_stamp = (@inbounds ws.skip_stamp_val[lvl]) + 1
+        if cur_stamp <= 0
+            fill!(stamps, 0)
+            cur_stamp = 1
         end
+        @inbounds ws.skip_stamp_val[lvl] = cur_stamp
 
-        ok = bsgs_lex_search!(
-            ws, grp, vals, k, lvl + 1, b + 1, child_next_c, cur_top, color_sym
-        )
-        added_c && (cmap[raw_c] = 0)
-        if !ok
-            rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
-            return false
+        p_child = @inbounds ws.perm_stack[lvl + 1]
+        off = (lvl - 1) * G.n
+        @inbounds for t in ties
+            q = Int(p[t])
+            stamps[q] == cur_stamp && continue
+            copyto!(p_child, 1, p, 1, grp.n_slots)
+            t != b && apply_coset_left!(p_child, ws.tmp_perm, G, off, b, t)
+
+            raw_c = vals[q]
+            added_c = false
+            child_next_c = cur_next_c
+            if color_sym && iszero(cmap[raw_c])
+                cmap[raw_c] = cur_next_c
+                child_next_c = cur_next_c + 1
+                added_c = true
+            end
+
+            ok = bsgs_lex_search!(
+                ws, grp, vals, k, lvl + 1, b + 1, child_next_c, cur_top, color_sym
+            )
+            added_c && (cmap[raw_c] = 0)
+            if !ok
+                rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
+                return false
+            end
+            if ws.stab_count > known_stabs
+                known_stabs = refresh_local_stabs!(
+                    local_ids, stab_buf, known_stabs + 1, ws.stab_count, p, b
+                )
+            end
+            mark_stab_orbit!(stamps, stab_buf, ws.bfs_queue, q, local_ids, cur_stamp)
         end
     end
 
@@ -371,12 +437,10 @@ function is_lex_min_prefix!(
     v1 = @inbounds vals[1]
     all_eq = true
     @inbounds for i in 2:k
-        if vals[i] != v1
-            all_eq = false
-            break
-        end
+        vals[i] != v1 && (all_eq=false; break)
     end
     all_eq && return true
+    ws.stab_count = 0
     p0 = @inbounds ws.perm_stack[1]
     @inbounds for i in 1:grp.n_slots
         p0[i] = Int32(i)
@@ -410,7 +474,6 @@ function with_decoration_group(
     return nothing
 end
 
-# Sorted CSR row-offset index over `(edge_u[i], edge_v[i])` with `edge_u` non-decreasing.
 function build_edge_row_offsets(n::Int, edge_u::Vector{Int})::Vector{Int}
     offsets = Vector{Int}(undef, n + 1)
     m = length(edge_u)
@@ -428,8 +491,9 @@ end
 @inline function lookup_edge_slot(
     offsets::Vector{Int}, edge_v::Vector{Int}, u::Int, v::Int
 )::Int
-    @inbounds for idx in offsets[u]:(offsets[u + 1] - 1)
-        edge_v[idx] == v && return idx
+    lo, hi = u < v ? (u, v) : (v, u)
+    @inbounds for idx in offsets[lo]:(offsets[lo + 1] - 1)
+        edge_v[idx] == hi && return idx
     end
     return 0
 end
@@ -455,12 +519,7 @@ function induced_slot_generators(
         sg = Vector{Int}(undef, n_slots)
         is_id = true
         @inbounds for i in 1:m
-            gu, gv = g[edge_u[i]], g[edge_v[i]]
-            img = if gu < gv
-                lookup_edge_slot(offsets, edge_v, gu, gv)
-            else
-                lookup_edge_slot(offsets, edge_v, gv, gu)
-            end
+            img = lookup_edge_slot(offsets, edge_v, g[edge_u[i]], g[edge_v[i]])
             sg[i] = img
             img != i && (is_id = false)
         end
@@ -488,14 +547,9 @@ function induced_directed_arc_generators(
         is_id = true
         @inbounds for i in 1:m
             gu, gv = g[edge_u[i]], g[edge_v[i]]
-            r = if gu < gv
-                lookup_edge_slot(offsets, edge_v, gu, gv)
-            else
-                lookup_edge_slot(offsets, edge_v, gv, gu)
-            end
+            r = lookup_edge_slot(offsets, edge_v, gu, gv)
             a1, a2 = gu < gv ? (2 * r - 1, 2 * r) : (2 * r, 2 * r - 1)
-            ag[2 * i - 1] = a1
-            ag[2 * i] = a2
+            ag[2 * i - 1], ag[2 * i] = a1, a2
             (a1 != 2 * i - 1 || a2 != 2 * i) && (is_id = false)
         end
         !is_id && push!(arc_gens, ag)
@@ -542,8 +596,7 @@ function (cb::DecorationLeafCallback64)(
         while !iszero(upper)
             v = trailing_zeros(upper) + 1
             upper &= upper - UInt64(1)
-            edge_u[pos] = u
-            edge_v[pos] = v
+            edge_u[pos], edge_v[pos] = u, v
             pos += 1
         end
     end
@@ -568,13 +621,10 @@ function (cb::GeneralDecorationLeafCallback)(
     end
     entries = edge_entries(g)
     m = length(entries)
-    edge_u = Vector{Int}(undef, m)
-    edge_v = Vector{Int}(undef, m)
-    simple_deg = zeros(Int, n)
+    edge_u, edge_v, simple_deg = Vector{Int}(undef, m), Vector{Int}(undef, m), zeros(Int, n)
     @inbounds for i in 1:m
         e = entries[i]
-        edge_u[i] = e.src
-        edge_v[i] = e.dst
+        edge_u[i], edge_v[i] = e.src, e.dst
         simple_deg[e.src] += 1
         simple_deg[e.dst] += 1
     end
@@ -599,13 +649,10 @@ function foreach_decorated_serial(
     f::F, feasible::Bool, dplan::P, has_shard::Bool, shard_res::Int, shard_mod::Int
 )::Nothing where {F,P}
     feasible || return nothing
-    if dplan.n <= 1
-        emit_small_decorated!(dplan, has_shard, shard_res, f)
-        return nothing
-    end
+    dplan.n <= 1 && return emit_small_decorated!(dplan, has_shard, shard_res, f)
     sfeasible, splan = build_simple_plan(dplan.simple_problem)
     sfeasible || return nothing
-    run_simple_serial_core!(
+    return run_simple_serial_core!(
         splan,
         has_shard,
         shard_res,
@@ -615,7 +662,6 @@ function foreach_decorated_serial(
         NoopSmallEmit(),
         true,
     )
-    return nothing
 end
 
 function generate_decorated_serial(
@@ -656,4 +702,31 @@ function generate_decorated_threaded(
     return collect_frontier_threaded!(
         G, splan, nodes, MakeDecorationCollectCallback(dplan), true
     )
+end
+
+Base.@constprop :aggressive function dispatch_decorated_foreach(
+    f::F, feasible::Bool, dplan::P, threads::Bool, shard::Tuple{Integer,Integer}
+)::Nothing where {F,P}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    if threads
+        foreach_decorated_threaded(f, feasible, dplan, has_shard, shard_res, shard_mod)
+    else
+        foreach_decorated_serial(f, feasible, dplan, has_shard, shard_res, shard_mod)
+    end
+    return nothing
+end
+
+Base.@constprop :aggressive function dispatch_decorated_generate(
+    ::Type{G}, feasible::Bool, dplan::P, threads::Bool, shard::Tuple{Integer,Integer}
+)::Vector{G} where {G,P}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    if threads
+        return generate_decorated_threaded(
+            G, feasible, dplan, has_shard, shard_res, shard_mod
+        )
+    else
+        return generate_decorated_serial(
+            G, feasible, dplan, has_shard, shard_res, shard_mod
+        )
+    end
 end

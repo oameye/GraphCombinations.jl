@@ -212,20 +212,8 @@ function test_and_recurse_tournament64!(
     accepted && push!(cand_r1, k)
 
     if accepted && length(cand_r1) > 1
-        cand_r2 = empty!(ws.cand_r2)
-        score_k = local_vertex_score64(out_adj, out_deg, colors, k)
-        @inbounds for idx in 1:(length(cand_r1) - 1)
-            v = cand_r1[idx]
-            sv = local_vertex_score64(out_adj, out_deg, colors, v)
-            if sv > score_k
-                accepted = false
-                break
-            elseif sv == score_k
-                push!(cand_r2, v)
-            end
-        end
-        if accepted && !isempty(cand_r2)
-            push!(cand_r2, k)
+        accepted = filter_r2_candidates64!(ws.cand_r2, out_adj, out_deg, colors, cand_r1, k)
+        if accepted && !isempty(ws.cand_r2)
             aut_order = solve_packed64_directed!(
                 ws.canon_ws,
                 out_adj,
@@ -237,20 +225,7 @@ function test_and_recurse_tournament64!(
                 record_gens=true,
             )
             has_aut = true
-            best_rank = -1
-            best_v = 0
-            @inbounds for v in cand_r2
-                rk = packed64_canonical_rank(ws.canon_ws, v)
-                if rk > best_rank
-                    best_rank = rk
-                    best_v = v
-                end
-            end
-            accepted = if isone(aut_order)
-                (best_v == k)
-            else
-                packed64_same_orbit(ws.canon_ws, best_v, k)
-            end
+            accepted = is_canonical_candidate64(ws.canon_ws, ws.cand_r2, k, aut_order)
             if accepted && k < plan.n
                 gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
             end

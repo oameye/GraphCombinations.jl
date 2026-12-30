@@ -456,7 +456,7 @@ function run_simple_serial_core!(
         return nothing
     end
     if plan.n <= 64
-        ws = AugmentationWorkspace64(plan.n)
+        ws = AugmentationWorkspace64(plan.n, plan.forbidden)
         expand_node64!(
             ws,
             plan,
@@ -552,7 +552,7 @@ function collect_frontier64(
     shard_mod::Int,
     need_leaf_aut::Bool,
 )::Vector{FrontierNode64}
-    ws = AugmentationWorkspace64(plan.n)
+    ws = AugmentationWorkspace64(plan.n, plan.forbidden)
     sink = FrontierCollector64(FrontierNode64[])
     expand_node64!(
         ws,
@@ -579,7 +579,7 @@ function run_frontier_slice64!(
     leaf_cb::CB,
     need_leaf_aut::Bool,
 )::Nothing where {CB}
-    ws = AugmentationWorkspace64(plan.n)
+    ws = AugmentationWorkspace64(plan.n, plan.forbidden)
     @inbounds for idx in lo:hi
         node = nodes[idx]
         k = node.k

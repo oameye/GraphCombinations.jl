@@ -77,11 +77,7 @@ function colored_multigraph_from_slots(
     @inbounds for j in 1:l
         slot_vals[m + j] > 0 && (row_counts[loop_verts[j]] += 1)
     end
-    offsets = Vector{Int}(undef, n + 1)
-    offsets[1] = 1
-    @inbounds for v in 1:n
-        offsets[v + 1] = offsets[v] + row_counts[v]
-    end
+    offsets = build_csr_offsets(row_counts)
     distinct = offsets[n + 1] - 1
     targets = Vector{Int}(undef, distinct)
     multiplicities = Vector{Int}(undef, distinct)
