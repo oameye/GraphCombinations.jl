@@ -247,7 +247,7 @@ end
     # min_girth=5 == forbidden=[K3, mono C4].
     for n in 5:9
         @test generate_graphs(SimpleGraphs(n; min_girth=5)) ==
-            generate_graphs(SimpleGraphs(n; forbidden=[k3, c4_mono]))
+            generate_graphs(SimpleGraphs(n; forbidden=(k3, c4_mono)))
     end
 
     # Ramsey numbers: R(3,3)=6, R(3,4)=9, R(4,4) counts at n=8,9.

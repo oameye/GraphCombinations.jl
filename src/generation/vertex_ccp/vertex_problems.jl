@@ -30,11 +30,7 @@ normalize_forbidden_item(item::ColoredGraph)::EmbeddingPattern{false} =
     EmbeddingPattern(item; induced=true)
 function normalize_forbidden_item(item)::EmbeddingPattern{false}
     if item isa EmbeddingPattern{true} || item isa ColoredDiGraph
-        throw(
-            ArgumentError(
-                "forbidden patterns for SimpleGraphs must be undirected (got $(typeof(item))).",
-            ),
-        )
+        throw(ArgumentError("forbidden patterns for SimpleGraphs must be undirected."))
     end
     return throw(
         ArgumentError(

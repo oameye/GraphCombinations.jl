@@ -500,7 +500,7 @@ foreach_orbit_representative(t -> (perm_sum[] += t[1]; nothing), B_c4, 2; ordere
 
 k3_forb = ColoredGraph(3, [1 => 2, 2 => 3, 3 => 1])
 c4_forb = EmbeddingPattern(g_c4; induced=false)
-generate_graphs(SimpleGraphs(5; connectivity=AnyConnectivity, forbidden=[k3_forb, c4_forb]))
+generate_graphs(SimpleGraphs(5; connectivity=AnyConnectivity, forbidden=(k3_forb, c4_forb)))
 generate_graphs(BipartiteGraphs(2, 3; forbidden=[g_c4]))
 for p_gen in (
     EdgeColoredGraphs(4, 2; edges=4:6, connectivity=AnyConnectivity),

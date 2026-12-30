@@ -92,11 +92,10 @@ bytes per element after setup; callers must not resize `p` and must `copy(p)` to
 ```jldoctest
 julia> G = bsgs(3, [[2, 3, 1]]);
 
-julia> perms = Vector{Vector{Int}}();
-
-julia> foreach_permutation(p -> push!(perms, copy(p)), G);
-
-julia> sort(perms)
+julia> let perms = Vector{Vector{Int}}()
+           foreach_permutation(p -> push!(perms, copy(p)), G)
+           sort(perms)
+       end
 3-element Vector{Vector{Int64}}:
  [1, 2, 3]
  [2, 3, 1]
@@ -435,11 +434,10 @@ when `k > n`. Reuses one `Vector{Int}` buffer across calls (`copy(rep)` to retai
 ```jldoctest
 julia> G = bsgs(4, [[2, 3, 4, 1]]);
 
-julia> subsets = Vector{Vector{Int}}();
-
-julia> foreach_orbit_representative(s -> push!(subsets, copy(s)), G, 2);
-
-julia> subsets
+julia> let subsets = Vector{Vector{Int}}()
+           foreach_orbit_representative(s -> push!(subsets, copy(s)), G, 2)
+           subsets
+       end
 2-element Vector{Vector{Int64}}:
  [1, 2]
  [1, 3]
