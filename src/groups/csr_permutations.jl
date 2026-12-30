@@ -10,12 +10,14 @@ with CSR sparse strong generators, flat Schreier trees, and optional `Z_2` sign 
 tracking.
 
 Construct with [`bsgs`](@ref) from an [`AutomorphismGroup`](@ref) or directly from generators.
-Query with `in`, [`group_degree`](@ref), [`group_order`](@ref), [`has_character`](@ref),
-[`is_vanishing`](@ref), [`base_points`](@ref), [`orbit`](@ref), [`orbits`](@ref),
-[`vertex_orbits`](@ref), [`generators`](@ref), [`sparse_generators`](@ref),
-[`num_generators`](@ref), [`generator`](@ref), [`stabilizer`](@ref),
-[`setwise_pair_stabilizer`](@ref), [`edge_stabilizer`](@ref), `rand`, `rand!`,
-and [`project_invariant`](@ref).
+Supports `in`, `iterate`, `isempty`, `rand`, and `rand!`, together with [`group_degree`](@ref),
+[`group_order`](@ref), [`has_character`](@ref), [`is_vanishing`](@ref), [`base_points`](@ref),
+[`orbit`](@ref), [`orbits`](@ref), [`vertex_orbits`](@ref), [`generators`](@ref),
+[`sparse_generators`](@ref), [`num_generators`](@ref), [`generator`](@ref),
+[`stabilizer`](@ref), [`setwise_pair_stabilizer`](@ref), [`edge_stabilizer`](@ref),
+[`project_invariant`](@ref), [`conjugate`](@ref), [`relabel`](@ref),
+[`foreach_permutation`](@ref), [`orbit_representatives`](@ref), and
+[`foreach_orbit_representative`](@ref).
 """
 struct PermutationBSGS
     n::Int
@@ -100,6 +102,23 @@ end
         )
     end
     return cur
+end
+
+@inline function sparse_perm_eval_word(
+    G::PermutationBSGS, word_ids::Vector{Int32}, wlen::Int, point::Int
+)::Int
+    return sparse_perm_eval_word(
+        G.gen_offsets,
+        G.gen_domain,
+        G.gen_images,
+        G.inv_offsets,
+        G.inv_domain,
+        G.inv_images,
+        G.n,
+        word_ids,
+        wlen,
+        point,
+    )
 end
 
 # Replaces `perm` with `perm * g` where `(perm * g)[x] = g[perm[x]]`.
@@ -228,6 +247,31 @@ end
         cur = Int(sprev[off + cur])
     end
     return nothing
+end
+
+@inline function apply_coset_left!(
+    out::Vector{T},
+    tmp::Vector{T},
+    G::PermutationBSGS,
+    off::Int,
+    base_pt::Int,
+    target_pt::Int,
+)::Nothing where {T<:Integer}
+    return apply_coset_left!(
+        out,
+        tmp,
+        G.gen_offsets,
+        G.gen_domain,
+        G.gen_images,
+        G.inv_offsets,
+        G.inv_domain,
+        G.inv_images,
+        G.schreier_gen,
+        G.schreier_prev,
+        off,
+        base_pt,
+        target_pt,
+    )
 end
 
 # Appends sparse CSR representation of dense `perm` and its inverse to the given CSR arrays.

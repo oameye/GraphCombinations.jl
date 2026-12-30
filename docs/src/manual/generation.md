@@ -8,10 +8,12 @@ CollapsedDocStrings = true
 `GraphCombinations.jl` enumerates non-isomorphic graphs directly without generating all
 labeled graphs and deduplicating afterward. Two families of problem descriptions cover
 global structural bounds (vertex-augmentation canonical construction paths
-[McKay1998](@cite) via [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and
-[`Multigraphs`](@ref)) and prescribed vertex degrees or typed ports (edge-by-edge canonical
-generation via [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), and
-[`PortMatching`](@ref)).
+[McKay1998](@cite) via [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref),
+[`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref), [`SimpleDiGraphs`](@ref),
+[`OrientedGraphs`](@ref), and [`Tournaments`](@ref)) and
+prescribed vertex degrees or typed ports (edge-by-edge canonical generation via
+[`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), [`PortMatching`](@ref), and
+[`UndirectedPortMatching`](@ref)).
 
 ```@contents
 Pages = ["generation.md"]
@@ -20,15 +22,20 @@ Depth = 2:3
 
 ## Simple, bipartite, and multigraph generation
 
-When only vertex counts, degree or edge bounds, girth, or color admissibility are prescribed,
-[`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref) stream
-isomorphism classes in ``O(\text{depth})`` memory via [`foreach_graph`](@ref) or collect
-them with [`generate_graphs`](@ref), with optional multithreading and sharding:
+When only vertex counts, degree or edge bounds, girth, color admissibility, or hereditary
+forbidden subgraphs are prescribed, [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and
+[`Multigraphs`](@ref) stream isomorphism classes in ``O(\text{depth})`` memory via
+[`foreach_graph`](@ref) or collect them with [`generate_graphs`](@ref), with optional
+multithreading and sharding. Passing `forbidden` (either [`ColoredGraph`](@ref)s for
+induced exclusion or [`EmbeddingPattern`](@ref)s for induced or monomorphic exclusion)
+prunes forbidden patterns in-flight as vertices are added:
 
 ```@example gen
 using GraphCombinations
 
+c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
 length(generate_graphs(SimpleGraphs(5; min_girth=4))),
+length(generate_graphs(SimpleGraphs(8; connectivity=AnyConnectivity, forbidden=[EmbeddingPattern(c4; induced=false)]))),
 length(generate_graphs(BipartiteGraphs(3, 3; edges=5:7)))
 ```
 
@@ -40,6 +47,31 @@ Connectivity
 SimpleGraphs
 BipartiteGraphs
 Multigraphs
+```
+
+## Edge-colored graphs, directed graphs, and tournaments
+
+[`EdgeColoredGraphs`](@ref) decorates simple graphs with edge colors in `1:num_edge_colors`
+modulo the graph's automorphism group, with optional `edge_color_symmetry=true` to quotient
+out permutations of the edge colors as well. For simple loopless directed graphs,
+[`SimpleDiGraphs`](@ref) allows arbitrary arc pairs, [`OrientedGraphs`](@ref) forbids
+antiparallel 2-cycles, and [`Tournaments`](@ref) enumerates complete orientations:
+
+```@example gen
+(
+    colored_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity))),
+    colorblind_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity, edge_color_symmetry=true))),
+    digraphs_4=length(generate_graphs(SimpleDiGraphs(4; connectivity=AnyConnectivity))),
+    oriented_5=length(generate_graphs(OrientedGraphs(5; connectivity=AnyConnectivity))),
+    tournaments_6=length(generate_graphs(Tournaments(6))),
+)
+```
+
+```@docs
+EdgeColoredGraphs
+SimpleDiGraphs
+OrientedGraphs
+Tournaments
 ```
 
 ## Degree histograms

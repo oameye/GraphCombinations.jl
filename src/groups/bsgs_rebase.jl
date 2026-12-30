@@ -120,27 +120,14 @@ function bsgs_coset_representative(
     target_pt == base_pt && return perm, Int8(1)
     off = (lvl - 1) * n
     tmp = Vector{Int32}(undef, n)
-    apply_coset_left!(
-        perm,
-        tmp,
-        G.gen_offsets,
-        G.gen_domain,
-        G.gen_images,
-        G.inv_offsets,
-        G.inv_domain,
-        G.inv_images,
-        G.schreier_gen,
-        G.schreier_prev,
-        off,
-        base_pt,
-        target_pt,
-    )
+    apply_coset_left!(perm, tmp, G, off, base_pt, target_pt)
     sgn = G.has_character ? (@inbounds G.schreier_sign[off + target_pt]) : Int8(1)
     return perm, sgn
 end
 
-# Conjugates the entire BSGS `G` by `conj_perm` (an element of `G`):
-# replaces `base[j] -> conj_perm[base[j]]` and every generator `g -> conj_perm^{-1} * g * conj_perm`.
+# Conjugates the entire BSGS `G` by any bijection `conj_perm` on `1:n`:
+# replaces `base[j] -> conj_perm[base[j]]` and maps each generator `g` to the conjugate
+# sending `conj_perm[x] -> conj_perm[g[x]]` (`conj_perm^{-1} * g * conj_perm` in right action).
 function bsgs_conjugate(G::PermutationBSGS, conj_perm::Vector{Int32})::PermutationBSGS
     n = G.n
     L = length(G.base)
@@ -376,14 +363,6 @@ function bsgs_sample_int32!(
     end
     sgn = Int8(1)
     has_char = G.has_character
-    goff = G.gen_offsets
-    gdom = G.gen_domain
-    gimg = G.gen_images
-    ioff = G.inv_offsets
-    idom = G.inv_domain
-    iimg = G.inv_images
-    sgen = G.schreier_gen
-    sprev = G.schreier_prev
     ssign = G.schreier_sign
 
     state = rng_state
@@ -397,9 +376,7 @@ function bsgs_sample_int32!(
         pt == base_pt && continue
         off = (lvl - 1) * n
         has_char && (sgn = Int8(sgn * ssign[off + pt]))
-        apply_coset_left!(
-            perm, tmp, goff, gdom, gimg, ioff, idom, iimg, sgen, sprev, off, base_pt, pt
-        )
+        apply_coset_left!(perm, tmp, G, off, base_pt, pt)
     end
     return state, sgn
 end

@@ -112,6 +112,14 @@ end
     include("simple_generation.jl")
 end
 
+@testset "simple graphs forbidden subgraphs" begin
+    include("simple_graphs_forbidden.jl")
+end
+
+@testset "edge-colored and digraph generation" begin
+    include("edge_colored_and_digraphs.jl")
+end
+
 @testset "matching signs" begin
     include("matching_signs.jl")
 end
@@ -138,6 +146,10 @@ end
 
 @testset "permutation BSGS" begin
     include("permutation_bsgs.jl")
+end
+
+@testset "BSGS iteration, conjugation, and orbits" begin
+    include("bsgs_iteration_orbits.jl")
 end
 
 @testset "double-coset canonicalization" begin
@@ -169,8 +181,9 @@ end
 if HAS_STRICTMODE
     @testset "StrictMode type stability" begin
         # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
-        # constant; `indexed_iterate` on a runtime index cannot be.
-        exempt = (Base.indexed_iterate,)
+        # constant; `indexed_iterate` on a runtime index cannot be. Likewise, Julia's
+        # `iterate` protocol requires returning `Union{Nothing, Tuple{Vector{Int}, State}}`.
+        exempt = (Base.indexed_iterate, Base.iterate)
         @test nfailures(
             test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)
         ) == 0

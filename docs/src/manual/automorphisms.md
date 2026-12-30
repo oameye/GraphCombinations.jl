@@ -88,12 +88,12 @@ support_images
 restrict_to
 ```
 
-## Certified BSGS, subgroup queries, and uniform sampling
+## Certified BSGS, subgroups, and orbits
 
-For exact membership testing, point and pair stabilizers, orbit-averaging projection, and
-uniform random sampling, convert an [`AutomorphismGroup`](@ref) (or custom generators) into
-a certified base and strong generating set [`PermutationBSGS`](@ref) via Schreier–Sims
-[Seress2003](@cite):
+For exact membership testing, point and pair stabilizers, orbit-averaging projection,
+group conjugation, deterministic element traversal, and uniform random sampling, convert an
+[`AutomorphismGroup`](@ref) (or custom generators) into a certified base and strong
+generating set [`PermutationBSGS`](@ref) via Schreier–Sims [Seress2003](@cite):
 
 ```@example aut
 using Random
@@ -102,6 +102,35 @@ B = bsgs(G)
 rng = MersenneTwister(42)
 r = rand(rng, B)
 group_order(B), group_order(stabilizer(B, 1)), length(orbit(B, 1)), relabel(petersen, r) == petersen
+```
+
+To enumerate inequivalent ways to pick an unordered ``k``-subset or an ordered ``k``-tuple
+of distinct vertices up to symmetry, walk the stabilizer chain directly with
+[`orbit_representatives`](@ref) (or its zero-allocation streaming counterpart
+[`foreach_orbit_representative`](@ref)). On the Petersen graph, pairs split into two orbits
+(adjacent and non-adjacent) and 3-subsets split into four orbits:
+
+```@example aut
+length(orbit_representatives(B, 2; ordered=true)),
+length(orbit_representatives(B, 2)),
+length(orbit_representatives(B, 3))
+```
+
+When you need the automorphism group of a relabeled or canonicalized graph without
+re-running canonicalization, [`relabel`](@ref) applies the same pullback convention as
+`relabel(g, p)` (taking `canonical_permutation(c)` directly), while [`conjugate`](@ref)
+computes the group-theoretic pushforward ``p G p^{-1}``. For small groups, `B` is iterable
+and [`foreach_permutation`](@ref) streams every element through a reused buffer:
+
+```@example aut
+c_pet, G_pet = canonicalize_with_group(petersen)
+can_pet = canonical_form(petersen, c_pet)
+G_can = relabel(G_pet, canonical_permutation(c_pet))
+n_elems = Ref(0)
+foreach_permutation(_ -> (n_elems[] += 1), B)
+all(g -> relabel(can_pet, g) == can_pet, generators(G_can)),
+group_order(G_can) == group_order(B),
+n_elems[] == group_order(B)
 ```
 
 ```@docs
@@ -117,6 +146,10 @@ orbit
 stabilizer
 setwise_pair_stabilizer
 project_invariant
+conjugate
+foreach_permutation
+foreach_orbit_representative
+orbit_representatives
 ```
 
 ## Signed double-coset canonicalization

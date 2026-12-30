@@ -102,7 +102,7 @@ end
 
 # --- Workspace for n <= 64 vertex-augmentation CCP ---
 
-mutable struct AugmentationWorkspace64
+mutable struct AugmentationWorkspace64{FW<:Union{NoForbidden,PinnedForbiddenWorkspace}}
     canon_ws::CanonicalizationWorkspace
     adj::Vector{UInt64}
     deg::Vector{Int}
@@ -124,10 +124,15 @@ mutable struct AugmentationWorkspace64
     tchild_count::Vector{Int}
     cand_r1::Vector{Int}
     cand_r2::Vector{Int}
+    forbid_ws::FW
     frontier_counter::Int
 end
 
-function AugmentationWorkspace64(n::Int)
+@inline make_forbid_ws(::NoForbidden, ::Int)::NoForbidden = NoForbidden()
+@inline make_forbid_ws(::CompiledForbidden, cap::Int)::PinnedForbiddenWorkspace =
+    PinnedForbiddenWorkspace(cap)
+
+function AugmentationWorkspace64(n::Int, forbidden=NoForbidden())
     cap = max(n, 2)
     canon_ws = CanonicalizationWorkspace()
     reserve!(canon_ws, cap)
@@ -167,6 +172,7 @@ function AugmentationWorkspace64(n::Int)
         zeros(Int, cap),
         Int[],
         Int[],
+        make_forbid_ws(forbidden, cap),
         0,
     )
 end
@@ -342,26 +348,29 @@ end
     return out
 end
 
-function is_orbit_min_subset64!(
-    ws::AugmentationWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
-)::Bool
-    q_gens = ws.quotient_gens_levels[k]
-    isempty(q_gens) && return true
-    c_masks = ws.twin_class_masks[k]
-    p_offsets = ws.twin_prefix_offsets[k]
-    p_table = ws.twin_prefix_table[k]
+struct TwinNormalizer64
+    n_nontrivial::Int
+    c_masks::Vector{UInt64}
+    p_offsets::Vector{Int}
+    p_table::Vector{UInt64}
+end
 
-    # Quick single-step check against generators before touching the BFS set.
-    @inbounds for g in q_gens
-        nxt = apply_permutation_mask64(subset, g)
-        if n_nontrivial > 0
-            nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
-        end
+@inline function (tn::TwinNormalizer64)(mask::UInt64)::UInt64
+    return twin_normalize64(mask, tn.n_nontrivial, tn.c_masks, tn.p_offsets, tn.p_table)
+end
+
+function is_orbit_min_mask64!(
+    queue::Vector{UInt64},
+    seen::Set{UInt64},
+    subset::UInt64,
+    gens::Vector{Vector{Int}},
+    normalize::NF,
+)::Bool where {NF}
+    isempty(gens) && return true
+    @inbounds for g in gens
+        nxt = normalize(apply_permutation_mask64(subset, g))
         nxt < subset && return false
     end
-
-    queue = ws.orbit_queue
-    seen = ws.orbit_seen
     empty!(queue)
     empty!(seen)
     push!(queue, subset)
@@ -370,11 +379,8 @@ function is_orbit_min_subset64!(
     @inbounds while head <= length(queue)
         cur = queue[head]
         head += 1
-        for g in q_gens
-            nxt = apply_permutation_mask64(cur, g)
-            if n_nontrivial > 0
-                nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
-            end
+        for g in gens
+            nxt = normalize(apply_permutation_mask64(cur, g))
             nxt < subset && return false
             if !(nxt in seen)
                 push!(seen, nxt)
@@ -383,6 +389,23 @@ function is_orbit_min_subset64!(
         end
     end
     return true
+end
+
+function is_orbit_min_subset64!(
+    ws::AugmentationWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
+)::Bool
+    q_gens = ws.quotient_gens_levels[k]
+    isempty(q_gens) && return true
+    if n_nontrivial > 0
+        norm = TwinNormalizer64(
+            n_nontrivial,
+            ws.twin_class_masks[k],
+            ws.twin_prefix_offsets[k],
+            ws.twin_prefix_table[k],
+        )
+        return is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, q_gens, norm)
+    end
+    return is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, q_gens, identity)
 end
 
 function precompute_girth_forbid64!(
@@ -464,6 +487,65 @@ end
 struct NoFrontierSink end
 
 # --- Core recursive McKay CCP search (n <= 64) ---
+
+@inline function filter_r2_candidates64!(
+    cand_r2::Vector{Int},
+    adj::Vector{UInt64},
+    deg::Vector{Int},
+    colors::Vector{Int},
+    cand_r1::Vector{Int},
+    k::Int,
+)::Bool
+    empty!(cand_r2)
+    score_k = local_vertex_score64(adj, deg, colors, k)
+    @inbounds for idx in 1:(length(cand_r1) - 1)
+        v = cand_r1[idx]
+        sv = local_vertex_score64(adj, deg, colors, v)
+        sv > score_k && return false
+        sv == score_k && push!(cand_r2, v)
+    end
+    !isempty(cand_r2) && push!(cand_r2, k)
+    return true
+end
+
+@inline function is_canonical_candidate64(
+    canon_ws::CanonicalizationWorkspace, cand_r2::Vector{Int}, k::Int, aut_order::Int
+)::Bool
+    best_rank, best_v = -1, 0
+    @inbounds for v in cand_r2
+        rk = packed64_canonical_rank(canon_ws, v)
+        if rk > best_rank
+            best_rank, best_v = rk, v
+        end
+    end
+    return isone(aut_order) ? (best_v == k) : packed64_same_orbit(canon_ws, best_v, k)
+end
+
+@inline has_forbidden_64!(
+    ::NoForbidden,
+    ::Union{NoForbidden,CompiledForbidden},
+    ::Vector{UInt64},
+    ::Int,
+    ::Vector{Int},
+)::Bool = false
+@inline has_forbidden_64!(
+    ::PinnedForbiddenWorkspace, ::NoForbidden, ::Vector{UInt64}, ::Int, ::Vector{Int}
+)::Bool = false
+
+function has_forbidden_64!(
+    pws::PinnedForbiddenWorkspace,
+    fb::CompiledForbidden,
+    adj::Vector{UInt64},
+    k::Int,
+    colors::Vector{Int},
+)::Bool
+    isempty(fb.pinned) && return false
+    @inbounds for pfp in fb.pinned
+        pfp.k > k && break
+        has_pinned_forbidden64!(pws, pfp, adj, colors, k, k) && return true
+    end
+    return false
+end
 
 function test_and_recurse64!(
     ws::AugmentationWorkspace64,
@@ -576,52 +658,33 @@ function test_and_recurse64!(
         end
 
         # Tier 0b: Neighbor-degree local invariant on ties in R_1(Y).
+        need_tier12 = false
         if accepted && length(cand_r1) > 1
-            cand_r2 = ws.cand_r2
-            empty!(cand_r2)
-            score_k = local_vertex_score64(adj, deg, colors, k)
-            @inbounds for idx in 1:(length(cand_r1) - 1)
-                v = cand_r1[idx]
-                sv = local_vertex_score64(adj, deg, colors, v)
-                if sv > score_k
-                    accepted = false
-                    break
-                elseif sv == score_k
-                    push!(cand_r2, v)
-                end
-            end
-            if accepted && !isempty(cand_r2)
-                push!(cand_r2, k)
-                # Tier 1/2: Exact canonicalization + automorphism orbit test.
-                # Recording mode guarantees `orbit_parent` is populated for every vertex.
-                record_now = (k < plan.n) || need_leaf_aut
-                aut_order = solve_packed64_symmetric!(
-                    ws.canon_ws,
-                    ws.adj,
-                    ws.deg,
-                    k,
-                    colors;
-                    find_canonical=true,
-                    record_gens=true,
-                )
-                has_aut = true
-                best_rank = -1
-                best_v = 0
-                @inbounds for v in cand_r2
-                    rk = packed64_canonical_rank(ws.canon_ws, v)
-                    if rk > best_rank
-                        best_rank = rk
-                        best_v = v
-                    end
-                end
-                if isone(aut_order)
-                    accepted = (best_v == k)
-                else
-                    accepted = packed64_same_orbit(ws.canon_ws, best_v, k)
-                end
-                if accepted && record_now
-                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
-                end
+            accepted = filter_r2_candidates64!(ws.cand_r2, adj, deg, colors, cand_r1, k)
+            need_tier12 = accepted && !isempty(ws.cand_r2)
+        end
+
+        # Hereditary forbidden subgraph check (before Tier 1/2 canonicalization).
+        if accepted && has_forbidden_64!(ws.forbid_ws, plan.forbidden, adj, k, colors)
+            accepted = false
+        end
+
+        # Tier 1/2: Exact canonicalization + automorphism orbit test.
+        if accepted && need_tier12
+            record_now = (k < plan.n) || need_leaf_aut
+            aut_order = solve_packed64_symmetric!(
+                ws.canon_ws,
+                ws.adj,
+                ws.deg,
+                k,
+                colors;
+                find_canonical=true,
+                record_gens=true,
+            )
+            has_aut = true
+            accepted = is_canonical_candidate64(ws.canon_ws, ws.cand_r2, k, aut_order)
+            if accepted && record_now
+                gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
             end
         end
     end

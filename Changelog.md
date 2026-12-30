@@ -7,6 +7,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.9.0]
+
+### Added
+
+- **In-flight hereditary `forbidden` subgraph pruning on `SimpleGraphs` and `BipartiteGraphs`:**
+  accepts `ColoredGraph` or `EmbeddingPattern` patterns via the `forbidden` keyword and prunes
+  forbidden induced or monomorphic subgraphs during McKay vertex-augmentation using
+  zero-allocation pinned bitset checks directly on the search adjacency masks (with automatic
+  `min_girth = 4` upgrade for monochrome triangles).
+- **`EdgeColoredGraphs`, `SimpleDiGraphs`, `OrientedGraphs`, and `Tournaments` generation:**
+  exported `EdgeColoredGraphs` (fixed-palette and `edge_color_symmetry = true` colorblind
+  modes), `SimpleDiGraphs`, `OrientedGraphs`, and `Tournaments`, backed by a stabilizer-chain
+  canonical edge-decoration engine (also accelerating `Multigraphs`) and a dedicated
+  vertex-by-vertex McKay canonical augmentation kernel for tournaments.
+- **`PermutationBSGS` and `AutomorphismGroup` completeness:** added `relabel` (pullback,
+  matching `relabel(g, p)`) and exported `conjugate` (pushforward `p G p^{-1}`) on both
+  `AutomorphismGroup` and `PermutationBSGS`, deterministic iteration (`Base.iterate`,
+  `Base.isempty`) and zero-allocation streaming (`foreach_permutation`), and symmetry-aware
+  orbit representatives for unordered `k`-subsets and ordered `k`-tuples
+  (`orbit_representatives`, `foreach_orbit_representative`).
+
 ## [v0.8.3]
 
 ### Added
@@ -226,6 +247,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.8.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.1
 [v0.8.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.2
 [v0.8.3]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.3
+[v0.9.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.0
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350

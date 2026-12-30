@@ -130,11 +130,70 @@ function is_orbit_min_subset_general(subset::Vector{Int}, gens::Vector{Vector{In
     return true
 end
 
-mutable struct GeneralAugmentationState
+mutable struct GeneralAugmentationState{EW<:Union{NoForbidden,EmbeddingWorkspace}}
     canon_ws::CanonicalizationWorkspace
+    emb_ws::EW
     adj::Vector{Vector{Int}}
     deg::Vector{Int}
     frontier_counter::Int
+end
+
+@inline make_general_embed_ws(::NoForbidden)::NoForbidden = NoForbidden()
+@inline make_general_embed_ws(::CompiledForbidden)::EmbeddingWorkspace =
+    EmbeddingWorkspace()
+
+@inline needs_forbidden_general(::NoForbidden, ::Int)::Bool = false
+@inline needs_forbidden_general(fb::CompiledForbidden, k::Int)::Bool =
+    !isempty(fb.raw) && @inbounds(num_vertices(fb.raw[1].pattern)) <= k
+
+@inline has_forbidden_general!(
+    ::NoForbidden, ::Union{NoForbidden,CompiledForbidden}, ::ColoredGraph
+)::Bool = false
+@inline has_forbidden_general!(::EmbeddingWorkspace, ::NoForbidden, ::ColoredGraph)::Bool =
+    false
+function has_forbidden_general!(
+    emb_ws::EmbeddingWorkspace, fb::CompiledForbidden, g_sub::ColoredGraph
+)::Bool
+    k = num_vertices(g_sub)
+    for pat in fb.raw
+        num_vertices(pat.pattern) > k && break
+        has_embedding!(emb_ws, pat, g_sub) && return true
+    end
+    return false
+end
+
+function canonical_test_general!(
+    canon_ws::CanonicalizationWorkspace,
+    g_sub::ColoredMultigraph,
+    r1::Vector{Int},
+    k::Int,
+    n_target::Int,
+)::Tuple{Bool,Bool,Vector{Vector{Int}}}
+    c, G = canonicalize_with_group!(canon_ws, g_sub)
+    best_rank = -1
+    best_v = 0
+    for v in r1
+        rk = canonical_rank(c, v)
+        if rk > best_rank
+            best_rank = rk
+            best_v = v
+        end
+    end
+    accepted = if has_trivial_automorphisms(c)
+        best_v == k
+    else
+        orb = G.orbits
+        orb[best_v] == orb[k]
+    end
+    gens_Y = Vector{Vector{Int}}()
+    have_gens = false
+    if accepted && k < n_target
+        have_gens = true
+        if !has_trivial_automorphisms(G)
+            gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+        end
+    end
+    return (accepted, have_gens, gens_Y)
 end
 
 function expand_node_general!(
@@ -269,30 +328,20 @@ function choose_subsets_general!(
                     end
                 end
             end
-            if accepted && length(r1) > 1
-                g_sub = colored_graph_from_adjacency_general(
-                    adj, plan.colors[1:k], k, new_edges
-                )
-                c, G = canonicalize_with_group!(st.canon_ws, g_sub)
-                best_rank = -1
-                best_v = 0
-                for v in r1
-                    rk = canonical_rank(c, v)
-                    if rk > best_rank
-                        best_rank = rk
-                        best_v = v
+            if accepted
+                check_forb = needs_forbidden_general(plan.forbidden, k)
+                if check_forb || length(r1) > 1
+                    g_sub = colored_graph_from_adjacency_general(
+                        adj, plan.colors[1:k], k, new_edges
+                    )
+                    if check_forb &&
+                        has_forbidden_general!(st.emb_ws, plan.forbidden, g_sub)
+                        accepted = false
                     end
-                end
-                if has_trivial_automorphisms(c)
-                    accepted = (best_v == k)
-                else
-                    orb = G.orbits
-                    accepted = (orb[best_v] == orb[k])
-                end
-                if accepted && k < plan.n
-                    have_gens = true
-                    if !has_trivial_automorphisms(G)
-                        gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                    if accepted && length(r1) > 1
+                        accepted, have_gens, gens_Y = canonical_test_general!(
+                            st.canon_ws, g_sub, r1, k, plan.n
+                        )
                     end
                 end
             end
@@ -407,7 +456,7 @@ function run_simple_serial_core!(
         return nothing
     end
     if plan.n <= 64
-        ws = AugmentationWorkspace64(plan.n)
+        ws = AugmentationWorkspace64(plan.n, plan.forbidden)
         expand_node64!(
             ws,
             plan,
@@ -424,7 +473,11 @@ function run_simple_serial_core!(
         )
     else
         st = GeneralAugmentationState(
-            CanonicalizationWorkspace(), [Int[] for _ in 1:plan.n], zeros(Int, plan.n), 0
+            CanonicalizationWorkspace(),
+            make_general_embed_ws(plan.forbidden),
+            [Int[] for _ in 1:plan.n],
+            zeros(Int, plan.n),
+            0,
         )
         expand_node_general!(
             st,
@@ -482,7 +535,7 @@ struct NoopLeafCallback end
 end
 
 struct NoopSmallEmit end
-@inline (::NoopSmallEmit)(::ColoredGraph)::Nothing = nothing
+@inline (::NoopSmallEmit)(::Any)::Nothing = nothing
 
 function generate_simple_serial(
     p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
@@ -499,7 +552,7 @@ function collect_frontier64(
     shard_mod::Int,
     need_leaf_aut::Bool,
 )::Vector{FrontierNode64}
-    ws = AugmentationWorkspace64(plan.n)
+    ws = AugmentationWorkspace64(plan.n, plan.forbidden)
     sink = FrontierCollector64(FrontierNode64[])
     expand_node64!(
         ws,
@@ -526,7 +579,7 @@ function run_frontier_slice64!(
     leaf_cb::CB,
     need_leaf_aut::Bool,
 )::Nothing where {CB}
-    ws = AugmentationWorkspace64(plan.n)
+    ws = AugmentationWorkspace64(plan.n, plan.forbidden)
     @inbounds for idx in lo:hi
         node = nodes[idx]
         k = node.k
@@ -556,23 +609,18 @@ function run_frontier_slice64!(
     return nothing
 end
 
-function run_frontier_threaded!(
-    plan::SimpleAugmentationPlan, nodes::Vector{FrontierNode64}, cb::CB, need_leaf_aut::Bool
-)::Nothing where {CB}
-    total = length(nodes)
+function spawn_frontier_chunks!(run_slice!::F, total::Int)::Nothing where {F}
     total == 0 && return nothing
     nt = min(Base.Threads.nthreads(), total)
     if nt <= 1
-        run_frontier_slice64!(plan, nodes, 1, total, cb, need_leaf_aut)
+        run_slice!(1, total)
         return nothing
     end
     tasks = Vector{Task}(undef, nt)
     for tid in 1:nt
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
-        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
-            plan, nodes, lo, hi, cb, need_leaf_aut
-        )
+        tasks[tid] = Base.Threads.@spawn run_slice!(lo, hi)
     end
     for tid in 1:nt
         wait(tasks[tid])
@@ -580,22 +628,14 @@ function run_frontier_threaded!(
     return nothing
 end
 
-struct MakeSimpleCollectCallback end
-@inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
-    EmitSimpleCallback(PushGraph(bucket))
-
-function collect_frontier_threaded!(
-    plan::SimpleAugmentationPlan,
-    nodes::Vector{FrontierNode64},
-    make_cb::MC,
-    need_leaf_aut::Bool,
-)::Vector{ColoredGraph} where {MC}
-    total = length(nodes)
-    total == 0 && return ColoredGraph[]
+function collect_frontier_chunks!(
+    run_bucket!::F, ::Type{G}, total::Int
+)::Vector{G} where {F,G}
+    total == 0 && return G[]
     nt = min(Base.Threads.nthreads(), total)
-    buckets = [ColoredGraph[] for _ in 1:nt]
+    buckets = [G[] for _ in 1:nt]
     if nt <= 1
-        run_frontier_slice64!(plan, nodes, 1, total, make_cb(buckets[1]), need_leaf_aut)
+        run_bucket!(buckets[1], 1, total)
         return sort!(buckets[1])
     end
     tasks = Vector{Task}(undef, nt)
@@ -603,15 +643,13 @@ function collect_frontier_threaded!(
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
         bucket = buckets[tid]
-        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
-            plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut
-        )
+        tasks[tid] = Base.Threads.@spawn run_bucket!(bucket, lo, hi)
     end
     for tid in 1:nt
         wait(tasks[tid])
     end
     total_graphs = sum(length, buckets; init=0)
-    out = Vector{ColoredGraph}(undef, total_graphs)
+    out = Vector{G}(undef, total_graphs)
     pos = 1
     for tid in 1:nt
         b = buckets[tid]
@@ -622,6 +660,30 @@ function collect_frontier_threaded!(
         end
     end
     return sort!(out)
+end
+
+function run_frontier_threaded!(
+    plan::SimpleAugmentationPlan, nodes::Vector{FrontierNode64}, cb::CB, need_leaf_aut::Bool
+)::Nothing where {CB}
+    return spawn_frontier_chunks!(length(nodes)) do lo, hi
+        return run_frontier_slice64!(plan, nodes, lo, hi, cb, need_leaf_aut)
+    end
+end
+
+struct MakeSimpleCollectCallback end
+@inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
+    EmitSimpleCallback(PushGraph(bucket))
+
+function collect_frontier_threaded!(
+    ::Type{G},
+    plan::SimpleAugmentationPlan,
+    nodes::Vector{FrontierNode64},
+    make_cb::MC,
+    need_leaf_aut::Bool,
+)::Vector{G} where {G,MC}
+    return collect_frontier_chunks!(G, length(nodes)) do bucket, lo, hi
+        return run_frontier_slice64!(plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut)
+    end
 end
 
 function foreach_simple_threaded(
@@ -647,5 +709,7 @@ function generate_simple_threaded(
         return generate_simple_serial(p, has_shard, shard_res, shard_mod)
     end
     nodes = collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
-    return collect_frontier_threaded!(plan, nodes, MakeSimpleCollectCallback(), false)
+    return collect_frontier_threaded!(
+        ColoredGraph, plan, nodes, MakeSimpleCollectCallback(), false
+    )
 end
