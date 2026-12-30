@@ -132,9 +132,44 @@ end
 
 mutable struct GeneralAugmentationState
     canon_ws::CanonicalizationWorkspace
+    emb_ws::EmbeddingWorkspace
     adj::Vector{Vector{Int}}
     deg::Vector{Int}
     frontier_counter::Int
+end
+
+function canonical_test_general!(
+    canon_ws::CanonicalizationWorkspace,
+    g_sub::ColoredGraph,
+    r1::Vector{Int},
+    k::Int,
+    n_target::Int,
+)::Tuple{Bool,Bool,Vector{Vector{Int}}}
+    c, G = canonicalize_with_group!(canon_ws, g_sub)
+    best_rank = -1
+    best_v = 0
+    for v in r1
+        rk = canonical_rank(c, v)
+        if rk > best_rank
+            best_rank = rk
+            best_v = v
+        end
+    end
+    accepted = if has_trivial_automorphisms(c)
+        best_v == k
+    else
+        orb = G.orbits
+        orb[best_v] == orb[k]
+    end
+    gens_Y = Vector{Vector{Int}}()
+    have_gens = false
+    if accepted && k < n_target
+        have_gens = true
+        if !has_trivial_automorphisms(G)
+            gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+        end
+    end
+    return (accepted, have_gens, gens_Y)
 end
 
 function expand_node_general!(
@@ -269,31 +304,33 @@ function choose_subsets_general!(
                     end
                 end
             end
-            if accepted && length(r1) > 1
-                g_sub = colored_graph_from_adjacency_general(
-                    adj, plan.colors[1:k], k, new_edges
-                )
-                c, G = canonicalize_with_group!(st.canon_ws, g_sub)
-                best_rank = -1
-                best_v = 0
-                for v in r1
-                    rk = canonical_rank(c, v)
-                    if rk > best_rank
-                        best_rank = rk
-                        best_v = v
+            if accepted
+                check_forb =
+                    !isempty(plan.forbidden_patterns) &&
+                    num_vertices(plan.forbidden_patterns[1].pattern) <= k
+                if check_forb
+                    g_sub = colored_graph_from_adjacency_general(
+                        adj, plan.colors[1:k], k, new_edges
+                    )
+                    for pat in plan.forbidden_patterns
+                        num_vertices(pat.pattern) > k && break
+                        if has_embedding!(st.emb_ws, pat, g_sub)
+                            accepted = false
+                            break
+                        end
                     end
-                end
-                if has_trivial_automorphisms(c)
-                    accepted = (best_v == k)
-                else
-                    orb = G.orbits
-                    accepted = (orb[best_v] == orb[k])
-                end
-                if accepted && k < plan.n
-                    have_gens = true
-                    if !has_trivial_automorphisms(G)
-                        gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
+                    if accepted && length(r1) > 1
+                        accepted, have_gens, gens_Y = canonical_test_general!(
+                            st.canon_ws, g_sub, r1, k, plan.n
+                        )
                     end
+                elseif length(r1) > 1
+                    g_sub = colored_graph_from_adjacency_general(
+                        adj, plan.colors[1:k], k, new_edges
+                    )
+                    accepted, have_gens, gens_Y = canonical_test_general!(
+                        st.canon_ws, g_sub, r1, k, plan.n
+                    )
                 end
             end
         end
@@ -424,7 +461,11 @@ function run_simple_serial_core!(
         )
     else
         st = GeneralAugmentationState(
-            CanonicalizationWorkspace(), [Int[] for _ in 1:plan.n], zeros(Int, plan.n), 0
+            CanonicalizationWorkspace(),
+            EmbeddingWorkspace(),
+            [Int[] for _ in 1:plan.n],
+            zeros(Int, plan.n),
+            0,
         )
         expand_node_general!(
             st,
