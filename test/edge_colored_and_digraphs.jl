@@ -131,16 +131,13 @@ function brute_edge_colored_count(
 end
 
 function brute_digraphs_canonical(
-    n::Int;
-    vcolors::Vector{Int}=ones(Int, n),
-    orientation::OrientationMode=AllDigraphs,
-    connected::Bool=false,
+    n::Int; vcolors::Vector{Int}=ones(Int, n), mode::Symbol=:all, connected::Bool=false
 )::Vector{ColoredDiGraph}
     pairs = [(u, v) for u in 1:n for v in (u + 1):n]
     m = length(pairs)
-    choices = if orientation == AllDigraphs
+    choices = if mode == :all
         (0, 1, 2, 3) # 0=none, 1=u->v, 2=v->u, 3=both
-    elseif orientation == Oriented
+    elseif mode == :oriented
         (0, 1, 2)
     else
         (1, 2)
@@ -179,7 +176,7 @@ end
     expected_all = [1, 1, 3, 16, 218, 9608]
     for (idx, expected) in enumerate(expected_all)
         n = idx - 1
-        p = SimpleDiGraphs(n; orientation=AllDigraphs, connectivity=AnyConnectivity)
+        p = SimpleDiGraphs(n; connectivity=AnyConnectivity)
         graphs = generate_graphs(p)
         @test length(graphs) == expected
         @test allunique(graphs)
@@ -195,7 +192,7 @@ end
     # OEIS A003085: weakly connected simple digraphs on n = 1..4 vertices.
     expected_all_conn = [1, 2, 13, 199]
     for (n, expected) in enumerate(expected_all_conn)
-        p = SimpleDiGraphs(n; orientation=AllDigraphs, connectivity=Connected)
+        p = SimpleDiGraphs(n; connectivity=Connected)
         graphs = generate_graphs(p)
         @test length(graphs) == expected
         @test allunique(graphs)
@@ -208,7 +205,7 @@ end
     expected_oriented = [1, 1, 2, 7, 42, 582]
     for (idx, expected) in enumerate(expected_oriented)
         n = idx - 1
-        p = SimpleDiGraphs(n; orientation=Oriented, connectivity=AnyConnectivity)
+        p = OrientedGraphs(n; connectivity=AnyConnectivity)
         graphs = generate_graphs(p)
         @test length(graphs) == expected
         @test allunique(graphs)
@@ -224,7 +221,7 @@ end
     # OEIS A001175: weakly connected oriented graphs on n = 1..5 vertices.
     expected_oriented_conn = [1, 1, 5, 34, 535]
     for (n, expected) in enumerate(expected_oriented_conn)
-        p = SimpleDiGraphs(n; orientation=Oriented, connectivity=Connected)
+        p = OrientedGraphs(n; connectivity=Connected)
         graphs = generate_graphs(p)
         @test length(graphs) == expected
         @test allunique(graphs)
@@ -236,7 +233,7 @@ end
     expected_tourn = [1, 1, 1, 2, 4, 12, 56, 456, 6880]
     for (idx, expected) in enumerate(expected_tourn)
         n = idx - 1
-        p = SimpleDiGraphs(n; orientation=Tournament)
+        p = Tournaments(n)
         graphs = generate_graphs(p)
         @test length(graphs) == expected
         @test allunique(graphs)
@@ -261,7 +258,7 @@ end
             2;
             edges=div(n * max(0, n - 1), 2),
             connectivity=AnyConnectivity,
-            color_symmetry=false,
+            edge_color_symmetry=false,
         )
         graphs = generate_graphs(p)
         @test length(graphs) == expected
@@ -283,7 +280,7 @@ end
             2;
             edges=div(n * max(0, n - 1), 2),
             connectivity=AnyConnectivity,
-            color_symmetry=true,
+            edge_color_symmetry=true,
         )
         graphs = generate_graphs(p)
         @test length(graphs) == expected
@@ -306,11 +303,11 @@ end
 end
 
 @testset "Brute-force cross-checks for EdgeColoredGraphs and SimpleDiGraphs" begin
-    # 3-color EdgeColoredGraphs on n = 4 (K_4, Connected, AnyConnectivity, both color_symmetry modes).
+    # 3-color EdgeColoredGraphs on n = 4 (K_4, Connected, AnyConnectivity, both edge_color_symmetry modes).
     for cs in (false, true)
         got_k4 = generate_graphs(
             EdgeColoredGraphs(
-                4, 3; edges=6, connectivity=AnyConnectivity, color_symmetry=cs
+                4, 3; edges=6, connectivity=AnyConnectivity, edge_color_symmetry=cs
             ),
         )
         ref_k4 = brute_edge_colored_count(
@@ -326,7 +323,7 @@ end
 
         for conn in (Connected, AnyConnectivity)
             got_all = generate_graphs(
-                EdgeColoredGraphs(4, 3; connectivity=conn, color_symmetry=cs)
+                EdgeColoredGraphs(4, 3; connectivity=conn, edge_color_symmetry=cs)
             )
             ref_all = brute_edge_colored_count(
                 4, 3; connected=(conn == Connected), color_sym=cs
@@ -346,7 +343,11 @@ end
     for cs in (false, true)
         got_vc = generate_graphs(
             EdgeColoredGraphs(
-                4, 2; colors=[2, 1, 2, 1], connectivity=AnyConnectivity, color_symmetry=cs
+                4,
+                2;
+                colors=[2, 1, 2, 1],
+                connectivity=AnyConnectivity,
+                edge_color_symmetry=cs,
             ),
         )
         ref_vc = brute_edge_colored_count(
@@ -361,7 +362,7 @@ end
                 colors=[1, 1, 2, 2],
                 allowed=allowed_bip,
                 connectivity=Connected,
-                color_symmetry=cs,
+                edge_color_symmetry=cs,
             ),
         )
         ref_bip = brute_edge_colored_count(
@@ -370,36 +371,34 @@ end
         @test length(got_bip) == ref_bip
     end
 
-    # Vertex-colored SimpleDiGraphs across AllDigraphs, Oriented, and Tournament.
-    for orient in (AllDigraphs, Oriented, Tournament)
+    # Vertex-colored SimpleDiGraphs, OrientedGraphs, and Tournaments.
+    for (ctor, mode) in ((SimpleDiGraphs, :all), (OrientedGraphs, :oriented))
         for conn in (Connected, AnyConnectivity)
-            p_vc = SimpleDiGraphs(
-                4; colors=[2, 1, 2, 1], orientation=orient, connectivity=conn
-            )
+            p_vc = ctor(4; colors=[2, 1, 2, 1], connectivity=conn)
             got_vc = generate_graphs(p_vc)
             ref_vc = brute_digraphs_canonical(
-                4; vcolors=[1, 1, 2, 2], orientation=orient, connected=(conn == Connected)
+                4; vcolors=[1, 1, 2, 2], mode=mode, connected=(conn == Connected)
             )
             @test got_vc == ref_vc
         end
     end
+    @test generate_graphs(Tournaments(4; colors=[2, 1, 2, 1])) == brute_digraphs_canonical(
+        4; vcolors=[1, 1, 2, 2], mode=:tournament, connected=true
+    )
 end
 
 @testset "Degree and edge bounds for SimpleDiGraphs and EdgeColoredGraphs" begin
-    # Cross-check SimpleDiGraphs degree and edge filters against filtering full generation.
-    for orient in (AllDigraphs, Oriented)
-        full4 = generate_graphs(
-            SimpleDiGraphs(4; orientation=orient, connectivity=AnyConnectivity)
-        )
+    # Cross-check SimpleDiGraphs and OrientedGraphs degree and edge filters.
+    for ctor in (SimpleDiGraphs, OrientedGraphs)
+        full4 = generate_graphs(ctor(4; connectivity=AnyConnectivity))
         filtered_deg = filter(full4) do g
             4 <= num_edges(g) <= 6 || return false
             od, id = digraph_degrees(g)
             return all(d -> 1 <= d <= 2, od) && all(d -> 1 <= d <= 2, id)
         end
         direct_deg = generate_graphs(
-            SimpleDiGraphs(
+            ctor(
                 4;
-                orientation=orient,
                 edges=4:6,
                 min_out_degree=1,
                 max_out_degree=2,
@@ -412,16 +411,9 @@ end
     end
 
     # Regular and bounded-degree tournaments on n = 5 and n = 6.
-    t5_all = generate_graphs(SimpleDiGraphs(5; orientation=Tournament))
+    t5_all = generate_graphs(Tournaments(5))
     t5_reg = generate_graphs(
-        SimpleDiGraphs(
-            5;
-            orientation=Tournament,
-            min_out_degree=2,
-            max_out_degree=2,
-            min_in_degree=2,
-            max_in_degree=2,
-        ),
+        Tournaments(5; min_out_degree=2, max_out_degree=2, min_in_degree=2, max_in_degree=2)
     )
     @test length(t5_reg) == 1
     @test t5_reg == filter(t5_all) do g
@@ -429,29 +421,16 @@ end
         all(==(2), od) && all(==(2), id)
     end
 
-    t6_all = generate_graphs(SimpleDiGraphs(6; orientation=Tournament))
+    t6_all = generate_graphs(Tournaments(6))
     t6_filt = generate_graphs(
-        SimpleDiGraphs(
-            6;
-            orientation=Tournament,
-            min_out_degree=1,
-            max_out_degree=3,
-            min_in_degree=2,
-            max_in_degree=4,
-        ),
+        Tournaments(6; min_out_degree=1, max_out_degree=3, min_in_degree=2, max_in_degree=4)
     )
     @test t6_filt == filter(t6_all) do g
         od, id = digraph_degrees(g)
         all(d -> 1 <= d <= 3, od) && all(d -> 2 <= d <= 4, id)
     end
-    # Impossible tournament edge count returns empty.
-    @test isempty(generate_graphs(SimpleDiGraphs(4; orientation=Tournament, edges=5)))
     # Impossible tournament degree bounds return empty.
-    @test isempty(
-        generate_graphs(
-            SimpleDiGraphs(4; orientation=Tournament, min_out_degree=2, max_out_degree=2)
-        ),
-    )
+    @test isempty(generate_graphs(Tournaments(4; min_out_degree=2, max_out_degree=2)))
 
     # EdgeColoredGraphs degree and edge bounds.
     ec4_all = generate_graphs(EdgeColoredGraphs(4, 2; connectivity=Connected))
@@ -473,13 +452,13 @@ end
 
 @testset "Deterministic threads=true and disjoint shards" begin
     ec_problems = (
-        EdgeColoredGraphs(4, 2; connectivity=Connected, color_symmetry=false),
-        EdgeColoredGraphs(4, 2; connectivity=Connected, color_symmetry=true),
+        EdgeColoredGraphs(4, 2; connectivity=Connected, edge_color_symmetry=false),
+        EdgeColoredGraphs(4, 2; connectivity=Connected, edge_color_symmetry=true),
         EdgeColoredGraphs(
-            5, 2; edges=10, connectivity=AnyConnectivity, color_symmetry=false
+            5, 2; edges=10, connectivity=AnyConnectivity, edge_color_symmetry=false
         ),
         EdgeColoredGraphs(
-            5, 2; edges=10, connectivity=AnyConnectivity, color_symmetry=true
+            5, 2; edges=10, connectivity=AnyConnectivity, edge_color_symmetry=true
         ),
     )
     for p in ec_problems
@@ -513,12 +492,12 @@ end
     end
 
     dg_problems = (
-        SimpleDiGraphs(4; orientation=AllDigraphs, connectivity=Connected),
-        SimpleDiGraphs(4; orientation=Oriented, connectivity=AnyConnectivity),
-        SimpleDiGraphs(5; orientation=Oriented, connectivity=Connected),
-        SimpleDiGraphs(6; orientation=Tournament),
-        SimpleDiGraphs(7; orientation=Tournament),
-        SimpleDiGraphs(5; colors=[1, 1, 2, 2, 2], orientation=Tournament),
+        SimpleDiGraphs(4; connectivity=Connected),
+        OrientedGraphs(4; connectivity=AnyConnectivity),
+        OrientedGraphs(5; connectivity=Connected),
+        Tournaments(6),
+        Tournaments(7),
+        Tournaments(5; colors=[1, 1, 2, 2, 2]),
     )
     for p in dg_problems
         serial = generate_graphs(p; threads=false)
@@ -556,38 +535,21 @@ end
     @test length(generate_graphs(EdgeColoredGraphs(0, 2))) == 1
     @test length(generate_graphs(EdgeColoredGraphs(1, 2))) == 1
     @test length(generate_graphs(EdgeColoredGraphs(1, 2; edges=1))) == 0
-    @test length(generate_graphs(SimpleDiGraphs(0; orientation=AllDigraphs))) == 1
-    @test length(generate_graphs(SimpleDiGraphs(1; orientation=Oriented))) == 1
-    @test length(
-        generate_graphs(SimpleDiGraphs(1; orientation=AllDigraphs, min_out_degree=1))
-    ) == 0
-    @test length(
-        generate_graphs(SimpleDiGraphs(1; orientation=Tournament, min_in_degree=1))
-    ) == 0
+    @test length(generate_graphs(SimpleDiGraphs(0))) == 1
+    @test length(generate_graphs(OrientedGraphs(1))) == 1
+    @test length(generate_graphs(SimpleDiGraphs(1; min_out_degree=1))) == 0
+    @test length(generate_graphs(Tournaments(1; min_in_degree=1))) == 0
 
     # n == 0 degree-bound consistency with SimpleGraphs(0; min_degree=1, max_degree=2) -> 0
     @test isempty(generate_graphs(EdgeColoredGraphs(0, 2; min_degree=1, max_degree=2)))
     @test length(generate_graphs(EdgeColoredGraphs(0, 2; min_degree=0, max_degree=2))) == 1
-    for orient in (AllDigraphs, Oriented, Tournament)
-        @test isempty(
-            generate_graphs(
-                SimpleDiGraphs(0; orientation=orient, min_out_degree=1, max_out_degree=2)
-            ),
-        )
-        @test isempty(
-            generate_graphs(
-                SimpleDiGraphs(0; orientation=orient, min_in_degree=1, max_in_degree=2)
-            ),
-        )
+    for ctor in (SimpleDiGraphs, OrientedGraphs, Tournaments)
+        @test isempty(generate_graphs(ctor(0; min_out_degree=1, max_out_degree=2)))
+        @test isempty(generate_graphs(ctor(0; min_in_degree=1, max_in_degree=2)))
         @test length(
             generate_graphs(
-                SimpleDiGraphs(
-                    0;
-                    orientation=orient,
-                    min_out_degree=0,
-                    max_out_degree=2,
-                    min_in_degree=0,
-                    max_in_degree=2,
+                ctor(
+                    0; min_out_degree=0, max_out_degree=2, min_in_degree=0, max_in_degree=2
                 ),
             ),
         ) == 1
@@ -597,42 +559,32 @@ end
     @test isempty(
         generate_graphs(
             SimpleDiGraphs(
-                50;
-                orientation=AllDigraphs,
-                min_out_degree=3,
-                max_out_degree=3,
-                min_in_degree=4,
-                max_in_degree=4,
+                50; min_out_degree=3, max_out_degree=3, min_in_degree=4, max_in_degree=4
             ),
         ),
     )
     @test isempty(
         generate_graphs(
-            SimpleDiGraphs(
-                50;
-                orientation=Oriented,
-                min_out_degree=3,
-                max_out_degree=3,
-                min_in_degree=4,
-                max_in_degree=4,
+            OrientedGraphs(
+                50; min_out_degree=3, max_out_degree=3, min_in_degree=4, max_in_degree=4
             ),
         ),
     )
-    @test isempty(
-        generate_graphs(SimpleDiGraphs(50; orientation=Tournament, min_out_degree=30))
-    )
+    @test isempty(generate_graphs(Tournaments(50; min_out_degree=30)))
 
-    # Large num_colors OOM regression (both color_symmetry=true and color_symmetry=false)
+    # Large num_edge_colors OOM regression (both edge_color_symmetry=true and false)
     @test length(
         generate_graphs(
             EdgeColoredGraphs(
-                3, 10^9; edges=1, connectivity=AnyConnectivity, color_symmetry=true
+                3, 10^9; edges=1, connectivity=AnyConnectivity, edge_color_symmetry=true
             ),
         ),
     ) == 1
     @test length(
         generate_graphs(
-            EdgeColoredGraphs(3, 10^9; edges=2, connectivity=Connected, color_symmetry=true)
+            EdgeColoredGraphs(
+                3, 10^9; edges=2, connectivity=Connected, edge_color_symmetry=true
+            ),
         ),
     ) == 2
     stop_exc = ErrorException("stop_after_3")
@@ -641,7 +593,7 @@ end
         try
             foreach_graph(
                 EdgeColoredGraphs(
-                    3, 10^9; edges=e_cnt, connectivity=conn, color_symmetry=false
+                    3, 10^9; edges=e_cnt, connectivity=conn, edge_color_symmetry=false
                 ),
             ) do g
                 push!(seen_large, g)
@@ -665,31 +617,25 @@ end
 
     ec66_sym = generate_graphs(
         EdgeColoredGraphs(
-            66, 2; edges=0:1, connectivity=AnyConnectivity, color_symmetry=true
+            66, 2; edges=0:1, connectivity=AnyConnectivity, edge_color_symmetry=true
         ),
     )
     # 0 edges: 1; 1 edge (color 1 only): 1 -> total 2.
     @test length(ec66_sym) == 2
 
-    dg66_all = generate_graphs(
-        SimpleDiGraphs(66; edges=0:2, orientation=AllDigraphs, connectivity=AnyConnectivity)
-    )
+    dg66_all = generate_graphs(SimpleDiGraphs(66; edges=0:2, connectivity=AnyConnectivity))
     # 0 arcs: 1; 1 arc: 1; 2 arcs: 2-cycle (1) + 2 disjoint arcs (1) + 3 orientations of P_3 (out-star, in-star, path = 3) -> total 7.
     @test length(dg66_all) == 7
     @test allunique(dg66_all)
     @test all(g -> g == canonical_form(g), dg66_all)
 
-    dg66_ori = generate_graphs(
-        SimpleDiGraphs(66; edges=0:2, orientation=Oriented, connectivity=AnyConnectivity)
-    )
+    dg66_ori = generate_graphs(OrientedGraphs(66; edges=0:2, connectivity=AnyConnectivity))
     # Same minus the 2-cycle -> total 6.
     @test length(dg66_ori) == 6
     @test allunique(dg66_ori)
 
     # n > 64 Tournament infeasible degree bound prunes cleanly.
-    @test isempty(
-        generate_graphs(SimpleDiGraphs(66; orientation=Tournament, min_out_degree=65))
-    )
+    @test isempty(generate_graphs(Tournaments(66; min_out_degree=65)))
 
     # Accessors
     p_ec = EdgeColoredGraphs(3, 2; colors=[1, 2, 1])
@@ -697,6 +643,8 @@ end
     @test allowed_pairs(p_ec) == trues(2, 2)
     p_dg = SimpleDiGraphs(3; colors=[1, 2, 1])
     @test vertex_colors(p_dg) == [1, 2, 1]
+    @test vertex_colors(OrientedGraphs(3; colors=[1, 2, 1])) == [1, 2, 1]
+    @test vertex_colors(Tournaments(3; colors=[1, 2, 1])) == [1, 2, 1]
 
     # Argument validation
     @test_throws ArgumentError EdgeColoredGraphs(-1, 2)

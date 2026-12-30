@@ -425,51 +425,77 @@ end
         @test ok
         @test sgn == Int8(0)
     end
+
+    # relabel(G, p) pullback convention matches relabel(g, p) and canonical_form(g, c).
+    g_asym = ColoredGraph(5, [1 => 2, 2 => 3, 3 => 4, 4 => 1, 2 => 5])
+    c_asym, G_asym = canonicalize_with_group(g_asym)
+    B_asym = bsgs(G_asym)
+    p_can = canonical_permutation(c_asym)
+    can_asym = canonical_form(g_asym, c_asym)
+    G_rel = relabel(G_asym, p_can)
+    B_rel = relabel(B_asym, p_can)
+    G_ref = automorphism_group(can_asym)
+    @test group_order(G_rel) == group_order(G_ref)
+    @test orbits(G_rel) == orbits(G_ref)
+    @test all(gen -> relabel(can_asym, gen) == can_asym, generators(G_rel))
+    @test collect(B_rel) == collect(conjugate(B_asym, invperm(p_can)))
+    @test_throws ArgumentError relabel(G_asym, [1, 1, 2, 3, 4])
+    @test_throws ArgumentError relabel(B_asym, [1, 2, 3])
+
+    # foreach_permutation(f, G::AutomorphismGroup) parity with PermutationBSGS.
+    perms_aut = Vector{Vector{Int}}()
+    foreach_permutation(p -> push!(perms_aut, copy(p)), G_asym)
+    @test sort(perms_aut) == sort(collect(B_asym))
 end
 
 @testset "k-tuple and k-subset orbit enumeration" begin
     # Error handling and boundary k values.
     G_c4 = automorphism_group(ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]))
     B_c4 = bsgs(G_c4)
-    @test_throws ArgumentError tuple_orbit_representatives(B_c4, -1)
-    @test_throws ArgumentError tuple_orbit_representatives(G_c4, -1)
-    @test_throws ArgumentError foreach_tuple_orbit(identity, B_c4, -1)
-    @test_throws ArgumentError foreach_tuple_orbit(identity, G_c4, -1)
-    @test_throws ArgumentError subset_orbit_representatives(B_c4, -1)
-    @test_throws ArgumentError subset_orbit_representatives(G_c4, -1)
-    @test_throws ArgumentError foreach_subset_orbit(identity, B_c4, -1)
-    @test_throws ArgumentError foreach_subset_orbit(identity, G_c4, -1)
+    @test_throws ArgumentError orbit_representatives(B_c4, -1; ordered=true)
+    @test_throws ArgumentError orbit_representatives(G_c4, -1; ordered=true)
+    @test_throws ArgumentError foreach_orbit_representative(
+        identity, B_c4, -1; ordered=true
+    )
+    @test_throws ArgumentError foreach_orbit_representative(
+        identity, G_c4, -1; ordered=true
+    )
+    @test_throws ArgumentError orbit_representatives(B_c4, -1)
+    @test_throws ArgumentError orbit_representatives(G_c4, -1)
+    @test_throws ArgumentError foreach_orbit_representative(identity, B_c4, -1)
+    @test_throws ArgumentError foreach_orbit_representative(identity, G_c4, -1)
 
     # Wide-integer k edge cases (no InexactError).
     for huge_k in (typemax(UInt64), BigInt(10)^30)
-        @test isempty(tuple_orbit_representatives(B_c4, huge_k))
-        @test isempty(tuple_orbit_representatives(G_c4, huge_k))
-        @test isempty(subset_orbit_representatives(B_c4, huge_k))
-        @test isempty(subset_orbit_representatives(G_c4, huge_k))
+        @test isempty(orbit_representatives(B_c4, huge_k; ordered=true))
+        @test isempty(orbit_representatives(G_c4, huge_k; ordered=true))
+        @test isempty(orbit_representatives(B_c4, huge_k))
+        @test isempty(orbit_representatives(G_c4, huge_k))
         calls = 0
-        foreach_tuple_orbit(_ -> (calls += 1), B_c4, huge_k)
-        foreach_subset_orbit(_ -> (calls += 1), B_c4, huge_k)
+        foreach_orbit_representative(_ -> (calls += 1), B_c4, huge_k; ordered=true)
+        foreach_orbit_representative(_ -> (calls += 1), B_c4, huge_k)
         @test calls == 0
     end
     for neg_k in (BigInt(-1), Int128(-5))
-        @test_throws ArgumentError tuple_orbit_representatives(B_c4, neg_k)
-        @test_throws ArgumentError subset_orbit_representatives(B_c4, neg_k)
-        @test_throws ArgumentError foreach_tuple_orbit(identity, B_c4, neg_k)
-        @test_throws ArgumentError foreach_subset_orbit(identity, B_c4, neg_k)
+        @test_throws ArgumentError orbit_representatives(B_c4, neg_k; ordered=true)
+        @test_throws ArgumentError orbit_representatives(B_c4, neg_k)
+        @test_throws ArgumentError foreach_orbit_representative(
+            identity, B_c4, neg_k; ordered=true
+        )
+        @test_throws ArgumentError foreach_orbit_representative(identity, B_c4, neg_k)
     end
-    @test tuple_orbit_representatives(B_c4, UInt64(0)) == [Int[]]
-    @test subset_orbit_representatives(B_c4, BigInt(0)) == [Int[]]
-    @test tuple_orbit_representatives(B_c4, UInt64(2)) ==
-        tuple_orbit_representatives(B_c4, 2)
-    @test subset_orbit_representatives(B_c4, BigInt(2)) ==
-        subset_orbit_representatives(B_c4, 2)
+    @test orbit_representatives(B_c4, UInt64(0); ordered=true) == [Int[]]
+    @test orbit_representatives(B_c4, BigInt(0)) == [Int[]]
+    @test orbit_representatives(B_c4, UInt64(2); ordered=true) ==
+        orbit_representatives(B_c4, 2; ordered=true)
+    @test orbit_representatives(B_c4, BigInt(2)) == orbit_representatives(B_c4, 2)
 
     # n = 0 edge cases.
     B0 = bsgs(0, Vector{Int}[])
-    @test tuple_orbit_representatives(B0, 0) == [Int[]]
-    @test tuple_orbit_representatives(B0, 1) == Vector{Int}[]
-    @test subset_orbit_representatives(B0, 0) == [Int[]]
-    @test subset_orbit_representatives(B0, 1) == Vector{Int}[]
+    @test orbit_representatives(B0, 0; ordered=true) == [Int[]]
+    @test orbit_representatives(B0, 1; ordered=true) == Vector{Int}[]
+    @test orbit_representatives(B0, 0) == [Int[]]
+    @test orbit_representatives(B0, 1) == Vector{Int}[]
 
     # Exhaustive cross-check against brute-force orbit partitioning for small groups (k = 0..n+1).
     small_cases = [
@@ -490,11 +516,11 @@ end
         elems = collect(B)
         for k in 0:(n + 1)
             expected_tuples = brute_force_tuple_orbits(elems, n, k)
-            got_tuples = tuple_orbit_representatives(B, k)
+            got_tuples = orbit_representatives(B, k; ordered=true)
             @test got_tuples == expected_tuples
 
             expected_subsets = brute_force_subset_orbits(elems, n, k)
-            got_subsets = subset_orbit_representatives(B, k)
+            got_subsets = orbit_representatives(B, k)
             @test got_subsets == expected_subsets
         end
     end
@@ -508,64 +534,64 @@ end
         elems = collect(B)
         for k in 0:max_k_tuple
             expected_t = brute_force_tuple_orbits(elems, n, k)
-            @test tuple_orbit_representatives(B, k) == expected_t
-            @test tuple_orbit_representatives(G_aut, k) == expected_t
+            @test orbit_representatives(B, k; ordered=true) == expected_t
+            @test orbit_representatives(G_aut, k; ordered=true) == expected_t
         end
         for k in 0:max_k_subset
             expected_s = brute_force_subset_orbits(elems, n, k)
-            @test subset_orbit_representatives(B, k) == expected_s
-            @test subset_orbit_representatives(G_aut, k) == expected_s
+            @test orbit_representatives(B, k) == expected_s
+            @test orbit_representatives(G_aut, k) == expected_s
         end
     end
 
-    # Verify buffer reuse in foreach_tuple_orbit and foreach_subset_orbit.
+    # Verify buffer reuse in foreach_orbit_representative (both ordered and unordered).
     G_cube = automorphism_group(make_cube_graph())
     tuple_ids = Set{UInt}()
     tuple_res = Vector{Vector{Int}}()
-    foreach_tuple_orbit(G_cube, 3) do t
+    foreach_orbit_representative(G_cube, 3; ordered=true) do t
         push!(tuple_ids, objectid(t))
         push!(tuple_res, copy(t))
     end
     @test length(tuple_ids) == 1
-    @test tuple_res == tuple_orbit_representatives(G_cube, 3)
+    @test tuple_res == orbit_representatives(G_cube, 3; ordered=true)
 
     subset_ids = Set{UInt}()
     subset_res = Vector{Vector{Int}}()
-    foreach_subset_orbit(G_cube, 3) do s
+    foreach_orbit_representative(G_cube, 3) do s
         push!(subset_ids, objectid(s))
         push!(subset_res, copy(s))
     end
     @test length(subset_ids) == 1
-    @test subset_res == subset_orbit_representatives(G_cube, 3)
+    @test subset_res == orbit_representatives(G_cube, 3)
 
     # Callback-mutation safety (reverse! and fill!(..., 0)) on both non-trivial and trivial groups.
     B_triv4 = bsgs(4, Vector{Int}[])
     for (G_mut, k_mut) in ((bsgs(G_cube), 3), (B_c4, 3), (B_triv4, 3))
-        expected_t = tuple_orbit_representatives(G_mut, k_mut)
+        expected_t = orbit_representatives(G_mut, k_mut; ordered=true)
         mut_t_rev = Vector{Vector{Int}}()
-        foreach_tuple_orbit(G_mut, k_mut) do t
+        foreach_orbit_representative(G_mut, k_mut; ordered=true) do t
             push!(mut_t_rev, copy(t))
             reverse!(t)
         end
         @test mut_t_rev == expected_t
 
         mut_t_zero = Vector{Vector{Int}}()
-        foreach_tuple_orbit(G_mut, k_mut) do t
+        foreach_orbit_representative(G_mut, k_mut; ordered=true) do t
             push!(mut_t_zero, copy(t))
             fill!(t, 0)
         end
         @test mut_t_zero == expected_t
 
-        expected_s = subset_orbit_representatives(G_mut, k_mut)
+        expected_s = orbit_representatives(G_mut, k_mut)
         mut_s_rev = Vector{Vector{Int}}()
-        foreach_subset_orbit(G_mut, k_mut) do s
+        foreach_orbit_representative(G_mut, k_mut) do s
             push!(mut_s_rev, copy(s))
             reverse!(s)
         end
         @test mut_s_rev == expected_s
 
         mut_s_zero = Vector{Vector{Int}}()
-        foreach_subset_orbit(G_mut, k_mut) do s
+        foreach_orbit_representative(G_mut, k_mut) do s
             push!(mut_s_zero, copy(s))
             fill!(s, 0)
         end
@@ -579,25 +605,24 @@ end
     B_k12 = bsgs(G_k12)
     @test group_order(B_k12) == factorial(big(12))
     for k in 0:4
-        @test tuple_orbit_representatives(B_k12, k) == [collect(1:k)]
-        @test subset_orbit_representatives(B_k12, k) == [collect(1:k)]
-        @test subset_orbit_representatives(G_k12, k) == [collect(1:k)]
+        @test orbit_representatives(B_k12, k; ordered=true) == [collect(1:k)]
+        @test orbit_representatives(B_k12, k) == [collect(1:k)]
+        @test orbit_representatives(G_k12, k) == [collect(1:k)]
     end
 
     # 2. S_20 (order 20! ~ 2.43e18) for k = 4 and k = 10.
     s20_swap = vcat([2, 1], collect(3:20))
     s20_cyc = vcat(collect(2:20), [1])
     B_s20 = bsgs(20, [s20_swap, s20_cyc]; known_order=factorial(big(20)))
-    @test subset_orbit_representatives(B_s20, 4) == [[1, 2, 3, 4]]
-    @test subset_orbit_representatives(B_s20, 10) == [collect(1:10)]
+    @test orbit_representatives(B_s20, 4) == [[1, 2, 3, 4]]
+    @test orbit_representatives(B_s20, 10) == [collect(1:10)]
 
     # 3. Aut(K_{6,6}) = S_6 wr C_2 (order 1,036,800) for k = 3, 4.
     k66 = ColoredGraph(12, [u => v for u in 1:6 for v in 7:12])
     B_k66 = bsgs(automorphism_group(k66))
     @test group_order(B_k66) == 2 * factorial(big(6))^2
-    @test subset_orbit_representatives(B_k66, 3) == [[1, 2, 3], [1, 2, 7]]
-    @test subset_orbit_representatives(B_k66, 4) ==
-        [[1, 2, 3, 4], [1, 2, 3, 7], [1, 2, 7, 8]]
+    @test orbit_representatives(B_k66, 3) == [[1, 2, 3], [1, 2, 7]]
+    @test orbit_representatives(B_k66, 4) == [[1, 2, 3, 4], [1, 2, 3, 7], [1, 2, 7, 8]]
 
     # 4. Hyperoctahedral group C_2 wr S_8 (degree 16, order 10,321,920) with non-contiguous
     #    lex-min subset [1, 3, 5, 7].
@@ -609,7 +634,6 @@ end
         [swap_pair1, swap_first_two_pairs, cycle_pairs];
         known_order=big(2)^8 * factorial(big(8)),
     )
-    @test subset_orbit_representatives(B_hyp, 3) == [[1, 2, 3], [1, 3, 5]]
-    @test subset_orbit_representatives(B_hyp, 4) ==
-        [[1, 2, 3, 4], [1, 2, 3, 5], [1, 3, 5, 7]]
+    @test orbit_representatives(B_hyp, 3) == [[1, 2, 3], [1, 3, 5]]
+    @test orbit_representatives(B_hyp, 4) == [[1, 2, 3, 4], [1, 2, 3, 5], [1, 3, 5, 7]]
 end

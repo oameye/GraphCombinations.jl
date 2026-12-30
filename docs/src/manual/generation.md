@@ -9,7 +9,8 @@ CollapsedDocStrings = true
 labeled graphs and deduplicating afterward. Two families of problem descriptions cover
 global structural bounds (vertex-augmentation canonical construction paths
 [McKay1998](@cite) via [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref),
-[`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref), and [`SimpleDiGraphs`](@ref)) and
+[`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref), [`SimpleDiGraphs`](@ref),
+[`OrientedGraphs`](@ref), and [`Tournaments`](@ref)) and
 prescribed vertex degrees or typed ports (edge-by-edge canonical generation via
 [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), [`PortMatching`](@ref), and
 [`UndirectedPortMatching`](@ref)).
@@ -50,27 +51,28 @@ Multigraphs
 
 ## Edge-colored graphs, directed graphs, and tournaments
 
-[`EdgeColoredGraphs`](@ref) decorates simple graphs with edge colors in `1:num_colors`
-modulo the graph's automorphism group, with optional `color_symmetry=true` to quotient out
-permutations of the edge colors as well. [`SimpleDiGraphs`](@ref) generates simple loopless
-directed graphs controlled by [`OrientationMode`](@ref) (`AllDigraphs`, `Oriented` without
-antiparallel 2-cycles, or `Tournament` via dedicated vertex-by-vertex canonical
-augmentation):
+[`EdgeColoredGraphs`](@ref) decorates simple graphs with edge colors in `1:num_edge_colors`
+modulo the graph's automorphism group, with optional `edge_color_symmetry=true` to quotient
+out permutations of the edge colors as well. For simple loopless directed graphs,
+[`SimpleDiGraphs`](@ref) allows arbitrary arc pairs, [`OrientedGraphs`](@ref) forbids
+antiparallel 2-cycles, and [`Tournaments`](@ref) enumerates complete orientations via
+dedicated vertex-by-vertex canonical augmentation:
 
 ```@example gen
 (
     colored_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity))),
-    colorblind_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity, color_symmetry=true))),
-    digraphs_4=length(generate_graphs(SimpleDiGraphs(4; orientation=AllDigraphs, connectivity=AnyConnectivity))),
-    oriented_5=length(generate_graphs(SimpleDiGraphs(5; orientation=Oriented, connectivity=AnyConnectivity))),
-    tournaments_6=length(generate_graphs(SimpleDiGraphs(6; orientation=Tournament))),
+    colorblind_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity, edge_color_symmetry=true))),
+    digraphs_4=length(generate_graphs(SimpleDiGraphs(4; connectivity=AnyConnectivity))),
+    oriented_5=length(generate_graphs(OrientedGraphs(5; connectivity=AnyConnectivity))),
+    tournaments_6=length(generate_graphs(Tournaments(6))),
 )
 ```
 
 ```@docs
 EdgeColoredGraphs
 SimpleDiGraphs
-OrientationMode
+OrientedGraphs
+Tournaments
 ```
 
 ## Degree histograms

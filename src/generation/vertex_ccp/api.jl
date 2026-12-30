@@ -53,7 +53,8 @@ Stream every isomorphism class of `problem` directly to the callback `f` without
 generated graphs.
 
 - For [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), [`Multigraphs`](@ref),
-  [`EdgeColoredGraphs`](@ref), and [`SimpleDiGraphs`](@ref), `f` is called with a representative
+  [`EdgeColoredGraphs`](@ref), [`SimpleDiGraphs`](@ref), [`OrientedGraphs`](@ref), and
+  [`Tournaments`](@ref), `f` is called with a representative
   of each class via McKay vertex-augmentation canonical construction paths in `O(depth)` memory.
   Setting `threads = true` parallelizes independent subtrees across Julia threads (`f` must then
   be thread-safe).

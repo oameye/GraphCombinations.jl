@@ -473,7 +473,7 @@ generate_graphs(ccp_uport, constraints; threads=true, shard=(0, 2))
 show(devnull, constraints)
 GraphConstraints(Connected; min_edge_connectivity=2)
 
-# --- BSGS iteration, conjugation, and k-tuple / k-subset orbit representatives ---
+# --- BSGS iteration, conjugation/relabeling, and orbit representatives ---
 
 g_c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
 G_c4 = automorphism_group(g_c4)
@@ -484,14 +484,17 @@ for p in B_c4
     perm_sum[] += p[1]
 end
 foreach_permutation(p -> (perm_sum[] += p[1]; nothing), B_c4)
+foreach_permutation(p -> (perm_sum[] += p[1]; nothing), G_c4)
 conjugate(G_c4, [2, 3, 4, 1])
 conjugate(B_c4, [2, 3, 4, 1])
-tuple_orbit_representatives(B_c4, 2)
-tuple_orbit_representatives(G_c4, 2)
-subset_orbit_representatives(B_c4, 2)
-subset_orbit_representatives(G_c4, 2)
-foreach_tuple_orbit(t -> (perm_sum[] += t[1]; nothing), B_c4, 2)
-foreach_subset_orbit(s -> (perm_sum[] += s[1]; nothing), B_c4, 2)
+relabel(G_c4, [2, 3, 4, 1])
+relabel(B_c4, [2, 3, 4, 1])
+orbit_representatives(B_c4, 2)
+orbit_representatives(B_c4, 2; ordered=true)
+orbit_representatives(G_c4, 2)
+orbit_representatives(G_c4, 2; ordered=true)
+foreach_orbit_representative(s -> (perm_sum[] += s[1]; nothing), B_c4, 2)
+foreach_orbit_representative(t -> (perm_sum[] += t[1]; nothing), B_c4, 2; ordered=true)
 
 # --- Forbidden-subgraph SimpleGraphs, EdgeColoredGraphs, and SimpleDiGraphs ---
 
@@ -501,10 +504,12 @@ generate_graphs(SimpleGraphs(5; connectivity=AnyConnectivity, forbidden=[k3_forb
 generate_graphs(BipartiteGraphs(2, 3; forbidden=[g_c4]))
 for p_gen in (
     EdgeColoredGraphs(4, 2; edges=4:6, connectivity=AnyConnectivity),
-    EdgeColoredGraphs(4, 2; edges=4:6, connectivity=AnyConnectivity, color_symmetry=true),
-    SimpleDiGraphs(3; orientation=AllDigraphs, connectivity=AnyConnectivity),
-    SimpleDiGraphs(4; orientation=Oriented, connectivity=Connected),
-    SimpleDiGraphs(5; orientation=Tournament),
+    EdgeColoredGraphs(
+        4, 2; edges=4:6, connectivity=AnyConnectivity, edge_color_symmetry=true
+    ),
+    SimpleDiGraphs(3; connectivity=AnyConnectivity),
+    OrientedGraphs(4; connectivity=Connected),
+    Tournaments(5),
 )
     generate_graphs(p_gen)
     generate_graphs(p_gen; shard=(0, 2))

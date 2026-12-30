@@ -1,10 +1,10 @@
 # --- Edge-colored simple undirected graphs (two-stage decoration modulo Aut(G_simple)) ---
 
 """
-    EdgeColoredGraphs(n, num_colors; colors, allowed, edges, min_degree, max_degree, connectivity, color_symmetry)
+    EdgeColoredGraphs(n, num_edge_colors; colors, allowed, edges, min_degree, max_degree, connectivity, edge_color_symmetry)
 
 Generation problem of all simple undirected edge-colored graphs on `n` vertices whose edges take
-colors in `1:num_colors` (multiplicity 1, no self-loops).
+colors in `1:num_edge_colors` (multiplicity 1, no self-loops).
 
 `colors` assigns a vertex color in `1:C_v` to each vertex (every color used; default all 1).
 `allowed` is [`AllPairs`](@ref)`()` or a symmetric boolean matrix specifying which vertex-color
@@ -12,11 +12,11 @@ pairs may be joined. `edges` is an integer or unit range bounding [`num_edges`](
 `min_degree` and `max_degree` bound every vertex degree, and `connectivity` is `Connected`
 (default) or `AnyConnectivity`.
 
-When `color_symmetry = false` (default), edge colors are distinguishable (fixed palette
-`1:num_colors`), and each emitted [`ColoredGraph`](@ref) is canonical under
-[`canonical_form`](@ref). When `color_symmetry = true`, edge-color permutations in `S_{num_colors}`
-are quotiented out simultaneously with vertex automorphisms, emitting one representative per
-orbit with first-appearance edge-color numbering `1..used`.
+When `edge_color_symmetry = false` (default), edge colors are distinguishable (fixed palette
+`1:num_edge_colors`), and each emitted [`ColoredGraph`](@ref) is canonical under
+[`canonical_form`](@ref). When `edge_color_symmetry = true`, edge-color permutations in
+``S_{\\text{num\\_edge\\_colors}}`` are quotiented out simultaneously with vertex automorphisms,
+emitting one representative per orbit with first-appearance edge-color numbering `1..used`.
 
 Enumerate graphs with [`foreach_graph`](@ref) or collect them with [`generate_graphs`](@ref).
 Invalid input raises `ArgumentError`.
@@ -26,13 +26,16 @@ Invalid input raises `ArgumentError`.
 julia> length(generate_graphs(EdgeColoredGraphs(4, 2; edges=6, connectivity=AnyConnectivity)))
 11
 
-julia> length(generate_graphs(EdgeColoredGraphs(4, 2; edges=6, connectivity=AnyConnectivity, color_symmetry=true)))
+julia> length(generate_graphs(EdgeColoredGraphs(4, 2; edges=6, connectivity=AnyConnectivity, edge_color_symmetry=true)))
 6
 ```
+
+See also [`SimpleGraphs`](@ref), [`Multigraphs`](@ref), [`generate_graphs`](@ref),
+[`foreach_graph`](@ref).
 """
 struct EdgeColoredGraphs{A<:Union{AllPairs,BitMatrix}}
     n::Int
-    num_colors::Int
+    num_edge_colors::Int
     colors::Vector{Int}
     allowed::A
     min_edges::Int
@@ -40,12 +43,12 @@ struct EdgeColoredGraphs{A<:Union{AllPairs,BitMatrix}}
     min_degree::Int
     max_degree::Int
     connectivity::Connectivity
-    color_symmetry::Bool
+    edge_color_symmetry::Bool
 end
 
 function EdgeColoredGraphs(
     n::Integer,
-    num_colors::Integer;
+    num_edge_colors::Integer;
     colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
     allowed::Union{AllPairs,AbstractMatrix{Bool}}=AllPairs(),
     edges::Union{Integer,AbstractUnitRange{<:Integer}}=0:div(
@@ -54,12 +57,12 @@ function EdgeColoredGraphs(
     min_degree::Integer=0,
     max_degree::Integer=max(0, Int(n) - 1),
     connectivity::Connectivity=Connected,
-    color_symmetry::Bool=false,
+    edge_color_symmetry::Bool=false,
 )
     n_int = Int(n)
     n_int >= 0 || throw(ArgumentError("The vertex count must be non-negative."))
-    c_int = Int(num_colors)
-    c_int >= 1 || throw(ArgumentError("num_colors must be at least 1."))
+    c_int = Int(num_edge_colors)
+    c_int >= 1 || throw(ArgumentError("num_edge_colors must be at least 1."))
     color_vec = collect(Int, colors)
     num_v_colors = check_problem_colors(color_vec, n_int)
     min_e, max_e = parse_edge_bounds(edges)
@@ -78,7 +81,7 @@ function EdgeColoredGraphs(
             min_d,
             max_d,
             connectivity,
-            color_symmetry,
+            edge_color_symmetry,
         )
     end
     matrix = validate_allowed_matrix(allowed, num_v_colors)
@@ -92,7 +95,7 @@ function EdgeColoredGraphs(
         min_d,
         max_d,
         connectivity,
-        color_symmetry,
+        edge_color_symmetry,
     )
 end
 
@@ -111,7 +114,7 @@ struct EdgeColoredPlan
     max_edges::Int
     min_degree::Int
     max_degree::Int
-    color_symmetry::Bool
+    edge_color_symmetry::Bool
     simple_problem::SimpleGraphs{BitMatrix}
 end
 
@@ -138,13 +141,13 @@ function build_edge_colored_plan(p::EdgeColoredGraphs)::Tuple{Bool,EdgeColoredPl
     )
     ecplan = EdgeColoredPlan(
         n,
-        p.num_colors,
+        p.num_edge_colors,
         sorted_colors,
         p.min_edges,
         eff_max_edges,
         p.min_degree,
         eff_max_degree,
-        p.color_symmetry,
+        p.edge_color_symmetry,
         simple_p,
     )
     return (feasible, ecplan)
@@ -247,10 +250,10 @@ function decorate_skeleton!(
         return nothing
     end
     slot_gens = induced_edge_slot_generators(edge_u, edge_v, v_gens)
-    max_c = ecplan.color_symmetry ? min(m, ecplan.num_colors) : 0
+    max_c = ecplan.edge_color_symmetry ? min(m, ecplan.num_colors) : 0
     vals = zeros(Int, m)
     with_decoration_group(m, slot_gens, max_c) do lex_ws, grp
-        if ecplan.color_symmetry
+        if ecplan.edge_color_symmetry
             backtrack_edge_colors!(
                 canon_ws,
                 lex_ws,

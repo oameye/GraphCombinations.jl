@@ -14,17 +14,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   forbidden induced or monomorphic subgraphs during McKay vertex-augmentation using
   zero-allocation pinned bitset checks directly on the search adjacency masks (with automatic
   `min_girth = 4` upgrade for monochrome triangles).
-- **`EdgeColoredGraphs` and `SimpleDiGraphs` generation:** exported `EdgeColoredGraphs` (both
-  fixed-palette and `color_symmetry = true` colorblind modes), `SimpleDiGraphs`, and
-  `OrientationMode` (`AllDigraphs`, `Oriented`, `Tournament`), backed by a stabilizer-chain
+- **`EdgeColoredGraphs`, `SimpleDiGraphs`, `OrientedGraphs`, and `Tournaments` generation:**
+  exported `EdgeColoredGraphs` (fixed-palette and `edge_color_symmetry = true` colorblind
+  modes), `SimpleDiGraphs`, `OrientedGraphs`, and `Tournaments`, backed by a stabilizer-chain
   canonical edge-decoration engine (also accelerating `Multigraphs`) and a dedicated
   vertex-by-vertex McKay canonical augmentation kernel for tournaments.
-- **`PermutationBSGS` and `AutomorphismGroup` completeness:** exported `conjugate` on both
+- **`PermutationBSGS` and `AutomorphismGroup` completeness:** added `relabel` (pullback,
+  matching `relabel(g, p)`) and exported `conjugate` (pushforward `p G p^{-1}`) on both
   `AutomorphismGroup` and `PermutationBSGS`, deterministic iteration (`Base.iterate`,
-  `Base.isempty`) and zero-allocation streaming (`foreach_permutation`) on `PermutationBSGS`,
-  and symmetry-aware orbit enumeration for ordered `k`-tuples (`foreach_tuple_orbit`,
-  `tuple_orbit_representatives`) and unordered `k`-subsets (`foreach_subset_orbit`,
-  `subset_orbit_representatives`).
+  `Base.isempty`) and zero-allocation streaming (`foreach_permutation`), and symmetry-aware
+  orbit representatives for unordered `k`-subsets and ordered `k`-tuples
+  (`orbit_representatives`, `foreach_orbit_representative`).
 
 ## [v0.8.3]
 

@@ -100,6 +100,7 @@ end
 
 """
     foreach_permutation(f, G::PermutationBSGS)
+    foreach_permutation(f, G::AutomorphismGroup)
 
 Apply `f(p)` once to every permutation `p::Vector{Int}` in `G` in deterministic stabilizer-chain
 odometer order.
@@ -124,7 +125,8 @@ julia> sort(perms)
  [3, 1, 2]
 ```
 
-See also [`PermutationBSGS`](@ref), [`bsgs`](@ref), [`group_order`](@ref).
+See also [`PermutationBSGS`](@ref), [`AutomorphismGroup`](@ref), [`bsgs`](@ref),
+[`group_order`](@ref).
 """
 function foreach_permutation(f::F, G::PermutationBSGS)::Nothing where {F}
     if isempty(G.base)
@@ -138,6 +140,10 @@ function foreach_permutation(f::F, G::PermutationBSGS)::Nothing where {F}
         f(state.buf)
     end
     return nothing
+end
+
+function foreach_permutation(f::F, G::AutomorphismGroup)::Nothing where {F}
+    return foreach_permutation(f, bsgs(G))
 end
 
 # --- Group conjugation ---
@@ -224,6 +230,57 @@ function conjugate(G::PermutationBSGS, p::AbstractVector{<:Integer})::Permutatio
     return bsgs_conjugate(G, p_i32)
 end
 
+function invert_validated_permutation(
+    p::AbstractVector{<:Integer}, n::Int, context::AbstractString
+)::Vector{Int32}
+    p_i32 = validate_and_convert_permutation(p, n, context, "permutation")
+    inv_p = Vector{Int32}(undef, n)
+    @inbounds for i in 1:n
+        inv_p[Int(p_i32[i])] = Int32(i)
+    end
+    return inv_p
+end
+
+"""
+    relabel(G::AutomorphismGroup, p::AbstractVector{<:Integer}) -> AutomorphismGroup
+    relabel(G::PermutationBSGS, p::AbstractVector{<:Integer}) -> PermutationBSGS
+
+Relabel the vertices acted on by `G` using the same pullback convention as
+[`relabel`](@ref)`(g, p)`: new vertex `i` corresponds to old vertex `p[i]`, so
+`relabel(automorphism_group(g), p)` is the automorphism group of `relabel(g, p)` and
+`relabel(G, canonical_permutation(c))` is the automorphism group of
+[`canonical_form`](@ref)`(g, c)`.
+
+Equivalently, `relabel(G, p)` computes `conjugate(G, invperm(p))`. Throws `ArgumentError` if
+`p` is not a permutation of `1:group_degree(G)`.
+
+# Examples
+
+```jldoctest
+julia> g = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4]);
+
+julia> c, G = canonicalize_with_group(g);
+
+julia> G_can = relabel(G, canonical_permutation(c));
+
+julia> orbits(G_can) == orbits(automorphism_group(canonical_form(g, c)))
+true
+```
+
+See also [`conjugate`](@ref), [`canonical_permutation`](@ref), [`canonical_form`](@ref).
+"""
+function relabel(
+    G::AutomorphismGroup, p::AbstractVector{<:Integer}
+)::AutomorphismGroup{Vector{Int},Vector{Int32}}
+    inv_p = invert_validated_permutation(p, G.num_vertices, "relabel")
+    return conjugate(G, inv_p)
+end
+
+function relabel(G::PermutationBSGS, p::AbstractVector{<:Integer})::PermutationBSGS
+    inv_p = invert_validated_permutation(p, G.n, "relabel")
+    return bsgs_conjugate(G, inv_p)
+end
+
 # --- Exact k-tuple orbit enumeration ---
 
 function tuple_orbit_recurse_trivial!(
@@ -280,38 +337,8 @@ function tuple_orbit_recurse!(
     return nothing
 end
 
-"""
-    foreach_tuple_orbit(f, G::PermutationBSGS, k::Integer)
-    foreach_tuple_orbit(f, G::AutomorphismGroup, k::Integer)
-
-Apply `f(t)` once to one canonical (lexicographically smallest) representative `t::Vector{Int}`
-from each orbit of `G` acting on ordered `k`-tuples of distinct points in `1:n`.
-
-Throws `ArgumentError` if `k < 0`. When `k == 0`, calls `f(Int[])` once; when `k > n`, calls
-`f` zero times. The same `Vector{Int}` buffer is reused across calls; callers must not resize
-it and must `copy(t)` if retaining representatives.
-
-# Examples
-
-```jldoctest
-julia> G = bsgs(4, [[2, 3, 4, 1]]);
-
-julia> reps = Vector{Vector{Int}}();
-
-julia> foreach_tuple_orbit(t -> push!(reps, copy(t)), G, 2);
-
-julia> reps
-3-element Vector{Vector{Int64}}:
- [1, 2]
- [1, 3]
- [1, 4]
-```
-
-See also [`tuple_orbit_representatives`](@ref), [`foreach_subset_orbit`](@ref),
-[`stabilizer`](@ref).
-"""
-function foreach_tuple_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
-    k < 0 && throw(ArgumentError("tuple length k must be non-negative, got $k"))
+function foreach_tuple_orbit_impl(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
+    k < 0 && throw(ArgumentError("orbit size k must be non-negative, got $k"))
     n = G.n
     if iszero(k)
         f(Int[])
@@ -324,44 +351,6 @@ function foreach_tuple_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing wher
     used = falses(n)
     tuple_orbit_recurse!(f, G, buf, out_buf, used, 1, k_int, n)
     return nothing
-end
-
-function foreach_tuple_orbit(f::F, G::AutomorphismGroup, k::Integer)::Nothing where {F}
-    return foreach_tuple_orbit(f, bsgs(G), k)
-end
-
-"""
-    tuple_orbit_representatives(G::PermutationBSGS, k::Integer) -> Vector{Vector{Int}}
-    tuple_orbit_representatives(G::AutomorphismGroup, k::Integer) -> Vector{Vector{Int}}
-
-Return one canonical (lexicographically smallest) representative per orbit of `G` acting on
-ordered `k`-tuples of distinct points in `1:n`.
-
-Throws `ArgumentError` if `k < 0`. Returns `[Int[]]` when `k == 0` and an empty vector when
-`k > n`.
-
-# Examples
-
-```jldoctest
-julia> G = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]);
-
-julia> tuple_orbit_representatives(G, 2)
-1-element Vector{Vector{Int64}}:
- [1, 2]
-```
-
-See also [`foreach_tuple_orbit`](@ref), [`subset_orbit_representatives`](@ref).
-"""
-function tuple_orbit_representatives(G::PermutationBSGS, k::Integer)::Vector{Vector{Int}}
-    reps = Vector{Vector{Int}}()
-    foreach_tuple_orbit(G, k) do t
-        return push!(reps, copy(t))
-    end
-    return reps
-end
-
-function tuple_orbit_representatives(G::AutomorphismGroup, k::Integer)::Vector{Vector{Int}}
-    return tuple_orbit_representatives(bsgs(G), k)
 end
 
 # --- Exact k-subset orbit enumeration via prefix-hereditary orderly generation ---
@@ -539,38 +528,8 @@ function subset_orbit_recurse!(
     return nothing
 end
 
-"""
-    foreach_subset_orbit(f, G::PermutationBSGS, k::Integer)
-    foreach_subset_orbit(f, G::AutomorphismGroup, k::Integer)
-
-Apply `f(s)` once to the unique canonical (lexicographically smallest, sorted) representative
-`s::Vector{Int}` of length `k` from each orbit of `G` acting on unordered `k`-subsets of `1:n`.
-
-Uses prefix-hereditary orderly generation with an exact BSGS stabilizer-chain test, avoiding
-enumeration of `G`. Throws `ArgumentError` if `k < 0`. When `k == 0`, calls `f(Int[])` once;
-when `k > n`, calls `f` zero times. The same `Vector{Int}` buffer is reused across calls;
-callers must not resize it and must `copy(s)` if retaining representatives.
-
-# Examples
-
-```jldoctest
-julia> G = bsgs(4, [[2, 3, 4, 1]]);
-
-julia> reps = Vector{Vector{Int}}();
-
-julia> foreach_subset_orbit(s -> push!(reps, copy(s)), G, 2);
-
-julia> reps
-2-element Vector{Vector{Int64}}:
- [1, 2]
- [1, 3]
-```
-
-See also [`subset_orbit_representatives`](@ref), [`foreach_tuple_orbit`](@ref),
-[`PermutationBSGS`](@ref).
-"""
-function foreach_subset_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
-    k < 0 && throw(ArgumentError("subset size k must be non-negative, got $k"))
+function foreach_subset_orbit_impl(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
+    k < 0 && throw(ArgumentError("orbit size k must be non-negative, got $k"))
     n = G.n
     if iszero(k)
         f(Int[])
@@ -589,16 +548,59 @@ function foreach_subset_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing whe
     return nothing
 end
 
-function foreach_subset_orbit(f::F, G::AutomorphismGroup, k::Integer)::Nothing where {F}
-    return foreach_subset_orbit(f, bsgs(G), k)
+"""
+    foreach_orbit_representative(f, G::PermutationBSGS, k::Integer; ordered=false)
+    foreach_orbit_representative(f, G::AutomorphismGroup, k::Integer; ordered=false)
+
+Apply `f(rep)` once to the canonical (lexicographically smallest) representative
+`rep::Vector{Int}` of length `k` from each orbit of `G` acting on `1:n`.
+
+When `ordered = false` (default), enumerates orbits on unordered `k`-subsets (each `rep` is
+sorted) via prefix-hereditary orderly generation on the BSGS stabilizer chain without
+enumerating `G`. When `ordered = true`, enumerates orbits on ordered `k`-tuples of distinct
+points. Throws `ArgumentError` if `k < 0`; calls `f(Int[])` once when `k == 0`, and calls `f`
+zero times when `k > n`. The same `Vector{Int}` buffer is reused across calls; callers must
+not resize it and must `copy(rep)` if retaining representatives.
+
+# Examples
+
+```jldoctest
+julia> G = bsgs(4, [[2, 3, 4, 1]]);
+
+julia> subsets = Vector{Vector{Int}}();
+
+julia> foreach_orbit_representative(s -> push!(subsets, copy(s)), G, 2);
+
+julia> subsets
+2-element Vector{Vector{Int64}}:
+ [1, 2]
+ [1, 3]
+```
+
+See also [`orbit_representatives`](@ref), [`PermutationBSGS`](@ref), [`stabilizer`](@ref).
+"""
+Base.@constprop :aggressive function foreach_orbit_representative(
+    f::F, G::PermutationBSGS, k::Integer; ordered::Bool=false
+)::Nothing where {F}
+    if ordered
+        return foreach_tuple_orbit_impl(f, G, k)
+    end
+    return foreach_subset_orbit_impl(f, G, k)
+end
+
+Base.@constprop :aggressive function foreach_orbit_representative(
+    f::F, G::AutomorphismGroup, k::Integer; ordered::Bool=false
+)::Nothing where {F}
+    return foreach_orbit_representative(f, bsgs(G), k; ordered)
 end
 
 """
-    subset_orbit_representatives(G::PermutationBSGS, k::Integer) -> Vector{Vector{Int}}
-    subset_orbit_representatives(G::AutomorphismGroup, k::Integer) -> Vector{Vector{Int}}
+    orbit_representatives(G::PermutationBSGS, k::Integer; ordered=false) -> Vector{Vector{Int}}
+    orbit_representatives(G::AutomorphismGroup, k::Integer; ordered=false) -> Vector{Vector{Int}}
 
-Return the canonical (lexicographically smallest, sorted) representative of each orbit of `G`
-acting on unordered `k`-subsets of `1:n`.
+Return the canonical (lexicographically smallest) representative of each orbit of `G` acting on
+unordered `k`-subsets (`ordered = false`, default) or ordered `k`-tuples of distinct points
+(`ordered = true`) in `1:n`.
 
 Throws `ArgumentError` if `k < 0`. Returns `[Int[]]` when `k == 0` and an empty vector when
 `k > n`.
@@ -608,22 +610,24 @@ Throws `ArgumentError` if `k < 0`. Returns `[Int[]]` when `k == 0` and an empty 
 ```jldoctest
 julia> G = bsgs(4, [[2, 3, 4, 1]]);
 
-julia> subset_orbit_representatives(G, 2)
-2-element Vector{Vector{Int64}}:
- [1, 2]
- [1, 3]
+julia> orbit_representatives(G, 2), orbit_representatives(G, 2; ordered=true)
+([[1, 2], [1, 3]], [[1, 2], [1, 3], [1, 4]])
 ```
 
-See also [`foreach_subset_orbit`](@ref), [`tuple_orbit_representatives`](@ref).
+See also [`foreach_orbit_representative`](@ref), [`PermutationBSGS`](@ref), [`orbits`](@ref).
 """
-function subset_orbit_representatives(G::PermutationBSGS, k::Integer)::Vector{Vector{Int}}
+Base.@constprop :aggressive function orbit_representatives(
+    G::PermutationBSGS, k::Integer; ordered::Bool=false
+)::Vector{Vector{Int}}
     reps = Vector{Vector{Int}}()
-    foreach_subset_orbit(G, k) do s
-        return push!(reps, copy(s))
+    foreach_orbit_representative(G, k; ordered) do rep
+        return push!(reps, copy(rep))
     end
     return reps
 end
 
-function subset_orbit_representatives(G::AutomorphismGroup, k::Integer)::Vector{Vector{Int}}
-    return subset_orbit_representatives(bsgs(G), k)
+Base.@constprop :aggressive function orbit_representatives(
+    G::AutomorphismGroup, k::Integer; ordered::Bool=false
+)::Vector{Vector{Int}}
+    return orbit_representatives(bsgs(G), k; ordered)
 end

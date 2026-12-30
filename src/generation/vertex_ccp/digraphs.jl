@@ -1,17 +1,5 @@
 # --- Simple directed graphs: problem type and AllDigraphs/Oriented decoration ---
 
-"""
-    OrientationMode
-
-Orientation constraint for [`SimpleDiGraphs`](@ref):
-
-- `AllDigraphs`: simple loopless directed graphs (between distinct `u, v`, any subset of
-  `u -> v` and `v -> u` may appear).
-- `Oriented`: simple loopless oriented graphs (at most one of `u -> v` or `v -> u` between any
-  distinct `u, v`, forbidding antiparallel 2-cycles).
-- `Tournament`: complete oriented graphs (exactly one of `u -> v` or `v -> u` for every
-  distinct pair `u != v`).
-"""
 @enum OrientationMode AllDigraphs Oriented Tournament
 
 function default_digraph_edges(n::Int, orientation::OrientationMode)::UnitRange{Int}
@@ -22,29 +10,28 @@ function default_digraph_edges(n::Int, orientation::OrientationMode)::UnitRange{
 end
 
 """
-    SimpleDiGraphs(n; colors, edges, min_out_degree, max_out_degree, min_in_degree, max_in_degree, orientation, connectivity)
+    SimpleDiGraphs(n; colors, edges, min_out_degree, max_out_degree, min_in_degree, max_in_degree, connectivity)
 
 Generation problem of all simple loopless directed graphs on `n` vertices up to color-preserving
 isomorphism.
 
-`colors` assigns a vertex color in `1:C` to each vertex (every color used; default all 1).
-`orientation` is an [`OrientationMode`](@ref): `AllDigraphs` (default), `Oriented`, or
-`Tournament`. `edges` is an integer or unit range bounding [`num_edges`](@ref) (defaulting to
-all feasible edge counts for `orientation`). `min_out_degree`, `max_out_degree`,
-`min_in_degree`, and `max_in_degree` bound every vertex's out-degree and in-degree.
-`connectivity` is `Connected` (weakly connected, default) or `AnyConnectivity`.
+Between any two distinct vertices `u` and `v`, either, both, or neither of the arcs `u -> v` and
+`v -> u` may appear. `colors` assigns a vertex color in `1:C` to each vertex (every color used;
+default all 1). `edges` is an integer or unit range bounding [`num_edges`](@ref),
+`min_out_degree`, `max_out_degree`, `min_in_degree`, and `max_in_degree` bound vertex out- and
+in-degrees, and `connectivity` is `Connected` (weakly connected, default) or `AnyConnectivity`.
 
 Enumerate graphs with [`foreach_graph`](@ref) or collect canonical [`ColoredDiGraph`](@ref)
 representatives with [`generate_graphs`](@ref). Invalid input raises `ArgumentError`.
 
 # Examples
 ```jldoctest
-julia> length(generate_graphs(SimpleDiGraphs(3; orientation=AllDigraphs, connectivity=AnyConnectivity)))
+julia> length(generate_graphs(SimpleDiGraphs(3; connectivity=AnyConnectivity)))
 16
-
-julia> length(generate_graphs(SimpleDiGraphs(5; orientation=Tournament)))
-12
 ```
+
+See also [`OrientedGraphs`](@ref), [`Tournaments`](@ref), [`SimpleGraphs`](@ref),
+[`generate_graphs`](@ref), [`foreach_graph`](@ref).
 """
 struct SimpleDiGraphs
     n::Int
@@ -59,10 +46,10 @@ struct SimpleDiGraphs
     connectivity::Connectivity
 end
 
-function SimpleDiGraphs(
-    n::Integer;
+function build_simple_digraphs(
+    n::Integer,
+    orientation::OrientationMode;
     colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
-    orientation::OrientationMode=AllDigraphs,
     edges::Union{Integer,AbstractUnitRange{<:Integer}}=default_digraph_edges(
         max(0, Int(n)), orientation
     ),
@@ -71,7 +58,7 @@ function SimpleDiGraphs(
     min_in_degree::Integer=0,
     max_in_degree::Integer=max(0, Int(n) - 1),
     connectivity::Connectivity=Connected,
-)
+)::SimpleDiGraphs
     n_int = Int(n)
     n_int >= 0 || throw(ArgumentError("The vertex count must be non-negative."))
     color_vec = collect(Int, colors)
@@ -96,6 +83,117 @@ function SimpleDiGraphs(
         max_in,
         orientation,
         connectivity,
+    )
+end
+
+function SimpleDiGraphs(
+    n::Integer;
+    colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
+    edges::Union{Integer,AbstractUnitRange{<:Integer}}=default_digraph_edges(
+        max(0, Int(n)), AllDigraphs
+    ),
+    min_out_degree::Integer=0,
+    max_out_degree::Integer=max(0, Int(n) - 1),
+    min_in_degree::Integer=0,
+    max_in_degree::Integer=max(0, Int(n) - 1),
+    connectivity::Connectivity=Connected,
+)::SimpleDiGraphs
+    return build_simple_digraphs(
+        n,
+        AllDigraphs;
+        colors,
+        edges,
+        min_out_degree,
+        max_out_degree,
+        min_in_degree,
+        max_in_degree,
+        connectivity,
+    )
+end
+
+"""
+    OrientedGraphs(n; colors, edges, min_out_degree, max_out_degree, min_in_degree, max_in_degree, connectivity)
+
+Construct a [`SimpleDiGraphs`](@ref) generation problem for simple loopless oriented graphs on
+`n` vertices (at most one of `u -> v` or `v -> u` between any distinct pair `u, v`, forbidding
+antiparallel 2-cycles).
+
+`colors`, `edges`, `min_out_degree`, `max_out_degree`, `min_in_degree`, `max_in_degree`, and
+`connectivity` behave as in [`SimpleDiGraphs`](@ref), with `edges` defaulting to
+`0:div(n * (n - 1), 2)`. Invalid input raises `ArgumentError`.
+
+# Examples
+```jldoctest
+julia> length(generate_graphs(OrientedGraphs(4; connectivity=AnyConnectivity)))
+42
+```
+
+See also [`SimpleDiGraphs`](@ref), [`Tournaments`](@ref), [`generate_graphs`](@ref),
+[`foreach_graph`](@ref).
+"""
+function OrientedGraphs(
+    n::Integer;
+    colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
+    edges::Union{Integer,AbstractUnitRange{<:Integer}}=default_digraph_edges(
+        max(0, Int(n)), Oriented
+    ),
+    min_out_degree::Integer=0,
+    max_out_degree::Integer=max(0, Int(n) - 1),
+    min_in_degree::Integer=0,
+    max_in_degree::Integer=max(0, Int(n) - 1),
+    connectivity::Connectivity=Connected,
+)::SimpleDiGraphs
+    return build_simple_digraphs(
+        n,
+        Oriented;
+        colors,
+        edges,
+        min_out_degree,
+        max_out_degree,
+        min_in_degree,
+        max_in_degree,
+        connectivity,
+    )
+end
+
+"""
+    Tournaments(n; colors, min_out_degree, max_out_degree, min_in_degree, max_in_degree)
+
+Construct a [`SimpleDiGraphs`](@ref) generation problem for tournaments on `n` vertices (exactly
+one of `u -> v` or `v -> u` for every distinct pair `u != v`), enumerated via dedicated
+vertex-by-vertex McKay canonical augmentation.
+
+`colors` assigns a vertex color in `1:C` to each vertex (default all 1); `min_out_degree`,
+`max_out_degree`, `min_in_degree`, and `max_in_degree` bound vertex out- and in-degrees.
+Invalid input raises `ArgumentError`.
+
+# Examples
+```jldoctest
+julia> length(generate_graphs(Tournaments(5)))
+12
+```
+
+See also [`SimpleDiGraphs`](@ref), [`OrientedGraphs`](@ref), [`generate_graphs`](@ref),
+[`foreach_graph`](@ref).
+"""
+function Tournaments(
+    n::Integer;
+    colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
+    min_out_degree::Integer=0,
+    max_out_degree::Integer=max(0, Int(n) - 1),
+    min_in_degree::Integer=0,
+    max_in_degree::Integer=max(0, Int(n) - 1),
+)::SimpleDiGraphs
+    return build_simple_digraphs(
+        n,
+        Tournament;
+        colors,
+        edges=default_digraph_edges(max(0, Int(n)), Tournament),
+        min_out_degree,
+        max_out_degree,
+        min_in_degree,
+        max_in_degree,
+        connectivity=Connected,
     )
 end
 
