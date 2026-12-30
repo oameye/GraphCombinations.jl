@@ -163,6 +163,7 @@ end
     # Trivial groups including n = 0, 1, 5.
     for n in (0, 1, 5)
         B = bsgs(n, Vector{Int}[])
+        @test !isempty(B)
         expected = Vector{Int}[collect(1:n)]
         got_iter = collect(B)
         @test got_iter == expected
@@ -221,8 +222,30 @@ end
         @test all(p -> p in B, elems)
     end
 
+    # Signed and vanishing PermutationBSGS iteration and isempty.
+    B_signed_iter = bsgs(4, [[2, 1, 3, 4], [2, 3, 4, 1]]; signs=[-1, -1])
+    @test !isempty(B_signed_iter)
+    elems_signed = collect(B_signed_iter)
+    @test length(elems_signed) == 24
+    @test Set(elems_signed) == brute_force_closure(4, [[2, 1, 3, 4], [2, 3, 4, 1]])
+    streamed_signed = Vector{Vector{Int}}()
+    foreach_permutation(p -> push!(streamed_signed, copy(p)), B_signed_iter)
+    @test streamed_signed == elems_signed
+
+    B_van_iter = bsgs(4, [[2, 3, 1, 4]]; signs=[-1])
+    @test is_vanishing(B_van_iter)
+    @test !isempty(B_van_iter)
+    elems_van = collect(B_van_iter)
+    @test length(elems_van) == 3
+    @test Set(elems_van) == brute_force_closure(4, [[2, 3, 1, 4]])
+    streamed_van = Vector{Vector{Int}}()
+    foreach_permutation(p -> push!(streamed_van, copy(p)), B_van_iter)
+    @test streamed_van == elems_van
+
     # 0 B allocation per element in foreach_permutation after initial setup.
     B6 = bsgs(6, [[2, 1, 3, 4, 5, 6], [2, 3, 4, 5, 6, 1]])
+    @test !isempty(B6)
+    @test (@allocated isempty(B6)) == 0
     @test group_order(Int, B6) == 720
     # Warm up both helpers.
     @test count_and_checksum(B6)[1] == 720
@@ -251,10 +274,15 @@ end
         [0, 1, 2, 3],
         [1, 2, 3, 5],
         [-1, 2, 3, 4],
+        UInt64[typemax(UInt64), 1, 2, 3],
+        BigInt[BigInt(10) ^ 30, 1, 2, 3],
+        Int128[-1, 2, 3, 4],
     )
         @test_throws ArgumentError conjugate(G4, bad_p)
         @test_throws ArgumentError conjugate(B4, bad_p)
     end
+    @test_throws ArgumentError bsgs(4, [UInt64[typemax(UInt64), 1, 2, 3]])
+    @test_throws ArgumentError bsgs(4, [BigInt[BigInt(10) ^ 30, 1, 2, 3]])
 
     # Edge cases: n = 0, n = 1, trivial group.
     for n in (0, 1, 4)
@@ -412,19 +440,36 @@ end
     @test_throws ArgumentError foreach_subset_orbit(identity, B_c4, -1)
     @test_throws ArgumentError foreach_subset_orbit(identity, G_c4, -1)
 
+    # Wide-integer k edge cases (no InexactError).
+    for huge_k in (typemax(UInt64), BigInt(10)^30)
+        @test isempty(tuple_orbit_representatives(B_c4, huge_k))
+        @test isempty(tuple_orbit_representatives(G_c4, huge_k))
+        @test isempty(subset_orbit_representatives(B_c4, huge_k))
+        @test isempty(subset_orbit_representatives(G_c4, huge_k))
+        calls = 0
+        foreach_tuple_orbit(_ -> (calls += 1), B_c4, huge_k)
+        foreach_subset_orbit(_ -> (calls += 1), B_c4, huge_k)
+        @test calls == 0
+    end
+    for neg_k in (BigInt(-1), Int128(-5))
+        @test_throws ArgumentError tuple_orbit_representatives(B_c4, neg_k)
+        @test_throws ArgumentError subset_orbit_representatives(B_c4, neg_k)
+        @test_throws ArgumentError foreach_tuple_orbit(identity, B_c4, neg_k)
+        @test_throws ArgumentError foreach_subset_orbit(identity, B_c4, neg_k)
+    end
+    @test tuple_orbit_representatives(B_c4, UInt64(0)) == [Int[]]
+    @test subset_orbit_representatives(B_c4, BigInt(0)) == [Int[]]
+    @test tuple_orbit_representatives(B_c4, UInt64(2)) ==
+        tuple_orbit_representatives(B_c4, 2)
+    @test subset_orbit_representatives(B_c4, BigInt(2)) ==
+        subset_orbit_representatives(B_c4, 2)
+
     # n = 0 edge cases.
     B0 = bsgs(0, Vector{Int}[])
     @test tuple_orbit_representatives(B0, 0) == [Int[]]
     @test tuple_orbit_representatives(B0, 1) == Vector{Int}[]
     @test subset_orbit_representatives(B0, 0) == [Int[]]
     @test subset_orbit_representatives(B0, 1) == Vector{Int}[]
-
-    # Standalone is_lex_min_subset validation.
-    @test GraphCombinations.is_lex_min_subset(B_c4, Int[])
-    @test_throws ArgumentError GraphCombinations.is_lex_min_subset(B_c4, [0, 1])
-    @test_throws ArgumentError GraphCombinations.is_lex_min_subset(B_c4, [1, 5])
-    @test_throws ArgumentError GraphCombinations.is_lex_min_subset(B_c4, [2, 2])
-    @test_throws ArgumentError GraphCombinations.is_lex_min_subset(B_c4, [3, 1])
 
     # Exhaustive cross-check against brute-force orbit partitioning for small groups (k = 0..n+1).
     small_cases = [
@@ -451,24 +496,6 @@ end
             expected_subsets = brute_force_subset_orbits(elems, n, k)
             got_subsets = subset_orbit_representatives(B, k)
             @test got_subsets == expected_subsets
-
-            # Exhaustive check of standalone is_lex_min_subset on all k-subsets.
-            if 1 <= k <= n
-                expected_set = Set(expected_subsets)
-                cur = Vector{Int}(undef, k)
-                function check_all_subsets(depth::Int, start_v::Int)
-                    for v in start_v:(n - (k - depth))
-                        cur[depth] = v
-                        if depth == k
-                            @test GraphCombinations.is_lex_min_subset(B, cur) ==
-                                (cur in expected_set)
-                        else
-                            check_all_subsets(depth + 1, v + 1)
-                        end
-                    end
-                end
-                check_all_subsets(1, 1)
-            end
         end
     end
 
@@ -511,6 +538,40 @@ end
     @test length(subset_ids) == 1
     @test subset_res == subset_orbit_representatives(G_cube, 3)
 
+    # Callback-mutation safety (reverse! and fill!(..., 0)) on both non-trivial and trivial groups.
+    B_triv4 = bsgs(4, Vector{Int}[])
+    for (G_mut, k_mut) in ((bsgs(G_cube), 3), (B_c4, 3), (B_triv4, 3))
+        expected_t = tuple_orbit_representatives(G_mut, k_mut)
+        mut_t_rev = Vector{Vector{Int}}()
+        foreach_tuple_orbit(G_mut, k_mut) do t
+            push!(mut_t_rev, copy(t))
+            reverse!(t)
+        end
+        @test mut_t_rev == expected_t
+
+        mut_t_zero = Vector{Vector{Int}}()
+        foreach_tuple_orbit(G_mut, k_mut) do t
+            push!(mut_t_zero, copy(t))
+            fill!(t, 0)
+        end
+        @test mut_t_zero == expected_t
+
+        expected_s = subset_orbit_representatives(G_mut, k_mut)
+        mut_s_rev = Vector{Vector{Int}}()
+        foreach_subset_orbit(G_mut, k_mut) do s
+            push!(mut_s_rev, copy(s))
+            reverse!(s)
+        end
+        @test mut_s_rev == expected_s
+
+        mut_s_zero = Vector{Vector{Int}}()
+        foreach_subset_orbit(G_mut, k_mut) do s
+            push!(mut_s_zero, copy(s))
+            fill!(s, 0)
+        end
+        @test mut_s_zero == expected_s
+    end
+
     # Large groups proving zero enumeration of |G|.
     # 1. Aut(K_12) = S_12 (order 479,001,600) for k = 0..4.
     k12 = ColoredGraph(12, [u => v for u in 1:12 for v in (u + 1):12])
@@ -529,8 +590,6 @@ end
     B_s20 = bsgs(20, [s20_swap, s20_cyc]; known_order=factorial(big(20)))
     @test subset_orbit_representatives(B_s20, 4) == [[1, 2, 3, 4]]
     @test subset_orbit_representatives(B_s20, 10) == [collect(1:10)]
-    @test GraphCombinations.is_lex_min_subset(B_s20, collect(1:10))
-    @test !GraphCombinations.is_lex_min_subset(B_s20, [1, 2, 3, 5])
 
     # 3. Aut(K_{6,6}) = S_6 wr C_2 (order 1,036,800) for k = 3, 4.
     k66 = ColoredGraph(12, [u => v for u in 1:6 for v in 7:12])

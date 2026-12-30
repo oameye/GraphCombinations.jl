@@ -52,11 +52,11 @@
 Stream every isomorphism class of `problem` directly to the callback `f` without storing all
 generated graphs.
 
-- For [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and [`Multigraphs`](@ref), `f` is
-  called with a canonical [`ColoredGraph`](@ref) representative of each class via McKay
-  vertex-augmentation canonical construction paths in `O(depth)` memory. Setting
-  `threads = true` parallelizes independent subtrees across Julia threads (`f` must then be
-  thread-safe).
+- For [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), [`Multigraphs`](@ref),
+  [`EdgeColoredGraphs`](@ref), and [`SimpleDiGraphs`](@ref), `f` is called with a representative
+  of each class via McKay vertex-augmentation canonical construction paths in `O(depth)` memory.
+  Setting `threads = true` parallelizes independent subtrees across Julia threads (`f` must then
+  be thread-safe).
 - For [`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), and [`PortMatching`](@ref), `f` is
   called with each [`GeneratedGraph`](@ref) via McKay edge-augmentation canonical construction
   paths in `O(E)` memory (or the frontier-DAG backend for arbitrary custom
@@ -97,18 +97,6 @@ Base.@constprop :aggressive function foreach_graph(
     return nothing
 end
 
-Base.@constprop :aggressive function foreach_graph(
-    f::F, problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
-)::Nothing where {F}
-    has_shard, shard_res, shard_mod = validate_shard(shard)
-    if threads
-        foreach_multigraph_threaded(f, problem, has_shard, shard_res, shard_mod)
-    else
-        foreach_multigraph_serial(f, problem, has_shard, shard_res, shard_mod)
-    end
-    return nothing
-end
-
 Base.@constprop :aggressive function generate_graphs(
     problem::SimpleGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
@@ -120,13 +108,108 @@ Base.@constprop :aggressive function generate_graphs(
     end
 end
 
+Base.@constprop :aggressive function foreach_graph(
+    f::F, problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
+)::Nothing where {F}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    feasible, mplan = build_multigraph_plan(problem)
+    if threads
+        foreach_decorated_threaded(f, feasible, mplan, has_shard, shard_res, shard_mod)
+    else
+        foreach_decorated_serial(f, feasible, mplan, has_shard, shard_res, shard_mod)
+    end
+    return nothing
+end
+
 Base.@constprop :aggressive function generate_graphs(
     problem::Multigraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
 )::Vector{ColoredGraph}
     has_shard, shard_res, shard_mod = validate_shard(shard)
+    feasible, mplan = build_multigraph_plan(problem)
     if threads
-        return generate_multigraph_threaded(problem, has_shard, shard_res, shard_mod)
+        return generate_decorated_threaded(
+            ColoredGraph, feasible, mplan, has_shard, shard_res, shard_mod
+        )
     else
-        return generate_multigraph_serial(problem, has_shard, shard_res, shard_mod)
+        return generate_decorated_serial(
+            ColoredGraph, feasible, mplan, has_shard, shard_res, shard_mod
+        )
+    end
+end
+
+Base.@constprop :aggressive function foreach_graph(
+    f::F,
+    problem::EdgeColoredGraphs;
+    threads::Bool=false,
+    shard::Tuple{Integer,Integer}=(0, 1),
+)::Nothing where {F}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    feasible, ecplan = build_edge_colored_plan(problem)
+    if threads
+        foreach_decorated_threaded(f, feasible, ecplan, has_shard, shard_res, shard_mod)
+    else
+        foreach_decorated_serial(f, feasible, ecplan, has_shard, shard_res, shard_mod)
+    end
+    return nothing
+end
+
+Base.@constprop :aggressive function generate_graphs(
+    problem::EdgeColoredGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
+)::Vector{ColoredGraph}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    feasible, ecplan = build_edge_colored_plan(problem)
+    if threads
+        return generate_decorated_threaded(
+            ColoredGraph, feasible, ecplan, has_shard, shard_res, shard_mod
+        )
+    else
+        return generate_decorated_serial(
+            ColoredGraph, feasible, ecplan, has_shard, shard_res, shard_mod
+        )
+    end
+end
+
+Base.@constprop :aggressive function foreach_graph(
+    f::F, problem::SimpleDiGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
+)::Nothing where {F}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    if problem.orientation == Tournament
+        if threads
+            foreach_tournament_threaded(f, problem, has_shard, shard_res, shard_mod)
+        else
+            foreach_tournament_serial(f, problem, has_shard, shard_res, shard_mod)
+        end
+    else
+        feasible, dplan = build_digraph_decoration_plan(problem)
+        if threads
+            foreach_decorated_threaded(f, feasible, dplan, has_shard, shard_res, shard_mod)
+        else
+            foreach_decorated_serial(f, feasible, dplan, has_shard, shard_res, shard_mod)
+        end
+    end
+    return nothing
+end
+
+Base.@constprop :aggressive function generate_graphs(
+    problem::SimpleDiGraphs; threads::Bool=false, shard::Tuple{Integer,Integer}=(0, 1)
+)::Vector{ColoredDiGraph}
+    has_shard, shard_res, shard_mod = validate_shard(shard)
+    if problem.orientation == Tournament
+        if threads
+            return generate_tournament_threaded(problem, has_shard, shard_res, shard_mod)
+        else
+            return generate_tournament_serial(problem, has_shard, shard_res, shard_mod)
+        end
+    else
+        feasible, dplan = build_digraph_decoration_plan(problem)
+        if threads
+            return generate_decorated_threaded(
+                ColoredDiGraph, feasible, dplan, has_shard, shard_res, shard_mod
+            )
+        else
+            return generate_decorated_serial(
+                ColoredDiGraph, feasible, dplan, has_shard, shard_res, shard_mod
+            )
+        end
     end
 end

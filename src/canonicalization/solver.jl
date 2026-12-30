@@ -97,6 +97,26 @@ function solve_component_simple_kernel!(
     return nothing
 end
 
+@inline function run_packed64_kernel!(
+    ws::CanonicalizationWorkspace,
+    p64,
+    k::Int,
+    colors::AbstractVector{Int},
+    find_canonical::Bool,
+    record_gens::Bool,
+)::Int
+    kernel = ws.kernels[1]
+    buffer = ws.buffers[1]
+    general = kernel.general
+    enter_kernel_search_flags!(general, record_gens, find_canonical, false)
+    try
+        canonicalize_directed_packed!(buffer, general, p64, k, colors)
+    finally
+        exit_kernel_search_flags!(general, record_gens)
+    end
+    return buffer.automorphism_order
+end
+
 # Internal seam for symmetric n <= 64 bitset graphs (used by vertex_ccp_64.jl).
 function solve_packed64_symmetric!(
     ws::CanonicalizationWorkspace,
@@ -108,10 +128,7 @@ function solve_packed64_symmetric!(
     record_gens::Bool=true,
 )::Int
     k > ws.capacity && reserve!(ws, k)
-    kernel = ws.kernels[1]
-    buffer = ws.buffers[1]
-    general = kernel.general
-    p64 = ensure_packed64!(kernel)
+    p64 = ensure_packed64!(ws.kernels[1])
     out_rows = p64.out_rows
     max_deg = 0
     @inbounds for v in 1:k
@@ -122,14 +139,39 @@ function solve_packed64_symmetric!(
     p64.symmetric = true
     p64.max_out_degree = max_deg
     p64.n = k
+    return run_packed64_kernel!(ws, p64, k, colors, find_canonical, record_gens)
+end
 
-    enter_kernel_search_flags!(general, record_gens, find_canonical, false)
-    try
-        canonicalize_directed_packed!(buffer, general, p64, k, colors)
-    finally
-        exit_kernel_search_flags!(general, record_gens)
+# Internal seam for directed n <= 64 bitset graphs (used by tournament_ccp.jl).
+function solve_packed64_directed!(
+    ws::CanonicalizationWorkspace,
+    out_adj::Vector{UInt64},
+    in_adj::Vector{UInt64},
+    out_deg::Vector{Int},
+    k::Int,
+    colors::AbstractVector{Int};
+    find_canonical::Bool=true,
+    record_gens::Bool=true,
+)::Int
+    k > ws.capacity && reserve!(ws, k)
+    p64 = ensure_packed64!(ws.kernels[1])
+    out_rows = p64.out_rows
+    in_rows = p64.in_rows
+    max_deg = 0
+    sym = true
+    @inbounds for v in 1:k
+        ov = out_adj[v]
+        iv = in_adj[v]
+        out_rows[v] = ov
+        in_rows[v] = iv
+        dv = out_deg[v]
+        dv > max_deg && (max_deg = dv)
+        sym && ov != iv && (sym = false)
     end
-    return buffer.automorphism_order
+    p64.symmetric = sym
+    p64.max_out_degree = max_deg
+    p64.n = k
+    return run_packed64_kernel!(ws, p64, k, colors, find_canonical, record_gens)
 end
 
 @inline function packed64_canonical_rank(ws::CanonicalizationWorkspace, v::Int)::Int

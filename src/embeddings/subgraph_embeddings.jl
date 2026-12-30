@@ -108,15 +108,12 @@ function trivial_symmetry_constraints(k::Int)::SymmetryConstraints
 end
 
 function compute_symmetry_constraints(
-    pattern::ColoredMultigraph{D}, order::Vector{Int}, pos::Vector{Int}
-)::SymmetryConstraints where {D}
-    k = num_vertices(pattern)
-    aut = automorphism_group(pattern)
-    if has_trivial_automorphisms(aut)
-        return trivial_symmetry_constraints(k)
-    end
+    B::PermutationBSGS, order::Vector{Int}, pos::Vector{Int}
+)::SymmetryConstraints
+    k = length(order)
+    has_trivial_automorphisms(B) && return trivial_symmetry_constraints(k)
 
-    G = bsgs(aut)
+    G = B
     lb_lists = [Int[] for _ in 1:k]
     ub_margin = zeros(Int, k)
     for b in order
@@ -141,6 +138,15 @@ function compute_symmetry_constraints(
         lb_offsets[t + 1] = length(lb_sources) + 1
     end
     return SymmetryConstraints(lb_offsets, lb_sources, ub_margin)
+end
+
+function compute_symmetry_constraints(
+    pattern::ColoredMultigraph{D}, order::Vector{Int}, pos::Vector{Int}
+)::SymmetryConstraints where {D}
+    k = num_vertices(pattern)
+    aut = automorphism_group(pattern)
+    has_trivial_automorphisms(aut) && return trivial_symmetry_constraints(k)
+    return compute_symmetry_constraints(bsgs(aut), order, pos)
 end
 
 # --- CSR representation for general colored multigraphs ---

@@ -565,6 +565,95 @@ end
         generate_graphs(SimpleDiGraphs(1; orientation=Tournament, min_in_degree=1))
     ) == 0
 
+    # n == 0 degree-bound consistency with SimpleGraphs(0; min_degree=1, max_degree=2) -> 0
+    @test isempty(generate_graphs(EdgeColoredGraphs(0, 2; min_degree=1, max_degree=2)))
+    @test length(generate_graphs(EdgeColoredGraphs(0, 2; min_degree=0, max_degree=2))) == 1
+    for orient in (AllDigraphs, Oriented, Tournament)
+        @test isempty(
+            generate_graphs(
+                SimpleDiGraphs(0; orientation=orient, min_out_degree=1, max_out_degree=2)
+            ),
+        )
+        @test isempty(
+            generate_graphs(
+                SimpleDiGraphs(0; orientation=orient, min_in_degree=1, max_in_degree=2)
+            ),
+        )
+        @test length(
+            generate_graphs(
+                SimpleDiGraphs(
+                    0;
+                    orientation=orient,
+                    min_out_degree=0,
+                    max_out_degree=2,
+                    min_in_degree=0,
+                    max_in_degree=2,
+                ),
+            ),
+        ) == 1
+    end
+
+    # O(1) handshaking feasibility pruning on large n
+    @test isempty(
+        generate_graphs(
+            SimpleDiGraphs(
+                50;
+                orientation=AllDigraphs,
+                min_out_degree=3,
+                max_out_degree=3,
+                min_in_degree=4,
+                max_in_degree=4,
+            ),
+        ),
+    )
+    @test isempty(
+        generate_graphs(
+            SimpleDiGraphs(
+                50;
+                orientation=Oriented,
+                min_out_degree=3,
+                max_out_degree=3,
+                min_in_degree=4,
+                max_in_degree=4,
+            ),
+        ),
+    )
+    @test isempty(
+        generate_graphs(SimpleDiGraphs(50; orientation=Tournament, min_out_degree=30))
+    )
+
+    # Large num_colors OOM regression (both color_symmetry=true and color_symmetry=false)
+    @test length(
+        generate_graphs(
+            EdgeColoredGraphs(
+                3, 10^9; edges=1, connectivity=AnyConnectivity, color_symmetry=true
+            ),
+        ),
+    ) == 1
+    @test length(
+        generate_graphs(
+            EdgeColoredGraphs(3, 10^9; edges=2, connectivity=Connected, color_symmetry=true)
+        ),
+    ) == 2
+    stop_exc = ErrorException("stop_after_3")
+    for (e_cnt, conn) in ((1, AnyConnectivity), (2, Connected))
+        seen_large = ColoredGraph[]
+        try
+            foreach_graph(
+                EdgeColoredGraphs(
+                    3, 10^9; edges=e_cnt, connectivity=conn, color_symmetry=false
+                ),
+            ) do g
+                push!(seen_large, g)
+                length(seen_large) >= 3 && throw(stop_exc)
+            end
+        catch err
+            err === stop_exc || rethrow()
+        end
+        @test length(seen_large) == 3
+        @test allunique(seen_large)
+    end
+
     # n > 64 fallback paths
     ec66 = generate_graphs(
         EdgeColoredGraphs(66, 2; edges=0:1, connectivity=AnyConnectivity)

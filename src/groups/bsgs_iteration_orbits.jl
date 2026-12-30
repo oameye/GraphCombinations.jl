@@ -19,14 +19,6 @@ function bsgs_iterator_apply_from!(
     buf = state.buf
     tmp = state.tmp
     indices = state.indices
-    goff = G.gen_offsets
-    gdom = G.gen_domain
-    gimg = G.gen_images
-    ioff = G.inv_offsets
-    idom = G.inv_domain
-    iimg = G.inv_images
-    sgen = G.schreier_gen
-    sprev = G.schreier_prev
 
     start_off = (start_lvl - 1) * n
     @inbounds for v in 1:n
@@ -36,21 +28,7 @@ function bsgs_iterator_apply_from!(
         pt = Int(G.orbit_pts[G.orbit_offsets[lvl] + indices[lvl] - 1])
         base_pt = Int(G.base[lvl])
         if pt != base_pt
-            apply_coset_left!(
-                buf,
-                tmp,
-                goff,
-                gdom,
-                gimg,
-                ioff,
-                idom,
-                iimg,
-                sgen,
-                sprev,
-                (lvl - 1) * n,
-                base_pt,
-                pt,
-            )
+            apply_coset_left!(buf, tmp, G, (lvl - 1) * n, base_pt, pt)
         end
         if lvl < L
             next_off = lvl * n
@@ -103,6 +81,7 @@ end
 
 Base.eltype(::Type{PermutationBSGS}) = Vector{Int}
 Base.IteratorSize(::Type{PermutationBSGS}) = Base.SizeUnknown()
+Base.isempty(::PermutationBSGS)::Bool = false
 
 function Base.iterate(G::PermutationBSGS)
     if isempty(G.base)
@@ -126,7 +105,8 @@ Apply `f(p)` once to every permutation `p::Vector{Int}` in `G` in deterministic 
 odometer order.
 
 The same `Vector{Int}` buffer is reused across all elements, allocating zero bytes per element
-after initial setup. Callers that retain yielded permutations must `copy(p)`.
+after initial setup. Callers must not resize the yielded buffer and must `copy(p)` if
+retaining permutations.
 
 # Examples
 
@@ -161,26 +141,6 @@ function foreach_permutation(f::F, G::PermutationBSGS)::Nothing where {F}
 end
 
 # --- Group conjugation ---
-
-function validate_conjugation_permutation(
-    p::AbstractVector{<:Integer}, n::Int
-)::Vector{Int32}
-    length(p) == n || throw(
-        ArgumentError(
-            "conjugate: permutation length $(length(p)) does not match degree $n"
-        ),
-    )
-    seen = falses(n)
-    out = Vector{Int32}(undef, n)
-    @inbounds for v in 1:n
-        img = Int(p[v])
-        (1 <= img <= n && !seen[img]) ||
-            throw(ArgumentError("conjugate: p is not a valid permutation of 1:$n"))
-        seen[img] = true
-        out[v] = Int32(img)
-    end
-    return out
-end
 
 """
     conjugate(G::AutomorphismGroup, p::AbstractVector{<:Integer}) -> AutomorphismGroup
@@ -218,7 +178,7 @@ function conjugate(
     G::AutomorphismGroup, p::AbstractVector{<:Integer}
 )::AutomorphismGroup{Vector{Int},Vector{Int32}}
     n = G.num_vertices
-    p_i32 = validate_conjugation_permutation(p, n)
+    p_i32 = validate_and_convert_permutation(p, n, "conjugate", "permutation")
 
     rep_min = fill(n + 1, n)
     old_orbs = G.orbits
@@ -235,18 +195,15 @@ function conjugate(
     end
 
     ng = num_generators(G)
-    new_gen_offsets = Vector{Int}(undef, ng + 1)
-    @inbounds new_gen_offsets[1] = 1
-    total_nnz = ng == 0 ? 0 : Int(@inbounds G.gen_offsets[ng + 1]) - 1
+    new_gen_offsets = ng == 0 ? Int[1] : collect(Int, G.gen_offsets)
+    total_nnz = @inbounds new_gen_offsets[ng + 1] - 1
     new_gen_domain = Vector{Int32}(undef, total_nnz)
     new_gen_images = Vector{Int32}(undef, total_nnz)
-    old_off = G.gen_offsets
     old_dom = G.gen_domain
     old_img = G.gen_images
     @inbounds for k in 1:ng
-        lo = old_off[k]
-        hi = old_off[k + 1] - 1
-        new_gen_offsets[k + 1] = hi + 1
+        lo = new_gen_offsets[k]
+        hi = new_gen_offsets[k + 1] - 1
         for idx in lo:hi
             new_gen_domain[idx] = p_i32[Int(old_dom[idx])]
             new_gen_images[idx] = p_i32[Int(old_img[idx])]
@@ -263,23 +220,30 @@ function conjugate(
 end
 
 function conjugate(G::PermutationBSGS, p::AbstractVector{<:Integer})::PermutationBSGS
-    p_i32 = validate_conjugation_permutation(p, G.n)
+    p_i32 = validate_and_convert_permutation(p, G.n, "conjugate", "permutation")
     return bsgs_conjugate(G, p_i32)
 end
 
 # --- Exact k-tuple orbit enumeration ---
 
 function tuple_orbit_recurse_trivial!(
-    f::F, buf::Vector{Int}, used::BitVector, depth::Int, k::Int, n::Int
+    f::F,
+    buf::Vector{Int},
+    out_buf::Vector{Int},
+    used::BitVector,
+    depth::Int,
+    k::Int,
+    n::Int,
 )::Nothing where {F}
     @inbounds for v in 1:n
         used[v] && continue
         buf[depth] = v
         if depth == k
-            f(buf)
+            copyto!(out_buf, buf)
+            f(out_buf)
         else
             used[v] = true
-            tuple_orbit_recurse_trivial!(f, buf, used, depth + 1, k, n)
+            tuple_orbit_recurse_trivial!(f, buf, out_buf, used, depth + 1, k, n)
             used[v] = false
         end
     end
@@ -287,21 +251,29 @@ function tuple_orbit_recurse_trivial!(
 end
 
 function tuple_orbit_recurse!(
-    f::F, G::PermutationBSGS, buf::Vector{Int}, used::BitVector, depth::Int, k::Int, n::Int
+    f::F,
+    G::PermutationBSGS,
+    buf::Vector{Int},
+    out_buf::Vector{Int},
+    used::BitVector,
+    depth::Int,
+    k::Int,
+    n::Int,
 )::Nothing where {F}
     if isempty(G.base)
-        return tuple_orbit_recurse_trivial!(f, buf, used, depth, k, n)
+        return tuple_orbit_recurse_trivial!(f, buf, out_buf, used, depth, k, n)
     end
     orbs = orbits(G)
     @inbounds for v in 1:n
         (used[v] || orbs[v] != v) && continue
         buf[depth] = v
         if depth == k
-            f(buf)
+            copyto!(out_buf, buf)
+            f(out_buf)
         else
             used[v] = true
             sub_G = stabilizer(G, v)
-            tuple_orbit_recurse!(f, sub_G, buf, used, depth + 1, k, n)
+            tuple_orbit_recurse!(f, sub_G, buf, out_buf, used, depth + 1, k, n)
             used[v] = false
         end
     end
@@ -316,8 +288,8 @@ Apply `f(t)` once to one canonical (lexicographically smallest) representative `
 from each orbit of `G` acting on ordered `k`-tuples of distinct points in `1:n`.
 
 Throws `ArgumentError` if `k < 0`. When `k == 0`, calls `f(Int[])` once; when `k > n`, calls
-`f` zero times. The same `Vector{Int}` buffer is reused across calls, so callers that retain
-representatives must `copy(t)`.
+`f` zero times. The same `Vector{Int}` buffer is reused across calls; callers must not resize
+it and must `copy(t)` if retaining representatives.
 
 # Examples
 
@@ -339,17 +311,18 @@ See also [`tuple_orbit_representatives`](@ref), [`foreach_subset_orbit`](@ref),
 [`stabilizer`](@ref).
 """
 function foreach_tuple_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
-    k_int = Int(k)
-    k_int >= 0 || throw(ArgumentError("tuple length k must be non-negative, got $k_int"))
+    k < 0 && throw(ArgumentError("tuple length k must be non-negative, got $k"))
     n = G.n
-    if k_int == 0
+    if iszero(k)
         f(Int[])
         return nothing
     end
-    k_int > n && return nothing
+    k > n && return nothing
+    k_int = Int(k)
     buf = Vector{Int}(undef, k_int)
+    out_buf = Vector{Int}(undef, k_int)
     used = falses(n)
-    tuple_orbit_recurse!(f, G, buf, used, 1, k_int, n)
+    tuple_orbit_recurse!(f, G, buf, out_buf, used, 1, k_int, n)
     return nothing
 end
 
@@ -393,11 +366,10 @@ end
 
 # --- Exact k-subset orbit enumeration via prefix-hereditary orderly generation ---
 
-mutable struct SubsetLexScratch
+struct SubsetLexScratch
     orbs_chain::Vector{Vector{Int}}
     rebased_chain::Vector{PermutationBSGS}
     stab_chain::Vector{PermutationBSGS}
-    built_levels::Int
     u_stack::Vector{Int}
     lb_buf::Vector{Int}
     word_ids::Vector{Int32}
@@ -416,7 +388,6 @@ function SubsetLexScratch(G::PermutationBSGS, max_m::Int)::SubsetLexScratch
         orbs_chain,
         rebased_chain,
         stab_chain,
-        max_m >= 1 ? 1 : 0,
         Vector{Int}(undef, stack_len),
         Vector{Int}(undef, max_m),
         Vector{Int32}(undef, 32),
@@ -436,18 +407,17 @@ function subset_lex_advance_level!(scratch::SubsetLexScratch, lvl::Int, s_pt::In
         @inbounds scratch.stab_chain[lvl + 1] = H_next
         @inbounds scratch.orbs_chain[lvl + 1] = orbits(H_next)
     end
-    scratch.built_levels = lvl + 1
     return nothing
 end
 
-# Exact branch-and-bound search on the pointwise stabilizer chain of `subset[1:m]`.
+# Exact branch-and-bound search on the pre-built pointwise stabilizer chain of `subset[1:m]`.
 # Returns `true` iff there exists `h in G_{subset[1], ..., subset[j-1]}` such that
 # `sort(h(U)) <_{lex} subset[j:m]`, where `U = u_stack[(u_off + 1):(u_off + m - j + 1)]`.
 function subset_search_smaller!(
-    scratch::SubsetLexScratch, subset::AbstractVector{<:Integer}, m::Int, j::Int, u_off::Int
+    scratch::SubsetLexScratch, subset::Vector{Int}, m::Int, j::Int, u_off::Int
 )::Bool
     r = m - j + 1
-    target = Int(@inbounds subset[j])
+    target = @inbounds subset[j]
     orbs_j = @inbounds scratch.orbs_chain[j]
     u_stack = scratch.u_stack
     lb_buf = scratch.lb_buf
@@ -477,7 +447,7 @@ function subset_search_smaller!(
     @inbounds for t in 2:r
         nxt_b = lb_buf[t]
         cur_b = nxt_b > cur_b ? nxt_b : cur_b + 1
-        st = Int(subset[j + t - 1])
+        st = subset[j + t - 1]
         if cur_b < st
             can_beat = true
             break
@@ -487,19 +457,8 @@ function subset_search_smaller!(
     end
     can_beat || return false
 
-    if scratch.built_levels < j + 1
-        subset_lex_advance_level!(scratch, j, target)
-    end
-
     next_off = u_off + r
     R = @inbounds scratch.rebased_chain[j]
-    goff = R.gen_offsets
-    gdom = R.gen_domain
-    gimg = R.gen_images
-    ioff = R.inv_offsets
-    idom = R.inv_domain
-    iimg = R.inv_images
-    rn = R.n
     sgen = R.schreier_gen
     sprev = R.schreier_prev
     word_ids = scratch.word_ids
@@ -521,9 +480,7 @@ function subset_search_smaller!(
                 q == idx && continue
                 out_pos += 1
                 w = u_stack[u_off + q]
-                u_stack[out_pos] = sparse_perm_eval_word(
-                    goff, gdom, gimg, ioff, idom, iimg, rn, word_ids, wlen, w
-                )
+                u_stack[out_pos] = sparse_perm_eval_word(R, word_ids, wlen, w)
             end
         end
         if subset_search_smaller!(scratch, subset, m, j + 1, next_off)
@@ -533,39 +490,17 @@ function subset_search_smaller!(
     return false
 end
 
-# Exact BSGS-based test for whether a strictly increasing `subset` of `1:n` is
-# lexicographically smallest in its `G`-orbit, without enumerating `G`.
-function is_lex_min_subset(G::PermutationBSGS, subset::AbstractVector{<:Integer})::Bool
-    n = G.n
-    m = length(subset)
-    m == 0 && return true
-    prev = 0
-    @inbounds for i in 1:m
-        v = Int(subset[i])
-        (1 <= v <= n) ||
-            throw(ArgumentError("is_lex_min_subset: element $v is outside 1:$n"))
-        v > prev ||
-            throw(ArgumentError("is_lex_min_subset: subset must be strictly increasing"))
-        prev = v
-    end
-    isempty(G.base) && return true
-    scratch = SubsetLexScratch(G, m)
-    @inbounds for i in 1:m
-        scratch.u_stack[i] = Int(subset[i])
-    end
-    return !subset_search_smaller!(scratch, subset, m, 1, 0)
-end
-
 function subset_orbit_recurse_trivial!(
-    f::F, buf::Vector{Int}, depth::Int, start_v::Int, k::Int, n::Int
+    f::F, buf::Vector{Int}, out_buf::Vector{Int}, depth::Int, start_v::Int, k::Int, n::Int
 )::Nothing where {F}
     max_v = n - (k - depth)
     @inbounds for v in start_v:max_v
         buf[depth] = v
         if depth == k
-            f(buf)
+            copyto!(out_buf, buf)
+            f(out_buf)
         else
-            subset_orbit_recurse_trivial!(f, buf, depth + 1, v + 1, k, n)
+            subset_orbit_recurse_trivial!(f, buf, out_buf, depth + 1, v + 1, k, n)
         end
     end
     return nothing
@@ -575,6 +510,7 @@ function subset_orbit_recurse!(
     f::F,
     scratch::SubsetLexScratch,
     buf::Vector{Int},
+    out_buf::Vector{Int},
     depth::Int,
     start_v::Int,
     k::Int,
@@ -593,11 +529,11 @@ function subset_orbit_recurse!(
             subset_search_smaller!(scratch, buf, depth, 1, 0) && continue
         end
         if depth == k
-            f(buf)
+            copyto!(out_buf, buf)
+            f(out_buf)
         else
             subset_lex_advance_level!(scratch, depth, v)
-            subset_orbit_recurse!(f, scratch, buf, depth + 1, v + 1, k, n)
-            scratch.built_levels = depth
+            subset_orbit_recurse!(f, scratch, buf, out_buf, depth + 1, v + 1, k, n)
         end
     end
     return nothing
@@ -612,8 +548,8 @@ Apply `f(s)` once to the unique canonical (lexicographically smallest, sorted) r
 
 Uses prefix-hereditary orderly generation with an exact BSGS stabilizer-chain test, avoiding
 enumeration of `G`. Throws `ArgumentError` if `k < 0`. When `k == 0`, calls `f(Int[])` once;
-when `k > n`, calls `f` zero times. The same `Vector{Int}` buffer is reused across calls, so
-callers that retain representatives must `copy(s)`.
+when `k > n`, calls `f` zero times. The same `Vector{Int}` buffer is reused across calls;
+callers must not resize it and must `copy(s)` if retaining representatives.
 
 # Examples
 
@@ -634,21 +570,22 @@ See also [`subset_orbit_representatives`](@ref), [`foreach_tuple_orbit`](@ref),
 [`PermutationBSGS`](@ref).
 """
 function foreach_subset_orbit(f::F, G::PermutationBSGS, k::Integer)::Nothing where {F}
-    k_int = Int(k)
-    k_int >= 0 || throw(ArgumentError("subset size k must be non-negative, got $k_int"))
+    k < 0 && throw(ArgumentError("subset size k must be non-negative, got $k"))
     n = G.n
-    if k_int == 0
+    if iszero(k)
         f(Int[])
         return nothing
     end
-    k_int > n && return nothing
+    k > n && return nothing
+    k_int = Int(k)
     buf = Vector{Int}(undef, k_int)
+    out_buf = Vector{Int}(undef, k_int)
     if isempty(G.base)
-        subset_orbit_recurse_trivial!(f, buf, 1, 1, k_int, n)
+        subset_orbit_recurse_trivial!(f, buf, out_buf, 1, 1, k_int, n)
         return nothing
     end
     scratch = SubsetLexScratch(G, k_int)
-    subset_orbit_recurse!(f, scratch, buf, 1, 1, k_int, n)
+    subset_orbit_recurse!(f, scratch, buf, out_buf, 1, 1, k_int, n)
     return nothing
 end
 

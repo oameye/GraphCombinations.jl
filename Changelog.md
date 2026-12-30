@@ -7,6 +7,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **In-flight hereditary `forbidden` subgraph pruning on `SimpleGraphs` and `BipartiteGraphs`:**
+  accepts `ColoredGraph` or `EmbeddingPattern` patterns via the `forbidden` keyword and prunes
+  forbidden induced or monomorphic subgraphs during McKay vertex-augmentation using
+  zero-allocation pinned bitset checks directly on the search adjacency masks (with automatic
+  `min_girth = 4` upgrade for monochrome triangles).
+- **`EdgeColoredGraphs` and `SimpleDiGraphs` generation:** exported `EdgeColoredGraphs` (both
+  fixed-palette and `color_symmetry = true` colorblind modes), `SimpleDiGraphs`, and
+  `OrientationMode` (`AllDigraphs`, `Oriented`, `Tournament`), backed by a stabilizer-chain
+  canonical edge-decoration engine (also accelerating `Multigraphs`) and a dedicated
+  vertex-by-vertex McKay canonical augmentation kernel for tournaments.
+- **`PermutationBSGS` and `AutomorphismGroup` completeness:** exported `conjugate` on both
+  `AutomorphismGroup` and `PermutationBSGS`, deterministic iteration (`Base.iterate`,
+  `Base.isempty`) and zero-allocation streaming (`foreach_permutation`) on `PermutationBSGS`,
+  and symmetry-aware orbit enumeration for ordered `k`-tuples (`foreach_tuple_orbit`,
+  `tuple_orbit_representatives`) and unordered `k`-subsets (`foreach_subset_orbit`,
+  `subset_orbit_representatives`).
+
 ## [v0.8.3]
 
 ### Added

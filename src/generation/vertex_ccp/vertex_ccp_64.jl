@@ -346,26 +346,29 @@ end
     return out
 end
 
-function is_orbit_min_subset64!(
-    ws::AugmentationWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
-)::Bool
-    q_gens = ws.quotient_gens_levels[k]
-    isempty(q_gens) && return true
-    c_masks = ws.twin_class_masks[k]
-    p_offsets = ws.twin_prefix_offsets[k]
-    p_table = ws.twin_prefix_table[k]
+struct TwinNormalizer64
+    n_nontrivial::Int
+    c_masks::Vector{UInt64}
+    p_offsets::Vector{Int}
+    p_table::Vector{UInt64}
+end
 
-    # Quick single-step check against generators before touching the BFS set.
-    @inbounds for g in q_gens
-        nxt = apply_permutation_mask64(subset, g)
-        if n_nontrivial > 0
-            nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
-        end
+@inline function (tn::TwinNormalizer64)(mask::UInt64)::UInt64
+    return twin_normalize64(mask, tn.n_nontrivial, tn.c_masks, tn.p_offsets, tn.p_table)
+end
+
+function is_orbit_min_mask64!(
+    queue::Vector{UInt64},
+    seen::Set{UInt64},
+    subset::UInt64,
+    gens::Vector{Vector{Int}},
+    normalize::NF,
+)::Bool where {NF}
+    isempty(gens) && return true
+    @inbounds for g in gens
+        nxt = normalize(apply_permutation_mask64(subset, g))
         nxt < subset && return false
     end
-
-    queue = ws.orbit_queue
-    seen = ws.orbit_seen
     empty!(queue)
     empty!(seen)
     push!(queue, subset)
@@ -374,11 +377,8 @@ function is_orbit_min_subset64!(
     @inbounds while head <= length(queue)
         cur = queue[head]
         head += 1
-        for g in q_gens
-            nxt = apply_permutation_mask64(cur, g)
-            if n_nontrivial > 0
-                nxt = twin_normalize64(nxt, n_nontrivial, c_masks, p_offsets, p_table)
-            end
+        for g in gens
+            nxt = normalize(apply_permutation_mask64(cur, g))
             nxt < subset && return false
             if !(nxt in seen)
                 push!(seen, nxt)
@@ -387,6 +387,23 @@ function is_orbit_min_subset64!(
         end
     end
     return true
+end
+
+function is_orbit_min_subset64!(
+    ws::AugmentationWorkspace64, subset::UInt64, k::Int, n_nontrivial::Int
+)::Bool
+    q_gens = ws.quotient_gens_levels[k]
+    isempty(q_gens) && return true
+    if n_nontrivial > 0
+        norm = TwinNormalizer64(
+            n_nontrivial,
+            ws.twin_class_masks[k],
+            ws.twin_prefix_offsets[k],
+            ws.twin_prefix_table[k],
+        )
+        return is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, q_gens, norm)
+    end
+    return is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, q_gens, identity)
 end
 
 function precompute_girth_forbid64!(

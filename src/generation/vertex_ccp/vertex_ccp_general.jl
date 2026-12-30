@@ -140,7 +140,7 @@ end
 
 function canonical_test_general!(
     canon_ws::CanonicalizationWorkspace,
-    g_sub::ColoredGraph,
+    g_sub::ColoredMultigraph,
     r1::Vector{Int},
     k::Int,
     n_target::Int,
@@ -308,15 +308,17 @@ function choose_subsets_general!(
                 check_forb =
                     !isempty(plan.forbidden_patterns) &&
                     num_vertices(plan.forbidden_patterns[1].pattern) <= k
-                if check_forb
+                if check_forb || length(r1) > 1
                     g_sub = colored_graph_from_adjacency_general(
                         adj, plan.colors[1:k], k, new_edges
                     )
-                    for pat in plan.forbidden_patterns
-                        num_vertices(pat.pattern) > k && break
-                        if has_embedding!(st.emb_ws, pat, g_sub)
-                            accepted = false
-                            break
+                    if check_forb
+                        for pat in plan.forbidden_patterns
+                            num_vertices(pat.pattern) > k && break
+                            if has_embedding!(st.emb_ws, pat, g_sub)
+                                accepted = false
+                                break
+                            end
                         end
                     end
                     if accepted && length(r1) > 1
@@ -324,13 +326,6 @@ function choose_subsets_general!(
                             st.canon_ws, g_sub, r1, k, plan.n
                         )
                     end
-                elseif length(r1) > 1
-                    g_sub = colored_graph_from_adjacency_general(
-                        adj, plan.colors[1:k], k, new_edges
-                    )
-                    accepted, have_gens, gens_Y = canonical_test_general!(
-                        st.canon_ws, g_sub, r1, k, plan.n
-                    )
                 end
             end
         end
@@ -523,7 +518,7 @@ struct NoopLeafCallback end
 end
 
 struct NoopSmallEmit end
-@inline (::NoopSmallEmit)(::ColoredGraph)::Nothing = nothing
+@inline (::NoopSmallEmit)(::Any)::Nothing = nothing
 
 function generate_simple_serial(
     p::SimpleGraphs, has_shard::Bool, shard_res::Int, shard_mod::Int
@@ -597,23 +592,18 @@ function run_frontier_slice64!(
     return nothing
 end
 
-function run_frontier_threaded!(
-    plan::SimpleAugmentationPlan, nodes::Vector{FrontierNode64}, cb::CB, need_leaf_aut::Bool
-)::Nothing where {CB}
-    total = length(nodes)
+function spawn_frontier_chunks!(run_slice!::F, total::Int)::Nothing where {F}
     total == 0 && return nothing
     nt = min(Base.Threads.nthreads(), total)
     if nt <= 1
-        run_frontier_slice64!(plan, nodes, 1, total, cb, need_leaf_aut)
+        run_slice!(1, total)
         return nothing
     end
     tasks = Vector{Task}(undef, nt)
     for tid in 1:nt
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
-        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
-            plan, nodes, lo, hi, cb, need_leaf_aut
-        )
+        tasks[tid] = Base.Threads.@spawn run_slice!(lo, hi)
     end
     for tid in 1:nt
         wait(tasks[tid])
@@ -621,22 +611,14 @@ function run_frontier_threaded!(
     return nothing
 end
 
-struct MakeSimpleCollectCallback end
-@inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
-    EmitSimpleCallback(PushGraph(bucket))
-
-function collect_frontier_threaded!(
-    plan::SimpleAugmentationPlan,
-    nodes::Vector{FrontierNode64},
-    make_cb::MC,
-    need_leaf_aut::Bool,
-)::Vector{ColoredGraph} where {MC}
-    total = length(nodes)
-    total == 0 && return ColoredGraph[]
+function collect_frontier_chunks!(
+    run_bucket!::F, ::Type{G}, total::Int
+)::Vector{G} where {F,G}
+    total == 0 && return G[]
     nt = min(Base.Threads.nthreads(), total)
-    buckets = [ColoredGraph[] for _ in 1:nt]
+    buckets = [G[] for _ in 1:nt]
     if nt <= 1
-        run_frontier_slice64!(plan, nodes, 1, total, make_cb(buckets[1]), need_leaf_aut)
+        run_bucket!(buckets[1], 1, total)
         return sort!(buckets[1])
     end
     tasks = Vector{Task}(undef, nt)
@@ -644,15 +626,13 @@ function collect_frontier_threaded!(
         lo = div((tid - 1) * total, nt) + 1
         hi = div(tid * total, nt)
         bucket = buckets[tid]
-        tasks[tid] = Base.Threads.@spawn run_frontier_slice64!(
-            plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut
-        )
+        tasks[tid] = Base.Threads.@spawn run_bucket!(bucket, lo, hi)
     end
     for tid in 1:nt
         wait(tasks[tid])
     end
     total_graphs = sum(length, buckets; init=0)
-    out = Vector{ColoredGraph}(undef, total_graphs)
+    out = Vector{G}(undef, total_graphs)
     pos = 1
     for tid in 1:nt
         b = buckets[tid]
@@ -663,6 +643,30 @@ function collect_frontier_threaded!(
         end
     end
     return sort!(out)
+end
+
+function run_frontier_threaded!(
+    plan::SimpleAugmentationPlan, nodes::Vector{FrontierNode64}, cb::CB, need_leaf_aut::Bool
+)::Nothing where {CB}
+    return spawn_frontier_chunks!(length(nodes)) do lo, hi
+        return run_frontier_slice64!(plan, nodes, lo, hi, cb, need_leaf_aut)
+    end
+end
+
+struct MakeSimpleCollectCallback end
+@inline (::MakeSimpleCollectCallback)(bucket::Vector{ColoredGraph}) =
+    EmitSimpleCallback(PushGraph(bucket))
+
+function collect_frontier_threaded!(
+    ::Type{G},
+    plan::SimpleAugmentationPlan,
+    nodes::Vector{FrontierNode64},
+    make_cb::MC,
+    need_leaf_aut::Bool,
+)::Vector{G} where {G,MC}
+    return collect_frontier_chunks!(G, length(nodes)) do bucket, lo, hi
+        return run_frontier_slice64!(plan, nodes, lo, hi, make_cb(bucket), need_leaf_aut)
+    end
 end
 
 function foreach_simple_threaded(
@@ -688,5 +692,7 @@ function generate_simple_threaded(
         return generate_simple_serial(p, has_shard, shard_res, shard_mod)
     end
     nodes = collect_frontier64(plan, has_shard, shard_res, shard_mod, false)
-    return collect_frontier_threaded!(plan, nodes, MakeSimpleCollectCallback(), false)
+    return collect_frontier_threaded!(
+        ColoredGraph, plan, nodes, MakeSimpleCollectCallback(), false
+    )
 end

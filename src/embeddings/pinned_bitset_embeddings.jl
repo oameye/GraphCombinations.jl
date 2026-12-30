@@ -31,101 +31,12 @@ end
 function pinned_ri_matching_order(
     pat_csr::EmbeddingGraphCSR, u0::Int
 )::Tuple{Vector{Int},Vector{Int}}
-    k = pat_csr.n
-    chosen = falses(k)
-    adjacent_to_chosen = falses(k)
-    adj_to_u0 = falses(k)
-    order = Vector{Int}(undef, k)
-    pos = Vector{Int}(undef, k)
-
-    order[1] = u0
-    pos[u0] = 1
-    chosen[u0] = true
+    dom_sizes = fill(3, pat_csr.n)
+    @inbounds dom_sizes[u0] = 1
     @inbounds for idx in pat_csr.out_nbr_offsets[u0]:(pat_csr.out_nbr_offsets[u0 + 1] - 1)
-        w = pat_csr.out_nbrs[idx]
-        adjacent_to_chosen[w] = true
-        adj_to_u0[w] = true
+        dom_sizes[pat_csr.out_nbrs[idx]] = 2
     end
-
-    @inbounds for step in 2:k
-        pick = 0
-        best_c1 = -1
-        best_c2 = -1
-        best_c3 = -1
-        best_adj_u0 = false
-        for u in 1:k
-            chosen[u] && continue
-            c1 = 0
-            c2 = 0
-            c3 = 0
-            for idx in pat_csr.out_nbr_offsets[u]:(pat_csr.out_nbr_offsets[u + 1] - 1)
-                w = pat_csr.out_nbrs[idx]
-                if chosen[w]
-                    c1 += 1
-                elseif adjacent_to_chosen[w]
-                    c2 += 1
-                else
-                    c3 += 1
-                end
-            end
-            au0 = adj_to_u0[u]
-            better =
-                c1 > best_c1 || (
-                    c1 == best_c1 && (
-                        c2 > best_c2 || (
-                            c2 == best_c2 &&
-                            (c3 > best_c3 || (c3 == best_c3 && au0 && !best_adj_u0))
-                        )
-                    )
-                )
-            if better
-                pick = u
-                best_c1 = c1
-                best_c2 = c2
-                best_c3 = c3
-                best_adj_u0 = au0
-            end
-        end
-        order[step] = pick
-        pos[pick] = step
-        chosen[pick] = true
-        for idx in pat_csr.out_nbr_offsets[pick]:(pat_csr.out_nbr_offsets[pick + 1] - 1)
-            adjacent_to_chosen[pat_csr.out_nbrs[idx]] = true
-        end
-    end
-    return order, pos
-end
-
-function compute_symmetry_constraints_from_bsgs(
-    G_in::PermutationBSGS, order::Vector{Int}, pos::Vector{Int}
-)::SymmetryConstraints
-    k = length(order)
-    has_trivial_automorphisms(G_in) && return trivial_symmetry_constraints(k)
-    G = G_in
-    lb_lists = [Int[] for _ in 1:k]
-    ub_margin = zeros(Int, k)
-    for b in order
-        has_trivial_automorphisms(G) && break
-        orb = orbit(G, b)
-        length(orb) > 1 || continue
-        b_step = pos[b]
-        ub_margin[b_step] = length(orb) - 1
-        for w in orb
-            w == b && continue
-            push!(lb_lists[pos[w]], b_step)
-        end
-        G = stabilizer(G, b)
-    end
-
-    lb_offsets = Vector{Int}(undef, k + 1)
-    lb_sources = Int[]
-    lb_offsets[1] = 1
-    for t in 1:k
-        sort!(lb_lists[t])
-        append!(lb_sources, lb_lists[t])
-        lb_offsets[t + 1] = length(lb_sources) + 1
-    end
-    return SymmetryConstraints(lb_offsets, lb_sources, ub_margin)
+    return ri_matching_order(pat_csr, Val(false), dom_sizes)
 end
 
 function build_pinned_orbit_plan(
@@ -189,12 +100,14 @@ function PinnedForbiddenPattern(pat::EmbeddingPattern{false})::PinnedForbiddenPa
         throw(ArgumentError("PinnedForbiddenPattern requires unit edge multiplicities."))
     pat.uniform_colors ||
         throw(ArgumentError("PinnedForbiddenPattern requires uniform edge colors."))
+    if !isempty(pat.pattern.edge_colors) && @inbounds(pat.pattern.edge_colors[1]) != 1
+        throw(ArgumentError("PinnedForbiddenPattern requires edge color 1."))
+    end
     any(pat.step_has_loop) &&
         throw(ArgumentError("PinnedForbiddenPattern does not support self-loops."))
 
     pat_csr = pat.pat_csr
     aut = automorphism_group(pat.pattern)
-    use_sym = !pat.labeled
     orbit_plans = PinnedOrbitPlan[]
 
     if has_trivial_automorphisms(aut)
@@ -211,11 +124,7 @@ function PinnedForbiddenPattern(pat::EmbeddingPattern{false})::PinnedForbiddenPa
         for orb in v_orbits
             u0 = orb[1]
             order, pos = pinned_ri_matching_order(pat_csr, u0)
-            sym = if use_sym
-                compute_symmetry_constraints_from_bsgs(stabilizer(G_aut, u0), order, pos)
-            else
-                trivial_symmetry_constraints(k)
-            end
+            sym = compute_symmetry_constraints(stabilizer(G_aut, u0), order, pos)
             push!(orbit_plans, build_pinned_orbit_plan(pat_csr, order, sym, pat.induced))
         end
     end

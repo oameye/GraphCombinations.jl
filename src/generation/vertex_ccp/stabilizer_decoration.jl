@@ -1,5 +1,10 @@
 # --- Stabilizer-chain canonical edge-decoration engine ---
 
+const MAX_PREFIX_STABILIZERS = 64
+
+struct TrivialDecorationGroup end
+struct TrivialDecorationWorkspace end
+
 """
     StabilizerDecorationGroup
 
@@ -15,8 +20,6 @@ struct StabilizerDecorationGroup
     # For each slot `j in 1:n_slots`, base points `b < j` whose basic orbit contains `j`.
     orb_lower_offsets::Vector{Int}
     orb_lower_bases::Vector{Int}
-    # For each slot `j in 1:n_slots`, points `a < j` linked by a pure transposition `(a, j)`.
-    trans_prev::Vector{Int}
 end
 
 function build_stabilizer_decoration_group(
@@ -30,29 +33,21 @@ function build_stabilizer_decoration_group(
             Vector{Vector{Int32}}(),
             ones(Int, max(0, n_slots) + 1),
             Int[],
-            zeros(Int, max(0, n_slots)),
         )
     end
 
     G_raw = bsgs(n_slots, slot_gens)
     if has_trivial_automorphisms(G_raw)
         return StabilizerDecorationGroup(
-            n_slots,
-            true,
-            G_raw,
-            Vector{Vector{Int32}}(),
-            ones(Int, n_slots + 1),
-            Int[],
-            zeros(Int, n_slots),
+            n_slots, true, G_raw, Vector{Vector{Int32}}(), ones(Int, n_slots + 1), Int[]
         )
     end
     G = bsgs_rebase_increasing(G_raw)
 
-    # Extract dense strong generators and detect pure transpositions.
+    # Extract dense strong generators.
     num_gens = length(G.gen_offsets) - 1
     dense_gens = Vector{Vector{Int32}}()
     sizehint!(dense_gens, num_gens)
-    trans_prev = zeros(Int, n_slots)
     @inbounds for gid in 1:num_gens
         lo = G.gen_offsets[gid]
         hi = G.gen_offsets[gid + 1] - 1
@@ -65,43 +60,11 @@ function build_stabilizer_decoration_group(
             p[Int(G.gen_domain[idx])] = G.gen_images[idx]
         end
         push!(dense_gens, p)
-        if hi - lo + 1 == 2
-            a = Int(G.gen_domain[lo])
-            b = Int(G.gen_domain[lo + 1])
-            if Int(G.gen_images[lo]) == b && Int(G.gen_images[lo + 1]) == a
-                lo_pt = min(a, b)
-                hi_pt = max(a, b)
-                if trans_prev[hi_pt] < lo_pt
-                    trans_prev[hi_pt] = lo_pt
-                end
-            end
-        end
-    end
-    # Also scan input `slot_gens` for pure transpositions.
-    @inbounds for sg in slot_gens
-        moved_a = 0
-        moved_b = 0
-        moved_count = 0
-        for i in 1:n_slots
-            if sg[i] != i
-                moved_count += 1
-                if moved_count == 1
-                    moved_a = i
-                elseif moved_count == 2
-                    moved_b = i
-                end
-            end
-        end
-        if moved_count == 2 && sg[moved_a] == moved_b && sg[moved_b] == moved_a
-            if trans_prev[moved_b] < moved_a
-                trans_prev[moved_b] = moved_a
-            end
-        end
     end
 
     # For each slot `j`, collect all base points `b < j` such that `j in orb(G^(lvl), b)`.
     # Since `G^(lvl)` fixes `1:(b - 1)`, `u_j in G^(lvl)` maps `b -> j`, forcing `vals[j] >= vals[b]`
-    # for any fixed-palette lex-min assignment `vals`.
+    # for any fixed-palette lex-min assignment `vals` (including every pure transposition `(a, j)`).
     L = length(G.base)
     counts = zeros(Int, n_slots)
     @inbounds for lvl in 1:L
@@ -134,8 +97,14 @@ function build_stabilizer_decoration_group(
     end
 
     return StabilizerDecorationGroup(
-        n_slots, false, G, dense_gens, orb_lower_offsets, orb_lower_bases, trans_prev
+        n_slots, false, G, dense_gens, orb_lower_offsets, orb_lower_bases
     )
+end
+
+@inline function decoration_slot_lower_bound(
+    ::TrivialDecorationGroup, ::Vector{Int}, ::Int, min_val::Int
+)::Int
+    return min_val
 end
 
 @inline function decoration_slot_lower_bound(
@@ -144,11 +113,6 @@ end
     grp.is_trivial && return min_val
     lo = min_val
     @inbounds begin
-        tp = grp.trans_prev[idx]
-        if tp > 0
-            vt = vals[tp]
-            vt > lo && (lo = vt)
-        end
         o_lo = grp.orb_lower_offsets[idx]
         o_hi = grp.orb_lower_offsets[idx + 1] - 1
         for pos in o_lo:o_hi
@@ -169,7 +133,8 @@ mutable struct DecorationLexWorkspace
     skip_stamp::Vector{Vector{Int}}
     skip_stamp_val::Vector{Int}
     bfs_queue::Vector{Int}
-    stab_list::Vector{Vector{Int32}}
+    stab_buf::Matrix{Int32}
+    stab_count::Int
     local_stab::Vector{Vector{Int}}
     cmap::Vector{Int}
     assigned_colors::Vector{Int}
@@ -178,11 +143,12 @@ end
 function DecorationLexWorkspace(n_slots::Int, max_levels::Int, max_colors::Int)
     cap_n = max(1, n_slots)
     cap_l = max(1, max_levels)
-    cap_c = max(2, max_colors)
+    cap_c = max(0, max_colors)
     perm_stack = [Vector{Int32}(undef, cap_n) for _ in 1:(cap_l + 1)]
     ties_stack = [Int[] for _ in 1:cap_l]
     skip_stamp = [zeros(Int, cap_n) for _ in 1:cap_l]
     skip_stamp_val = zeros(Int, cap_l)
+    stab_buf = Matrix{Int32}(undef, cap_n, MAX_PREFIX_STABILIZERS)
     local_stab = [Int[] for _ in 1:cap_l]
     return DecorationLexWorkspace(
         cap_n,
@@ -193,10 +159,11 @@ function DecorationLexWorkspace(n_slots::Int, max_levels::Int, max_colors::Int)
         skip_stamp,
         skip_stamp_val,
         Vector{Int}(undef, cap_n),
-        Vector{Vector{Int32}}(),
+        stab_buf,
+        0,
         local_stab,
         zeros(Int, cap_c),
-        Vector{Int}(undef, cap_n),
+        Vector{Int}(undef, cap_c > 0 ? cap_n : 0),
     )
 end
 
@@ -217,17 +184,59 @@ end
     return true
 end
 
+@inline function rollback_cmap!(
+    cmap::Vector{Int},
+    assigned::Vector{Int},
+    assigned_top::Int,
+    cur_top::Int,
+    color_sym::Bool,
+)::Nothing
+    if color_sym && cur_top > assigned_top
+        @inbounds for idx in (assigned_top + 1):cur_top
+            cmap[assigned[idx]] = 0
+        end
+    end
+    return nothing
+end
+
+@inline function refresh_local_stabilizers!(
+    local_ids::Vector{Int},
+    stab_buf::Matrix{Int32},
+    from_sid::Int,
+    to_sid::Int,
+    p::Vector{Int32},
+    b::Int,
+)::Int
+    @inbounds for sid in from_sid:to_sid
+        fixes = true
+        for i in 1:(b - 1)
+            pi = Int(p[i])
+            if Int(stab_buf[pi, sid]) != pi
+                fixes = false
+                break
+            end
+        end
+        fixes && push!(local_ids, sid)
+    end
+    return to_sid
+end
+
 function seed_prefix_stabilizers!(
     ws::DecorationLexWorkspace, grp::StabilizerDecorationGroup, vals::Vector{Int}, k::Int
 )::Nothing
-    stab = ws.stab_list
-    empty!(stab)
+    stab_buf = ws.stab_buf
+    n_slots = grp.n_slots
+    cnt = 0
     @inbounds for g in grp.dense_gens
         if is_prefix_stabilizer_fixed(g, vals, k)
-            push!(stab, g)
-            length(stab) >= 64 && break
+            cnt += 1
+            for i in 1:n_slots
+                stab_buf[i, cnt] = g[i]
+            end
+            cnt >= MAX_PREFIX_STABILIZERS && break
         end
     end
+    ws.stab_count = cnt
     return nothing
 end
 
@@ -240,7 +249,7 @@ function mark_local_stabilizer_orbit!(
     cur_stamp::Int,
 )::Nothing
     stamps = @inbounds ws.skip_stamp[lvl]
-    stab_list = ws.stab_list
+    stab_buf = ws.stab_buf
     q = ws.bfs_queue
     @inbounds stamps[start_q] = cur_stamp
     isempty(local_ids) && return nothing
@@ -251,7 +260,7 @@ function mark_local_stabilizer_orbit!(
         u = q[head]
         head += 1
         for sid in local_ids
-            v = Int(stab_list[sid][u])
+            v = Int(stab_buf[u, sid])
             if stamps[v] != cur_stamp
                 stamps[v] = cur_stamp
                 tail += 1
@@ -319,24 +328,21 @@ function bsgs_lex_search!(
     end
 
     if status != 0
-        if color_sym && cur_top > assigned_top
-            @inbounds for idx in (assigned_top + 1):cur_top
-                cmap[assigned[idx]] = 0
-            end
-        end
+        rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
         return status > 0
     end
 
     # Step 2: If all positions `1..k` matched, record `p` as a discovered prefix automorphism.
     if pos > k
-        if length(ws.stab_list) < 64 && !is_identity_perm32(p, grp.n_slots)
-            push!(ws.stab_list, copy(p))
-        end
-        if color_sym && cur_top > assigned_top
-            @inbounds for idx in (assigned_top + 1):cur_top
-                cmap[assigned[idx]] = 0
+        if ws.stab_count < MAX_PREFIX_STABILIZERS && !is_identity_perm32(p, grp.n_slots)
+            cnt = ws.stab_count + 1
+            ws.stab_count = cnt
+            stab_buf = ws.stab_buf
+            @inbounds for i in 1:grp.n_slots
+                stab_buf[i, cnt] = p[i]
             end
         end
+        rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
         return true
     end
 
@@ -366,11 +372,7 @@ function bsgs_lex_search!(
     end
 
     if witness
-        if color_sym && cur_top > assigned_top
-            @inbounds for idx in (assigned_top + 1):cur_top
-                cmap[assigned[idx]] = 0
-            end
-        end
+        rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
         return false
     end
 
@@ -378,20 +380,10 @@ function bsgs_lex_search!(
     if !isempty(ties)
         local_ids = @inbounds ws.local_stab[lvl]
         empty!(local_ids)
-        stab_list = ws.stab_list
-        known_stab_count = length(stab_list)
-        @inbounds for sid in 1:known_stab_count
-            s = stab_list[sid]
-            fixes = true
-            for i in 1:(b - 1)
-                pi = Int(p[i])
-                if Int(s[pi]) != pi
-                    fixes = false
-                    break
-                end
-            end
-            fixes && push!(local_ids, sid)
-        end
+        stab_buf = ws.stab_buf
+        known_stab_count = refresh_local_stabilizers!(
+            local_ids, stab_buf, 1, ws.stab_count, p, b
+        )
 
         stamps = @inbounds ws.skip_stamp[lvl]
         cur_stamp = (@inbounds ws.skip_stamp_val[lvl]) + 1
@@ -419,22 +411,10 @@ function bsgs_lex_search!(
             q = Int(p[t])
             stamps[q] == cur_stamp && continue
 
-            # Refresh `local_ids` if recursive calls discovered new stabilizers.
-            cur_stab_count = length(stab_list)
-            if cur_stab_count > known_stab_count
-                for sid in (known_stab_count + 1):cur_stab_count
-                    s = stab_list[sid]
-                    fixes = true
-                    for i in 1:(b - 1)
-                        pi = Int(p[i])
-                        if Int(s[pi]) != pi
-                            fixes = false
-                            break
-                        end
-                    end
-                    fixes && push!(local_ids, sid)
-                end
-                known_stab_count = cur_stab_count
+            if ws.stab_count > known_stab_count
+                known_stab_count = refresh_local_stabilizers!(
+                    local_ids, stab_buf, known_stab_count + 1, ws.stab_count, p, b
+                )
             end
 
             copyto!(p_child, 1, p, 1, n_slots)
@@ -462,40 +442,26 @@ function bsgs_lex_search!(
             end
 
             if !ok
-                if color_sym && cur_top > assigned_top
-                    for idx in (assigned_top + 1):cur_top
-                        cmap[assigned[idx]] = 0
-                    end
-                end
+                rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
                 return false
             end
 
-            # Mark the entire local-stabilizer orbit of `q` as already verified.
-            cur_stab_count = length(stab_list)
-            if cur_stab_count > known_stab_count
-                for sid in (known_stab_count + 1):cur_stab_count
-                    s = stab_list[sid]
-                    fixes = true
-                    for i in 1:(b - 1)
-                        pi = Int(p[i])
-                        if Int(s[pi]) != pi
-                            fixes = false
-                            break
-                        end
-                    end
-                    fixes && push!(local_ids, sid)
-                end
-                known_stab_count = cur_stab_count
+            if ws.stab_count > known_stab_count
+                known_stab_count = refresh_local_stabilizers!(
+                    local_ids, stab_buf, known_stab_count + 1, ws.stab_count, p, b
+                )
             end
             mark_local_stabilizer_orbit!(ws, lvl, q, local_ids, cur_stamp)
         end
     end
 
-    if color_sym && cur_top > assigned_top
-        @inbounds for idx in (assigned_top + 1):cur_top
-            cmap[assigned[idx]] = 0
-        end
-    end
+    rollback_cmap!(cmap, assigned, assigned_top, cur_top, color_sym)
+    return true
+end
+
+@inline function is_lex_min_prefix!(
+    ::TrivialDecorationWorkspace, ::TrivialDecorationGroup, ::Vector{Int}, ::Int, ::Bool
+)::Bool
     return true
 end
 
@@ -534,6 +500,24 @@ function is_lex_min_prefix!(
     end
     seed_prefix_stabilizers!(ws, grp, vals, k)
     return bsgs_lex_search!(ws, grp, vals, k, 1, 1, 1, 0, color_sym)
+end
+
+# Short-circuits trivial-automorphism skeletons without allocating BSGS or lex workspace.
+function with_decoration_group(
+    run!::F, n_slots::Int, slot_gens::Vector{Vector{Int}}, max_colors::Int
+)::Nothing where {F}
+    if isempty(slot_gens)
+        run!(TrivialDecorationWorkspace(), TrivialDecorationGroup())
+        return nothing
+    end
+    grp = build_stabilizer_decoration_group(n_slots, slot_gens)
+    if grp.is_trivial
+        run!(TrivialDecorationWorkspace(), TrivialDecorationGroup())
+        return nothing
+    end
+    lex_ws = DecorationLexWorkspace(n_slots, max(1, length(grp.G.base)), max_colors)
+    run!(lex_ws, grp)
+    return nothing
 end
 
 # Build induced undirected edge-slot permutations on `1:m` from vertex automorphisms `v_gens`.
@@ -601,4 +585,163 @@ function induced_directed_arc_generators(
         !is_id && push!(arc_gens, ag)
     end
     return arc_gens
+end
+
+# --- Shared Stage-1 leaf callbacks & two-stage decorated execution ---
+
+struct DecorationLeafCallback64{P,F}
+    dplan::P
+    emit::F
+end
+
+function (cb::DecorationLeafCallback64)(
+    ws::AugmentationWorkspace64,
+    plan::SimpleAugmentationPlan,
+    num_edges::Int,
+    has_aut::Bool,
+    aut_order::Int,
+    gens::Vector{Vector{Int}},
+)::Nothing
+    n = plan.n
+    v_gens = if has_aut
+        isone(aut_order) ? Vector{Vector{Int}}() : gens
+    else
+        ord = solve_packed64_symmetric!(
+            ws.canon_ws,
+            ws.adj,
+            ws.deg,
+            n,
+            plan.colors;
+            find_canonical=false,
+            record_gens=true,
+        )
+        extract_recorded_dense_generators(ws.canon_ws, n, ord)
+    end
+    edge_u = Vector{Int}(undef, num_edges)
+    edge_v = Vector{Int}(undef, num_edges)
+    pos = 1
+    adj = ws.adj
+    @inbounds for u in 1:n
+        upper = u < 64 ? (adj[u] & (~UInt64(0) << u)) : UInt64(0)
+        while !iszero(upper)
+            v = trailing_zeros(upper) + 1
+            upper &= upper - UInt64(1)
+            edge_u[pos] = u
+            edge_v[pos] = v
+            pos += 1
+        end
+    end
+    decorate_skeleton!(ws.canon_ws, cb.dplan, edge_u, edge_v, ws.deg, v_gens, cb.emit)
+    return nothing
+end
+
+struct GeneralDecorationLeafCallback{P,F}
+    dplan::P
+    emit::F
+end
+
+function (cb::GeneralDecorationLeafCallback)(
+    canon_ws::CanonicalizationWorkspace, g::ColoredGraph
+)::Nothing
+    n = num_vertices(g)
+    G = automorphism_group!(canon_ws, g)
+    v_gens = if has_trivial_automorphisms(G)
+        Vector{Vector{Int}}()
+    else
+        Vector{Int}[collect(Int, gen) for gen in generators(G)]
+    end
+    entries = edge_entries(g)
+    m = length(entries)
+    edge_u = Vector{Int}(undef, m)
+    edge_v = Vector{Int}(undef, m)
+    simple_deg = zeros(Int, n)
+    @inbounds for i in 1:m
+        e = entries[i]
+        edge_u[i] = e.src
+        edge_v[i] = e.dst
+        simple_deg[e.src] += 1
+        simple_deg[e.dst] += 1
+    end
+    decorate_skeleton!(canon_ws, cb.dplan, edge_u, edge_v, simple_deg, v_gens, cb.emit)
+    return nothing
+end
+
+struct MakeDecorationCollectCallback{P}
+    dplan::P
+end
+@inline (m::MakeDecorationCollectCallback)(bucket::Vector{G}) where {G} =
+    DecorationLeafCallback64(m.dplan, PushGraph(bucket))
+
+@inline function emit_small_empty_graph!(
+    ::Type{G}, colors::Vector{Int}, has_shard::Bool, shard_res::Int, emit::F
+)::Nothing where {G<:ColoredMultigraph,F}
+    if !has_shard || shard_res == 0
+        emit(G(copy(colors), Tuple{Int,Int}[]))
+    end
+    return nothing
+end
+
+function foreach_decorated_serial(
+    f::F, feasible::Bool, dplan::P, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Nothing where {F,P}
+    feasible || return nothing
+    if dplan.n <= 1
+        emit_small_decorated!(dplan, has_shard, shard_res, f)
+        return nothing
+    end
+    sfeasible, splan = build_simple_plan(dplan.simple_problem)
+    sfeasible || return nothing
+    run_simple_serial_core!(
+        splan,
+        has_shard,
+        shard_res,
+        shard_mod,
+        DecorationLeafCallback64(dplan, f),
+        GeneralDecorationLeafCallback(dplan, f),
+        NoopSmallEmit(),
+        true,
+    )
+    return nothing
+end
+
+function generate_decorated_serial(
+    ::Type{G}, feasible::Bool, dplan::P, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Vector{G} where {G,P}
+    out = G[]
+    foreach_decorated_serial(
+        PushGraph(out), feasible, dplan, has_shard, shard_res, shard_mod
+    )
+    return sort!(out)
+end
+
+function foreach_decorated_threaded(
+    f::F, feasible::Bool, dplan::P, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Nothing where {F,P}
+    feasible || return nothing
+    if dplan.n <= 1 || dplan.n > 64 || Base.Threads.nthreads() <= 1
+        foreach_decorated_serial(f, feasible, dplan, has_shard, shard_res, shard_mod)
+        return nothing
+    end
+    sfeasible, splan = build_simple_plan(dplan.simple_problem)
+    sfeasible || return nothing
+    nodes = collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
+    run_frontier_threaded!(splan, nodes, DecorationLeafCallback64(dplan, f), true)
+    return nothing
+end
+
+function generate_decorated_threaded(
+    ::Type{G}, feasible::Bool, dplan::P, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Vector{G} where {G,P}
+    feasible || return G[]
+    if dplan.n <= 1 || dplan.n > 64 || Base.Threads.nthreads() <= 1
+        return generate_decorated_serial(
+            G, feasible, dplan, has_shard, shard_res, shard_mod
+        )
+    end
+    sfeasible, splan = build_simple_plan(dplan.simple_problem)
+    sfeasible || return G[]
+    nodes = collect_frontier64(splan, has_shard, shard_res, shard_mod, true)
+    return collect_frontier_threaded!(
+        G, splan, nodes, MakeDecorationCollectCallback(dplan), true
+    )
 end

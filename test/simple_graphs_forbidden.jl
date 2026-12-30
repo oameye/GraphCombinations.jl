@@ -188,6 +188,89 @@ end
             @test allocs == 0
         end
     end
+
+    # Edge color validation: PinnedForbiddenPattern rejects non-1 edge colors.
+    @test_throws ArgumentError GraphCombinations.PinnedForbiddenPattern(
+        EmbeddingPattern(ColoredGraph(2, [(1, 2, 2)]); induced=true)
+    )
+
+    # Labeled pattern still receives full stabilizer symmetry breaking.
+    pfp_k4_unlab = GraphCombinations.PinnedForbiddenPattern(
+        EmbeddingPattern(k4; induced=true, labeled=false)
+    )
+    pfp_k4_lab = GraphCombinations.PinnedForbiddenPattern(
+        EmbeddingPattern(k4; induced=true, labeled=true)
+    )
+    @test length(pfp_k4_lab.orbit_plans) == length(pfp_k4_unlab.orbit_plans) == 1
+    @test pfp_k4_lab.orbit_plans[1].lb_offsets == pfp_k4_unlab.orbit_plans[1].lb_offsets
+    @test pfp_k4_lab.orbit_plans[1].lb_sources == pfp_k4_unlab.orbit_plans[1].lb_sources
+    @test pfp_k4_lab.orbit_plans[1].ub_margin == pfp_k4_unlab.orbit_plans[1].ub_margin
+    @test !isempty(pfp_k4_lab.orbit_plans[1].lb_sources)
+
+    # n_host == 64, pinned_v == 64 boundary test exercising bit 64 and 0 B allocations.
+    adj64_hit = zeros(UInt64, 64)
+    for (u, v) in ((61, 62), (62, 63), (63, 64), (64, 61))
+        adj64_hit[u] |= UInt64(1) << (v - 1)
+        adj64_hit[v] |= UInt64(1) << (u - 1)
+    end
+    adj64_miss = copy(adj64_hit)
+    adj64_miss[61] &= ~(UInt64(1) << 63)
+    adj64_miss[64] &= ~(UInt64(1) << 60)
+    adj64_k4 = copy(adj64_hit)
+    for (u, v) in ((61, 63), (62, 64))
+        adj64_k4[u] |= UInt64(1) << (v - 1)
+        adj64_k4[v] |= UInt64(1) << (u - 1)
+    end
+    cols64 = ones(Int, 64)
+    for (pfp, adj, pv, expected) in (
+        (pfp_c4_ind, adj64_hit, 64, true),
+        (pfp_c4_ind, adj64_miss, 64, false),
+        (pfp_c4_mono, adj64_hit, 64, true),
+        (pfp_c4_mono, adj64_miss, 64, false),
+        (pfp_k4_unlab, adj64_k4, 64, true),
+        (pfp_k4_unlab, adj64_k4, 63, true),
+        (pfp_k4_unlab, adj64_hit, 64, false),
+    )
+        @test check_zero_alloc_pinned(matched, domains, pfp, adj, cols64, 64, pv) ==
+            expected
+        if VERSION >= v"1.11" && iszero(Base.JLOptions().code_coverage)
+            allocs = @allocated check_zero_alloc_pinned(
+                matched, domains, pfp, adj, cols64, 64, pv
+            )
+            @test allocs == 0
+        end
+    end
+
+    # Multi-level stabilizer patterns: 3 K_2 (Aut = C_2 wr S_3, order 48) and K_{2,3} (order 12).
+    three_k2 = ColoredGraph(6, [1 => 2, 3 => 4, 5 => 6])
+    k23 = ColoredGraph(5, [u => v for u in 1:2 for v in 3:5])
+    all6 = generate_graphs(SimpleGraphs(6; connectivity=AnyConnectivity))
+    for pat in (
+        EmbeddingPattern(three_k2; induced=true),
+        EmbeddingPattern(three_k2; induced=false),
+        EmbeddingPattern(k23; induced=true),
+        EmbeddingPattern(k23; induced=false),
+        EmbeddingPattern(k4; induced=true, labeled=true),
+    )
+        expected = postfilter_forbidden(all6, [pat])
+        got = generate_graphs(
+            SimpleGraphs(6; connectivity=AnyConnectivity, forbidden=[pat])
+        )
+        @test got == expected
+    end
+    @test generate_graphs(
+        SimpleGraphs(
+            6;
+            connectivity=AnyConnectivity,
+            forbidden=[EmbeddingPattern(k4; induced=true, labeled=true)],
+        ),
+    ) == generate_graphs(
+        SimpleGraphs(
+            6;
+            connectivity=AnyConnectivity,
+            forbidden=[EmbeddingPattern(k4; induced=true, labeled=false)],
+        ),
+    )
 end
 
 @testset "SimpleGraphs forbidden exhaustive cross-check (n = 0..7)" begin

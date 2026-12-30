@@ -102,6 +102,23 @@ end
     return cur
 end
 
+@inline function sparse_perm_eval_word(
+    G::PermutationBSGS, word_ids::Vector{Int32}, wlen::Int, point::Int
+)::Int
+    return sparse_perm_eval_word(
+        G.gen_offsets,
+        G.gen_domain,
+        G.gen_images,
+        G.inv_offsets,
+        G.inv_domain,
+        G.inv_images,
+        G.n,
+        word_ids,
+        wlen,
+        point,
+    )
+end
+
 # Replaces `perm` with `perm * g` where `(perm * g)[x] = g[perm[x]]`.
 @inline function sparse_perm_apply_right!(
     perm::Vector{T},
@@ -228,6 +245,31 @@ end
         cur = Int(sprev[off + cur])
     end
     return nothing
+end
+
+@inline function apply_coset_left!(
+    out::Vector{T},
+    tmp::Vector{T},
+    G::PermutationBSGS,
+    off::Int,
+    base_pt::Int,
+    target_pt::Int,
+)::Nothing where {T<:Integer}
+    return apply_coset_left!(
+        out,
+        tmp,
+        G.gen_offsets,
+        G.gen_domain,
+        G.gen_images,
+        G.inv_offsets,
+        G.inv_domain,
+        G.inv_images,
+        G.schreier_gen,
+        G.schreier_prev,
+        off,
+        base_pt,
+        target_pt,
+    )
 end
 
 # Appends sparse CSR representation of dense `perm` and its inverse to the given CSR arrays.

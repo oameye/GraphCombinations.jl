@@ -622,20 +622,34 @@ function bsgs_builder_known_order_closure!(
 end
 
 function validate_and_convert_permutation(
-    p::AbstractVector{<:Integer}, n::Int, seen::Vector{Bool}
+    p::AbstractVector{<:Integer},
+    n::Int,
+    seen::Vector{Bool},
+    context::String="bsgs",
+    label::String="generator",
 )::Vector{Int32}
-    length(p) == n ||
-        throw(ArgumentError("bsgs: generator length $(length(p)) does not match degree $n"))
+    length(p) == n || throw(
+        ArgumentError("$context: $label length $(length(p)) does not match degree $n")
+    )
     fill!(seen, false)
     out = Vector{Int32}(undef, n)
     @inbounds for v in 1:n
-        img = Int(p[v])
-        (1 <= img <= n && !seen[img]) ||
-            throw(ArgumentError("bsgs: generator is not a valid permutation of 1:$n"))
+        pv = p[v]
+        (1 <= pv <= n) ||
+            throw(ArgumentError("$context: $label is not a valid permutation of 1:$n"))
+        img = Int(pv)
+        !seen[img] ||
+            throw(ArgumentError("$context: $label is not a valid permutation of 1:$n"))
         seen[img] = true
         out[v] = Int32(img)
     end
     return out
+end
+
+function validate_and_convert_permutation(
+    p::AbstractVector{<:Integer}, n::Int, context::String="bsgs", label::String="generator"
+)::Vector{Int32}
+    return validate_and_convert_permutation(p, n, Vector{Bool}(undef, n), context, label)
 end
 
 """

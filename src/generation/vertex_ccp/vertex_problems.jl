@@ -23,31 +23,17 @@ function validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int)
     return matrix
 end
 
-function normalize_forbidden_item(item::EmbeddingPattern{false})::EmbeddingPattern{false}
-    return item
-end
-
-function normalize_forbidden_item(item::ColoredGraph)::EmbeddingPattern{false}
-    return EmbeddingPattern(item; induced=true)
-end
-
-function normalize_forbidden_item(::EmbeddingPattern{true})::EmbeddingPattern{false}
-    return throw(
-        ArgumentError(
-            "forbidden patterns for SimpleGraphs must be undirected (got EmbeddingPattern{true}).",
-        ),
-    )
-end
-
-function normalize_forbidden_item(::ColoredDiGraph)::EmbeddingPattern{false}
-    return throw(
-        ArgumentError(
-            "forbidden patterns for SimpleGraphs must be undirected (got ColoredDiGraph)."
-        ),
-    )
-end
-
-function normalize_forbidden_item(::Any)::EmbeddingPattern{false}
+normalize_forbidden_item(item::EmbeddingPattern{false})::EmbeddingPattern{false} = item
+normalize_forbidden_item(item::ColoredGraph)::EmbeddingPattern{false} =
+    EmbeddingPattern(item; induced=true)
+function normalize_forbidden_item(item)::EmbeddingPattern{false}
+    if item isa EmbeddingPattern{true} || item isa ColoredDiGraph
+        throw(
+            ArgumentError(
+                "forbidden patterns for SimpleGraphs must be undirected (got $(typeof(item))).",
+            ),
+        )
+    end
     return throw(
         ArgumentError(
             "Each element of forbidden must be an undirected ColoredGraph or EmbeddingPattern{false}.",
@@ -56,19 +42,13 @@ function normalize_forbidden_item(::Any)::EmbeddingPattern{false}
 end
 
 function normalize_forbidden_patterns(
-    forbidden::Vector{EmbeddingPattern{false}}
+    ::Union{ColoredMultigraph,EmbeddingPattern}
 )::Vector{EmbeddingPattern{false}}
-    return copy(forbidden)
-end
-
-function normalize_forbidden_patterns(
-    forbidden::AbstractVector{ColoredGraph}
-)::Vector{EmbeddingPattern{false}}
-    out = Vector{EmbeddingPattern{false}}(undef, length(forbidden))
-    @inbounds for i in eachindex(forbidden)
-        out[i] = EmbeddingPattern(forbidden[i]; induced=true)
-    end
-    return out
+    return throw(
+        ArgumentError(
+            "forbidden must be a collection of ColoredGraph or EmbeddingPattern values, e.g. [pattern].",
+        ),
+    )
 end
 
 function normalize_forbidden_patterns(forbidden)::Vector{EmbeddingPattern{false}}
@@ -383,6 +363,19 @@ function pattern_colors_compatible(
     return true
 end
 
+function pattern_edges_allowed(g::ColoredGraph, allowed::BitMatrix)::Bool
+    pcolors = g.colors
+    offsets = g.offsets
+    targets = g.targets
+    @inbounds for u in 1:num_vertices(g)
+        cu = pcolors[u]
+        for idx in offsets[u]:(offsets[u + 1] - 1)
+            allowed[cu, pcolors[targets[idx]]] || return false
+        end
+    end
+    return true
+end
+
 function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
     n = p.n
     sorted_colors = sort(p.colors)
@@ -437,6 +430,7 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
         pk > n && continue
         pattern_colors_compatible(pat.pattern.colors, host_color_counts, num_colors) ||
             continue
+        pattern_edges_allowed(pat.pattern, allowed) || continue
         # Monochrome triangle K_3 upgrades min_girth to at least 4 so girth-forbid pruning handles it.
         if pk == 3 &&
             num_edges(pat.pattern) == 3 &&
@@ -445,9 +439,10 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
             eff_min_girth = max(eff_min_girth, 4)
             continue
         end
-        push!(raw_forbidden, pat)
         if n <= 64
             push!(pinned_forbidden, PinnedForbiddenPattern(pat))
+        else
+            push!(raw_forbidden, pat)
         end
     end
     if length(pinned_forbidden) > 1
@@ -542,10 +537,10 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
     return (feasible, plan)
 end
 
-struct PushGraph
-    out::Vector{ColoredGraph}
+struct PushGraph{G}
+    out::Vector{G}
 end
-@inline function (p::PushGraph)(g::ColoredGraph)::Nothing
+@inline function (p::PushGraph{G})(g::G)::Nothing where {G}
     push!(p.out, g)
     return nothing
 end
