@@ -48,6 +48,7 @@ function build_multigraph_plan(p::Multigraphs)::Tuple{Bool,MultigraphPlan}
         simple_max_degree,
         3,
         p.connectivity,
+        EmbeddingPattern{false}[],
     )
     mplan = MultigraphPlan(
         n,

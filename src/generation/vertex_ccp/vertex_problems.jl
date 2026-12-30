@@ -23,10 +23,66 @@ function validate_allowed_matrix(allowed::AbstractMatrix{Bool}, num_colors::Int)
     return matrix
 end
 
+function normalize_forbidden_item(item::EmbeddingPattern{false})::EmbeddingPattern{false}
+    return item
+end
+
+function normalize_forbidden_item(item::ColoredGraph)::EmbeddingPattern{false}
+    return EmbeddingPattern(item; induced=true)
+end
+
+function normalize_forbidden_item(::EmbeddingPattern{true})::EmbeddingPattern{false}
+    return throw(
+        ArgumentError(
+            "forbidden patterns for SimpleGraphs must be undirected (got EmbeddingPattern{true}).",
+        ),
+    )
+end
+
+function normalize_forbidden_item(::ColoredDiGraph)::EmbeddingPattern{false}
+    return throw(
+        ArgumentError(
+            "forbidden patterns for SimpleGraphs must be undirected (got ColoredDiGraph)."
+        ),
+    )
+end
+
+function normalize_forbidden_item(::Any)::EmbeddingPattern{false}
+    return throw(
+        ArgumentError(
+            "Each element of forbidden must be an undirected ColoredGraph or EmbeddingPattern{false}.",
+        ),
+    )
+end
+
+function normalize_forbidden_patterns(
+    forbidden::Vector{EmbeddingPattern{false}}
+)::Vector{EmbeddingPattern{false}}
+    return copy(forbidden)
+end
+
+function normalize_forbidden_patterns(
+    forbidden::AbstractVector{ColoredGraph}
+)::Vector{EmbeddingPattern{false}}
+    out = Vector{EmbeddingPattern{false}}(undef, length(forbidden))
+    @inbounds for i in eachindex(forbidden)
+        out[i] = EmbeddingPattern(forbidden[i]; induced=true)
+    end
+    return out
+end
+
+function normalize_forbidden_patterns(forbidden)::Vector{EmbeddingPattern{false}}
+    out = EmbeddingPattern{false}[]
+    for item in forbidden
+        push!(out, normalize_forbidden_item(item))
+    end
+    return out
+end
+
 # --- Problem types ---
 
 """
-    SimpleGraphs(n; colors, allowed, edges, min_degree, max_degree, min_girth, connectivity)
+    SimpleGraphs(n; colors, allowed, edges, min_degree, max_degree, min_girth, connectivity, forbidden)
 
 Generation problem of all undirected simple graphs on `n` vertices up to color-preserving
 isomorphism.
@@ -35,8 +91,10 @@ isomorphism.
 [`AllPairs`](@ref)`()` or a symmetric ``C \\times C`` boolean matrix saying which color pairs may be
 joined. `edges` is an integer or unit range bounding [`num_edges`](@ref) (default all feasible
 counts). `min_degree` and `max_degree` bound every vertex degree, `min_girth` sets the minimum
-cycle length (at least 3, default 3), and `connectivity` is `Connected` (default) or
-`AnyConnectivity`.
+cycle length (at least 3, default 3), `connectivity` is `Connected` (default) or
+`AnyConnectivity`, and `forbidden` is an iterable of undirected [`ColoredGraph`](@ref)s (treated
+as induced forbidden subgraphs) or [`EmbeddingPattern`](@ref)`{false}`s pruned hereditarily
+in-flight during generation.
 
 Enumerate graphs with [`foreach_graph`](@ref) or collect canonical representatives with
 [`generate_graphs`](@ref). Invalid input raises `ArgumentError`.
@@ -60,6 +118,7 @@ struct SimpleGraphs{A<:Union{AllPairs,BitMatrix}}
     max_degree::Int
     min_girth::Int
     connectivity::Connectivity
+    forbidden::Vector{EmbeddingPattern{false}}
 end
 
 function SimpleGraphs(
@@ -73,6 +132,7 @@ function SimpleGraphs(
     max_degree::Integer=max(0, Int(n) - 1),
     min_girth::Integer=3,
     connectivity::Connectivity=Connected,
+    forbidden=EmbeddingPattern{false}[],
 )
     n_int = Int(n)
     n_int >= 0 || throw(ArgumentError("The vertex count must be non-negative."))
@@ -85,14 +145,33 @@ function SimpleGraphs(
     max_d >= 0 || throw(ArgumentError("max_degree must be non-negative."))
     girth = Int(min_girth)
     girth >= 3 || throw(ArgumentError("min_girth must be at least 3."))
+    forbidden_vec = normalize_forbidden_patterns(forbidden)
     if allowed isa AllPairs
         return SimpleGraphs{AllPairs}(
-            n_int, color_vec, AllPairs(), min_e, max_e, min_d, max_d, girth, connectivity
+            n_int,
+            color_vec,
+            AllPairs(),
+            min_e,
+            max_e,
+            min_d,
+            max_d,
+            girth,
+            connectivity,
+            forbidden_vec,
         )
     end
     matrix = validate_allowed_matrix(allowed, num_colors)
     return SimpleGraphs{BitMatrix}(
-        n_int, color_vec, matrix, min_e, max_e, min_d, max_d, girth, connectivity
+        n_int,
+        color_vec,
+        matrix,
+        min_e,
+        max_e,
+        min_d,
+        max_d,
+        girth,
+        connectivity,
+        forbidden_vec,
     )
 end
 
@@ -104,13 +183,14 @@ end
 allowed_pairs(p::SimpleGraphs{BitMatrix})::BitMatrix = copy(p.allowed)
 
 """
-    BipartiteGraphs(n1, n2; edges, min_degree, max_degree, min_girth, connectivity)
+    BipartiteGraphs(n1, n2; edges, min_degree, max_degree, min_girth, connectivity, forbidden)
 
 Construct a [`SimpleGraphs`](@ref)`{BitMatrix}` problem for bipartite graphs with parts of sizes
 `n1` (color 1) and `n2` (color 2), preserving the two color classes.
 
-`edges` defaults to `0:(n1 * n2)`, `max_degree` to `max(n1, n2)`, `min_girth` to 4, and
-`connectivity` to `Connected`. Invalid input raises `ArgumentError`.
+`edges` defaults to `0:(n1 * n2)`, `max_degree` to `max(n1, n2)`, `min_girth` to 4,
+`connectivity` to `Connected`, and `forbidden` accepts undirected [`ColoredGraph`](@ref)s or
+[`EmbeddingPattern`](@ref)`{false}`s. Invalid input raises `ArgumentError`.
 
 # Examples
 ```jldoctest
@@ -126,6 +206,7 @@ function BipartiteGraphs(
     max_degree::Integer=max(0, Int(n1), Int(n2)),
     min_girth::Integer=4,
     connectivity::Connectivity=Connected,
+    forbidden=EmbeddingPattern{false}[],
 )::SimpleGraphs{BitMatrix}
     a = Int(n1)
     b = Int(n2)
@@ -156,6 +237,7 @@ function BipartiteGraphs(
         max_degree=max_degree,
         min_girth=min_girth,
         connectivity=connectivity,
+        forbidden=forbidden,
     )
 end
 
@@ -277,6 +359,8 @@ struct SimpleAugmentationPlan
     same_color_mask::Vector{UInt64}
     allowed_prev_mask::Vector{UInt64}
     k_split::Int
+    pinned_forbidden::Vector{PinnedForbiddenPattern}
+    forbidden_patterns::Vector{EmbeddingPattern{false}}
 end
 
 function choose_split_depth(n::Int)::Int
@@ -284,6 +368,19 @@ function choose_split_depth(n::Int)::Int
     n == 5 && return 4
     n == 6 && return 5
     return n - 2
+end
+
+function pattern_colors_compatible(
+    pat_colors::Vector{Int}, host_color_counts::Vector{Int}, num_colors::Int
+)::Bool
+    num_colors == 0 && return false
+    needed = zeros(Int, num_colors)
+    @inbounds for c in pat_colors
+        (1 <= c <= num_colors) || return false
+        needed[c] += 1
+        needed[c] > host_color_counts[c] && return false
+    end
+    return true
 end
 
 function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
@@ -304,6 +401,61 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
         eff_min_edges = max(eff_min_edges, n - 1)
     end
     eff_max_edges = min(p.max_edges, max_possible_edges, div(n * eff_max_degree, 2))
+    eff_min_girth = p.min_girth
+
+    host_color_counts = zeros(Int, num_colors)
+    @inbounds for c in sorted_colors
+        host_color_counts[c] += 1
+    end
+
+    feasible_forbidden = true
+    pinned_forbidden = PinnedForbiddenPattern[]
+    raw_forbidden = EmbeddingPattern{false}[]
+    for pat in p.forbidden
+        pk = num_vertices(pat.pattern)
+        if pk == 0
+            feasible_forbidden = false
+            break
+        end
+        # Simple graphs have no self-loops, unit multiplicities, and all edge colors equal to 1.
+        if any(pat.step_has_loop) ||
+            !pat.unit_multiplicities ||
+            (
+                !isempty(pat.pattern.edge_colors) &&
+                (!pat.uniform_colors || @inbounds(pat.pattern.edge_colors[1]) != 1)
+            )
+            continue
+        end
+        if pk == 1
+            c1 = @inbounds pat.pattern.colors[1]
+            if 1 <= c1 <= num_colors
+                feasible_forbidden = false
+                break
+            end
+            continue
+        end
+        pk > n && continue
+        pattern_colors_compatible(pat.pattern.colors, host_color_counts, num_colors) ||
+            continue
+        # Monochrome triangle K_3 upgrades min_girth to at least 4 so girth-forbid pruning handles it.
+        if pk == 3 &&
+            num_edges(pat.pattern) == 3 &&
+            num_colors <= 1 &&
+            all(==(1), pat.pattern.colors)
+            eff_min_girth = max(eff_min_girth, 4)
+            continue
+        end
+        push!(raw_forbidden, pat)
+        if n <= 64
+            push!(pinned_forbidden, PinnedForbiddenPattern(pat))
+        end
+    end
+    if length(pinned_forbidden) > 1
+        sort!(pinned_forbidden; by=pfp -> pfp.k)
+    end
+    if length(raw_forbidden) > 1
+        sort!(raw_forbidden; by=pat -> num_vertices(pat.pattern))
+    end
 
     connected_mode = (p.connectivity == Connected) && (num_colors <= 1)
 
@@ -365,7 +517,7 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
         eff_max_edges,
         eff_min_degree,
         eff_max_degree,
-        p.min_girth,
+        eff_min_girth,
         p.connectivity,
         connected_mode,
         min_edges_at,
@@ -374,9 +526,14 @@ function build_simple_plan(p::SimpleGraphs)::Tuple{Bool,SimpleAugmentationPlan}
         same_color_mask,
         allowed_prev_mask,
         k_split,
+        pinned_forbidden,
+        raw_forbidden,
     )
 
-    feasible = eff_min_edges <= eff_max_edges && eff_min_degree <= eff_max_degree
+    feasible =
+        feasible_forbidden &&
+        eff_min_edges <= eff_max_edges &&
+        eff_min_degree <= eff_max_degree
     if feasible && n > 0
         feasible =
             (min_edges_at[1] <= 0) &&

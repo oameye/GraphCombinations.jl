@@ -112,6 +112,10 @@ end
     include("simple_generation.jl")
 end
 
+@testset "simple graphs forbidden subgraphs" begin
+    include("simple_graphs_forbidden.jl")
+end
+
 @testset "matching signs" begin
     include("matching_signs.jl")
 end
