@@ -140,6 +140,10 @@ end
     include("permutation_bsgs.jl")
 end
 
+@testset "BSGS iteration, conjugation, and orbits" begin
+    include("bsgs_iteration_orbits.jl")
+end
+
 @testset "double-coset canonicalization" begin
     include("double_coset.jl")
 end

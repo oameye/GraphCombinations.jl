@@ -46,6 +46,7 @@ include("groups/bsgs_closure.jl")
 include("groups/bsgs_rebase.jl")
 include("groups/bsgs_queries.jl")
 include("groups/bsgs_sampling_projection.jl")
+include("groups/bsgs_iteration_orbits.jl")
 include("groups/double_coset.jl")
 include("embeddings/subgraph_embeddings.jl")
 include("embeddings/prepared_embeddings.jl")
@@ -150,6 +151,12 @@ export PermutationBSGS,
     stabilizer,
     setwise_pair_stabilizer,
     project_invariant,
+    foreach_permutation,
+    conjugate,
+    foreach_tuple_orbit,
+    tuple_orbit_representatives,
+    foreach_subset_orbit,
+    subset_orbit_representatives,
     PairFlip,
     SymmetricPair,
     AntisymmetricPair,
