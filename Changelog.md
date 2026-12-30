@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.9.0]
+
 ### Added
 
 - **In-flight hereditary `forbidden` subgraph pruning on `SimpleGraphs` and `BipartiteGraphs`:**
@@ -245,6 +247,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.8.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.1
 [v0.8.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.2
 [v0.8.3]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.3
+[v0.9.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.0
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350

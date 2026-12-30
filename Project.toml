@@ -1,7 +1,7 @@
 name = "GraphCombinations"
 uuid = "d653b97f-30d3-4d96-b482-58626fc91258"
 authors = ["Orjan Ameye <orjan.ameye@hotmail.com>"]
-version = "0.8.3"
+version = "0.9.0"
 
 [weakdeps]
 ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
