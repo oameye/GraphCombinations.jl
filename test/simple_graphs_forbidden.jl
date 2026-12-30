@@ -424,7 +424,7 @@ end
     feasible_c, plan_c = GraphCombinations.build_simple_plan(p_col_k3)
     @test feasible_c
     @test plan_c.min_girth == 3
-    @test length(plan_c.pinned_forbidden) == 1
+    @test length(plan_c.forbidden.pinned) == 1
 end
 
 @testset "SimpleGraphs forbidden edge cases and validation" begin
@@ -470,7 +470,7 @@ end
     feasible_k3, plan_k3 = GraphCombinations.build_simple_plan(p_k3)
     @test feasible_k3
     @test plan_k3.min_girth == 4
-    @test isempty(plan_k3.pinned_forbidden)
+    @test isempty(plan_k3.forbidden.pinned)
     @test generate_graphs(p_k3) == generate_graphs(SimpleGraphs(6; min_girth=4))
 
     # Directed patterns or invalid element types raise ArgumentError.

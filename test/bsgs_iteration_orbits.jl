@@ -155,6 +155,15 @@ function run_advance_only(
     return steps
 end
 
+function measure_advance_allocs(G::PermutationBSGS)::Tuple{Int,Int}
+    state = GraphCombinations.bsgs_iterator_init(G)
+    steps = 0
+    alloc = @allocated begin
+        steps = run_advance_only(G, state)
+    end
+    return steps, alloc
+end
+
 @testset "BSGS iteration and foreach_permutation" begin
     @test eltype(PermutationBSGS) == Vector{Int}
     @test Base.IteratorSize(PermutationBSGS) == Base.SizeUnknown()
@@ -247,14 +256,10 @@ end
     @test !isempty(B6)
     @test (@allocated isempty(B6)) == 0
     @test group_order(Int, B6) == 720
-    # Warm up both helpers.
-    @test count_and_checksum(B6)[1] == 720
-    state_warm = GraphCombinations.bsgs_iterator_init(B6)
-    @test run_advance_only(B6, state_warm) == 719
-
     # Exact 0 B across all 719 odometer advances!
-    state_meas = GraphCombinations.bsgs_iterator_init(B6)
-    alloc_adv = @allocated run_advance_only(B6, state_meas)
+    @test measure_advance_allocs(B6)[1] == 719
+    steps_meas, alloc_adv = measure_advance_allocs(B6)
+    @test steps_meas == 719
     @test alloc_adv == 0
 
     # Total allocations of foreach_permutation are O(1) independent of |G|.

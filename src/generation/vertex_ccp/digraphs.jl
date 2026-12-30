@@ -64,10 +64,8 @@ function build_simple_digraphs(
     color_vec = collect(Int, colors)
     check_problem_colors(color_vec, n_int)
     min_e, max_e = parse_edge_bounds(edges)
-    min_out = Int(min_out_degree)
-    max_out = Int(max_out_degree)
-    min_in = Int(min_in_degree)
-    max_in = Int(max_in_degree)
+    min_out, max_out = Int(min_out_degree), Int(max_out_degree)
+    min_in, max_in = Int(min_in_degree), Int(max_in_degree)
     min_out >= 0 || throw(ArgumentError("min_out_degree must be non-negative."))
     max_out >= 0 || throw(ArgumentError("max_out_degree must be non-negative."))
     min_in >= 0 || throw(ArgumentError("min_in_degree must be non-negative."))
@@ -86,30 +84,8 @@ function build_simple_digraphs(
     )
 end
 
-function SimpleDiGraphs(
-    n::Integer;
-    colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
-    edges::Union{Integer,AbstractUnitRange{<:Integer}}=default_digraph_edges(
-        max(0, Int(n)), AllDigraphs
-    ),
-    min_out_degree::Integer=0,
-    max_out_degree::Integer=max(0, Int(n) - 1),
-    min_in_degree::Integer=0,
-    max_in_degree::Integer=max(0, Int(n) - 1),
-    connectivity::Connectivity=Connected,
-)::SimpleDiGraphs
-    return build_simple_digraphs(
-        n,
-        AllDigraphs;
-        colors,
-        edges,
-        min_out_degree,
-        max_out_degree,
-        min_in_degree,
-        max_in_degree,
-        connectivity,
-    )
-end
+SimpleDiGraphs(n::Integer; kwargs...)::SimpleDiGraphs =
+    build_simple_digraphs(n, AllDigraphs; kwargs...)
 
 """
     OrientedGraphs(n; colors, edges, min_out_degree, max_out_degree, min_in_degree, max_in_degree, connectivity)
@@ -131,30 +107,8 @@ julia> length(generate_graphs(OrientedGraphs(4; connectivity=AnyConnectivity)))
 See also [`SimpleDiGraphs`](@ref), [`Tournaments`](@ref), [`generate_graphs`](@ref),
 [`foreach_graph`](@ref).
 """
-function OrientedGraphs(
-    n::Integer;
-    colors::AbstractVector{<:Integer}=ones(Int, max(0, Int(n))),
-    edges::Union{Integer,AbstractUnitRange{<:Integer}}=default_digraph_edges(
-        max(0, Int(n)), Oriented
-    ),
-    min_out_degree::Integer=0,
-    max_out_degree::Integer=max(0, Int(n) - 1),
-    min_in_degree::Integer=0,
-    max_in_degree::Integer=max(0, Int(n) - 1),
-    connectivity::Connectivity=Connected,
-)::SimpleDiGraphs
-    return build_simple_digraphs(
-        n,
-        Oriented;
-        colors,
-        edges,
-        min_out_degree,
-        max_out_degree,
-        min_in_degree,
-        max_in_degree,
-        connectivity,
-    )
-end
+OrientedGraphs(n::Integer; kwargs...)::SimpleDiGraphs =
+    build_simple_digraphs(n, Oriented; kwargs...)
 
 """
     Tournaments(n; colors, min_out_degree, max_out_degree, min_in_degree, max_in_degree)
@@ -188,7 +142,6 @@ function Tournaments(
         n,
         Tournament;
         colors,
-        edges=default_digraph_edges(max(0, Int(n)), Tournament),
         min_out_degree,
         max_out_degree,
         min_in_degree,
@@ -211,7 +164,7 @@ struct DiGraphDecorationPlan
     min_in_degree::Int
     max_in_degree::Int
     allow_bidirectional::Bool
-    simple_problem::SimpleGraphs{AllPairs}
+    simple_problem::SimpleGraphs{AllPairs,NoForbidden}
 end
 
 function build_digraph_decoration_plan(p::SimpleDiGraphs)::Tuple{Bool,DiGraphDecorationPlan}
@@ -223,17 +176,15 @@ function build_digraph_decoration_plan(p::SimpleDiGraphs)::Tuple{Bool,DiGraphDec
 
     eff_min_edges = max(p.min_edges, n * p.min_out_degree, n * p.min_in_degree)
     eff_max_edges = min(p.max_edges, n * p.max_out_degree, n * p.max_in_degree)
-
     simple_min_edges = cld(eff_min_edges, undir_cap)
-    if p.connectivity == Connected && n >= 2
-        simple_min_edges = max(simple_min_edges, n - 1)
-    end
+    p.connectivity == Connected &&
+        n >= 2 &&
+        (simple_min_edges = max(simple_min_edges, n - 1))
     simple_max_edges = min(eff_max_edges, max_undir_edges)
-
     simple_min_degree = if allow_bidir
         max(p.min_out_degree, p.min_in_degree)
     else
-        p.min_out_degree + p.min_in_degree
+        (p.min_out_degree + p.min_in_degree)
     end
     simple_max_degree = min(max(0, n - 1), p.max_out_degree + p.max_in_degree)
 
@@ -267,7 +218,6 @@ function build_digraph_decoration_plan(p::SimpleDiGraphs)::Tuple{Bool,DiGraphDec
     return (feasible, dplan)
 end
 
-# Constructs a sorted CSR ColoredDiGraph in O(n + m) without sorting using two ordered passes.
 function colored_digraph_from_arc_slots(
     n::Int,
     colors::Vector{Int},
@@ -279,12 +229,8 @@ function colored_digraph_from_arc_slots(
     m = length(edge_u)
     row_counts = zeros(Int, n)
     @inbounds for i in 1:m
-        if arc_vals[2 * i - 1] == 1
-            row_counts[edge_u[i]] += 1
-        end
-        if arc_vals[2 * i] == 1
-            row_counts[edge_v[i]] += 1
-        end
+        row_counts[edge_u[i]] += arc_vals[2 * i - 1]
+        row_counts[edge_v[i]] += arc_vals[2 * i]
     end
     offsets = Vector{Int}(undef, n + 1)
     offsets[1] = 1
@@ -292,29 +238,24 @@ function colored_digraph_from_arc_slots(
         offsets[v + 1] = offsets[v] + row_counts[v]
     end
     targets = Vector{Int}(undef, num_arcs)
-    edge_colors = ones(Int, num_arcs)
-    multiplicities = ones(Int, num_arcs)
     cursor = copy(view(offsets, 1:n))
-    # Pass 1: backward arcs v -> u (u < v), inserted in increasing order of u.
+    # Backward arcs v -> u (u < v) first, then forward arcs u -> v: both arrive sorted!
     @inbounds for i in 1:m
         if arc_vals[2 * i] == 1
             v = edge_v[i]
-            pos = cursor[v]
-            targets[pos] = edge_u[i]
-            cursor[v] = pos + 1
+            targets[cursor[v]] = edge_u[i]
+            cursor[v] += 1
         end
     end
-    # Pass 2: forward arcs u -> v (u < v), inserted in increasing order of v (> u).
     @inbounds for i in 1:m
         if arc_vals[2 * i - 1] == 1
             u = edge_u[i]
-            pos = cursor[u]
-            targets[pos] = edge_v[i]
-            cursor[u] = pos + 1
+            targets[cursor[u]] = edge_v[i]
+            cursor[u] += 1
         end
     end
     return ColoredDiGraph(
-        copy(colors), offsets, targets, edge_colors, multiplicities, num_arcs
+        copy(colors), offsets, targets, ones(Int, num_arcs), ones(Int, num_arcs), num_arcs
     )
 end
 
@@ -333,10 +274,57 @@ struct DiGraphArcState{W,G,F}
     emit_graph::F
 end
 
+@inline function try_digraph_arc_choice!(
+    st::DiGraphArcState, idx::Int, cur_arcs::Int, u::Int, v::Int, a1::Int, a2::Int
+)::Nothing
+    dplan = st.dplan
+    out_deg, in_deg = st.out_deg, st.in_deg
+    ou, iu = @inbounds(out_deg[u]), @inbounds(in_deg[u])
+    ov, iv = @inbounds(out_deg[v]), @inbounds(in_deg[v])
+    rem_u = @inbounds st.rem_inc[idx + 1, u]
+    rem_v = @inbounds st.rem_inc[idx + 1, v]
+    rem_e = st.m - idx
+    undir_cap = dplan.allow_bidirectional ? 2 : 1
+    next_arcs = cur_arcs + a1 + a2
+
+    (
+        ou + a1 <= dplan.max_out_degree &&
+        iv + a1 <= dplan.max_in_degree &&
+        ov + a2 <= dplan.max_out_degree &&
+        iu + a2 <= dplan.max_in_degree &&
+        ou + a1 + rem_u >= dplan.min_out_degree &&
+        iv + a1 + rem_v >= dplan.min_in_degree &&
+        ov + a2 + rem_v >= dplan.min_out_degree &&
+        iu + a2 + rem_u >= dplan.min_in_degree &&
+        next_arcs + rem_e <= dplan.max_edges &&
+        next_arcs + rem_e * undir_cap >= dplan.min_edges
+    ) || return nothing
+
+    s1, s2 = 2 * idx - 1, 2 * idx
+    arc_vals = st.arc_vals
+    @inbounds (arc_vals[s1]=a1; arc_vals[s2]=a2)
+    a2 == 0 && decoration_slot_lower_bound(st.grp, arc_vals, s2, 0) > 0 && return nothing
+    is_lex_min_prefix!(st.lex_ws, st.grp, arc_vals, s2, false) || return nothing
+
+    @inbounds begin
+        out_deg[u] = ou + a1
+        in_deg[v] = iv + a1
+        out_deg[v] = ov + a2
+        in_deg[u] = iu + a2
+    end
+    backtrack_digraph_arcs!(st, idx + 1, next_arcs)
+    @inbounds begin
+        out_deg[u] = ou
+        in_deg[v] = iv
+        out_deg[v] = ov
+        in_deg[u] = iu
+    end
+    return nothing
+end
+
 function backtrack_digraph_arcs!(st::DiGraphArcState, idx::Int, cur_arcs::Int)::Nothing
     dplan = st.dplan
-    m = st.m
-    if idx > m
+    if idx > st.m
         dplan.min_edges <= cur_arcs <= dplan.max_edges || return nothing
         g = colored_digraph_from_arc_slots(
             dplan.n, dplan.colors, st.edge_u, st.edge_v, st.arc_vals, cur_arcs
@@ -344,87 +332,12 @@ function backtrack_digraph_arcs!(st::DiGraphArcState, idx::Int, cur_arcs::Int)::
         st.emit_graph(canonical_form(g, canonicalize!(st.canon_ws, g)))
         return nothing
     end
-
-    u = @inbounds st.edge_u[idx]
-    v = @inbounds st.edge_v[idx]
-    out_deg = st.out_deg
-    in_deg = st.in_deg
-    ou = @inbounds out_deg[u]
-    iu = @inbounds in_deg[u]
-    ov = @inbounds out_deg[v]
-    iv = @inbounds in_deg[v]
-    rem_u = @inbounds st.rem_inc[idx + 1, u]
-    rem_v = @inbounds st.rem_inc[idx + 1, v]
-    rem_e = m - idx
-    undir_cap = dplan.allow_bidirectional ? 2 : 1
-    min_e, max_e = dplan.min_edges, dplan.max_edges
-    min_out, max_out = dplan.min_out_degree, dplan.max_out_degree
-    min_in, max_in = dplan.min_in_degree, dplan.max_in_degree
-    arc_vals = st.arc_vals
-    grp = st.grp
-    lex_ws = st.lex_ws
-
-    s1 = 2 * idx - 1
-    s2 = 2 * idx
-    lb1 = decoration_slot_lower_bound(grp, arc_vals, s1, 0)
-
-    # Option 1: (0, 1) -> arc v -> u (adds 1 arc).
-    if lb1 == 0 &&
-        ov + 1 <= max_out &&
-        iu + 1 <= max_in &&
-        ou + rem_u >= min_out &&
-        iv + rem_v >= min_in &&
-        cur_arcs + 1 + rem_e <= max_e &&
-        cur_arcs + 1 + rem_e * undir_cap >= min_e
-        @inbounds (arc_vals[s1]=0; arc_vals[s2]=1)
-        if is_lex_min_prefix!(lex_ws, grp, arc_vals, s2, false)
-            @inbounds (out_deg[v]=ov + 1; in_deg[u]=iu + 1)
-            backtrack_digraph_arcs!(st, idx + 1, cur_arcs + 1)
-            @inbounds (out_deg[v]=ov; in_deg[u]=iu)
-        end
+    u, v = @inbounds(st.edge_u[idx]), @inbounds(st.edge_v[idx])
+    if decoration_slot_lower_bound(st.grp, st.arc_vals, 2 * idx - 1, 0) == 0
+        try_digraph_arc_choice!(st, idx, cur_arcs, u, v, 0, 1)
     end
-
-    # Option 2: (1, 0) -> arc u -> v (adds 1 arc).
-    if ou + 1 <= max_out &&
-        iv + 1 <= max_in &&
-        ov + rem_v >= min_out &&
-        iu + rem_u >= min_in &&
-        cur_arcs + 1 + rem_e <= max_e &&
-        cur_arcs + 1 + rem_e * undir_cap >= min_e
-        @inbounds (arc_vals[s1]=1; arc_vals[s2]=0)
-        if decoration_slot_lower_bound(grp, arc_vals, s2, 0) == 0 &&
-            is_lex_min_prefix!(lex_ws, grp, arc_vals, s2, false)
-            @inbounds (out_deg[u]=ou + 1; in_deg[v]=iv + 1)
-            backtrack_digraph_arcs!(st, idx + 1, cur_arcs + 1)
-            @inbounds (out_deg[u]=ou; in_deg[v]=iv)
-        end
-    end
-
-    # Option 3 (AllDigraphs only): (1, 1) -> both u -> v and v -> u (adds 2 arcs).
-    if dplan.allow_bidirectional &&
-        ou + 1 <= max_out &&
-        iv + 1 <= max_in &&
-        ov + 1 <= max_out &&
-        iu + 1 <= max_in &&
-        cur_arcs + 2 + rem_e <= max_e &&
-        cur_arcs + 2 + rem_e * 2 >= min_e
-        @inbounds (arc_vals[s1]=1; arc_vals[s2]=1)
-        if is_lex_min_prefix!(lex_ws, grp, arc_vals, s2, false)
-            @inbounds begin
-                out_deg[u] = ou + 1
-                in_deg[v] = iv + 1
-                out_deg[v] = ov + 1
-                in_deg[u] = iu + 1
-            end
-            backtrack_digraph_arcs!(st, idx + 1, cur_arcs + 2)
-            @inbounds begin
-                out_deg[u] = ou
-                in_deg[v] = iv
-                out_deg[v] = ov
-                in_deg[u] = iu
-            end
-        end
-    end
+    try_digraph_arc_choice!(st, idx, cur_arcs, u, v, 1, 0)
+    dplan.allow_bidirectional && try_digraph_arc_choice!(st, idx, cur_arcs, u, v, 1, 1)
     return nothing
 end
 
@@ -443,22 +356,17 @@ function decorate_skeleton!(
     (m > dplan.max_edges || m * undir_cap < dplan.min_edges) && return nothing
     @inbounds for v in 1:n
         dv = simple_deg[v]
-        if dv < dplan.min_out_degree || dv < dplan.min_in_degree
+        (dv < dplan.min_out_degree || dv < dplan.min_in_degree) && return nothing
+        !dplan.allow_bidirectional &&
+            dv < dplan.min_out_degree + dplan.min_in_degree &&
             return nothing
-        end
-        if !dplan.allow_bidirectional && dv < dplan.min_out_degree + dplan.min_in_degree
-            return nothing
-        end
-        if dv > dplan.max_out_degree + dplan.max_in_degree
-            return nothing
-        end
+        dv > dplan.max_out_degree + dplan.max_in_degree && return nothing
     end
     if m == 0
         g = ColoredDiGraph(copy(dplan.colors), ones(Int, n + 1), Int[], Int[], Int[], 0)
         emit_graph(canonical_form(g, canonicalize!(canon_ws, g)))
         return nothing
     end
-
     rem_inc = zeros(Int, m + 1, n)
     @inbounds for idx in m:-1:1
         for v in 1:n
@@ -467,11 +375,7 @@ function decorate_skeleton!(
         rem_inc[idx, edge_u[idx]] += 1
         rem_inc[idx, edge_v[idx]] += 1
     end
-
-    out_deg = zeros(Int, n)
-    in_deg = zeros(Int, n)
-    arc_vals = zeros(Int, 2 * m)
-    arc_gens = induced_directed_arc_generators(edge_u, edge_v, v_gens)
+    arc_gens = induced_directed_arc_generators(n, edge_u, edge_v, v_gens)
     with_decoration_group(2 * m, arc_gens, 0) do lex_ws, grp
         st = DiGraphArcState(
             canon_ws,
@@ -481,10 +385,10 @@ function decorate_skeleton!(
             m,
             edge_u,
             edge_v,
-            out_deg,
-            in_deg,
+            zeros(Int, n),
+            zeros(Int, n),
             rem_inc,
-            arc_vals,
+            zeros(Int, 2 * m),
             emit_graph,
         )
         return backtrack_digraph_arcs!(st, 1, 0)

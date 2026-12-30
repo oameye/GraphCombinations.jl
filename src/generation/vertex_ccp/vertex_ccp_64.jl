@@ -486,6 +486,24 @@ struct NoFrontierSink end
 
 # --- Core recursive McKay CCP search (n <= 64) ---
 
+@inline has_forbidden_64!(
+    ::AugmentationWorkspace64, ::NoForbidden, ::Int, ::Vector{Int}
+)::Bool = false
+
+function has_forbidden_64!(
+    ws::AugmentationWorkspace64, fb::CompiledForbidden, k::Int, colors::Vector{Int}
+)::Bool
+    isempty(fb.pinned) && return false
+    adj = ws.adj
+    @inbounds for pfp in fb.pinned
+        pfp.k > k && break
+        has_pinned_forbidden64!(
+            ws.forbid_matched, ws.forbid_domains, pfp, adj, colors, k, k
+        ) && return true
+    end
+    return false
+end
+
 function test_and_recurse64!(
     ws::AugmentationWorkspace64,
     plan::SimpleAugmentationPlan,
@@ -619,16 +637,8 @@ function test_and_recurse64!(
         end
 
         # Hereditary forbidden subgraph check (before Tier 1/2 canonicalization).
-        if accepted && !isempty(plan.pinned_forbidden)
-            @inbounds for pfp in plan.pinned_forbidden
-                pfp.k > k && break
-                if has_pinned_forbidden64!(
-                    ws.forbid_matched, ws.forbid_domains, pfp, adj, colors, k, k
-                )
-                    accepted = false
-                    break
-                end
-            end
+        if accepted && has_forbidden_64!(ws, plan.forbidden, k, colors)
+            accepted = false
         end
 
         # Tier 1/2: Exact canonicalization + automorphism orbit test.

@@ -1,26 +1,28 @@
-# --- Dedicated fast vertex-by-vertex McKay CCP for Tournament ---
+# --- Dedicated fast vertex-by-vertex McKay CCP for Tournaments (n <= 64) ---
 
 function colored_digraph_from_adjacency64(
     out_adj::Vector{UInt64}, colors::Vector{Int}, n::Int, num_edges::Int
 )::ColoredDiGraph
     offsets = Vector{Int}(undef, n + 1)
     targets = Vector{Int}(undef, num_edges)
-    edge_colors = ones(Int, num_edges)
-    multiplicities = ones(Int, num_edges)
     pos = 1
     @inbounds for u in 1:n
         offsets[u] = pos
         row = out_adj[u]
         while !iszero(row)
-            v = trailing_zeros(row) + 1
+            targets[pos] = trailing_zeros(row) + 1
             row &= row - UInt64(1)
-            targets[pos] = v
             pos += 1
         end
     end
     @inbounds offsets[n + 1] = pos
     return ColoredDiGraph(
-        copy(colors), offsets, targets, edge_colors, multiplicities, num_edges
+        copy(colors),
+        offsets,
+        targets,
+        ones(Int, num_edges),
+        ones(Int, num_edges),
+        num_edges,
     )
 end
 
@@ -59,9 +61,14 @@ function build_tournament_plan(p::SimpleDiGraphs)::Tuple{Bool,TournamentPlan}
             same_color_mask[k] = sm
         end
     end
-    k_split = choose_split_depth(n)
     plan = TournamentPlan(
-        n, sorted_colors, eff_min_out, eff_max_out, total_edges, same_color_mask, k_split
+        n,
+        sorted_colors,
+        eff_min_out,
+        eff_max_out,
+        total_edges,
+        same_color_mask,
+        choose_split_depth(n),
     )
     return (feasible, plan)
 end
@@ -109,59 +116,87 @@ end
 
 struct NoTournamentFrontierSink end
 
-function test_and_recurse_tournament64!(
-    ws::TournamentWorkspace64,
-    plan::TournamentPlan,
-    k::Int,
-    subset::UInt64,
-    d::Int,
-    gens_X::Vector{Vector{Int}},
-    has_shard::Bool,
-    shard_res::Int,
-    shard_mod::Int,
-    frontier_sink::FS,
-    emit_graph::F,
-)::Nothing where {FS,F}
-    is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, gens_X, identity) ||
-        return nothing
+struct TournamentCtx{FS,F}
+    plan::TournamentPlan
+    has_shard::Bool
+    shard_res::Int
+    shard_mod::Int
+    frontier_sink::FS
+    emit_graph::F
+end
 
-    m = k - 1
-    out_adj = ws.out_adj
-    in_adj = ws.in_adj
-    out_deg = ws.out_deg
-    colors = plan.colors
+@inline function apply_tournament_vertex!(
+    ws::TournamentWorkspace64, k::Int, subset::UInt64, in_mask::UInt64, d::Int
+)::Nothing
     bit_k = UInt64(1) << (k - 1)
-    all_prev = packed_all_mask(UInt64, m)
-    in_mask = all_prev & ~subset
-
-    # Apply vertex k: k -> u for u in subset, u -> k for u in in_mask.
+    out_adj, in_adj, out_deg = ws.out_adj, ws.in_adj, ws.out_deg
     @inbounds begin
         out_adj[k] = subset
         in_adj[k] = in_mask
         out_deg[k] = d
-        rem_out = subset
-        while !iszero(rem_out)
-            u = trailing_zeros(rem_out) + 1
-            rem_out &= rem_out - UInt64(1)
-            in_adj[u] |= bit_k
+        rem = subset
+        while !iszero(rem)
+            in_adj[trailing_zeros(rem) + 1] |= bit_k
+            rem &= rem - UInt64(1)
         end
-        rem_in = in_mask
-        while !iszero(rem_in)
-            u = trailing_zeros(rem_in) + 1
-            rem_in &= rem_in - UInt64(1)
+        rem = in_mask
+        while !iszero(rem)
+            u = trailing_zeros(rem) + 1
+            rem &= rem - UInt64(1)
             out_adj[u] |= bit_k
             out_deg[u] += 1
         end
     end
+    return nothing
+end
 
-    # Tiered canonical deletion test on same-color vertices.
+@inline function undo_tournament_vertex!(
+    ws::TournamentWorkspace64, k::Int, subset::UInt64, in_mask::UInt64
+)::Nothing
+    not_bit_k = ~(UInt64(1) << (k - 1))
+    out_adj, in_adj, out_deg = ws.out_adj, ws.in_adj, ws.out_deg
+    @inbounds begin
+        out_adj[k] = UInt64(0)
+        in_adj[k] = UInt64(0)
+        out_deg[k] = 0
+        rem = subset
+        while !iszero(rem)
+            in_adj[trailing_zeros(rem) + 1] &= not_bit_k
+            rem &= rem - UInt64(1)
+        end
+        rem = in_mask
+        while !iszero(rem)
+            u = trailing_zeros(rem) + 1
+            rem &= rem - UInt64(1)
+            out_adj[u] &= not_bit_k
+            out_deg[u] -= 1
+        end
+    end
+    return nothing
+end
+
+function test_and_recurse_tournament64!(
+    ws::TournamentWorkspace64,
+    ctx::TournamentCtx,
+    k::Int,
+    subset::UInt64,
+    d::Int,
+    gens_X::Vector{Vector{Int}},
+)::Nothing
+    is_orbit_min_mask64!(ws.orbit_queue, ws.orbit_seen, subset, gens_X, identity) ||
+        return nothing
+
+    plan = ctx.plan
+    colors = plan.colors
+    in_mask = packed_all_mask(UInt64, k - 1) & ~subset
+    apply_tournament_vertex!(ws, k, subset, in_mask, d)
+
+    out_adj, in_adj, out_deg = ws.out_adj, ws.in_adj, ws.out_deg
     accepted = true
     has_aut = false
-    aut_order = 1
     gens_Y = Vector{Vector{Int}}()
 
-    cand_r1 = ws.cand_r1
-    empty!(cand_r1)
+    cand_r1 = empty!(ws.cand_r1)
     rem_same = @inbounds plan.same_color_mask[k]
     @inbounds while !iszero(rem_same)
         v = trailing_zeros(rem_same) + 1
@@ -177,8 +212,7 @@ function test_and_recurse_tournament64!(
     accepted && push!(cand_r1, k)
 
     if accepted && length(cand_r1) > 1
-        cand_r2 = ws.cand_r2
-        empty!(cand_r2)
+        cand_r2 = empty!(ws.cand_r2)
         score_k = local_vertex_score64(out_adj, out_deg, colors, k)
         @inbounds for idx in 1:(length(cand_r1) - 1)
             v = cand_r1[idx]
@@ -212,10 +246,10 @@ function test_and_recurse_tournament64!(
                     best_v = v
                 end
             end
-            if isone(aut_order)
-                accepted = (best_v == k)
+            accepted = if isone(aut_order)
+                (best_v == k)
             else
-                accepted = packed64_same_orbit(ws.canon_ws, best_v, k)
+                packed64_same_orbit(ws.canon_ws, best_v, k)
             end
             if accepted && k < plan.n
                 gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
@@ -228,28 +262,25 @@ function test_and_recurse_tournament64!(
         if k == plan.k_split
             idx = ws.frontier_counter
             ws.frontier_counter = idx + 1
-            if has_shard && (idx % shard_mod != shard_res)
-                pass_shard = false
-            end
+            ctx.has_shard && (idx % ctx.shard_mod != ctx.shard_res) && (pass_shard = false)
         end
-
         if pass_shard
-            if frontier_sink isa TournamentFrontierCollector64 && k == plan.k_split
-                if k < plan.n && !has_aut
-                    aut_order = solve_packed64_directed!(
-                        ws.canon_ws,
-                        out_adj,
-                        in_adj,
-                        out_deg,
-                        k,
-                        colors;
-                        find_canonical=false,
-                        record_gens=true,
-                    )
-                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
-                end
+            if k < plan.n && !has_aut
+                aut_order = solve_packed64_directed!(
+                    ws.canon_ws,
+                    out_adj,
+                    in_adj,
+                    out_deg,
+                    k,
+                    colors;
+                    find_canonical=false,
+                    record_gens=true,
+                )
+                gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
+            end
+            if ctx.frontier_sink isa TournamentFrontierCollector64 && k == plan.k_split
                 push!(
-                    frontier_sink.nodes,
+                    ctx.frontier_sink.nodes,
                     FrontierNodeTournament64(
                         k, out_adj[1:k], in_adj[1:k], out_deg[1:k], gens_Y
                     ),
@@ -258,142 +289,57 @@ function test_and_recurse_tournament64!(
                 g = colored_digraph_from_adjacency64(
                     out_adj, colors, plan.n, plan.total_edges
                 )
-                emit_graph(canonical_form(g, canonicalize!(ws.canon_ws, g)))
+                ctx.emit_graph(canonical_form(g, canonicalize!(ws.canon_ws, g)))
             else
-                if !has_aut
-                    aut_order = solve_packed64_directed!(
-                        ws.canon_ws,
-                        out_adj,
-                        in_adj,
-                        out_deg,
-                        k,
-                        colors;
-                        find_canonical=false,
-                        record_gens=true,
-                    )
-                    gens_Y = extract_recorded_dense_generators(ws.canon_ws, k, aut_order)
-                end
-                expand_tournament_node64!(
-                    ws,
-                    plan,
-                    k + 1,
-                    gens_Y,
-                    has_shard,
-                    shard_res,
-                    shard_mod,
-                    frontier_sink,
-                    emit_graph,
-                )
+                expand_tournament_node64!(ws, ctx, k + 1, gens_Y)
             end
         end
     end
 
-    # Undo vertex k cleanly.
-    @inbounds begin
-        out_adj[k] = UInt64(0)
-        in_adj[k] = UInt64(0)
-        out_deg[k] = 0
-        rem_out = subset
-        while !iszero(rem_out)
-            u = trailing_zeros(rem_out) + 1
-            rem_out &= rem_out - UInt64(1)
-            in_adj[u] &= ~bit_k
-        end
-        rem_in = in_mask
-        while !iszero(rem_in)
-            u = trailing_zeros(rem_in) + 1
-            rem_in &= rem_in - UInt64(1)
-            out_adj[u] &= ~bit_k
-            out_deg[u] -= 1
-        end
-    end
+    undo_tournament_vertex!(ws, k, subset, in_mask)
     return nothing
 end
 
 function choose_tournament_subsets64!(
     ws::TournamentWorkspace64,
-    plan::TournamentPlan,
+    ctx::TournamentCtx,
     k::Int,
     need::Int,
     avail::UInt64,
     chosen::UInt64,
     target_d::Int,
     gens_X::Vector{Vector{Int}},
-    has_shard::Bool,
-    shard_res::Int,
-    shard_mod::Int,
-    frontier_sink::FS,
-    emit_graph::F,
-)::Nothing where {FS,F}
+)::Nothing
     if need == 0
-        test_and_recurse_tournament64!(
-            ws,
-            plan,
-            k,
-            chosen,
-            target_d,
-            gens_X,
-            has_shard,
-            shard_res,
-            shard_mod,
-            frontier_sink,
-            emit_graph,
-        )
-        return nothing
+        return test_and_recurse_tournament64!(ws, ctx, k, chosen, target_d, gens_X)
     end
-    count_ones(avail) < need && return nothing
     rem = avail
     while count_ones(rem) >= need
-        u = trailing_zeros(rem) + 1
-        u_bit = UInt64(1) << (u - 1)
+        u_bit = UInt64(1) << trailing_zeros(rem)
         rem &= ~u_bit
         choose_tournament_subsets64!(
-            ws,
-            plan,
-            k,
-            need - 1,
-            rem,
-            chosen | u_bit,
-            target_d,
-            gens_X,
-            has_shard,
-            shard_res,
-            shard_mod,
-            frontier_sink,
-            emit_graph,
+            ws, ctx, k, need - 1, rem, chosen | u_bit, target_d, gens_X
         )
     end
     return nothing
 end
 
 function expand_tournament_node64!(
-    ws::TournamentWorkspace64,
-    plan::TournamentPlan,
-    k::Int,
-    gens_X::Vector{Vector{Int}},
-    has_shard::Bool,
-    shard_res::Int,
-    shard_mod::Int,
-    frontier_sink::FS,
-    emit_graph::F,
-)::Nothing where {FS,F}
+    ws::TournamentWorkspace64, ctx::TournamentCtx, k::Int, gens_X::Vector{Vector{Int}}
+)::Nothing
+    plan = ctx.plan
     m = k - 1
     rem_future = plan.n - k
     out_deg = ws.out_deg
-    min_out = plan.eff_min_out
-    max_out = plan.eff_max_out
+    min_out, max_out = plan.eff_min_out, plan.eff_max_out
 
     mandatory_mask = UInt64(0)
     forbidden_mask = UInt64(0)
     @inbounds for u in 1:m
         du = out_deg[u]
         u_bit = UInt64(1) << (u - 1)
-        if du == max_out
-            # u cannot gain another out-edge -> k -> u is mandatory.
-            mandatory_mask |= u_bit
-        end
+        du == max_out && (mandatory_mask |= u_bit)
         if du + rem_future < min_out
-            # u must gain an out-edge now -> u -> k is mandatory (k -> u forbidden).
             du + 1 + rem_future < min_out && return nothing
             forbidden_mask |= u_bit
         end
@@ -427,7 +373,6 @@ function expand_tournament_node64!(
     for target_d in d_lo:d_hi
         eff_mand = mandatory_mask
         if !iszero(same_mask) && target_d == m1
-            # Any vertex in `max_same_mask` omitted from `subset` would reach out-degree `m1 + 1 > target_d`.
             !iszero(forbidden_mask & max_same_mask) && continue
             eff_mand |= max_same_mask
         end
@@ -435,247 +380,10 @@ function expand_tournament_node64!(
         n_mand > target_d && continue
         avail = all_prev & ~forbidden_mask & ~eff_mand
         choose_tournament_subsets64!(
-            ws,
-            plan,
-            k,
-            target_d - n_mand,
-            avail,
-            eff_mand,
-            target_d,
-            gens_X,
-            has_shard,
-            shard_res,
-            shard_mod,
-            frontier_sink,
-            emit_graph,
+            ws, ctx, k, target_d - n_mand, avail, eff_mand, target_d, gens_X
         )
     end
     return nothing
-end
-
-# General n > 64 fallback for Tournament (rare; e.g. tight degree filters).
-mutable struct GeneralTournamentState
-    canon_ws::CanonicalizationWorkspace
-    out_adj::Vector{Vector{Int}}
-    out_deg::Vector{Int}
-    frontier_counter::Int
-end
-
-function colored_digraph_from_adjacency_general(
-    out_adj::Vector{Vector{Int}}, colors::Vector{Int}, n::Int, num_edges::Int
-)::ColoredDiGraph
-    offsets = Vector{Int}(undef, n + 1)
-    targets = Vector{Int}(undef, num_edges)
-    edge_colors = ones(Int, num_edges)
-    multiplicities = ones(Int, num_edges)
-    pos = 1
-    @inbounds for u in 1:n
-        offsets[u] = pos
-        for v in out_adj[u]
-            targets[pos] = v
-            pos += 1
-        end
-        hi = pos - 1
-        lo = offsets[u]
-        hi > lo && heapsort_range!(targets, lo, hi)
-    end
-    @inbounds offsets[n + 1] = pos
-    return ColoredDiGraph(
-        copy(colors), offsets, targets, edge_colors, multiplicities, num_edges
-    )
-end
-
-function expand_tournament_general!(
-    st::GeneralTournamentState,
-    plan::TournamentPlan,
-    k::Int,
-    gens_X::Vector{Vector{Int}},
-    has_shard::Bool,
-    shard_res::Int,
-    shard_mod::Int,
-    emit_graph::F,
-)::Nothing where {F}
-    m = k - 1
-    rem_future = plan.n - k
-    out_deg = st.out_deg
-    min_out = plan.eff_min_out
-    max_out = plan.eff_max_out
-    mandatory = Int[]
-    forbidden = falses(m)
-    for u in 1:m
-        du = out_deg[u]
-        is_m = du == max_out
-        is_f = du + rem_future < min_out
-        if is_f && du + 1 + rem_future < min_out
-            return nothing
-        end
-        is_m && is_f && return nothing
-        is_m && push!(mandatory, u)
-        forbidden[u] = is_f
-    end
-    mand_set = Set{Int}(mandatory)
-    opt = Int[u for u in 1:m if !forbidden[u] && !(u in mand_set)]
-    d_lo = max(0, min_out - rem_future, length(mandatory))
-    d_hi = min(m, max_out, m - count(forbidden))
-    d_lo > d_hi && return nothing
-    chosen = copy(mandatory)
-    for target_d in d_lo:d_hi
-        choose_tournament_general!(
-            st,
-            plan,
-            k,
-            target_d - length(mandatory),
-            1,
-            opt,
-            chosen,
-            target_d,
-            gens_X,
-            has_shard,
-            shard_res,
-            shard_mod,
-            emit_graph,
-        )
-    end
-    return nothing
-end
-
-function choose_tournament_general!(
-    st::GeneralTournamentState,
-    plan::TournamentPlan,
-    k::Int,
-    need::Int,
-    start_idx::Int,
-    opt::Vector{Int},
-    chosen::Vector{Int},
-    target_d::Int,
-    gens_X::Vector{Vector{Int}},
-    has_shard::Bool,
-    shard_res::Int,
-    shard_mod::Int,
-    emit_graph::F,
-)::Nothing where {F}
-    if need == 0
-        is_orbit_min_subset_general(chosen, gens_X) || return nothing
-        m = k - 1
-        in_chosen = falses(m)
-        for u in chosen
-            in_chosen[u] = true
-            push!(st.out_adj[k], u)
-        end
-        st.out_deg[k] = target_d
-        for u in 1:m
-            if !in_chosen[u]
-                push!(st.out_adj[u], k)
-                st.out_deg[u] += 1
-            end
-        end
-
-        accepted = true
-        gens_Y = Vector{Vector{Int}}()
-        have_gens = false
-        ck = plan.colors[k]
-        r1 = Int[]
-        for v in 1:k
-            plan.colors[v] == ck || continue
-            dv = st.out_deg[v]
-            if dv > target_d
-                accepted = false
-                break
-            elseif dv == target_d
-                push!(r1, v)
-            end
-        end
-        if accepted && length(r1) > 1
-            g_sub = colored_digraph_from_adjacency_general(
-                st.out_adj, plan.colors[1:k], k, div(k * (k - 1), 2)
-            )
-            accepted, have_gens, gens_Y = canonical_test_general!(
-                st.canon_ws, g_sub, r1, k, plan.n
-            )
-        end
-
-        if accepted
-            pass_shard = true
-            if k == plan.k_split
-                idx = st.frontier_counter
-                st.frontier_counter = idx + 1
-                if has_shard && (idx % shard_mod != shard_res)
-                    pass_shard = false
-                end
-            end
-            if pass_shard
-                if k == plan.n
-                    g_leaf = colored_digraph_from_adjacency_general(
-                        st.out_adj, plan.colors, plan.n, plan.total_edges
-                    )
-                    emit_graph(canonical_form(g_leaf, canonicalize!(st.canon_ws, g_leaf)))
-                else
-                    if !have_gens
-                        g_sub = colored_digraph_from_adjacency_general(
-                            st.out_adj, plan.colors[1:k], k, div(k * (k - 1), 2)
-                        )
-                        G = automorphism_group!(st.canon_ws, g_sub)
-                        if !has_trivial_automorphisms(G)
-                            gens_Y = Vector{Int}[collect(Int, gen) for gen in generators(G)]
-                        end
-                    end
-                    expand_tournament_general!(
-                        st, plan, k + 1, gens_Y, has_shard, shard_res, shard_mod, emit_graph
-                    )
-                end
-            end
-        end
-
-        for u in 1:m
-            if !in_chosen[u]
-                pop!(st.out_adj[u])
-                st.out_deg[u] -= 1
-            end
-        end
-        empty!(st.out_adj[k])
-        st.out_deg[k] = 0
-        return nothing
-    end
-    length(opt) - start_idx + 1 < need && return nothing
-    for idx in start_idx:(length(opt) - need + 1)
-        push!(chosen, opt[idx])
-        choose_tournament_general!(
-            st,
-            plan,
-            k,
-            need - 1,
-            idx + 1,
-            opt,
-            chosen,
-            target_d,
-            gens_X,
-            has_shard,
-            shard_res,
-            shard_mod,
-            emit_graph,
-        )
-        pop!(chosen)
-    end
-    return nothing
-end
-
-function collect_tournament_frontier64(
-    plan::TournamentPlan, has_shard::Bool, shard_res::Int, shard_mod::Int
-)::Vector{FrontierNodeTournament64}
-    ws = TournamentWorkspace64(plan.n)
-    sink = TournamentFrontierCollector64(FrontierNodeTournament64[])
-    expand_tournament_node64!(
-        ws,
-        plan,
-        2,
-        Vector{Vector{Int}}(),
-        has_shard,
-        shard_res,
-        shard_mod,
-        sink,
-        NoopSmallEmit(),
-    )
-    return sink.nodes
 end
 
 function run_tournament_frontier_slice64!(
@@ -686,6 +394,7 @@ function run_tournament_frontier_slice64!(
     emit_graph::F,
 )::Nothing where {F}
     ws = TournamentWorkspace64(plan.n)
+    ctx = TournamentCtx(plan, false, 0, 1, NoTournamentFrontierSink(), emit_graph)
     @inbounds for idx in lo:hi
         node = nodes[idx]
         k = node.k
@@ -700,20 +409,19 @@ function run_tournament_frontier_slice64!(
             )
             emit_graph(canonical_form(g, canonicalize!(ws.canon_ws, g)))
         else
-            expand_tournament_node64!(
-                ws,
-                plan,
-                k + 1,
-                node.gens,
-                false,
-                0,
-                1,
-                NoTournamentFrontierSink(),
-                emit_graph,
-            )
+            expand_tournament_node64!(ws, ctx, k + 1, node.gens)
         end
     end
     return nothing
+end
+
+function collect_tournament_frontier64(
+    plan::TournamentPlan, has_shard::Bool, shard_res::Int, shard_mod::Int
+)::Vector{FrontierNodeTournament64}
+    sink = TournamentFrontierCollector64(FrontierNodeTournament64[])
+    ctx = TournamentCtx(plan, has_shard, shard_res, shard_mod, sink, NoopSmallEmit())
+    expand_tournament_node64!(TournamentWorkspace64(plan.n), ctx, 2, Vector{Vector{Int}}())
+    return sink.nodes
 end
 
 function foreach_tournament_serial(
@@ -722,31 +430,19 @@ function foreach_tournament_serial(
     feasible, plan = build_tournament_plan(p)
     feasible || return nothing
     if plan.n <= 1
-        emit_small_empty_graph!(ColoredDiGraph, plan.colors, has_shard, shard_res, f)
-        return nothing
+        return emit_small_empty_graph!(ColoredDiGraph, plan.colors, has_shard, shard_res, f)
     end
     if plan.n <= 64
-        ws = TournamentWorkspace64(plan.n)
+        ctx = TournamentCtx(
+            plan, has_shard, shard_res, shard_mod, NoTournamentFrontierSink(), f
+        )
         expand_tournament_node64!(
-            ws,
-            plan,
-            2,
-            Vector{Vector{Int}}(),
-            has_shard,
-            shard_res,
-            shard_mod,
-            NoTournamentFrontierSink(),
-            f,
+            TournamentWorkspace64(plan.n), ctx, 2, Vector{Vector{Int}}()
         )
-    else
-        st = GeneralTournamentState(
-            CanonicalizationWorkspace(), [Int[] for _ in 1:plan.n], zeros(Int, plan.n), 0
-        )
-        expand_tournament_general!(
-            st, plan, 2, Vector{Vector{Int}}(), has_shard, shard_res, shard_mod, f
-        )
+        return nothing
     end
-    return nothing
+    dfeasible, dplan = build_digraph_decoration_plan(p)
+    return foreach_decorated_serial(f, dfeasible, dplan, has_shard, shard_res, shard_mod)
 end
 
 function generate_tournament_serial(
@@ -763,8 +459,7 @@ function foreach_tournament_threaded(
     feasible, plan = build_tournament_plan(p)
     feasible || return nothing
     if plan.n <= 1 || plan.n > 64 || Base.Threads.nthreads() <= 1
-        foreach_tournament_serial(f, p, has_shard, shard_res, shard_mod)
-        return nothing
+        return foreach_tournament_serial(f, p, has_shard, shard_res, shard_mod)
     end
     nodes = collect_tournament_frontier64(plan, has_shard, shard_res, shard_mod)
     return spawn_frontier_chunks!(length(nodes)) do lo, hi

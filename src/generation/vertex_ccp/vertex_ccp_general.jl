@@ -130,12 +130,36 @@ function is_orbit_min_subset_general(subset::Vector{Int}, gens::Vector{Vector{In
     return true
 end
 
-mutable struct GeneralAugmentationState
+mutable struct GeneralAugmentationState{EW<:Union{NoForbidden,EmbeddingWorkspace}}
     canon_ws::CanonicalizationWorkspace
-    emb_ws::EmbeddingWorkspace
+    emb_ws::EW
     adj::Vector{Vector{Int}}
     deg::Vector{Int}
     frontier_counter::Int
+end
+
+@inline make_general_embed_ws(::NoForbidden)::NoForbidden = NoForbidden()
+@inline make_general_embed_ws(::CompiledForbidden)::EmbeddingWorkspace =
+    EmbeddingWorkspace()
+
+@inline needs_forbidden_general(::NoForbidden, ::Int)::Bool = false
+@inline needs_forbidden_general(fb::CompiledForbidden, k::Int)::Bool =
+    !isempty(fb.raw) && @inbounds(num_vertices(fb.raw[1].pattern)) <= k
+
+@inline has_forbidden_general!(
+    ::NoForbidden, ::Union{NoForbidden,CompiledForbidden}, ::ColoredGraph
+)::Bool = false
+@inline has_forbidden_general!(::EmbeddingWorkspace, ::NoForbidden, ::ColoredGraph)::Bool =
+    false
+function has_forbidden_general!(
+    emb_ws::EmbeddingWorkspace, fb::CompiledForbidden, g_sub::ColoredGraph
+)::Bool
+    k = num_vertices(g_sub)
+    for pat in fb.raw
+        num_vertices(pat.pattern) > k && break
+        has_embedding!(emb_ws, pat, g_sub) && return true
+    end
+    return false
 end
 
 function canonical_test_general!(
@@ -305,21 +329,14 @@ function choose_subsets_general!(
                 end
             end
             if accepted
-                check_forb =
-                    !isempty(plan.forbidden_patterns) &&
-                    num_vertices(plan.forbidden_patterns[1].pattern) <= k
+                check_forb = needs_forbidden_general(plan.forbidden, k)
                 if check_forb || length(r1) > 1
                     g_sub = colored_graph_from_adjacency_general(
                         adj, plan.colors[1:k], k, new_edges
                     )
-                    if check_forb
-                        for pat in plan.forbidden_patterns
-                            num_vertices(pat.pattern) > k && break
-                            if has_embedding!(st.emb_ws, pat, g_sub)
-                                accepted = false
-                                break
-                            end
-                        end
+                    if check_forb &&
+                        has_forbidden_general!(st.emb_ws, plan.forbidden, g_sub)
+                        accepted = false
                     end
                     if accepted && length(r1) > 1
                         accepted, have_gens, gens_Y = canonical_test_general!(
@@ -457,7 +474,7 @@ function run_simple_serial_core!(
     else
         st = GeneralAugmentationState(
             CanonicalizationWorkspace(),
-            EmbeddingWorkspace(),
+            make_general_embed_ws(plan.forbidden),
             [Int[] for _ in 1:plan.n],
             zeros(Int, plan.n),
             0,
