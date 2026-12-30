@@ -181,8 +181,9 @@ end
 if HAS_STRICTMODE
     @testset "StrictMode type stability" begin
         # Destructuring a `GeneratedGraph` is stable at call sites, where the index is a
-        # constant; `indexed_iterate` on a runtime index cannot be.
-        exempt = (Base.indexed_iterate,)
+        # constant; `indexed_iterate` on a runtime index cannot be. Likewise, Julia's
+        # `iterate` protocol requires returning `Union{Nothing, Tuple{Vector{Int}, State}}`.
+        exempt = (Base.indexed_iterate, Base.iterate)
         @test nfailures(
             test_compiled(GraphCombinations; guarantees=(:typestable,), exempt)
         ) == 0

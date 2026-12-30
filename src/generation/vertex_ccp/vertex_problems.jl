@@ -51,6 +51,15 @@ function normalize_forbidden_patterns(
     )
 end
 
+function normalize_forbidden_patterns(forbidden::Tuple)::Vector{EmbeddingPattern{false}}
+    normalized = map(normalize_forbidden_item, forbidden)
+    out = Vector{EmbeddingPattern{false}}(undef, length(normalized))
+    @inbounds for i in eachindex(normalized)
+        out[i] = normalized[i]
+    end
+    return out
+end
+
 function normalize_forbidden_patterns(forbidden)::Vector{EmbeddingPattern{false}}
     out = EmbeddingPattern{false}[]
     for item in forbidden
