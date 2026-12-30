@@ -88,7 +88,7 @@ support_images
 restrict_to
 ```
 
-## Certified BSGS, subgroup queries, iteration, and orbit representatives
+## Certified BSGS, subgroups, and orbits
 
 For exact membership testing, point and pair stabilizers, orbit-averaging projection,
 group conjugation, deterministic element traversal, and uniform random sampling, convert an

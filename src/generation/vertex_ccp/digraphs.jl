@@ -113,9 +113,8 @@ OrientedGraphs(n::Integer; kwargs...)::SimpleDiGraphs =
 """
     Tournaments(n; colors, min_out_degree, max_out_degree, min_in_degree, max_in_degree)
 
-Construct a [`SimpleDiGraphs`](@ref) generation problem for tournaments on `n` vertices (exactly
-one of `u -> v` or `v -> u` for every distinct pair `u != v`), enumerated via dedicated
-vertex-by-vertex McKay canonical augmentation.
+Construct a [`SimpleDiGraphs`](@ref) generation problem for tournaments on `n` vertices
+(exactly one of `u -> v` or `v -> u` for every distinct pair `u != v`).
 
 `colors` assigns a vertex color in `1:C` to each vertex (default all 1); `min_out_degree`,
 `max_out_degree`, `min_in_degree`, and `max_in_degree` bound vertex out- and in-degrees.

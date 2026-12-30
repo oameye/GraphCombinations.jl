@@ -55,8 +55,7 @@ Multigraphs
 modulo the graph's automorphism group, with optional `edge_color_symmetry=true` to quotient
 out permutations of the edge colors as well. For simple loopless directed graphs,
 [`SimpleDiGraphs`](@ref) allows arbitrary arc pairs, [`OrientedGraphs`](@ref) forbids
-antiparallel 2-cycles, and [`Tournaments`](@ref) enumerates complete orientations via
-dedicated vertex-by-vertex canonical augmentation:
+antiparallel 2-cycles, and [`Tournaments`](@ref) enumerates complete orientations:
 
 ```@example gen
 (

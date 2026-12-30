@@ -29,13 +29,13 @@ features:
     details: Canonical forms, 128-bit digests, and isomorphism witnesses for colored multigraphs, digraphs, and Graphs.jl graphs.
   - icon: "↻"
     title: Exact automorphism groups & BSGS
-    details: Arbitrary-precision group orders, vertex and edge orbits, certified stabilizers, orbit projection, and signed double-coset canonicalization.
+    details: Arbitrary-precision group orders, orbits, stabilizers, conjugation, k-subset and k-tuple orbit representatives, orbit projection, and signed double-coset canonicalization.
   - icon: "⬡"
     title: Exact subgraph matching
     details: Induced and edge-monomorphic matching with Grochow–Kellis symmetry breaking, custom vertex and edge predicates, and vertex pins.
   - icon: "G"
     title: Isomorphism-free generation
-    details: Canonical construction paths for simple, bipartite, degree-constrained, and port-matched multigraphs with in-flight constraints and custom transports.
+    details: Canonical construction paths for simple, bipartite, edge-colored, directed, oriented, tournament, degree-constrained, and port-matched graphs with forbidden subgraphs, in-flight constraints, and custom transports.
   - icon: "⚡"
     title: Native-speed & standalone C-ABI
     details: Outperforms native C/C++ builds of nauty, Traces, bliss, and dejavu across core and frontier suites, with a --trim=safe C-ABI library.

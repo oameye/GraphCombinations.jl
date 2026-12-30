@@ -64,7 +64,11 @@ function build_pinned_orbit_plan(
             step > 1 &&
             find_neighbor_entry(pat_csr.out_nbr_offsets, pat_csr.out_nbrs, u0, u) != 0
     end
-    back = build_back_edge_tables(pat_csr, order, Val(false), Val(induced), Val(true))
+    back = if induced
+        build_back_edge_tables(pat_csr, order, Val(false), Val(true), Val(true))
+    else
+        build_back_edge_tables(pat_csr, order, Val(false), Val(false), Val(true))
+    end
     return PinnedOrbitPlan(order, step_colors, step_deg, step_adj_u0, sym, back)
 end
 

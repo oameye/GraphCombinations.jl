@@ -1,11 +1,19 @@
 """
     GraphCombinations
 
-Canonical forms, automorphism groups and isomorphism-free generation of colored multigraphs.
+Exact canonical forms, automorphism groups, permutation BSGS and double cosets, subgraph
+matching, and isomorphism-free generation of colored multigraphs and digraphs.
 
-Graphs are [`ColoredGraph`](@ref)s and [`ColoredDiGraph`](@ref)s. [`canonicalize`](@ref) labels
-them canonically, and [`generate_graphs`](@ref) enumerates the classes of a
-[`DegreeHistogram`](@ref), a [`DegreeSequence`](@ref) or a [`PortMatching`](@ref).
+Graphs are [`ColoredGraph`](@ref)s and [`ColoredDiGraph`](@ref)s (with direct `Graphs.jl`
+integration via [`GraphCombinationsAlg`](@ref)). Compute canonical labelings and symmetries
+with [`canonicalize`](@ref), [`automorphism_group`](@ref), [`bsgs`](@ref), and
+[`double_coset_canonicalize`](@ref); match patterns with [`has_embedding`](@ref),
+[`find_embedding`](@ref), and [`count_embeddings`](@ref); and enumerate isomorphism classes
+with [`generate_graphs`](@ref) and [`foreach_graph`](@ref) over [`SimpleGraphs`](@ref),
+[`BipartiteGraphs`](@ref), [`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref),
+[`SimpleDiGraphs`](@ref), [`OrientedGraphs`](@ref), [`Tournaments`](@ref),
+[`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), [`PortMatching`](@ref), and
+[`UndirectedPortMatching`](@ref).
 """
 module GraphCombinations
 

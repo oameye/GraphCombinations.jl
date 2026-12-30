@@ -54,7 +54,9 @@ multiplicity
 ## Relabeling
 
 Permutations act on graphs by moving vertex labels via [`relabel`](@ref). Canonical forms
-and automorphisms on the following pages are defined directly in terms of this action:
+and automorphisms on the following pages are defined directly in terms of this action, and
+`relabel` applies the same pullback action to [`AutomorphismGroup`](@ref) and
+[`PermutationBSGS`](@ref) values (see [Automorphism groups](@ref)):
 
 ```@example graphs
 relabel(g, [3, 1, 2])

@@ -217,7 +217,8 @@ end
 Relabel the vertices acted on by `G` using the same pullback convention as
 [`relabel`](@ref)`(g, p)`: new vertex `i` corresponds to old vertex `p[i]`, so
 `relabel(G, canonical_permutation(c))` is the automorphism group of
-[`canonical_form`](@ref)`(g, c)`. Equivalently, `conjugate(G, invperm(p))`.
+[`canonical_form`](@ref)`(g, c)`. Equivalently, `conjugate(G, invperm(p))`. Throws
+`ArgumentError` if `p` is not a permutation of `1:group_degree(G)`.
 
 # Examples
 
@@ -424,7 +425,10 @@ end
 Apply `f(rep)` once to the canonical (lexicographically smallest) representative
 `rep::Vector{Int}` of length `k` from each orbit of `G` acting on unordered `k`-subsets
 (`ordered = false`, default) or ordered `k`-tuples of distinct points (`ordered = true`) in
-`1:n`. Reuses one `Vector{Int}` buffer across calls (`copy(rep)` to retain).
+`1:n`.
+
+Throws `ArgumentError` if `k < 0`; calls `f(Int[])` once when `k == 0`, and does not call `f`
+when `k > n`. Reuses one `Vector{Int}` buffer across calls (`copy(rep)` to retain).
 
 # Examples
 
@@ -484,6 +488,9 @@ end
 Return the canonical (lexicographically smallest) representative of each orbit of `G` acting on
 unordered `k`-subsets (`ordered = false`, default) or ordered `k`-tuples of distinct points
 (`ordered = true`) in `1:n`.
+
+Throws `ArgumentError` if `k < 0`. Returns `[Int[]]` when `k == 0` and an empty vector when
+`k > n`.
 
 # Examples
 

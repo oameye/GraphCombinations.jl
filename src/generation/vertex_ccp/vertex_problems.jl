@@ -90,7 +90,15 @@ julia> length(generate_graphs(SimpleGraphs(5)))
 
 julia> length(generate_graphs(SimpleGraphs(5; min_girth=4)))
 6
+
+julia> c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1]);
+
+julia> length(generate_graphs(SimpleGraphs(6; forbidden=[EmbeddingPattern(c4; induced=false)])))
+19
 ```
+
+See also [`BipartiteGraphs`](@ref), [`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref),
+[`SimpleDiGraphs`](@ref), [`generate_graphs`](@ref), [`foreach_graph`](@ref).
 """
 struct SimpleGraphs{
     A<:Union{AllPairs,BitMatrix},F<:Union{NoForbidden,Vector{EmbeddingPattern{false}}}
@@ -171,7 +179,7 @@ allowed_pairs(p::SimpleGraphs{BitMatrix})::BitMatrix = copy(p.allowed)
 """
     BipartiteGraphs(n1, n2; edges, min_degree, max_degree, min_girth, connectivity, forbidden)
 
-Construct a [`SimpleGraphs`](@ref)`{BitMatrix}` problem for bipartite graphs with parts of sizes
+Construct a [`SimpleGraphs`](@ref) problem for bipartite graphs with parts of sizes
 `n1` (color 1) and `n2` (color 2), preserving the two color classes.
 
 `edges` defaults to `0:(n1 * n2)`, `max_degree` to `max(n1, n2)`, `min_girth` to 4,
@@ -183,6 +191,8 @@ Construct a [`SimpleGraphs`](@ref)`{BitMatrix}` problem for bipartite graphs wit
 julia> length(generate_graphs(BipartiteGraphs(2, 3)))
 4
 ```
+
+See also [`SimpleGraphs`](@ref), [`generate_graphs`](@ref), [`foreach_graph`](@ref).
 """
 function BipartiteGraphs(
     n1::Integer,

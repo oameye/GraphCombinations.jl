@@ -10,12 +10,14 @@ with CSR sparse strong generators, flat Schreier trees, and optional `Z_2` sign 
 tracking.
 
 Construct with [`bsgs`](@ref) from an [`AutomorphismGroup`](@ref) or directly from generators.
-Query with `in`, [`group_degree`](@ref), [`group_order`](@ref), [`has_character`](@ref),
-[`is_vanishing`](@ref), [`base_points`](@ref), [`orbit`](@ref), [`orbits`](@ref),
-[`vertex_orbits`](@ref), [`generators`](@ref), [`sparse_generators`](@ref),
-[`num_generators`](@ref), [`generator`](@ref), [`stabilizer`](@ref),
-[`setwise_pair_stabilizer`](@ref), [`edge_stabilizer`](@ref), `rand`, `rand!`,
-and [`project_invariant`](@ref).
+Supports `in`, `iterate`, `isempty`, `rand`, and `rand!`, together with [`group_degree`](@ref),
+[`group_order`](@ref), [`has_character`](@ref), [`is_vanishing`](@ref), [`base_points`](@ref),
+[`orbit`](@ref), [`orbits`](@ref), [`vertex_orbits`](@ref), [`generators`](@ref),
+[`sparse_generators`](@ref), [`num_generators`](@ref), [`generator`](@ref),
+[`stabilizer`](@ref), [`setwise_pair_stabilizer`](@ref), [`edge_stabilizer`](@ref),
+[`project_invariant`](@ref), [`conjugate`](@ref), [`relabel`](@ref),
+[`foreach_permutation`](@ref), [`orbit_representatives`](@ref), and
+[`foreach_orbit_representative`](@ref).
 """
 struct PermutationBSGS
     n::Int
