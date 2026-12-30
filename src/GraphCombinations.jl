@@ -60,6 +60,8 @@ include("generation/vertex_ccp/vertex_problems.jl")
 include("generation/vertex_ccp/vertex_ccp_64.jl")
 include("generation/vertex_ccp/vertex_ccp_general.jl")
 include("generation/vertex_ccp/multigraph_decoration.jl")
+include("generation/vertex_ccp/stabilizer_decoration.jl")
+include("generation/vertex_ccp/edge_colored_and_digraphs.jl")
 include("generation/vertex_ccp/api.jl")
 include("generation/edge_ccp/edge_spec.jl")
 include("generation/edge_ccp/edge_workspace.jl")
@@ -115,6 +117,12 @@ export DegreeHistogram,
     SimpleGraphs,
     BipartiteGraphs,
     Multigraphs,
+    EdgeColoredGraphs,
+    SimpleDiGraphs,
+    OrientationMode,
+    AllDigraphs,
+    Oriented,
+    Tournament,
     generate_graphs,
     foreach_graph,
     GeneratedGraph,

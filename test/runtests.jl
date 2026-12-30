@@ -116,6 +116,10 @@ end
     include("simple_graphs_forbidden.jl")
 end
 
+@testset "edge-colored and digraph generation" begin
+    include("edge_colored_and_digraphs.jl")
+end
+
 @testset "matching signs" begin
     include("matching_signs.jl")
 end
