@@ -32,7 +32,10 @@ void bliss_canon_undir(void* ptr, double* out_log10, uint64_t* out_nodes,
     bliss::Stats stats;
     auto t0 = std::chrono::steady_clock::now();
     const unsigned int* cl = g->canonical_form(stats, nullptr, nullptr);
+    // Like nauty and Traces, also build the canonical graph.
+    auto* canonical = g->permute(cl);
     auto t1 = std::chrono::steady_clock::now();
+    delete canonical;
 
     if (out_log10) {
         *out_log10 = static_cast<double>(std::log10(stats.get_group_size_approx()));
@@ -91,7 +94,10 @@ void bliss_canon_dir(void* ptr, double* out_log10, uint64_t* out_nodes,
     bliss::Stats stats;
     auto t0 = std::chrono::steady_clock::now();
     const unsigned int* cl = g->canonical_form(stats, nullptr, nullptr);
+    // Like nauty and Traces, also build the canonical graph.
+    auto* canonical = g->permute(cl);
     auto t1 = std::chrono::steady_clock::now();
+    delete canonical;
 
     if (out_log10) {
         *out_log10 = static_cast<double>(std::log10(stats.get_group_size_approx()));

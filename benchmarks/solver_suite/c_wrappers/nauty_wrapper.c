@@ -1,5 +1,5 @@
 /*
- * C driver for nauty 2.8.9 (densenauty, sparsenauty, Traces).
+ * C driver for nauty 2.9.3 (densenauty, sparsenauty, Traces).
  * Compiled into libnauty_shared.so with -DWORDSIZE=64 -DMAXN=0 -O3 -march=native -mpopcnt.
  */
 
@@ -10,6 +10,7 @@
 
 #include "nauty.h"
 #include "nausparse.h"
+#include "nautinv.h"
 #include "traces.h"
 
 static double now_ns(void) {
@@ -124,9 +125,10 @@ int nauty_dense_run(void* ptr, int getcanon, int schreier,
     NautyDenseHandle* h = (NautyDenseHandle*)ptr;
     if (!h) return -1;
 
-    DEFAULTOPTIONS_GRAPH(options);
+    DEFAULTOPTIONS_GRAPH(graph_options);
+    DEFAULTOPTIONS_DIGRAPH(digraph_options);
+    optionblk options = h->directed ? digraph_options : graph_options;
     options.getcanon = getcanon ? TRUE : FALSE;
-    options.digraph = h->directed ? TRUE : FALSE;
     options.defaultptn = FALSE;
     options.schreier = schreier ? TRUE : FALSE;
 
@@ -275,9 +277,10 @@ int nauty_sparse_run(void* ptr, int getcanon, int schreier,
     NautySparseHandle* h = (NautySparseHandle*)ptr;
     if (!h) return -1;
 
-    DEFAULTOPTIONS_SPARSEGRAPH(options);
+    DEFAULTOPTIONS_SPARSEGRAPH(graph_options);
+    DEFAULTOPTIONS_SPARSEDIGRAPH(digraph_options);
+    optionblk options = h->directed ? digraph_options : graph_options;
     options.getcanon = getcanon ? TRUE : FALSE;
-    options.digraph = h->directed ? TRUE : FALSE;
     options.defaultptn = FALSE;
     options.schreier = schreier ? TRUE : FALSE;
 

@@ -15,7 +15,7 @@
 
 **GraphCombinations.jl** is a pure-Julia, zero-dependency package for exact graph canonicalization, automorphism groups, certified permutation BSGS and signed double-coset canonicalization, VF2-superset subgraph matching, and isomorphism-free multigraph generation.
 
-It supports vertex-colored, edge-colored, directed, and undirected multigraphs with self-loops, allocates **0 B** after warmup on workspace-reusing `!` verbs, compiles cleanly under Julia's `--trim=safe`, and outperforms native `-O3` C/C++ builds of `nauty`, `Traces`, `bliss`, and `dejavu` across core and frontier benchmark suites (see the [solver comparison](https://oameye.github.io/GraphCombinations.jl/stable/comparison/)).
+It supports vertex-colored, edge-colored, directed, and undirected multigraphs with self-loops, allocates **0 B** after warmup on workspace-reusing `!` verbs, compiles cleanly under Julia's `--trim=safe`, and is competitive with the C/C++ solvers `nauty`, `Traces`, `bliss`, and `dejavu` (see the [solver comparison](https://oameye.github.io/GraphCombinations.jl/stable/comparison/)).
 
 ## Installation
 

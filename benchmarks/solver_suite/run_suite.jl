@@ -3,7 +3,7 @@
 #
 # Usage:
 #   julia --project=benchmarks/solver_suite benchmarks/solver_suite/run_suite.jl \
-#       --suite=core|frontier|mz_aug|edge_colored|dimacs [--dimacs-dir=...] [--directed] \
+#       --suite=core|frontier|everyday|mz_aug|edge_colored|dimacs [--dimacs-dir=...] [--directed] \
 #       --task=canon|aut|both --solvers=all|gc,... --relabelings=1 \
 #       [--seed=20260101] [--filter=REGEX] [--max-graphs=0] \
 #       [--timing-secs=0.25] [--timeout-secs=2.0] [--lib-dir=...] \
@@ -61,14 +61,16 @@ function parse_cli_args(args::Vector{String})
         elseif arg == "--suite" && i < length(args)
             i += 1
             suite = Symbol(args[i])
-            suite in (:core, :frontier, :mz_aug, :edge_colored, :dimacs) || error(
-                "Invalid --suite=$suite (expected core, frontier, mz_aug, edge_colored, or dimacs)",
-            )
+            suite in (:core, :frontier, :everyday, :mz_aug, :edge_colored, :dimacs) ||
+                error(
+                    "Invalid --suite=$suite (expected core, frontier, everyday, mz_aug, edge_colored, or dimacs)",
+                )
         elseif startswith(arg, "--suite=")
             suite = Symbol(split(arg, "="; limit=2)[2])
-            suite in (:core, :frontier, :mz_aug, :edge_colored, :dimacs) || error(
-                "Invalid --suite=$suite (expected core, frontier, mz_aug, edge_colored, or dimacs)",
-            )
+            suite in (:core, :frontier, :everyday, :mz_aug, :edge_colored, :dimacs) ||
+                error(
+                    "Invalid --suite=$suite (expected core, frontier, everyday, mz_aug, edge_colored, or dimacs)",
+                )
         elseif startswith(arg, "--dimacs-dir=")
             dimacs_dir = split(arg, "="; limit=2)[2]
         elseif startswith(arg, "--task=")
@@ -97,7 +99,7 @@ function parse_cli_args(args::Vector{String})
             println(
                 """
                 Usage: run_suite.jl [options]
-                  --suite=core|frontier|mz_aug|edge_colored|dimacs
+                  --suite=core|frontier|everyday|mz_aug|edge_colored|dimacs
                                                  Benchmark corpus (default: core)
                   --dimacs-dir=PATH              Directory of DIMACS/bliss files (for --suite=dimacs)
                   --directed                     Interpret DIMACS inputs as directed graphs
@@ -216,6 +218,8 @@ function load_corpus(cfg::SuiteConfig)
         core_corpus()
     elseif cfg.suite === :frontier
         frontier_corpus()
+    elseif cfg.suite === :everyday
+        everyday_corpus()
     elseif cfg.suite === :mz_aug
         mz_aug_corpus()
     elseif cfg.suite === :edge_colored

@@ -7,6 +7,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.9.1]
+
+### Changed
+
+- **Comparison with nauty, Traces, bliss, dejavu, and sassy:** measured again with one reproducible
+  suite (`benchmarks/solver_suite/compare.jl`) on graphs from the nauty and Traces library and on
+  small random graphs, and lists where other solvers are faster.
+
 ## [v0.9.0]
 
 ### Added
@@ -248,6 +256,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.8.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.2
 [v0.8.3]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.8.3
 [v0.9.0]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.0
+[v0.9.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.1
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350

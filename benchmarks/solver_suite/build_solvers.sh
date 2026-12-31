@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducible native build script for pinned external graph isomorphism / automorphism solvers:
-#   - nauty 2.8.9  -> libnauty_shared.so  (densenauty, sparsenauty, Traces)
+#   - nauty 2.9.3  -> libnauty_shared.so  (densenauty, sparsenauty, Traces)
 #   - bliss 0.77   -> libbliss_wrap.so    (bliss::Graph, bliss::Digraph)
 #   - dejavu 2.1   -> libdejavu_wrap.so   (dejavu::solver)
 #   - sassy        -> libsassy_wrap.so    (sassy + Traces / nauty / bliss)
@@ -22,9 +22,9 @@ CXX="${CXX:-g++}"
 ARCH_FLAGS="${ARCH_FLAGS:--march=native}"
 ARCH_FLAGS_ARR=()
 read -r -a ARCH_FLAGS_ARR <<< "$ARCH_FLAGS"
-COMMON_FLAGS=(-O3 -fPIC -shared "${ARCH_FLAGS_ARR[@]+"${ARCH_FLAGS_ARR[@]}"}")
+COMMON_FLAGS=(-O3 -fPIC -fno-semantic-interposition -shared "${ARCH_FLAGS_ARR[@]+"${ARCH_FLAGS_ARR[@]}"}")
 
-NAUTY_VERSION="2_8_9"
+NAUTY_VERSION="2_9_3"
 NAUTY_URL="https://users.cecs.anu.edu.au/~bdm/nauty/nauty${NAUTY_VERSION}.tar.gz"
 BLISS_REPO="https://github.com/scipopt/bliss.git"
 BLISS_COMMIT="95f4e55d3cd2af50738798fa5bf3f9ab699e63a8" # v0.77
@@ -46,7 +46,7 @@ fetch_git_pinned() {
     git -C "$dest" checkout --quiet "$commit"
 }
 
-echo "==> [1/4] Building nauty 2.8.9 -> $OUT_DIR/libnauty_shared.so"
+echo "==> [1/4] Building nauty 2.9.3 -> $OUT_DIR/libnauty_shared.so"
 NAUTY_DIR="$SRC_DIR/nauty${NAUTY_VERSION}"
 if [[ ! -d "$NAUTY_DIR" ]]; then
     curl -sSfL "$NAUTY_URL" | tar -xz -C "$SRC_DIR"
@@ -63,6 +63,7 @@ fi
     "$NAUTY_DIR/schreier.c" \
     "$NAUTY_DIR/naurng.c" \
     "$NAUTY_DIR/nausparse.c" \
+    "$NAUTY_DIR/nautinv.c" \
     "$NAUTY_DIR/traces.c" \
     "$WRAP_DIR/nauty_wrapper.c" \
     -o "$OUT_DIR/libnauty_shared.so"

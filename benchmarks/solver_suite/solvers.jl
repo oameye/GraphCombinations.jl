@@ -200,48 +200,50 @@ end
 # GraphCombinations public-API drivers
 # ---------------------------------------------------------------------------
 
+# The timed task is to compute the canonical graph, as in nauty and Traces.
+function canonical_graph!(ws, g)
+    c = canonicalize!(ws, g)
+    return c, relabel(g, canonical_permutation(c))
+end
+
 function _gc_canon_typed(
     gc_g::G, timing_secs::Float64, timeout_secs::Float64, want_form::Bool
 ) where {G}
     ws = CanonicalizationWorkspace()
     t0 = time_ns()
-    cold_bytes = @allocated begin
-        c0 = canonicalize!(ws, gc_g)
-        group_order(c0)
-    end
+    c, form = canonical_graph!(ws, gc_g)
+    group_order(c)
     dt0 = (time_ns() - t0) * 1e-9
-
-    c = canonicalize!(ws, gc_g)
     lg = Float64(log10(BigFloat(group_order(c))))
-    cform = want_form ? relabel(gc_g, canonical_permutation(c)) : nothing
 
-    warm_bytes = @allocated canonicalize!(ws, gc_g)
-    time_us = if dt0 > timeout_secs
+    # Slow graphs are solved only once, like in `measure_native_us`.
+    slow = dt0 > timeout_secs
+    warm_bytes = slow ? 0 : @allocated canonicalize!(ws, gc_g)
+    time_us = if slow
         dt0 * 1e6
     else
         measure_us(
-            () -> (canonicalize!(ws, gc_g); nothing);
+            () -> canonical_graph!(ws, gc_g);
             timing_secs=timing_secs,
             max_single_secs=timeout_secs,
         )
     end
-    res = SolverResult(:gc, :canon, :ok, time_us, lg, warm_bytes, cold_bytes, -1, "")
-    return res, cform
+    res = SolverResult(:gc, :canon, :ok, time_us, lg, warm_bytes, -1, -1, "")
+    return res, want_form ? form : nothing
 end
 
 function _gc_aut_typed(gc_g::G, timing_secs::Float64, timeout_secs::Float64) where {G}
     ws = CanonicalizationWorkspace()
     t0 = time_ns()
-    cold_bytes = @allocated begin
-        G0 = automorphism_group!(ws, gc_g)
-        group_order(G0)
-    end
+    G0 = automorphism_group!(ws, gc_g)
+    group_order(G0)
     dt0 = (time_ns() - t0) * 1e-9
 
-    G_aut = automorphism_group!(ws, gc_g)
+    slow = dt0 > timeout_secs
+    G_aut = slow ? G0 : automorphism_group!(ws, gc_g)
     lg = Float64(log10(BigFloat(group_order(G_aut))))
-    warm_bytes = @allocated automorphism_group!(ws, gc_g)
-    time_us = if dt0 > timeout_secs
+    warm_bytes = slow ? 0 : @allocated automorphism_group!(ws, gc_g)
+    time_us = if slow
         dt0 * 1e6
     else
         measure_us(
@@ -250,7 +252,7 @@ function _gc_aut_typed(gc_g::G, timing_secs::Float64, timeout_secs::Float64) whe
             max_single_secs=timeout_secs,
         )
     end
-    return SolverResult(:gc, :aut, :ok, time_us, lg, warm_bytes, cold_bytes, -1, "")
+    return SolverResult(:gc, :aut, :ok, time_us, lg, warm_bytes, -1, -1, "")
 end
 
 function run_gc(
@@ -303,62 +305,33 @@ function _prepare_c_arrays(g::BenchmarkGraph)
         return g.n, m, u_arr, v_arr, c_arr
     end
 
-    # Standard edge-subdivision encoding for native solvers without multi-edge colors.
-    cmax = isempty(g.colors) ? 0 : maximum(g.colors)
+    # Layered encoding of edge colors recommended in the nauty user guide: one copy of the
+    # vertices per binary digit of the largest edge color, joined by vertical paths, with an
+    # edge of color `c` present in every layer whose digit is set in `c`.
+    color_span = (isempty(g.colors) ? 0 : maximum(g.colors)) - cmin + 1
     ecmin = minimum(g.edge_colors)
-    ec_offset = (cmax - cmin) + 1
-    if !g.directed
-        n_c = g.n + m
-        m_c = 2 * m
-        u_arr = Vector{Cint}(undef, max(m_c, 1))
-        v_arr = Vector{Cint}(undef, max(m_c, 1))
-        c_arr = Vector{Cint}(undef, max(n_c, 1))
-        @inbounds for i in 1:g.n
-            c_arr[i] = Cint(g.colors[i] - cmin)
+    layers = ndigits(maximum(g.edge_colors) - ecmin + 1; base=2)
+    u_arr = Cint[]
+    v_arr = Cint[]
+    for ((u, v), color) in zip(g.edges, g.edge_colors), layer in 0:(layers - 1)
+        isodd((color - ecmin + 1) >> layer) || continue
+        push!(u_arr, layer * g.n + u - 1)
+        push!(v_arr, layer * g.n + v - 1)
+    end
+    for layer in 1:(layers - 1), v in 1:g.n
+        above = layer * g.n + v - 1
+        below = above - g.n
+        push!(u_arr, below)
+        push!(v_arr, above)
+        if g.directed
+            push!(u_arr, above)
+            push!(v_arr, below)
         end
-        @inbounds for (i, (u, v)) in enumerate(g.edges)
-            w = g.n + i
-            c_arr[w] = Cint(ec_offset + g.edge_colors[i] - ecmin)
-            u_arr[2i - 1] = Cint(u - 1)
-            v_arr[2i - 1] = Cint(w - 1)
-            u_arr[2i] = Cint(w - 1)
-            v_arr[2i] = Cint(v - 1)
-        end
-        return n_c, m_c, u_arr, v_arr, c_arr
     end
-
-    # Directed edge-colored arcs use a 2-vertex symmetric-arc path u <-> w_out <-> w_in <-> v
-    # with distinct colors for w_out and w_in so nauty's out-degree-only digraph refinement
-    # separates both endpoints without exponential branching.
-    n_c = g.n + 2 * m
-    m_c = 6 * m
-    u_arr = Vector{Cint}(undef, max(m_c, 1))
-    v_arr = Vector{Cint}(undef, max(m_c, 1))
-    c_arr = Vector{Cint}(undef, max(n_c, 1))
-    @inbounds for i in 1:g.n
-        c_arr[i] = Cint(g.colors[i] - cmin)
-    end
-    @inbounds for (i, (u, v)) in enumerate(g.edges)
-        w_out = g.n + 2i - 1
-        w_in = g.n + 2i
-        col_off = 2 * (g.edge_colors[i] - ecmin)
-        c_arr[w_out] = Cint(ec_offset + col_off)
-        c_arr[w_in] = Cint(ec_offset + col_off + 1)
-        base = 6 * (i - 1)
-        u_arr[base + 1] = Cint(u - 1)
-        v_arr[base + 1] = Cint(w_out - 1)
-        u_arr[base + 2] = Cint(w_out - 1)
-        v_arr[base + 2] = Cint(u - 1)
-        u_arr[base + 3] = Cint(w_out - 1)
-        v_arr[base + 3] = Cint(w_in - 1)
-        u_arr[base + 4] = Cint(w_in - 1)
-        v_arr[base + 4] = Cint(w_out - 1)
-        u_arr[base + 5] = Cint(w_in - 1)
-        v_arr[base + 5] = Cint(v - 1)
-        u_arr[base + 6] = Cint(v - 1)
-        v_arr[base + 6] = Cint(w_in - 1)
-    end
-    return n_c, m_c, u_arr, v_arr, c_arr
+    c_arr = Cint[
+        layer * color_span + c - cmin for layer in 0:(layers - 1) for c in g.colors
+    ]
+    return g.n * layers, length(u_arr), u_arr, v_arr, c_arr
 end
 
 function _run_densenauty(
@@ -444,9 +417,6 @@ function _run_sparsenauty(
 )
     :sparsenauty in lib.available ||
         return skipped_result(:sparsenauty, task, "library not built")
-    (g.directed && n_c >= 1000) &&
-        return skipped_result(:sparsenauty, task, "directed n >= 1000")
-    n_c > 20000 && return skipped_result(:sparsenauty, task, "n > 20000")
 
     f_create = dlsym(lib.nauty_handle, :nauty_sparse_create)
     f_run = dlsym(lib.nauty_handle, :nauty_sparse_run)

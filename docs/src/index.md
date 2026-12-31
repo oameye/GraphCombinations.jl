@@ -37,8 +37,8 @@ features:
     title: Isomorphism-free generation
     details: Canonical construction paths for simple, bipartite, edge-colored, directed, oriented, tournament, degree-constrained, and port-matched graphs with forbidden subgraphs, in-flight constraints, and custom transports.
   - icon: "⚡"
-    title: Native-speed & standalone C-ABI
-    details: Outperforms native C/C++ builds of nauty, Traces, bliss, and dejavu across core and frontier suites, with a --trim=safe C-ABI library.
+    title: Pure Julia & trimmable
+    details: No dependencies and no C code, yet competitive with the C/C++ solvers nauty, Traces, bliss, and dejavu. Compiles with --trim=safe into standalone binaries and a C-ABI library.
 ---
 ```
 
