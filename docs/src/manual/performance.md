@@ -8,7 +8,7 @@ CollapsedDocStrings = true
 For a few graphs you can skip this page. If you have millions of small graphs, asking for new
 memory each time makes your program slow, and you can avoid that.
 
-## Reusing memory
+## Zero-allocation loops
 
 A [`CanonicalizationWorkspace`](@ref) holds the memory of the search, and a [`GraphBuilder`](@ref)
 holds the graph. You make both once and use them for all graphs:
@@ -63,10 +63,10 @@ You do not have to choose an algorithm. The package looks at the graph and picks
 
 - A graph with several separate parts is split, and each part is solved on its own.
 - Trees and rings have fast methods of their own [Aho1974, Booth1980](@cite).
-- Large sparse graphs are made smaller first, for example by removing dangling branches and merging
-  equivalent vertices [Anders2023](@cite).
-- What is left goes to a search that tries out vertices and uses the symmetries it finds to skip
-  equivalent attempts [McKay2014, Junttila2007, Junttila2011, Anders2021](@cite).
+- Large sparse graphs are made smaller first, for example by reducing them to their 2-core and merging
+  twins, vertices with the same neighbors [Anders2023](@cite).
+- What is left goes to an individualization-refinement search, which uses the symmetries it finds to
+  skip equivalent branches [McKay2014, Junttila2007, Junttila2011, Anders2021](@cite).
 
 The choice depends only on the graph and not on its numbering, so it never changes the
 result. For timings, see

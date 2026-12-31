@@ -48,23 +48,24 @@ count_embeddings
 foreach_embedding
 ```
 
-## Extra edges
+## Induced and non-induced matching
 
 Does the host contain a ring of six vertices? It has all the edges of the ring, but there is also
-the edge across it. By default this is not allowed, and the pattern is not found:
+the edge across it. By default the match has to be induced, which means that
+such extra edges are not allowed:
 
 ```@example submatch
 hexagon = ColoredGraph(6, ring)
 count_embeddings(hexagon, host)
 ```
 
-With `induced=false`, the host may have more edges than the pattern:
+With `induced=false`, the host may have more edges than the pattern (a monomorphism):
 
 ```@example submatch
 count_embeddings(hexagon, host; induced=false)
 ```
 
-## Counting each copy once
+## Labeled and unlabeled counting
 
 You can place a square on another square in eight ways, by rotating and reflecting it. By default
 these count as one copy. With `labeled=true` they are counted separately, so we get 16 instead of
@@ -74,9 +75,10 @@ these count as one copy. With `labeled=true` they are counted separately, so we 
 count_embeddings(square, host; labeled=true)
 ```
 
-Skipping the equivalent placements also makes the search faster [Grochow2007](@cite).
+Skipping the equivalent placements is called symmetry breaking [Grochow2007](@cite). It also makes the
+search faster.
 
-## Your own rules
+## Custom predicates
 
 Normally, a vertex of the pattern is only placed on a host vertex with the same color. You can
 replace this by a rule of your own. As an example, we give vertex 1 of the host the color 2, and
@@ -101,7 +103,7 @@ DefaultVertexRelation
 DefaultEdgeRelation
 ```
 
-## Searching in many graphs
+## Reusable patterns
 
 If you look for the same pattern in many graphs, prepare it first. The workspace keeps the memory of
 the search, so that it can be used again:

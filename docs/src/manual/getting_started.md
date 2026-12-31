@@ -34,8 +34,8 @@ renumbered = relabel(house, [3, 5, 1, 4, 2])
 ```
 
 The list of edges is different now, but it is still the same house. To see this, we bring both
-graphs into a standard numbering, the canonical form. Two graphs are the same exactly when their
-canonical forms are equal:
+graphs into a standard numbering, the canonical form. Two graphs are the same, or
+isomorphic, exactly when their canonical forms are equal:
 
 ```@example start
 canonical_form(house) == canonical_form(renumbered)
@@ -43,7 +43,8 @@ canonical_form(house) == canonical_form(renumbered)
 
 ## Which symmetries does it have?
 
-The house looks the same in a mirror. Together with doing nothing, this makes two symmetries:
+The symmetries of a graph form its automorphism group. The house looks the same in a mirror.
+Together with the identity, this makes two symmetries:
 
 ```@example start
 symmetries = automorphism_group(house)

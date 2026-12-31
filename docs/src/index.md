@@ -4,8 +4,8 @@ layout: home
 
 hero:
   name: GraphCombinations.jl
-  text: Compare, search, and generate graphs
-  tagline: Find out if two graphs are the same, which symmetries they have, and which graphs there are of a given kind. Fast, and written entirely in Julia.
+  text: Canonical forms, symmetries, subgraph matching, and graph generation
+  tagline: Test graphs for isomorphism, compute their automorphism groups, search for patterns, and list all graphs of a given kind. Fast, and written entirely in Julia.
   actions:
     - theme: brand
       text: Get started
@@ -25,19 +25,19 @@ hero:
 
 features:
   - icon: "≅"
-    title: Compare graphs
-    details: Bring graphs into a canonical form, or hash them, to find out which ones are the same.
+    title: Canonical forms and hashing
+    details: Bring graphs into a canonical form, or hash them, to find out which ones are isomorphic.
   - icon: "↻"
-    title: Find symmetries
-    details: Compute the automorphism group of a graph, count its symmetries, and see which vertices are equivalent.
+    title: Automorphism groups
+    details: Compute the symmetries of a graph, with orbits, stabilizers, and a base and strong generating set.
   - icon: "⬡"
-    title: Search for patterns
-    details: Find or count the copies of a small graph inside a larger one, with your own rules if you need them.
+    title: Subgraph matching
+    details: Find or count the copies of a small graph inside a larger one, induced or not, with custom predicates.
   - icon: "G"
-    title: Generate graphs
+    title: Isomorphism-free generation
     details: List all graphs with given vertices, degrees, or colors, each of them once.
   - icon: "×"
-    title: Colors, directions, multiple edges
+    title: Colored multigraphs
     details: Vertices and edges can have colors, and edges can be directed, repeated, or loops.
   - icon: "⚡"
     title: Pure Julia

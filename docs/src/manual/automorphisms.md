@@ -82,11 +82,11 @@ support_images
 restrict_to
 ```
 
-## Working with the whole group
+## Base and strong generating set
 
-For more detailed questions, turn the group into a [`PermutationBSGS`](@ref). The letters stand for
-base and strong generating set, a standard way to store a large group [Seress2003](@cite). For
-example, you can count the symmetries that leave vertex 1 in place:
+For more detailed questions, turn the group into a [`PermutationBSGS`](@ref). It stores a base
+and strong generating set (BSGS), computed with the Schreier–Sims algorithm [Seress2003](@cite). For
+example, you can ask for the stabilizer of vertex 1, the symmetries that leave it in place:
 
 ```@example aut
 B = bsgs(G)
@@ -132,12 +132,12 @@ foreach_orbit_representative
 orbit_representatives
 ```
 
-## Permutations with signs
+## Signed double cosets
 
 Some symmetries come with a minus sign. For example, a tensor can change its sign when two of its
 indices are exchanged. [`double_coset_canonicalize`](@ref) brings such an object into a standard
 form [Portugal1998, Manssur2002](@cite). It takes the symmetries of the tensor and those of the
-names of its indices:
+names of its indices, and finds the smallest element of the double coset:
 
 ```@example aut
 tensor = bsgs(4, [[2, 1, 3, 4], [3, 4, 1, 2]]; signs=[-1, 1])

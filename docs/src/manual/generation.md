@@ -7,7 +7,8 @@ CollapsedDocStrings = true
 
 How many different graphs are there with five vertices? If you write down all of them and remove the
 duplicates, you soon have far too many. This package builds the graphs step by step and
-drops duplicates along the way [McKay1998](@cite), so that you get each graph once.
+drops duplicates along the way, a method called canonical augmentation [McKay1998](@cite). You get one
+graph from each isomorphism class.
 
 ## Simple, bipartite, and multigraph generation
 
@@ -154,7 +155,7 @@ vacuum = DegreeHistogram([0, 0, 0, 4])
 length(generate_graphs(vacuum))
 ```
 
-Only two of them stay in one piece if you cut any two edges:
+Only two of them are 3-edge-connected, so that they stay in one piece if you cut any two edges:
 
 ```@example gen
 length(generate_graphs(vacuum; min_edge_connectivity=3))

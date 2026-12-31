@@ -41,15 +41,16 @@ canonical_rank(::Canonicalization, ::Integer)
 
 ## The number of symmetries
 
-The search for the standard numbering also finds out how many symmetries the graph has. The ring
+The search for the standard numbering also gives the order of the automorphism group, the number of
+symmetries. The ring
 has six rotations, and six more with a reflection:
 
 ```@example canon
 group_order(c)
 ```
 
-If one vertex gets its own color, only the reflection through this vertex is left, besides doing
-nothing:
+If one vertex gets its own color, only the reflection through this vertex is left, besides the
+identity:
 
 ```@example canon
 marked = ColoredGraph([2, 1, 1, 1, 1, 1], [i => mod1(i + 1, 6) for i in 1:6])
@@ -102,7 +103,7 @@ isomorphism
 isomorphism!
 ```
 
-## Changing a graph step by step
+## Dynamic canonicalization
 
 In a simulation or a search you often add an edge, look at the result, and go back. A
 [`DynamicCanonicalState`](@ref) remembers what it already knows, so going back is immediate. We add
@@ -145,7 +146,7 @@ symmetry_factor_ratio
 equivalent_edge_orbit
 ```
 
-## Storing results per graph
+## Canonical cache
 
 A [`CanonicalCache`](@ref) is a dictionary in which isomorphic graphs are the same key:
 
@@ -156,8 +157,8 @@ cache[marked] = "ring with a marked vertex"
 cache[renumbered]
 ```
 
-It compares graphs with a quick test first, and only computes the canonical form if that test cannot
-tell them apart. This pays off if most of your graphs are different.
+It compares graphs by color refinement (1-WL) first, which is fast, and only computes the canonical
+form if this cannot tell them apart. This pays off if most of your graphs are different.
 
 ```@docs
 CanonicalCache

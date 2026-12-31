@@ -28,7 +28,7 @@ combinatoric_factor(::DegreeSequence)
 symmetry_factor
 ```
 
-## Leaving graphs out
+## Pruning
 
 We continue with the three vertices from [Generating graphs](@ref), with one arrow starting and one
 ending at each. Suppose that we do not want loops. We write a rule that looks at every new edge
@@ -48,9 +48,9 @@ results = generate_graphs(
 ```
 
 Only the ring is left. The graphs with loops were never built, which saves time compared to removing
-them at the end. This only works for rules where a rejected graph stays bad when more edges are added.
+them at the end. This only works for monotone rules, where a rejected graph stays bad when more edges are added.
 
-## Your own weights
+## Custom weights
 
 To change the weight itself, define a subtype of [`AbstractTransport`](@ref) and a method of
 [`transport_weight`](@ref). It is called for each new edge, with the weight so far and the number of
