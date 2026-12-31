@@ -108,7 +108,7 @@ c6 = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1])
 With `labeled=false` (default), Grochow–Kellis BSGS symmetry breaking [Grochow2007](@cite)
 from [`automorphism_group`](@ref) visits each unlabeled copy once, giving an exact
 ``|\mathrm{Aut}(\text{pattern})|`` speedup on counting and unsatisfiable decision queries
-(see [NLCE on 2D and Kitaev lattices](../examples/nlce_frustrated_lattice.md)). Setting
+(see [From small clusters to an infinite lattice](../examples/nlce_frustrated_lattice.md)). Setting
 `labeled=true` enumerates all injective mappings:
 
 ```@example submatch

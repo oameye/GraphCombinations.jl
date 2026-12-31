@@ -1,190 +1,115 @@
-# # Symmetry Reduction in Semidefinite, SAT, and Mixed-Integer Optimization
+# # Using symmetry to simplify optimization problems
 #
-# Across continuous and discrete optimization, one graph-theoretic mechanism shrinks problem
-# size: encode an instance as a colored graph, compute ``\Gamma = \operatorname{Aut}(G)`` via
-# [`automorphism_group`](@ref), and collapse redundant matrix entries or isomorphic search
-# branches using [`edge_orbits`](@ref) and [`project_invariant`](@ref).
-
-using GraphCombinations, CairoMakie, LinearAlgebra
-
-# ## 1. Lovász ``\vartheta`` SDP 2-Orbit Reduction via Reynolds Projection
+# If a problem is symmetric, how much smaller can we make it?
 #
-# For an ``n``-vertex graph ``G = (V, E)``, the Lovász theta number solves the primal-dual SDP
+# Many optimization problems do not change when we exchange some of their variables. A solver that
+# does not know this does the same work several times. To find the symmetries we write the problem
+# as a graph and compute its automorphism group. This page shows two examples.
+#
+# ## A matrix problem with one unknown
+#
+# The Lovász number ``\vartheta`` of a graph is an upper bound for its largest independent set, that
+# is, for the number of vertices we can choose such that no two of them are connected. It is the
+# solution of an optimization problem over ``n \times n`` matrices ``X``,
 #
 # ```math
-# \vartheta(G) = \max \{ \langle J, X \rangle : X \in \mathcal{S}^n_+,\; \operatorname{tr}(X) = 1,\; X_{ij} = 0 \text{ for } \{i, j\} \in E \},
-# ```
-# ```math
-# \vartheta(G) = \min \{ \lambda_{\max}(Z) : Z \in \mathcal{S}^n,\; Z_{ij} = 1 \text{ whenever } i = j \text{ or } \{i, j\} \notin E \}.
+# \vartheta = \max_X \sum_{ij} X_{ij} ,
 # ```
 #
-# By Reynolds averaging over ``\Gamma = \operatorname{Aut}(G)`` [Gatermann2004](@cite), an
-# optimal matrix exists in the ``\Gamma``-invariant 2-orbit subspace returned by
-# [`project_invariant`](@ref). We build the 5-cycle ``C_5`` and the 10-vertex Petersen graph
-# ``K(5, 2)`` and compute their automorphism groups.
+# where ``X`` has no negative eigenvalues, its trace is 1, and ``X_{ij} = 0`` if ``i`` and ``j`` are
+# connected.
+#
+# If the graph is symmetric, we can average any solution over all symmetries and get a solution
+# that is just as good [Gatermann2004](@cite). So it is enough to look at matrices that do not
+# change under the symmetries. [`project_invariant`](@ref) computes this average. We apply it to a
+# matrix with random entries, and count how many different values are left.
 
-g_c5 = ColoredGraph(5, [i => mod1(i + 1, 5) for i in 1:5])
-G_c5 = automorphism_group(g_c5)
+using GraphCombinations, Graphs, DataFrames, LinearAlgebra, Random
 
-pairs5 = [(i, j) for i in 1:5 for j in (i + 1):5]
-g_pet = ColoredGraph(
-    10, [a => b for a in 1:10 for b in (a + 1):10 if isdisjoint(pairs5[a], pairs5[b])]
+graphs = [cycle_graph(5), smallgraph(:petersen)]
+
+function average_over_symmetries(g)
+    random_matrix = rand(Xoshiro(1), 1:1000, nv(g), nv(g))
+    return project_invariant(automorphism_group(g), Rational.(random_matrix))
+end
+
+DataFrame(;
+    graph=["ring of 5", "Petersen"],
+    entries=[nv(g)^2 for g in graphs],
+    different_values=[length(unique(average_over_symmetries(g))) for g in graphs],
 )
-G_pet = automorphism_group(g_pet)
-(; c5_order=group_order(G_c5), petersen_order=group_order(G_pet))
 
-# Both graphs are distance-transitive of diameter 2, so [`edge_orbits`](@ref)`(g, G)` finds 1
-# edge orbit, and [`project_invariant`](@ref)`(G, M)` collapses all ``n^2`` entries of any
-# ``n \times n`` matrix ``M`` onto just **3** constant 2-orbit classes (diagonal ``I``, edges ``A``,
-# and non-edges ``J - I - A``). Because ``X_{ij} = 0`` on edges and ``\operatorname{tr}(X) = 1``,
-# the primal reduces to 1 scalar variable (``X = \frac{1}{n} I + c(J - I - A)``) and the dual to
-# 1 scalar variable (``Z = J + y A``).
+# Only three values are left. They belong to the diagonal, to the connected pairs, and to the
+# pairs that are not connected. The conditions fix two of them: the diagonal entries are ``1/n``
+# because the trace is 1, and the entries of connected pairs are 0. The only unknown is the value
+# ``x`` for the pairs that are not connected,
+#
+# ```math
+# X = \frac{1}{n} I + x N ,
+# ```
+#
+# where ``I`` is the identity matrix, and ``N_{ij} = 1`` for these pairs and 0 otherwise. The sum of all entries grows with ``x``, so
+# we take the largest ``x`` for which no eigenvalue of ``X`` is negative. If ``\lambda`` is the lowest
+# eigenvalue of ``N``, this is ``x = -1 / (n \lambda)``.
 
-function adjacency_from_orbits(g::ColoredGraph, G::AutomorphismGroup)
-    n = num_vertices(g)
-    A = zeros(Float64, n, n)
-    for orb in edge_orbits(g, G), (u, v, _) in orb
-        A[u, v] = 1.0
-        A[v, u] = 1.0
-    end
-    return A
+function lovasz_number(g)
+    n = nv(g)
+    N = Matrix(adjacency_matrix(complement(g)))
+    x = -1 / (n * eigmin(N))
+    return 1 + x * sum(N)
 end
 
-function asymmetric_probe(n::Int)
-    return [
-        (i == j ? 1.0 : 0.0) + 0.12 * abs(i - j) + 0.06 * (i - j) for i in 1:n, j in 1:n
-    ]
-end
-
-function lovasz_summary(
-    name::String, g::ColoredGraph, G::AutomorphismGroup, c::Float64, y::Float64
+DataFrame(;
+    graph=["ring of 5", "Petersen"], lovasz_number=[lovasz_number(g) for g in graphs]
 )
-    n = num_vertices(g)
-    A = adjacency_from_orbits(g, G)
-    J, Id = ones(Float64, n, n), Matrix{Float64}(I, n, n)
-    X_star, Z_star = Id / n + c * (J - Id - A), J + y * A
-    P_asym = project_invariant(G, asymmetric_probe(n))
-    return (;
-        graph=name,
-        aut_order=group_order(G),
-        matrix_entries=n^2,
-        edge_orbits=length(edge_orbits(g, G)),
-        two_orbit_dim=length(unique(round.(vec(P_asym); digits=10))),
-        primal_theta=round(sum(X_star); digits=10),
-        dual_theta=round(maximum(eigen(Symmetric(Z_star)).values); digits=10),
-        reynolds_residual=round(norm(project_invariant(G, X_star) - X_star); sigdigits=2),
-    )
-end
 
-[
-    lovasz_summary("C5", g_c5, G_c5, (sqrt(5) - 1) / 10, -(5 - sqrt(5)) / 2),
-    lovasz_summary("Petersen", g_pet, G_pet, 1 / 20, -2.0),
+# These are the known values ``\sqrt{5}`` and 4. An optimization over a matrix has become a single
+# eigenvalue. Note that the function `lovasz_number` is only valid for graphs with three
+# different values, as in the table above.
+#
+# ## A logic problem
+#
+# The second example is a puzzle for a computer: can we put four pigeons into three holes, with at
+# most one pigeon in each hole? The answer is clearly no. A solver that does not see that all
+# pigeons are the same has to try them one by one.
+#
+# We write the problem as a list of conditions on variables that are true or false. The variable
+# ``x_{ph}`` says that pigeon ``p`` sits in hole ``h``. A positive number in a condition stands for a
+# variable, and a negative number for its negation. In each condition, at least one entry must be
+# true.
+
+variable(p, h) = 3 * (p - 1) + h
+
+has_a_hole = [[variable(p, h) for h in 1:3] for p in 1:4]
+no_sharing = [
+    [-variable(p1, h), -variable(p2, h)] for h in 1:3 for p1 in 1:4 for p2 in (p1 + 1):4
 ]
+conditions = [has_a_hole; no_sharing]
+length(conditions)
 
-# Plotting an asymmetric ``10 \times 10`` matrix ``M`` alongside `project_invariant(G_pet, M)`
-# visualizes the collapse from 100 entries to 3 block-constant 2-orbits:
+# In the graph of this problem each variable has two vertices, one for the variable and one for
+# its negation, with an edge between them. Each condition is also a vertex, connected to its
+# entries. We give the two kinds of edges different colors, so that they cannot be confused
+# [Devriendt2016](@cite).
 
-M_pet = asymmetric_probe(10)
-P_pet = project_invariant(G_pet, M_pet)
-crange = (min(minimum(M_pet), minimum(P_pet)), max(maximum(M_pet), maximum(P_pet)))
-
-fig = Figure(; size=(780, 330))
-ax1 = Axis(
-    fig[1, 1];
-    title="Asymmetric M (100 entries)",
-    xlabel="j",
-    ylabel="i",
-    yreversed=true,
-    aspect=DataAspect(),
-)
-ax2 = Axis(
-    fig[1, 2];
-    title="project_invariant(G_pet, M) (3 two-orbits)",
-    xlabel="j",
-    yreversed=true,
-    aspect=DataAspect(),
-)
-hm = heatmap!(ax1, 1:10, 1:10, M_pet'; colormap=:viridis, colorrange=crange)
-heatmap!(ax2, 1:10, 1:10, P_pet'; colormap=:viridis, colorrange=crange)
-Colorbar(fig[1, 3], hm; label="Entry value")
-fig
-
-# ## 2. Unified SAT and MIP Symmetry Detection
-#
-# In both Boolean satisfiability (SAT) and binary mixed-integer programming (MIP), a formula
-# or constraint system on variables ``x_1, \dots, x_N`` maps to one edge-colored literal
-# incidence graph: each variable ``x_i`` has positive and negated literal vertices joined by a
-# negation/reflection edge (edge color 2), and each clause/constraint vertex (vertex color 2)
-# connects to its literals by incidence edges (edge color 1). Distinct edge colors prevent
-# binary clauses from masquerading as negation edges, eliminating spurious automorphisms
-# [Devriendt2016](@cite). Setting `allow_reflection=false` assigns separate vertex colors to
-# positive and negated literals so only pure variable permutations survive.
-
-function literal_incidence_graph(
-    nvars::Int, clauses::Vector{Vector{Int}}; allow_reflection::Bool=true
-)
-    lit_vertex(l::Int) = l > 0 ? l : nvars - l
-    colors = if allow_reflection
-        vcat(fill(1, 2 * nvars), fill(2, length(clauses)))
-    else
-        vcat(fill(1, nvars), fill(3, nvars), fill(2, length(clauses)))
-    end
-    edges = Tuple{Int,Int,Int}[(v, nvars + v, 2) for v in 1:nvars]
-    for (ci, cl) in enumerate(clauses)
-        cnode = 2 * nvars + ci
-        for l in cl
-            push!(edges, (cnode, lit_vertex(l), 1))
-        end
+function condition_graph(variables, conditions)
+    entry_vertex(entry) = entry > 0 ? entry : variables - entry
+    colors = [fill(1, 2 * variables); fill(2, length(conditions))]
+    edges = [(v, variables + v, 1) for v in 1:variables]
+    for (i, condition) in enumerate(conditions), entry in condition
+        push!(edges, (entry_vertex(entry), 2 * variables + i, 2))
     end
     return ColoredGraph(colors, edges)
 end
 
-# On the Pigeonhole Principle ``\mathrm{PHP}(4, 3)`` (4 pigeons, 3 holes; 12 Boolean variables,
-# 22 clauses), `literal_incidence_graph` recovers the exact symmetry group ``S_4 \times S_3`` of
-# order ``4! \cdot 3! = 144``.
+symmetries = automorphism_group(condition_graph(12, conditions))
+group_order(symmetries)
 
-function php_cnf(m::Int)
-    holes = m - 1
-    var(p, h) = (p - 1) * holes + h
-    clauses = [[var(p, h) for h in 1:holes] for p in 1:m]
-    for h in 1:holes, p1 in 1:m, p2 in (p1 + 1):m
-        push!(clauses, [-var(p1, h), -var(p2, h)])
-    end
-    return m * holes, clauses
-end
+# This is what we expect: the four pigeons can be exchanged in ``4! = 24`` ways and the three holes
+# in ``3! = 6`` ways, which gives ``24 \cdot 6 = 144``.
+#
+# A solver does not need all 144 symmetries. A few [`generators`](@ref) are enough to build all the
+# others, and for each of them the solver can add a condition that rules out equivalent
+# solutions.
 
-nvars_php, clauses_php = php_cnf(4)
-G_php = automorphism_group(literal_incidence_graph(nvars_php, clauses_php))
-(; order=group_order(G_php), generators=num_generators(G_php))
-
-# Applying the same helper to a balanced 4-variable binary MIP with 8 parity-pair inequalities
-# (``x_i + x_j \le 1`` and ``(1 - x_i) + (1 - x_j) \le 1`` along the 4-cycle 1-2-4-3) compares
-# permutation-only symmetry (``D_4``, order 8) against reflection symmetry (``x_i \mapsto 1 - x_i``,
-# order 16). Any generator mapping a positive literal `i in 1:nvars` to a negated literal
-# `p[i] > nvars` witnesses a reflection symmetry; [`group_order`](@ref) and
-# [`num_generators`](@ref) report the group size and sparse generating set count.
-
-mip_constraints = [[1, 2], [-1, -2], [3, 4], [-3, -4], [1, 3], [-1, -3], [2, 4], [-2, -4]]
-G_mip_perm = automorphism_group(
-    literal_incidence_graph(4, mip_constraints; allow_reflection=false)
-)
-G_mip_refl = automorphism_group(
-    literal_incidence_graph(4, mip_constraints; allow_reflection=true)
-)
-
-function has_reflection(G::AutomorphismGroup, nvars::Int)
-    return any(p -> any(i -> p[i] > nvars, 1:nvars), generators(G))
-end
-
-[
-    (;
-        instance=name,
-        aut_order=group_order(G),
-        gens=num_generators(G),
-        reflection=has_reflection(G, nv),
-    ) for (name, G, nv) in (
-        ("SAT PHP(4, 3)", G_php, nvars_php),
-        ("MIP (permutations only)", G_mip_perm, 4),
-        ("MIP (with reflections)", G_mip_refl, 4),
-    )
-]
+num_generators(symmetries)

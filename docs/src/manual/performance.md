@@ -52,7 +52,7 @@ and [`isomorphism!`](@ref)) achieve `0 B` warmed allocations across both colored
 and direct [`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) / [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) inputs.
 Workspaces are single-threaded and inexpensive to create, so parallel loops allocate one
 workspace per task (see
-[High-throughput ego-net hashing](../examples/high_throughput_hashing.md)).
+[Common patterns in a large network](../examples/high_throughput_hashing.md)).
 
 ```@docs
 CanonicalizationWorkspace

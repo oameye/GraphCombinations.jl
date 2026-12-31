@@ -65,7 +65,7 @@ When deduplicating graphs in large hash tables or streaming loops, materializing
 and [`canonical_hash128!`](@ref) hash the canonical representation directly into a `UInt128`
 digest without building a new graph. Both accept [`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) and
 [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) directly, and [`canonical_hash128!`](@ref) allocates `0 B`
-on warmed calls (see [High-throughput ego-net hashing](../examples/high_throughput_hashing.md)):
+on warmed calls (see [Common patterns in a large network](../examples/high_throughput_hashing.md)):
 
 ```@example canon
 canonical_hash128(cycle) == canonical_hash128(scrambled)
