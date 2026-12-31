@@ -1,137 +1,80 @@
-# # ``\phi^4`` Feynman Diagram Topologies
+# # Feynman diagrams of ``\phi^4`` theory
 #
-# In perturbative quantum field theory, the two-point correlation function of real scalar
-# ``\phi^4`` theory at order ``k`` in ``\mathcal{L}_{\mathrm{int}} = \frac{\lambda}{4!}\phi^4``
-# is the free-theory expectation value
-# ``\langle \phi(1)\,\phi(2)\,\mathcal{L}_{\mathrm{int}}^k \rangle_0``. Wick's theorem
-# expands this correlator as multigraphs with ``2`` fixed external legs (degree ``1``) and ``k``
-# interchangeable quartic interaction vertices (degree ``4``).
+# Which Feynman diagrams contribute to the propagator of ``\phi^4`` theory at a given order,
+# and what is the symmetry factor of each one?
 #
-# [`DegreeHistogram`](@ref) encodes this degree profile (`counts[d]` vertices of degree `d`,
-# with degree-1 vertices assigned distinct fixed colors), and [`generate_graphs`](@ref)
-# enumerates every non-isomorphic connected topology with its exact Wick weight ``w_r``.
+# At order ``k`` a diagram has two external points, each with one line attached, and ``k``
+# interaction vertices, each with four lines attached. Wick's theorem tells us to connect the
+# ends of these lines in pairs, in every possible way. Many of these pairings give the same
+# diagram. What we want is a list of the different diagrams, and for each of them the number
+# of pairings that lead to it.
+#
+# ## Second order
+#
+# We describe the problem with [`DegreeHistogram`](@ref). Its entry `d` is the number of
+# vertices with `d` lines attached. At second order we have two vertices with one line and two
+# vertices with four lines, so we write `[2, 0, 0, 2]`. The vertices with one line are the
+# external points, and they are kept distinct from each other.
 
-using GraphCombinations, CairoMakie
+using GraphCombinations, DataFrames
 
 p2 = DegreeHistogram([2, 0, 0, 2])
-topos2 = generate_graphs(p2)
-cf2 = combinatoric_factor(p2)
+diagrams = generate_graphs(p2)
+length(diagrams)
 
-[
-    (;
-        edges=num_edges(r.graph),
-        weight=r.weight,
-        S_graph=symmetry_factor(r.graph),
-        S_ratio=div(cf2, r.weight),
-    ) for r in topos2
-]
-
-# At second order (``k = 2``), three connected topologies appear: the double tadpole, cactus,
-# and sunset diagrams. Each multigraph's [`symmetry_factor`](@ref) computed directly from
-# `r.graph` matches the Wick-weight ratio ``\mathrm{combinatoric\_factor}(p) / w_r`` from
-# [`combinatoric_factor`](@ref).
+# There are three connected diagrams. Each result has a field `graph`, the diagram itself, and
+# a field `weight`, the number of pairings that lead to it.
 #
-# ## Wick-Theorem Verification Through Fourth Order (``k = 1 \dots 4``)
+# There are two ways to get the symmetry factor. The first is to count the symmetries of the
+# diagram, which is what [`symmetry_factor`](@ref) does. The second is to use the
+# number of pairings. Expanding the exponential of ``\frac{\lambda}{4!}\phi^4`` to order ``k``
+# gives a factor ``1/\left(k!\,(4!)^k\right)``. The number ``k!\,(4!)^k`` is what
+# [`combinatoric_factor`](@ref) returns, and dividing it by the number of pairings gives the
+# symmetry factor again.
+
+DataFrame(;
+    pairings=[r.weight for r in diagrams],
+    S_from_symmetries=[symmetry_factor(r.graph) for r in diagrams],
+    S_from_pairings=[div(combinatoric_factor(p2), r.weight) for r in diagrams],
+)
+
+# Both ways agree. To see which diagram is which, we draw them in the same order. The function
+# `draw_graphs` is a small helper for these pages. We choose the positions of the vertices
+# ourselves, starting with the two external points.
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+in_a_row = Point2f[(-1.5, 0), (1.5, 0), (0.5, 0), (-0.5, 0)]
+on_top = Point2f[(-1.5, 0), (1.5, 0), (0, 0), (0, 0.8)]
+
+draw_graphs(
+    [r.graph for r in diagrams];
+    titles=["$(r.weight) pairings, S = $(symmetry_factor(r.graph))" for r in diagrams],
+    positions=[on_top, in_a_row, in_a_row],
+    external=2,
+)
+
+# The external points are orange and the interaction vertices are blue.
 #
-# Summing `r.weight` over all (`AnyConnectivity`) diagrams of order ``k`` must equal the total
-# number of pairings of ``4k + 2`` half-edges, ``(4k + 1)!!``. On the connected subset, we also
-# verify `symmetry_factor(r.graph) == div(combinatoric_factor(p), r.weight)` on every
-# topology and exact rational conservation ``\sum_r 1 / S_r = (\sum_r w_r) / \mathrm{combinatoric\_factor}(p)``.
+# ## Higher orders
+#
+# For higher orders we only change the number of interaction vertices. We can also check that
+# no diagram is missing. At order ``k`` there are ``4k + 2`` line ends, and these can be paired
+# in ``(4k + 1)!! = 1 \cdot 3 \cdot 5 \cdots (4k + 1)`` ways. If we include the disconnected
+# diagrams, the pairings of all diagrams together must give exactly this number.
 
-double_factorial(n::Int) = prod(big(1):2:big(n))
-
-summary_rows = map(1:4) do order
-    p = DegreeHistogram([2, 0, 0, order])
-    conn = generate_graphs(p)
-    all_topos = generate_graphs(p; connectivity=AnyConnectivity)
-    cf = combinatoric_factor(p)
+rows = map(1:4) do k
+    p = DegreeHistogram([2, 0, 0, k])
+    all_diagrams = generate_graphs(p; connectivity=AnyConnectivity)
     return (;
-        order,
-        connected=length(conn),
-        all_topologies=length(all_topos),
-        combinatoric_factor=cf,
-        wick_ok=sum(r.weight for r in all_topos) == double_factorial(4 * order + 1),
-        sym_ok=all(symmetry_factor(r.graph) == div(cf, r.weight) for r in conn),
-        inv_sym_ok=sum(1 // symmetry_factor(r.graph) for r in conn) ==
-                   sum(r.weight for r in conn) // cf,
+        order=k,
+        connected=length(generate_graphs(p)),
+        with_disconnected=length(all_diagrams),
+        pairings=sum(r.weight for r in all_diagrams),
+        expected=prod(1:2:(4k + 1)),
     )
 end
-summary_rows
+DataFrame(rows)
 
-# ## Visualizing the Order-2 Topologies
-#
-# Each topology is a [`ColoredGraph`](@ref) whose parallel propagators and self-loops live
-# in [`edge_entries`](@ref). Drawing directly from those entries renders all three order-2
-# propagator topologies (external legs in vermilion, internal quartic vertices in blue).
-
-function draw_order2!(ax, g::ColoredGraph, title_str::String)
-    deg = zeros(Int, num_vertices(g))
-    for e in edge_entries(g)
-        deg[e.src] += e.multiplicity
-        deg[e.dst] += e.multiplicity
-    end
-    ext, int = findall(==(1), deg), findall(==(4), deg)
-    nbr(v) =
-        only(e.src == v ? e.dst : e.src for e in edge_entries(g) if v in (e.src, e.dst))
-    pos = Vector{Point2f}(undef, num_vertices(g))
-    if nbr(ext[1]) == nbr(ext[2])
-        i1 = nbr(ext[1])
-        i2 = only(setdiff(int, (i1,)))
-        pos[ext[1]], pos[ext[2]] = Point2f(-1.3, -0.45), Point2f(1.3, -0.45)
-        pos[i1], pos[i2] = Point2f(0.0, -0.45), Point2f(0.0, 0.35)
-    else
-        i1, i2 = nbr(ext[1]), nbr(ext[2])
-        pos[ext[1]], pos[i1] = Point2f(-1.6, 0), Point2f(-0.6, 0)
-        pos[i2], pos[ext[2]] = Point2f(0.6, 0), Point2f(1.6, 0)
-    end
-    t = range(0.0f0, 1.0f0; length=40)
-    for e in edge_entries(g)
-        if e.src == e.dst
-            for m in 1:(e.multiplicity)
-                r = 0.28f0 + 0.10f0 * (m - 1)
-                arc!(
-                    ax,
-                    pos[e.src] + Point2f(0.0f0, r),
-                    r,
-                    -Float32(pi) / 2,
-                    3.0f0 * Float32(pi) / 2;
-                    color=:gray25,
-                    linewidth=2.0,
-                )
-            end
-        else
-            p1, p2 = pos[e.src], pos[e.dst]
-            d = p2 - p1
-            perp = Point2f(-d[2], d[1]) / max(hypot(d[1], d[2]), 1.0f-6)
-            offs = if e.multiplicity == 1
-                (0.0f0,)
-            else
-                range(-0.55f0, 0.55f0; length=e.multiplicity)
-            end
-            for off in offs
-                ctrl = 0.5f0 * (p1 + p2) + off * perp
-                pts = [
-                    (1.0f0 - s)^2 * p1 + 2.0f0 * (1.0f0 - s) * s * ctrl + s^2 * p2 for
-                    s in t
-                ]
-                lines!(ax, pts; color=:gray25, linewidth=2.0)
-            end
-        end
-    end
-    colors = [d == 1 ? RGBf(0.84, 0.37, 0.0) : RGBf(0.0, 0.45, 0.70) for d in deg]
-    scatter!(ax, pos; color=colors, markersize=[d == 1 ? 10 : 13 for d in deg])
-    xlims!(ax, -1.9, 1.9)
-    ylims!(ax, -0.95, 1.15)
-    ax.title = title_str
-    ax.titlesize = 11.5
-    ax.aspect = DataAspect()
-    hidedecorations!(ax)
-    return hidespines!(ax)
-end
-
-fig = Figure(; size=(840, 260))
-for (col, r) in enumerate(topos2)
-    s = symmetry_factor(r.graph)
-    draw_order2!(Axis(fig[1, col]), r.graph, "w = $(r.weight), S = $s")
-end
-fig
+# The last two columns are equal at every order, so no diagram is missing and none is counted
+# twice.

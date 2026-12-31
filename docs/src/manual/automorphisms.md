@@ -158,7 +158,7 @@ Signed double-coset representatives ``S g D`` under a left permutation group wit
 ``\mathbb{Z}_2`` character ([`PermutationBSGS`](@ref)) and a right paired-slot symmetry
 group ([`PairSymmetry`](@ref)) are computed via Butler–Portugal double-coset search
 [Portugal1998, Manssur2002](@cite) (see also
-[Symbolic tensor canonicalization](../examples/butler_portugal_tensors.md)):
+[Simplifying products of tensors](../examples/butler_portugal_tensors.md)):
 
 ```@example aut
 S = bsgs(4, [[2, 1, 3, 4], [3, 4, 1, 2]]; signs=Int8[-1, 1])

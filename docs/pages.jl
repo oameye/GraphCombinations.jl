@@ -11,20 +11,21 @@ pages = [
         "Workspaces and performance" => "manual/performance.md",
     ],
     "Examples" => [
-        "Quantum physics and statistical mechanics" => [
+        "Physics" => [
             "Feynman diagrams" => "examples/phi_four_topologies.md",
-            "2PI vacuum and Keldysh fermions" => "examples/keldysh_fermionic_diagrams.md",
-            "NLCE on 2D and Kitaev lattices" => "examples/nlce_frustrated_lattice.md",
+            "Two-particle irreducible diagrams" => "examples/two_particle_irreducible.md",
+            "Fermions on the Keldysh contour" => "examples/keldysh_fermionic_diagrams.md",
+            "From small clusters to a lattice" => "examples/nlce_frustrated_lattice.md",
         ],
-        "Quantum information, optimization, and chemistry" => [
-            "Quantum LDPC code automorphisms" => "examples/qldpc_code_automorphisms.md",
-            "Symmetry reduction in optimization" => "examples/symmetry_reduction_optimization.md",
-            "Molecular isomers and symmetry" => "examples/molecular_isomers_symmetry.md",
+        "Codes, optimization, and chemistry" => [
+            "Symmetries of quantum codes" => "examples/qldpc_code_automorphisms.md",
+            "Symmetry in optimization" => "examples/symmetry_reduction_optimization.md",
+            "Isomers of molecules" => "examples/molecular_isomers_symmetry.md",
         ],
-        "Combinatorics, tensors, and graph computing" => [
-            "Breaking 1-WL on SRGs" => "examples/breaking_1wl_srg.md",
-            "Symbolic tensor canonicalization" => "examples/butler_portugal_tensors.md",
-            "High-throughput ego-net hashing" => "examples/high_throughput_hashing.md",
+        "Graphs and tensors" => [
+            "Telling similar graphs apart" => "examples/breaking_1wl_srg.md",
+            "Simplifying products of tensors" => "examples/butler_portugal_tensors.md",
+            "Common patterns in a network" => "examples/high_throughput_hashing.md",
         ],
     ],
     "Benchmarks & solver comparison" => "comparison.md",

@@ -1,84 +1,66 @@
-# # Molecular Isomer Enumeration, Graph Symmetry, and Reaction Deduplication
+# # Isomers and symmetry of molecules
 #
-# Constitutional isomers are non-isomorphic colored multigraphs with element-prescribed
-# valencies (carbon degree ``\le 4``, hydrogen degree ``1``). This example enumerates hydrocarbon
-# isomers natively with [`SimpleGraphs`](@ref), [`Multigraphs`](@ref), and
-# [`generate_graphs`](@ref), then carries them into exact automorphism counts via
-# [`canonicalize`](@ref) and reaction-network deduplication via [`CanonicalizationWorkspace`](@ref).
-
-using GraphCombinations, Graphs, GraphMakie, CairoMakie
-import GraphMakie.NetworkLayout as NL
-
-# ## 1. Alkane (``\mathrm{C}_k\mathrm{H}_{2k+2}``) and Unsaturated (``\mathrm{C}_4\mathrm{H}_6``) Isomers
+# How many different molecules can you build from a given number of carbon and hydrogen atoms?
 #
-# An alkane carbon skeleton is a connected tree on ``k`` vertices with ``k - 1`` edges and maximum
-# degree 4 (remaining valencies attach uniquely to hydrogens). Calling [`SimpleGraphs`](@ref)
-# directly reproduces OEIS A000602 (``1, 1, 1, 2, 3, 5, 9, 18, 35``) for ``k = 1, \dots, 9``.
+# A molecule can be seen as a graph, with the atoms as vertices and the bonds as edges.
+# Molecules with the same atoms but different bonds are called constitutional isomers. Counting
+# them means counting graphs, where isomorphic graphs are the same molecule.
+#
+# A carbon atom always has four bonds and a hydrogen atom has one. It is therefore enough to
+# generate the graphs of the carbon atoms, the carbon skeletons, because the hydrogen atoms
+# fill up the bonds that are left.
+
+using GraphCombinations, DataFrames
+
+# ## Counting isomers
+#
+# We start with the alkanes, ``\mathrm{C}_k\mathrm{H}_{2k+2}``. They have only single bonds and
+# no rings, so the skeleton is a connected graph with ``k`` vertices and ``k - 1`` edges. No
+# carbon atom can have more than four neighbors.
 
 alkanes = [generate_graphs(SimpleGraphs(k; edges=k - 1, max_degree=4)) for k in 1:9]
-[(; formula="C$(k)H$(2k + 2)", isomers=length(alkanes[k])) for k in 1:9]
+DataFrame(; formula=["CH4"; ["C$(k)H$(2k + 2)" for k in 2:9]], isomers=length.(alkanes))
 
-# For ``\mathrm{C}_4\mathrm{H}_6`` (degree of unsaturation 2, so 5 total C-C bonds across rings,
-# double bonds, and triple bonds), [`Multigraphs`](@ref) enforces tetravalent carbons, bond
-# multiplicity ``\le 3``, and no self-loops in one call, returning all 9 constitutional isomers.
+# These are the known numbers of alkanes, listed as [A000602](https://oeis.org/A000602) in the
+# On-Line Encyclopedia of Integer Sequences.
+#
+# Other molecules also have double and triple bonds. We treat a double bond as two edges between
+# the same two atoms, so we need [`Multigraphs`](@ref) instead of [`SimpleGraphs`](@ref). As an
+# example we take ``\mathrm{C}_4\mathrm{H}_6``. Its four carbon atoms have ``4 \cdot 4 = 16`` bond
+# ends. Six of them go to hydrogen, and the other ten form five bonds between carbon atoms.
 
 c4h6 = generate_graphs(
     Multigraphs(4; edges=5, max_multiplicity=3, allow_loops=false, max_degree=4)
 )
-[
+rows = [
     (;
         rings=length(edge_entries(g)) - num_vertices(g) + 1,
         double_bonds=count(e -> e.multiplicity == 2, edge_entries(g)),
         triple_bonds=count(e -> e.multiplicity == 3, edge_entries(g)),
-        skeleton_aut=group_order(canonicalize(g)),
     ) for g in c4h6
 ]
+sort!(DataFrame(rows))
 
-# Plotting the 5 enumerated hexane (``\mathrm{C}_6\mathrm{H}_{14}``) skeletons from `alkanes[6]`
-# alongside their exact skeleton automorphism orders ``|\mathrm{Aut}(G)|``:
-
-fig = Figure(; size=(860, 220))
-for (idx, g) in enumerate(alkanes[6])
-    sg = Graphs.SimpleGraph{Int}(num_vertices(g))
-    for e in edge_entries(g)
-        Graphs.add_edge!(sg, e.src, e.dst)
-    end
-    pts = NL.Stress()(sg)
-    xs, ys = [p[1] for p in pts], [p[2] for p in pts]
-    half = max(maximum(xs) - minimum(xs), maximum(ys) - minimum(ys), 1.0) * 0.65
-    cx, cy = (minimum(xs) + maximum(xs)) / 2, (minimum(ys) + maximum(ys)) / 2
-    ax = Axis(
-        fig[1, idx];
-        title="|Aut| = $(group_order(canonicalize(g)))",
-        titlesize=12,
-        aspect=DataAspect(),
-    )
-    graphplot!(
-        ax,
-        sg;
-        layout=_ -> pts,
-        node_size=14,
-        node_color=RGBf(0.0, 0.45, 0.70),
-        edge_color=RGBf(0.25, 0.28, 0.32),
-        edge_width=2.2,
-    )
-    limits!(ax, cx - half, cx + half, cy - half, cy + half)
-    hidedecorations!(ax)
-    hidespines!(ax)
-end
-Label(fig[0, 1:5], "All 5 Hexane (C₆H₁₄) Carbon Skeletons and |Aut(G)|"; fontsize=13)
-fig
-
-# ## 2. Graph Automorphism Order vs. 3D Rotational Symmetry Number
+# There are nine isomers. The first four have no ring: the two butynes with a triple bond, and
+# the two butadienes with two double bonds. Four others have one ring and one double bond. The
+# last one is bicyclobutane, with two rings and only single bonds.
 #
-# Attaching ``4 - d_v`` hydrogen vertices (color 2) to each carbon (color 1) converts any
-# enumerated skeleton into its full molecular graph. The graph automorphism order
-# ``|\mathrm{Aut}(G)|`` from [`group_order`](@ref) is strictly larger than the 3D rigid-rotor
-# rotational symmetry number ``\sigma`` used in statistical mechanics because ``|\mathrm{Aut}(G)|``
-# also counts improper reflections and independent internal methyl-hydrogen permutations (e.g.,
-# methane ``|\mathrm{Aut}| = 4! = 24`` vs. ``\sigma = 12``; ethane ``|\mathrm{Aut}| = 2 \cdot (3!)^2
-# = 72`` vs. staggered ``\sigma = 6``; neopentane ``|\mathrm{Aut}| = 4! \cdot (3!)^4 = 31{,}104``
-# vs. rigid ``\sigma = 12``).
+# Back to the alkanes. We draw the five skeletons of hexane, ``\mathrm{C}_6\mathrm{H}_{14}``.
+# Above each one we write its number of symmetries, which is the number of ways to exchange
+# atoms without changing which atoms are bonded. Leaving every atom in place also counts as one.
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+draw_graphs(
+    alkanes[6];
+    titles=["$(group_order(automorphism_group(g))) symmetries" for g in alkanes[6]],
+)
+
+# ## Symmetries of the full molecule
+#
+# To get the full molecule we add the hydrogen atoms to the skeleton. Vertices can have a color,
+# and only vertices of the same color can be exchanged. We give carbon the color 1 and hydrogen
+# the color 2.
 
 function add_hydrogens(g::ColoredGraph)
     n = num_vertices(g)
@@ -97,28 +79,32 @@ function add_hydrogens(g::ColoredGraph)
     return ColoredGraph(colors, edges)
 end
 
-## Sort the three enumerated pentanes by full |Aut(G)|: n-pentane, isopentane, neopentane
-pentane_mols = sort(add_hydrogens.(alkanes[5]); by=g -> group_order(canonicalize(g)))
-[
-    (;
-        molecule=name,
-        atoms=num_vertices(mol),
-        aut_order=group_order(canonicalize(mol)),
-        rotational_sigma=sigma,
-    ) for (name, mol, sigma) in (
-        ("CH4 (methane)", add_hydrogens(alkanes[1][1]), 12),
-        ("C2H6 (ethane)", add_hydrogens(alkanes[2][1]), 6),
-        ("C(CH3)4 (neopentane)", pentane_mols[3], 12),
-    )
-]
+methane = add_hydrogens(only(alkanes[1]))
+ethane = add_hydrogens(only(alkanes[2]))
 
-# ## 3. Reaction-Network H-Abstraction Deduplication
+DataFrame(;
+    molecule=["methane", "ethane"],
+    symmetries=[group_order(automorphism_group(g)) for g in (methane, ethane)],
+)
+
+# The number for methane is ``4! = 24``, because its four hydrogen atoms can be exchanged in any
+# way. For ethane it is ``2 \cdot 3! \cdot 3! = 72``: we can exchange the two carbon atoms, and
+# the three hydrogen atoms on each of them.
 #
-# Reusing a single [`CanonicalizationWorkspace`](@ref) with [`canonicalize!`](@ref) and
-# [`canonical_form`](@ref), we abstract each of the 12 hydrogens (color 2) from all three
-# enumerated pentanes in `pentane_mols` to recover their distinct radical counts and exact
-# reaction-path degeneracies (`[2, 4, 6]` for n-pentane, `[1, 2, 3, 6]` for isopentane, and
-# `[12]` for neopentane).
+# Note that this is not the symmetry number ``\sigma`` from thermodynamics. That one only counts
+# rotations of the molecule in space, which gives 12 for methane and 6 for ethane. The graph
+# only knows which atoms are bonded. It also counts mirror images, and exchanges of the
+# hydrogen atoms on one carbon atom that no rotation of the whole molecule can do.
+
+# ## Removing a hydrogen atom
+#
+# When a molecule reacts, it can lose one of its hydrogen atoms. How many different products are
+# there? Pentane, ``\mathrm{C}_5\mathrm{H}_{12}``, has twelve hydrogen atoms, but removing one or
+# another often gives the same product.
+#
+# We remove each hydrogen atom in turn and bring the result into its canonical form. Two graphs
+# have the same canonical form exactly when they are isomorphic, so we can use it as the key of
+# a dictionary and count how often each product appears.
 
 function remove_vertex(g::ColoredGraph, drop::Int)
     cols = vertex_colors(g)
@@ -131,37 +117,41 @@ function remove_vertex(g::ColoredGraph, drop::Int)
     return ColoredGraph(cols[keep], es)
 end
 
-ws = CanonicalizationWorkspace()
-[
-    let counts = Dict{ColoredGraph,Int}()
-        ## Hydrogens carry vertex color 2 from add_hydrogens
-        for h in findall(==(2), vertex_colors(mol))
-            rad = remove_vertex(mol, h)
-            canon = canonical_form(rad, canonicalize!(ws, rad))
-            counts[canon] = get(counts, canon, 0) + 1
-        end
-        (;
-            parent=name,
-            parent_aut=group_order(canonicalize!(ws, mol)),
-            unique_radicals=length(counts),
-            path_degeneracies=sort!(collect(values(counts))),
-        )
-    end for (name, mol) in zip(("n-pentane", "isopentane", "neopentane"), pentane_mols)
-]
+function count_products(molecule::ColoredGraph)
+    counts = Dict{ColoredGraph,Int}()
+    for hydrogen in findall(==(2), vertex_colors(molecule))
+        product = canonical_form(remove_vertex(molecule, hydrogen))
+        counts[product] = get(counts, product, 0) + 1
+    end
+    return sort!(collect(values(counts)))
+end
 
-# ## 4. Substructure Screening Across Enumerated Isomers
-#
-# Exact subgraph matching (see [Subgraph matching](@ref)) screens all 35 nonane
-# (``\mathrm{C}_9\mathrm{H}_{20}``) carbon skeletons in `alkanes[9]` for branching motifs
-# such as a quaternary carbon center (star ``K_{1,4}``) or a 6-carbon backbone chain using
-# [`has_embedding`](@ref) and [`count_embeddings`](@ref) with `induced=false`:
-
-quat = ColoredGraph(5, [1 => 2, 1 => 3, 1 => 4, 1 => 5])
-chain6 = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6])
-
-(
-    nonane_isomers=length(alkanes[9]),
-    with_quaternary_carbon=count(g -> has_embedding(quat, g; induced=false), alkanes[9]),
-    total_quaternary_centers=sum(g -> count_embeddings(quat, g; induced=false), alkanes[9]),
-    with_six_carbon_chain=count(g -> has_embedding(chain6, g; induced=false), alkanes[9]),
+## From the least to the most symmetric.
+pentanes = sort(add_hydrogens.(alkanes[5]); by=g -> group_order(automorphism_group(g)))
+DataFrame(;
+    molecule=["n-pentane", "isopentane", "neopentane"],
+    hydrogens_per_product=count_products.(pentanes),
 )
+
+# The straight chain, n-pentane, has three different products, which come from 2, 4 and 6 of its
+# hydrogen atoms. In neopentane all twelve hydrogen atoms are equivalent, so there is only one.
+#
+# ## Searching for a substructure
+#
+# We can also ask which molecules contain a certain pattern. Among the 35 isomers of nonane,
+# ``\mathrm{C}_9\mathrm{H}_{20}``, we look for those with a carbon atom that is bonded to four
+# other carbon atoms, and for those with a chain of at least six carbon atoms.
+
+four_neighbors = ColoredGraph(5, [1 => 2, 1 => 3, 1 => 4, 1 => 5])
+chain = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6])
+
+(;
+    isomers=length(alkanes[9]),
+    with_four_neighbors=count(g -> has_embedding(four_neighbors, g), alkanes[9]),
+    with_chain=count(g -> has_embedding(chain, g), alkanes[9]),
+)
+
+# So 17 of the 35 isomers have such a carbon atom, and 27 have such a chain.
+#
+# [`has_embedding`](@ref) stops at the first match. To count all matches, use
+# [`count_embeddings`](@ref). The section [Subgraph matching](@ref) has more about both.

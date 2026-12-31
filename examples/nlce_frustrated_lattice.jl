@@ -1,270 +1,169 @@
-# # Numerical Linked-Cluster Expansions on 2D and Kitaev Lattices
+# # From small clusters to an infinite lattice
 #
-# Numerical linked-cluster expansions (NLCE) compute thermodynamic-limit lattice observables
-# from exact finite-cluster calculations [Rigol2006, Tang2013](@cite). Any extensive
-# observable per unit cell expands over connected cluster topologies ``C``,
+# How can we compute a property of an infinite lattice if we can only solve small clusters?
+#
+# The numerical linked-cluster expansion [Rigol2006, Tang2013](@cite) does this by adding up the
+# contributions of all small clusters that fit on the lattice. Clusters with the same graph have
+# the same properties, so we only have to solve each graph once. Here we compute the partition
+# function of the Ising model on the square lattice and compare it with the exact solution.
+#
+# ## The idea
+#
+# Let ``P(c)`` be a property of a cluster ``c``, such as the logarithm of its partition function.
+# Part of ``P(c)`` comes from smaller clusters inside ``c``. What is left when we subtract these
+# parts is the weight ``W(c)``,
 #
 # ```math
-# O_{\text{lattice}} = \sum_C L(C)\, W_O(C), \qquad W_O(C) = O(C) - \sum_{S \subsetneq C} M(S, C)\, W_O(S),
+# W(c) = P(c) - \sum_{s \subset c} W(s) .
 # ```
 #
-# where ``L(C)`` counts embeddings of ``C`` per unit cell and ``M(S, C)`` counts induced embeddings
-# of ``S`` in ``C``. Solving ``M W_{\text{top}} = L`` yields the topological weights once per
-# lattice so that ``O_{\text{lattice}} = \sum_C W_{\text{top}}(C)\, O(C)``.
+# The property per site of the infinite lattice is the sum of the weights,
 #
-# [`count_embeddings`](@ref) computes exact induced subcluster multiplicities via
-# Grochow–Kellis BSGS symmetry breaking [Grochow2007](@cite) (see [Subgraph matching](@ref));
-# for example, a dimer embeds four ways into a square plaquette:
-
-using GraphCombinations, CairoMakie
-
-dimer = ColoredGraph(2, [1 => 2])
-plaquette = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
-count_embeddings(dimer, plaquette; induced=true)
-
-# ## 1. Workspace Deduplication, Redelmeier Enumeration, and Mobius Inversion
+# ```math
+# \frac{P}{N} = \sum_c L(c) \, W(c) ,
+# ```
 #
-# During Redelmeier cluster enumeration [Redelmeier1981](@cite), `record_cluster!` reuses a
-# single [`CanonicalizationWorkspace`](@ref) and [`GraphBuilder`](@ref):
-# [`canonical_hash128!`](@ref) deduplicates hits without allocation, and [`canonicalize!`](@ref)
-# materializes a canonical [`ColoredGraph`](@ref) only when a new class is discovered.
-
-function record_cluster!(ws, builder, adj, selected, local_id, graphs, counts, class_of)
-    empty!(builder)
-    foreach(_ -> push_vertex!(builder, 1), selected)
-    for (i, u) in enumerate(selected), (v, col) in adj[u]
-        local_id[v] > i && push!(builder, (i, local_id[v], col))
-    end
-    h = canonical_hash128!(ws, builder)
-    cid = get(class_of, h, 0)
-    if cid != 0
-        counts[cid] += 1
-    else
-        push!(graphs, canonical_form(builder, canonicalize!(ws, builder)))
-        push!(counts, 1)
-        class_of[h] = length(graphs)
-    end
-end
-
-function embedding_matrix(graphs::Vector{ColoredGraph})
-    m = length(graphs)
-    M = [i == j ? 1 : 0 for i in 1:m, j in 1:m]
-    for j in 1:m, i in 1:(j - 1)
-        if num_vertices(graphs[i]) < num_vertices(graphs[j]) &&
-            num_edges(graphs[i]) <= num_edges(graphs[j])
-            M[i, j] = Int(count_embeddings(graphs[i], graphs[j]; induced=true))
-        end
-    end
-    return M
-end
-
-function mobius_weights(M::Matrix{Int}, L::Vector{Int})
-    W = copy(L)
-    for i in (length(L) - 1):-1:1, j in (i + 1):length(L)
-        W[i] -= M[i, j] * W[j]
-    end
-    return W
-end
-
-function build_lattice_ball(num_sub::Int, bonds, radius::Int)
-    steps = [NTuple{4,Int}[] for _ in 1:num_sub]
-    for (s1, s2, dx, dy, col) in bonds
-        push!(steps[s1], (dx, dy, s2, col))
-        push!(steps[s2], (-dx, -dy, s1, col))
-    end
-    dists = Dict((0, 0, s) => 0 for s in 1:num_sub)
-    sites, head = [(0, 0, s) for s in 1:num_sub], 1
-    while head <= length(sites)
-        x, y, sub = sites[head]
-        d = dists[sites[head]]
-        head += 1
-        d == radius && continue
-        for (dx, dy, ts, _) in steps[sub]
-            nxt = (x + dx, y + dy, ts)
-            haskey(dists, nxt) && continue
-            dists[nxt] = d + 1
-            push!(sites, nxt)
-        end
-    end
-    sort!(sites)
-    idx = Dict(s => i for (i, s) in enumerate(sites))
-    adj = [
-        sort!([
-            (idx[(x + dx, y + dy, ts)], c) for
-            (dx, dy, ts, c) in steps[sub] if haskey(idx, (x + dx, y + dy, ts))
-        ]) for (x, y, sub) in sites
-    ]
-    return adj, [idx[(0, 0, s)] for s in 1:num_sub]
-end
-
-function enumerate_clusters(num_sub::Int, bonds, max_size::Int)
-    adj, roots = build_lattice_ball(num_sub, bonds, max(0, max_size - 1))
-    ws, builder = CanonicalizationWorkspace(), GraphBuilder{ColoredGraph}()
-    graphs, counts, class_of = ColoredGraph[], Int[], Dict{UInt128,Int}()
-    local_id = zeros(Int, length(adj))
-    function dfs!(root, seen, selected, untried, popped)
-        popped_mark = length(popped)
-        while !isempty(untried)
-            v = pop!(untried)
-            push!(popped, v)
-            push!(selected, v)
-            local_id[v] = length(selected)
-            record_cluster!(ws, builder, adj, selected, local_id, graphs, counts, class_of)
-            if length(selected) < max_size
-                untried_mark = length(untried)
-                for (w, _) in adj[v]
-                    if w > root && !seen[w]
-                        seen[w] = true
-                        push!(untried, w)
-                    end
-                end
-                dfs!(root, seen, selected, untried, popped)
-                while length(untried) > untried_mark
-                    seen[pop!(untried)] = false
-                end
-            end
-            local_id[pop!(selected)] = 0
-        end
-        while length(popped) > popped_mark
-            push!(untried, pop!(popped))
-        end
-    end
-    for root in roots
-        seen = falses(length(adj))
-        seen[root] = true
-        dfs!(root, seen, Int[], Int[root], Int[])
-    end
-    perm = sortperm(graphs; by=g -> (num_vertices(g), num_edges(g), g))
-    return graphs[perm], counts[perm]
-end
-
-# ## 2. 2D Square Ising NLCE vs. Onsager's Exact Solution
+# where ``L(c)`` is the number of clusters per site that have the graph ``c``. We stop the sum at
+# a maximum cluster size, which is called the order of the expansion.
 #
-# Connected square-lattice clusters through order ``6`` reproduce OEIS A001168
-# [Redelmeier1981, Tang2013](@cite). Evaluating the classical ferromagnetic Ising model
-# ``H = -\sum_{\langle u, v \rangle} s_u s_v`` on each cluster yields the NLCE free energy
-# ``-\beta f(\beta)`` and internal energy ``u(\beta)``, converging onto Onsager's exact
-# solution [Onsager1944](@cite) as the ``4``-site plaquette and ``6``-site double plaquette enter.
+# ## Finding the clusters
+#
+# We build the clusters site by site. To each cluster we add every free neighboring site, and we
+# keep a cluster only once if two of them differ by a shift.
 
-sq_graphs, L_sq = enumerate_clusters(1, [(1, 1, 1, 0, 1), (1, 1, 0, 1, 1)], 6)
-M_sq = embedding_matrix(sq_graphs)
-W_sq = mobius_weights(M_sq, L_sq)
-[
-    (;
-        sites=k,
-        classes=count(g -> num_vertices(g) == k, sq_graphs),
-        fixed_animals_L=sum(
-            L_sq[i] for i in eachindex(sq_graphs) if num_vertices(sq_graphs[i]) == k
-        ),
-        mobius_exact=(M_sq * W_sq == L_sq),
-    ) for k in 1:6
+using GraphCombinations, DataFrames, CairoMakie
+
+steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+
+function shift_to_origin(cluster)
+    corner = (minimum(first, cluster), minimum(last, cluster))
+    return sort([site .- corner for site in cluster])
+end
+
+function add_one_site(clusters)
+    return unique(
+        shift_to_origin([cluster; [site .+ step]]) for cluster in clusters for
+        site in cluster for step in steps if !(site .+ step in cluster)
+    )
+end
+
+clusters = [[[(0, 0)]]]
+for size in 2:6
+    push!(clusters, add_one_site(clusters[end]))
+end
+
+# Next we turn each cluster into a graph, with an edge between neighboring sites. The canonical
+# form of this graph tells us which clusters are equivalent. Counting them gives ``L(c)``.
+
+function cluster_graph(cluster)
+    n = length(cluster)
+    are_neighbors(i, j) = cluster[i] .- cluster[j] in steps
+    edges = Pair{Int,Int}[i => j for i in 1:n for j in (i + 1):n if are_neighbors(i, j)]
+    return canonical_form(ColoredGraph(n, edges))
+end
+
+L = Dict{ColoredGraph,Int}()
+for cluster in Iterators.flatten(clusters)
+    c = cluster_graph(cluster)
+    L[c] = get(L, c, 0) + 1
+end
+graphs = sort!(collect(keys(L)); by=num_vertices)
+
+DataFrame(;
+    sites=1:6,
+    clusters=length.(clusters),
+    different_graphs=[count(g -> num_vertices(g) == n, graphs) for n in 1:6],
+)
+
+# With six sites there are 216 clusters, but only ten different graphs. These are the only ones
+# we have to solve.
+#
+# ## Subtracting the smaller clusters
+#
+# For the weights we need to know how often a smaller graph appears inside a larger one. This is
+# what [`count_embeddings`](@ref) returns. For example, a bond appears four times in a square:
+
+bond = ColoredGraph(2, [1 => 2])
+square = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+count_embeddings(bond, square)
+
+# We count this once for all pairs of graphs. The weights then follow from the smallest graph to
+# the largest.
+
+copies = [
+    num_vertices(s) < num_vertices(c) ? Int(count_embeddings(s, c)) : 0 for
+    s in graphs, c in graphs
 ]
 
-function ising_observables(g::ColoredGraph, beta::Float64)
-    edges = [(e.src, e.dst) for e in edge_entries(g)]
-    E = [
-        -sum(
-            (((m >> (u - 1)) & 1) == ((m >> (v - 1)) & 1) ? 1.0 : -1.0) for (u, v) in edges;
-            init=0.0,
-        ) for m in 0:((1 << num_vertices(g)) - 1)
-    ]
-    emin = minimum(E)
-    w = exp.(-beta .* (E .- emin))
-    Z = sum(w)
-    return -beta * emin + log(Z), sum(E .* w) / Z
+function expansion(property; order)
+    W = zeros(length(graphs))
+    for (i, c) in enumerate(graphs)
+        W[i] = property(c) - sum(copies[j, i] * W[j] for j in 1:(i - 1); init=0.0)
+    end
+    return sum(L[c] * W[i] for (i, c) in enumerate(graphs) if num_vertices(c) <= order)
 end
+nothing #hide
 
-function onsager_neg_beta_f(beta::Float64; npts::Int=200)
-    k2 = min((2.0 * sinh(2.0 * beta) / cosh(2.0 * beta)^2)^2, 1.0)
-    h = pi / npts
-    acc = sum(
-        log(0.5 * (1.0 + sqrt(max(0.0, 1.0 - k2 * sin((i - 0.5) * h)^2)))) for i in 1:npts
+# ## The Ising model
+#
+# In the Ising model each site has a spin ``s_i = \pm 1``, and neighboring spins prefer to point
+# in the same direction. We measure the inverse temperature ``\beta`` in units of the coupling. The
+# partition function of a cluster is a sum over all its spin configurations,
+#
+# ```math
+# Z = \sum_{\{s\}} \exp\Big(\beta \sum_{\langle i, j \rangle} s_i s_j\Big) .
+# ```
+#
+# For the infinite square lattice the exact solution is known from Onsager [Onsager1944](@cite).
+
+function log_Z(c::ColoredGraph, beta)
+    spins = Iterators.product(ntuple(_ -> (-1, 1), num_vertices(c))...)
+    bonds = edge_entries(c)
+    return log(
+        sum(exp(beta * sum(s[b.src] * s[b.dst] for b in bonds; init=0)) for s in spins)
     )
-    return log(2.0 * cosh(2.0 * beta)) + acc * (h / (2.0 * pi))
-end
-function onsager_energy(b::Float64)
-    return -(onsager_neg_beta_f(b + 1e-6) - onsager_neg_beta_f(b - 1e-6)) / 2e-6
 end
 
-betas = collect(range(0.05, 0.42; length=38))
-obs = [ising_observables(g, b) for g in sq_graphs, b in betas]
-exact_f, exact_u = onsager_neg_beta_f.(betas), onsager_energy.(betas)
+function log_Z_exact(beta; points=1000)
+    k = 2 * sinh(2beta) / cosh(2beta)^2
+    angles = ((1:points) .- 0.5) .* (pi / points)
+    average = sum(a -> log((1 + sqrt(1 - (k * sin(a))^2)) / 2), angles) / points
+    return log(2 * cosh(2beta)) + average / 2
+end
 
-fig = Figure(; size=(840, 350))
-ax1 = Axis(
+beta = 0.2
+approximation = [expansion(c -> log_Z(c, beta); order) for order in 1:6]
+error = abs.(approximation .- log_Z_exact(beta))
+DataFrame(; order=1:6, log_Z_per_site=approximation, error)
+
+# With six sites the result is correct to four digits. Orders 3 and 5 do not improve it. Without
+# a magnetic field, a site that hangs on a cluster by a single bond adds nothing new, so beyond
+# the single bond only clusters with closed loops matter. The smallest one is the square with
+# four sites, and the next one has six sites.
+#
+# The expansion works best at high temperature, where distant spins hardly influence each other.
+# The dotted line marks the phase transition at ``\beta_c = \ln(1 + \sqrt{2}) / 2 \approx 0.44``.
+# There the correlations extend over the whole lattice, and small clusters are no longer enough.
+
+betas = 0.05:0.01:0.44
+fig = Figure(; size=(560, 340))
+ax = Axis(
     fig[1, 1];
-    xlabel="Inverse temperature βJ",
-    ylabel="Internal energy u(β)",
-    title="2D Square Ising NLCE Convergence",
-)
-ax2 = Axis(
-    fig[1, 2];
-    xlabel="Inverse temperature βJ",
-    ylabel="|Δ(-βf)|",
-    title="Free-Energy Error vs. Onsager",
+    xlabel="inverse temperature β",
+    ylabel="error of log Z per site",
     yscale=log10,
+    yticks=LogTicks(-9:2:-1),
 )
-for ord in (2, 4, 6)
-    idxs = findall(g -> num_vertices(g) <= ord, sq_graphs)
-    W = mobius_weights(M_sq[idxs, idxs], L_sq[idxs])
-    f_vec = [
-        sum(W[k] * obs[i, bi][1] for (k, i) in enumerate(idxs)) for bi in eachindex(betas)
+for order in (2, 4, 6)
+    errors = [
+        abs(expansion(c -> log_Z(c, beta); order) - log_Z_exact(beta)) for beta in betas
     ]
-    u_vec = [
-        sum(W[k] * obs[i, bi][2] for (k, i) in enumerate(idxs)) for bi in eachindex(betas)
-    ]
-    lines!(ax1, betas, u_vec; label="NLCE order $ord", linewidth=2.0)
-    lines!(
-        ax2, betas, max.(abs.(f_vec .- exact_f), 1e-15); label="Order $ord", linewidth=2.0
-    )
+    lines!(ax, betas, errors; label="order $order", linewidth=2)
 end
-lines!(
-    ax1,
-    betas,
-    exact_u;
-    label="Exact (Onsager)",
-    color=:black,
-    linestyle=:dash,
-    linewidth=2.2,
-)
-vlines!(
-    ax1, [0.5 * log(1.0 + sqrt(2.0))]; color=:gray50, linestyle=:dot, label="βc ≈ 0.441"
-)
-axislegend(ax1; position=:lb, labelsize=10)
-axislegend(ax2; position=:rb, labelsize=10)
+vlines!(ax, log(1 + sqrt(2)) / 2; color=:gray, linestyle=:dot)
+axislegend(ax; position=:rb)
 fig
 
-# ## 3. Kitaev Honeycomb 3-Color Cluster Splitting
-#
-# In the Kitaev honeycomb model [Kitaev2006](@cite), anisotropic couplings ``J_x, J_y, J_z``
-# map to native `ColoredGraph` edge colors `1`, `2`, `3`. Breaking ``C_3`` rotational
-# symmetry splits each isotropic cluster ``C`` into colored classes ``C'`` while conserving
-# total embeddings per unit cell, ``\sum_{C' \mapsto C} L_{\text{Kitaev}}(C') = L_{\text{iso}}(C)``.
-
-hc_bonds(c::Bool) = [(1, 2, 0, 0, 1), (1, 2, 1, 0, c ? 2 : 1), (1, 2, 0, 1, c ? 3 : 1)]
-iso_graphs, L_iso = enumerate_clusters(2, hc_bonds(false), 5)
-kit_graphs, L_kit = enumerate_clusters(2, hc_bonds(true), 5)
-
-kit_by_iso = Dict{ColoredGraph,Int}()
-for (g, mult) in zip(kit_graphs, L_kit)
-    base = canonical_form(
-        ColoredGraph(vertex_colors(g), [(u, v, 1) for (u, v, _) in expanded_edges(g)])
-    )
-    kit_by_iso[base] = get(kit_by_iso, base, 0) + mult
-end
-exact_split = all(kit_by_iso[g] == mult for (g, mult) in zip(iso_graphs, L_iso))
-M_kit = embedding_matrix(kit_graphs)
-W_kit = mobius_weights(M_kit, L_kit)
-
-[
-    (;
-        sites=k,
-        iso_classes=count(g -> num_vertices(g) == k, iso_graphs),
-        kitaev_classes=count(g -> num_vertices(g) == k, kit_graphs),
-        embeddings=sum(
-            L_iso[i] for i in eachindex(iso_graphs) if num_vertices(iso_graphs[i]) == k
-        ),
-        conservation_ok=exact_split,
-        mobius_exact=(M_kit * W_kit == L_kit),
-    ) for k in 1:5
-]
+# For the triangular lattice you only have to add ``(1, -1)`` and ``(-1, 1)`` to `steps`. If the
+# lattice has different kinds of bonds, as in the Kitaev model [Kitaev2006](@cite), you can give the edges of a
+# [`ColoredGraph`](@ref) different colors.
