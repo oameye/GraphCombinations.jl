@@ -89,17 +89,20 @@ function extract_solver_time(entry, solver::String)
 end
 
 function compute_par2(entries::Vector, solver::String, timeout_us::Float64)
-    isempty(entries) && return NaN
+    # Graphs a solver does not support are left out, not counted as timeouts.
     total = 0.0
+    attempted = 0
     for e in entries
         t, status = extract_solver_time(e, solver)
+        status in ("skipped", "missing") && continue
+        attempted += 1
         if status == "ok" && isfinite(t) && t <= timeout_us
             total += t
         else
             total += 2.0 * timeout_us
         end
     end
-    return total / length(entries)
+    return attempted == 0 ? NaN : total / attempted
 end
 
 function build_task_section(
@@ -123,18 +126,21 @@ function build_task_section(
         println(io)
         println(
             io,
-            "| Reference solver | Common graphs | Geomean (`GC / ref`) | Speedup (`ref / GC`) | Wins (`GC < ref`) | Worst ratio | Ref PAR-2 |",
+            "| Reference solver | Common graphs | Geomean (`GC / ref`) | Speedup (`ref / GC`) | Wins (`GC < ref`) | Worst ratio | Only GC / only ref finishes | Ref PAR-2 |",
         )
-        println(io, "|---|---:|---:|---:|---:|---:|---:|")
+        println(io, "|---|---:|---:|---:|---:|---:|---:|---:|")
 
         for ref in ref_solvers
             ratios = Float64[]
+            only_gc = only_ref = 0
             for e in entries
                 t_gc, s_gc = extract_solver_time(e, "gc")
                 t_r, s_r = extract_solver_time(e, ref)
                 if s_gc == "ok" && s_r == "ok"
                     push!(ratios, t_gc / t_r)
                 end
+                only_gc += s_gc == "ok" && s_r in ("timeout", "error")
+                only_ref += s_r == "ok" && s_gc in ("timeout", "error")
             end
             isempty(ratios) && continue
             gm = gmean(ratios)
@@ -144,7 +150,7 @@ function build_task_section(
             println(
                 io,
                 @sprintf(
-                    "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | %s |",
+                    "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | %d / %d | %s |",
                     ref,
                     length(ratios),
                     gm,
@@ -152,6 +158,8 @@ function build_task_section(
                     wins,
                     length(ratios),
                     worst,
+                    only_gc,
+                    only_ref,
                     fmt_us(par2),
                 ),
             )
@@ -180,7 +188,7 @@ function build_task_section(
             println(
                 io,
                 @sprintf(
-                    "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | - |",
+                    "| `%s` | %d | **%.2fx** | %.2fx | %d / %d | %.2fx | - | - |",
                     label,
                     length(ratios),
                     gm,
@@ -418,25 +426,22 @@ function generate_report(
     )
     println(buf)
 
-    tasks_seen = String[]
-    for r in results
-        t = String(get(r, "task", "canon"))
-        (!isempty(task_filter) && t != task_filter) && continue
-        t in tasks_seen || push!(tasks_seen, t)
-    end
-
-    for (ti, task) in enumerate(tasks_seen)
-        sub = filter(r -> String(get(r, "task", "canon")) == task, results)
-        csv_for_task = if isempty(profile_csv)
-            ""
-        elseif length(tasks_seen) == 1
+    # Suites are never averaged together.
+    suite_of(r) = String(get(r, "suite", get(meta, "suite", "unknown")))
+    task_of(r) = String(get(r, "task", "canon"))
+    isempty(task_filter) || filter!(r -> task_of(r) == task_filter, results)
+    sections = unique((suite_of(r), task_of(r)) for r in results)
+    for (suite, task) in sections
+        sub = filter(r -> (suite_of(r), task_of(r)) == (suite, task), results)
+        base, ext = splitext(profile_csv)
+        csv = if isempty(base) || length(sections) == 1
             profile_csv
         else
-            base, ext = splitext(profile_csv)
-            "$(base)_$(task)$(ext)"
+            "$(base)_$(suite)_$(task)$(ext)"
         end
-        build_task_section(buf, sub, task, timeout_us; profile_csv=csv_for_task)
-        ti < length(tasks_seen) && println(buf)
+        println(buf, "# Suite: `", suite, "`\n")
+        build_task_section(buf, sub, task, timeout_us; profile_csv=csv)
+        println(buf)
     end
 
     md = String(take!(buf))

@@ -947,6 +947,84 @@ function edge_colored_corpus()
     ]
 end
 
+# Random tree: every vertex after the first attaches to an earlier one that still has room.
+function _random_tree_edges(rng::AbstractRNG, n::Int, max_degree::Int)
+    degree = zeros(Int, n)
+    edges = Pair{Int,Int}[]
+    for v in 2:n
+        u = rand(rng, filter(w -> degree[w] < max_degree, 1:(v - 1)))
+        push!(edges, u => v)
+        degree[u] += 1
+        degree[v] += 1
+    end
+    return edges, degree
+end
+
+# Tree with a few extra ring-closing edges, degree at most 4, and four vertex colors.
+function _random_molecule_edges(rng::AbstractRNG, n::Int)
+    edges, degree = _random_tree_edges(rng, n, 4)
+    for _ in 1:cld(n, 8)
+        open = filter(v -> degree[v] < 4, 1:n)
+        u, v = minmax(rand(rng, open), rand(rng, open))
+        (u == v || (u => v) in edges) && continue
+        push!(edges, u => v)
+        degree[u] += 1
+        degree[v] += 1
+    end
+    return edges
+end
+
+# Random 3-regular graph by pairing half-edges until no loop or repeated edge remains.
+function _random_cubic_edges(rng::AbstractRNG, n::Int)
+    while true
+        stubs = repeat(1:n, 3)[randperm(rng, 3n)]
+        edges = [minmax(stubs[i], stubs[i + 1]) for i in 1:2:(3n)]
+        all(e -> e[1] != e[2], edges) &&
+            allunique(edges) &&
+            return [u => v for (u, v) in edges]
+    end
+end
+
+"""
+    everyday_corpus() -> Vector{BenchmarkGraph}
+
+Return 144 small random graphs (`n = 5..64`) of the kind that applications canonicalize in
+bulk: sparse and dense graphs, vertex-colored graphs, digraphs, trees, 3-regular graphs, and
+molecule-like graphs, with three random instances for every kind and size.
+"""
+function everyday_corpus()
+    graphs = BenchmarkGraph[]
+    for n in (5, 8, 12, 20, 32, 64), instance in 1:3
+        rng = MersenneTwister(1000 * n + instance)
+        pairs = [u => v for u in 1:n for v in (u + 1):n]
+        arcs = [u => v for u in 1:n for v in 1:n if u != v]
+        keep(candidates, degree) = filter(_ -> rand(rng) < degree / (n - 1), candidates)
+        plain = ones(Int, n)
+        cubic_order = n + isodd(n)
+        kinds = [
+            (:sparse, n, false, keep(pairs, min(3, n - 1)), plain),
+            (:dense, n, false, keep(pairs, (n - 1) / 2), plain),
+            (:colored, n, false, keep(pairs, min(3, n - 1)), rand(rng, 1:3, n)),
+            (:directed, n, true, keep(arcs, 2), plain),
+            (:directed_colored, n, true, keep(arcs, 2), rand(rng, 1:3, n)),
+            (:tree, n, false, first(_random_tree_edges(rng, n, n)), plain),
+            (
+                :cubic,
+                cubic_order,
+                false,
+                _random_cubic_edges(rng, cubic_order),
+                ones(Int, cubic_order),
+            ),
+            (:molecule, n, false, _random_molecule_edges(rng, n), rand(rng, 1:4, n)),
+        ]
+        for (kind, order, directed, edges, colors) in kinds
+            name = "$kind-$order-$instance"
+            push!(graphs, BenchmarkGraph(name, order, directed, edges, colors, kind))
+        end
+    end
+    return graphs
+end
+
 # ---------------------------------------------------------------------------
 # DIMACS / bliss-format graph reader
 # ---------------------------------------------------------------------------
