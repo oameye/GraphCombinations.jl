@@ -40,8 +40,8 @@ features:
     title: Colored multigraphs
     details: Vertices and edges can have colors, and edges can be directed, repeated, or loops.
   - icon: "⚡"
-    title: Pure Julia
-    details: No dependencies and no C code, yet competitive with nauty, Traces, bliss, and dejavu.
+    title: Pure Julia and trimmable
+    details: No dependencies and no C code, yet competitive with nauty, Traces, bliss, and dejavu. Compiles with --trim=safe into standalone binaries.
 ---
 ```
 

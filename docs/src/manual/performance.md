@@ -72,7 +72,10 @@ The choice depends only on the graph and not on its numbering, so it never chang
 result. For timings, see
 [Comparison with nauty, Traces, bliss, dejavu, and sassy](@ref).
 
-## Use from other languages
+## Standalone binaries and other languages
 
-You can compile the package into a shared library and call it from C, C++, Python or Rust. The
-folder `cabi/` in the repository contains the code, and `make cabi` builds it.
+The package is trimmable: `juliac` can compile a program that uses it with `--trim=safe`, which leaves
+out all code that is not needed. The tests check this for the public functions whenever the code changes.
+
+In the same way you can build a shared library and call it from C, C++, Python or Rust. The folder
+`cabi/` in the repository contains the code, and `make cabi` builds it.
