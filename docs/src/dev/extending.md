@@ -24,7 +24,9 @@ struct CanonicalOrderScratch
     workspace::CanonicalizationWorkspace
     builder::GraphBuilder{ColoredDiGraph}
 end
-CanonicalOrderScratch() = CanonicalOrderScratch(CanonicalizationWorkspace(), GraphBuilder{ColoredDiGraph}())
+function CanonicalOrderScratch()
+    return CanonicalOrderScratch(CanonicalizationWorkspace(), GraphBuilder{ColoredDiGraph}())
+end
 
 function canonical_order!(scratch, colors, edges)
     builder = scratch.builder
@@ -51,7 +53,7 @@ The relabeling witness passed to [`transport_weight`](@ref) lets a weight depend
 
 ## Extension hooks
 
-The `GraphsExt` and `RandomExt` package extensions integrate with the core workspace and BSGS storage through sealed public hooks rather than private internals (while `ChainRulesCoreExt` and `PermutationGroupsExt` build solely on standard public APIs and require no extra hooks):
+The package extensions for `Graphs.jl` and `Random` need three functions that you normally do not call yourself. They are public, so that the extensions do not depend on internals:
 
 ```@docs
 run_simple_adjacency_list!

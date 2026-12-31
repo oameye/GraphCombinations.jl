@@ -1,29 +1,27 @@
 ```@meta
 CurrentModule = GraphCombinations
+CollapsedDocStrings = true
 ```
 
 # Graphs and builders
 
-Every graph in `GraphCombinations.jl` is an immutable value consisting of a list of vertex
-colors and a multiset of colored edges. Vertex and edge colors specify which elements a
-symmetry may exchange: chemical elements, qubit roles, boundary ports, or bond types.
-Parallel edges and self-loops are first-class edges with multiplicity greater than one.
-
-```@contents
-Pages = ["graphs.md"]
-Depth = 2:3
-```
+A graph in this package has vertices and edges, and both can have colors. Two vertices can only be
+exchanged by a symmetry if they have the same color, and the same holds for edges. What a color
+means is up to you: a chemical element, the type of a bond, or a point that has to stay fixed.
 
 ## Colored graphs and digraphs
 
-We construct a small colored multigraph with three vertices (colors `1`, `2`, and `3`), a
-parallel edge between vertices `1` and `3`, and a self-loop on vertex `3`:
+We make a graph with three vertices of different colors. Two edges may join the same vertices, and
+an edge may start and end at the same vertex:
 
 ```@example graphs
 using GraphCombinations
 
 g = ColoredGraph([1, 2, 3], [1 => 3, 1 => 3, 2 => 3, 3 => 3])
 ```
+
+[`ColoredDiGraph`](@ref) does the same for edges with a direction. An edge gets a color if you
+write it as `(from, to, color)`.
 
 ```@docs
 ColoredMultigraph
@@ -33,12 +31,17 @@ ColoredDiGraph
 
 ## Reading a graph
 
-Accessors inspect vertices, colors, and edges without exposing internal CSR storage.
-[`edge_entries`](@ref) lists each distinct `(u, v, color)` once with its multiplicity, while
-[`expanded_edges`](@ref) repeats parallel edges for iteration or plotting:
+A graph cannot be changed after it is made, but you can ask for its parts. The double edge counts
+as two edges:
 
 ```@example graphs
-num_edges(g), multiplicity(g, 1, 3), edge_entries(g)
+num_edges(g)
+```
+
+[`edge_entries`](@ref) lists every edge once and tells how often it appears:
+
+```@example graphs
+edge_entries(g)
 ```
 
 ```@docs
@@ -53,10 +56,8 @@ multiplicity
 
 ## Relabeling
 
-Permutations act on graphs by moving vertex labels via [`relabel`](@ref). Canonical forms
-and automorphisms on the following pages are defined directly in terms of this action, and
-`relabel` applies the same pullback action to [`AutomorphismGroup`](@ref) and
-[`PermutationBSGS`](@ref) values (see [Automorphism groups](@ref)):
+[`relabel`](@ref) changes the numbers of the vertices. The list says which old vertex comes first,
+which one second, and so on:
 
 ```@example graphs
 relabel(g, [3, 1, 2])
@@ -68,16 +69,21 @@ relabel
 
 ## Builders
 
-Immutable graph values suit dictionary keys and return values, whereas hot loops that
-canonicalize millions of small graphs benefit from refilling a single mutable
-[`GraphBuilder`](@ref) (see [Workspaces and performance](@ref)):
+If you need very many graphs one after the other, making a new one each time is slow. A
+[`GraphBuilder`](@ref) can be emptied and filled again, and it keeps its memory:
 
 ```@example graphs
-b = GraphBuilder{ColoredGraph}()
-foreach(color -> push_vertex!(b, color), [1, 2, 3])
-foreach(edge -> push!(b, edge), [1 => 3, 1 => 3, 2 => 3, 3 => 3])
-ColoredGraph(b) == g
+builder = GraphBuilder{ColoredGraph}()
+for color in [1, 2, 3]
+    push_vertex!(builder, color)
+end
+for edge in [1 => 3, 1 => 3, 2 => 3, 3 => 3]
+    push!(builder, edge)
+end
+ColoredGraph(builder) == g
 ```
+
+[Workspaces and performance](@ref) shows how to use it in a loop.
 
 ```@docs
 GraphBuilder
@@ -85,45 +91,27 @@ push_vertex!
 set_vertex_color!
 ```
 
-## Interoperability with `Graphs.jl`
+## Graphs from `Graphs.jl`
 
-When `Graphs.jl` is loaded, [`ColoredGraph`](@ref) and [`ColoredDiGraph`](@ref) convert
-directly from any [`Graphs.AbstractGraph`](@extref) (with optional vertex colors), and
-[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) / [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) convert simple graphs
-back.
-
-All canonicalization, hashing, isomorphism, and automorphism verbs accept
-[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) and [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) directly (with optional
-vertex color vectors). The mutating `!` workspace verbs ([`canonicalize!`](@ref),
-[`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref), [`isomorphism!`](@ref),
-[`automorphism_group!`](@ref), and [`canonicalize_with_group!`](@ref)) load adjacency lists
-directly into a [`CanonicalizationWorkspace`](@ref) with `0 B` warmed allocations, while the
-non-mutating convenience verbs and [`canonical_form`](@ref) allocate fresh return values.
-All non-mutating verbs, including the [Subgraph matching](@ref) API ([`has_embedding`](@ref),
-[`find_embedding`](@ref), [`count_embeddings`](@ref), and [`foreach_embedding`](@ref)), also
-work on arbitrary [`Graphs.AbstractGraph`](@extref) subtypes:
+You can also use the graphs of `Graphs.jl` directly:
 
 ```@example graphs
 using Graphs
 
-sg = path_graph(4)
-ws = CanonicalizationWorkspace()
-canonical_hash128!(ws, sg) == canonical_hash128(ColoredGraph(sg)),
-has_embedding(path_graph(3), sg)
+is_isomorphic(path_graph(4), SimpleGraph(ColoredGraph(4, [2 => 1, 1 => 3, 3 => 4])))
 ```
 
-For drop-in use with `Graphs.Experimental`, pass [`GraphCombinationsAlg`](@ref) as the
-algorithm argument to any of the nine `Graphs.Experimental` isomorphism and
-subgraph-isomorphism functions:
+`ColoredGraph(g)` and `ColoredDiGraph(g)` convert any [`Graphs.AbstractGraph`](@extref), and
+[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) and
+[`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) convert back. If you want colors
+too, pass them as a second argument.
+
+`Graphs.jl` has its own functions to compare graphs, in `Graphs.Experimental`. They let you choose
+the algorithm, and [`GraphCombinationsAlg`](@ref) selects this package:
 
 ```@example graphs
-alg = GraphCombinationsAlg()
-(
-    iso=Graphs.Experimental.has_isomorph(grid([2, 3]), grid([3, 2]), alg),
-    aut_count=Graphs.Experimental.count_isomorph(complete_graph(12), complete_graph(12), alg),
-    sub=Graphs.Experimental.has_subgraphisomorph(complete_graph(5), cycle_graph(4), alg),
-    ind=Graphs.Experimental.has_induced_subgraphisomorph(complete_graph(5), cycle_graph(4), alg),
-)
+wide, tall = grid([2, 3]), grid([3, 2])
+Graphs.Experimental.has_isomorph(wide, tall, GraphCombinationsAlg())
 ```
 
 ```@docs

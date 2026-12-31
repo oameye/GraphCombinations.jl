@@ -1,159 +1,102 @@
 ```@meta
 CurrentModule = GraphCombinations
+CollapsedDocStrings = true
 ```
 
 # Getting started
 
-We follow one small colored graph through the four main tasks in `GraphCombinations.jl`:
-canonical labeling, automorphism groups, subgraph matching, and isomorphism-free generation.
+The same graph can be written down in many ways, because the numbering of its vertices is
+arbitrary. This package answers four questions about graphs that do not depend on the
+numbering:
 
-## A colored graph and its relabelings
+1. Are two graphs the same?
+2. Which symmetries does a graph have?
+3. Does a graph contain a smaller one?
+4. Which graphs are there of a given kind?
 
-Consider a five-vertex "house" graph whose roof vertex has color `2` and whose four base
-vertices have color `1`. Permuting the vertex labels changes the adjacency list, yet the
-underlying colored graph is unchanged. [`canonical_form`](@ref) maps every relabeling to the
-exact same canonical representative:
+This page goes through them with one small example.
+
+## Are two graphs the same?
+
+We take a graph that looks like a house. The first list has the colors of the vertices: the roof
+has color 2 and the other vertices have color 1. The second list has the edges.
 
 ```@example start
-using GraphCombinations, Graphs, CairoMakie, GraphMakie
+using GraphCombinations
 
-g = ColoredGraph([2, 1, 1, 1, 1], [1 => 2, 1 => 3, 2 => 3, 2 => 4, 3 => 5, 4 => 5])
-h = relabel(g, [3, 5, 1, 4, 2])
-c = canonical_form(g)
-
-c == canonical_form(h)
+house = ColoredGraph([2, 1, 1, 1, 1], [1 => 2, 1 => 3, 2 => 3, 2 => 4, 3 => 5, 4 => 5])
 ```
 
-Plotting the original graph, the scrambled copy, and their shared canonical form makes the
-vertex relabeling immediately visible:
+[`relabel`](@ref) gives the vertices other numbers:
 
 ```@example start
-palette = ["#4063D8", "#CB3C33"]
-
-function draw_colored!(ax, graph, title; layout_pts, lims)
-    sg = SimpleGraph(graph)
-    cols = [palette[c] for c in vertex_colors(graph)]
-    graphplot!(
-        ax,
-        sg;
-        layout=_ -> layout_pts,
-        node_color=cols,
-        node_size=34,
-        edge_width=2.5,
-        edge_color="#555555",
-        nlabels=string.(1:num_vertices(graph)),
-        nlabels_align=(:center, :center),
-        nlabels_color=:white,
-        nlabels_fontsize=15,
-    )
-    limits!(ax, lims...)
-    hidedecorations!(ax)
-    hidespines!(ax)
-    ax.title = title
-end
-
-pts_g = Point2f[(0.0, 1.8), (-0.9, 0.9), (0.9, 0.9), (-0.9, 0.0), (0.9, 0.0)]
-perm_gh = [3, 5, 1, 4, 2]
-pts_h = [pts_g[perm_gh[v]] for v in 1:5]
-perm_gc = canonical_permutation(canonicalize(g))
-pts_c = [pts_g[perm_gc[v]] for v in 1:5]
-house_lims = (-1.35, 1.35, -0.4, 2.25)
-
-fig = Figure(; size=(780, 270))
-draw_colored!(
-    Axis(fig[1, 1]; aspect=DataAspect()),
-    g,
-    "Original g";
-    layout_pts=pts_g,
-    lims=house_lims,
-)
-draw_colored!(
-    Axis(fig[1, 2]; aspect=DataAspect()),
-    h,
-    "Relabeled h";
-    layout_pts=pts_h,
-    lims=house_lims,
-)
-draw_colored!(
-    Axis(fig[1, 3]; aspect=DataAspect()),
-    c,
-    "Canonical form";
-    layout_pts=pts_c,
-    lims=house_lims,
-)
-fig
+renumbered = relabel(house, [3, 5, 1, 4, 2])
 ```
 
-Every vertex stays in the same geometric position across the three panels; only its integer
-label changes, and both `g` and `h` land on the same canonical labeling on the right.
-
-## Symmetries and orbits
-
-[`automorphism_group`](@ref) returns the color-preserving symmetries of `g`. Reflecting the
-house left to right fixes the roof vertex `1`, swaps vertices `2` and `3`, and swaps vertices
-`4` and `5`:
+The list of edges is different now, but it is still the same house. To see this, we bring both
+graphs into a standard numbering, the canonical form. Two graphs are the same exactly when their
+canonical forms are equal:
 
 ```@example start
-G = automorphism_group(g)
-group_order(G), vertex_orbits(G), edge_orbits(g, G)
+canonical_form(house) == canonical_form(renumbered)
 ```
 
-## Finding subgraphs
+## Which symmetries does it have?
 
-To test whether a smaller pattern embeds inside `g`, count its occurrences, or extract an
-explicit vertex mapping, use [`has_embedding`](@ref), [`count_embeddings`](@ref), and
-[`find_embedding`](@ref):
+The house looks the same in a mirror. Together with doing nothing, this makes two symmetries:
 
 ```@example start
-tri = ColoredGraph([2, 1, 1], [1 => 2, 2 => 3, 3 => 1])
-square = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+symmetries = automorphism_group(house)
+group_order(symmetries)
+```
 
-(
-    triangle_in_g=find_embedding(tri, g),
-    squares_in_g=count_embeddings(square, g),
+The mirror exchanges vertices 2 and 3, and vertices 4 and 5. The roof stays where it is. Vertices
+that can be exchanged form an orbit:
+
+```@example start
+vertex_orbits(symmetries)
+```
+
+## Does it contain a smaller graph?
+
+We look for a triangle that has the roof as one of its corners:
+
+```@example start
+triangle = ColoredGraph([2, 1, 1], [1 => 2, 2 => 3, 3 => 1])
+found, vertices = find_embedding(triangle, renumbered)
+```
+
+There is one. Its corners are the vertices 3, 1 and 5 of the renumbered house.
+
+## Which graphs are there?
+
+[`generate_graphs`](@ref) lists all graphs of a given kind, each of them once. For example, there
+are six connected graphs with four vertices:
+
+```@example start
+graphs = sort(generate_graphs(SimpleGraphs(4)); by=num_edges)
+length(graphs)
+```
+
+We draw them with a small helper function from the examples:
+
+```@example start
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+draw_graphs(
+    graphs;
+    titles=["$(num_edges(g)) edges" for g in graphs],
+    positions=fill(on_circle(4), 6),
+    columns=3,
 )
-```
-
-## Isomorphism-free generation
-
-Instead of generating all labeled graphs and filtering duplicates afterward,
-[`generate_graphs`](@ref) enumerates each isomorphism class once directly in canonical form.
-For example, there are six connected simple graphs on four vertices:
-
-```@example start
-connected4 = sort(
-    generate_graphs(SimpleGraphs(4));
-    by=graph -> (num_edges(graph), group_order(canonicalize(graph))),
-)
-length(connected4)
-```
-
-```@example start
-fig_gen = Figure(; size=(760, 440))
-sq_pts = Point2f[(-1, 1), (1, 1), (1, -1), (-1, -1)]
-sq_lims = (-1.45, 1.45, -1.45, 1.45)
-for (idx, graph) in enumerate(connected4)
-    row, col = divrem(idx - 1, 3) .+ 1
-    ax = Axis(fig_gen[row, col]; aspect=DataAspect())
-    draw_colored!(
-        ax,
-        graph,
-        "|E|=$(num_edges(graph)), |Aut|=$(group_order(canonicalize(graph)))";
-        layout_pts=sq_pts,
-        lims=sq_lims,
-    )
-end
-fig_gen
 ```
 
 ## Where to go next
 
-- [Graphs and builders](@ref): colored multigraphs, digraphs, reusable builders, and `Graphs.jl` interoperability.
-- [Canonical forms and isomorphism](@ref): canonical labeling, 128-bit hashing, isomorphism tests, incremental edits, and caching.
-- [Automorphism groups](@ref): orbits, sparse generators, certified BSGS, and signed double-coset canonicalization.
-- [Subgraph matching](@ref): induced and monomorphic embeddings, symmetry breaking, custom predicates, and pins.
-- [Generating graphs](@ref) and [Weights and transports](@ref): isomorphism-free generation, structural constraints, and custom weights.
-- [Workspaces and performance](@ref): zero-allocation workspace loops and solver overview.
+Each of the four questions has its own page: [Canonical forms and isomorphism](@ref),
+[Automorphism groups](@ref), [Subgraph matching](@ref) and [Generating graphs](@ref). How to build
+graphs is explained in [Graphs and builders](@ref). If you have millions of graphs, have a look at
+[Workspaces and performance](@ref).
 
 ```@docs
 GraphCombinations

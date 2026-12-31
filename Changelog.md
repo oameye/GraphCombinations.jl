@@ -7,6 +7,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Manual:** the home page and all manual pages are rewritten in plainer language, with one small
+  step per code block.
+
 ## [v0.9.2]
 
 ### Changed

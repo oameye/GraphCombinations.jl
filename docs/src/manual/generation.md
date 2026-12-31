@@ -5,39 +5,39 @@ CollapsedDocStrings = true
 
 # Generating graphs
 
-`GraphCombinations.jl` enumerates non-isomorphic graphs directly without generating all
-labeled graphs and deduplicating afterward. Two families of problem descriptions cover
-global structural bounds (vertex-augmentation canonical construction paths
-[McKay1998](@cite) via [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref),
-[`Multigraphs`](@ref), [`EdgeColoredGraphs`](@ref), [`SimpleDiGraphs`](@ref),
-[`OrientedGraphs`](@ref), and [`Tournaments`](@ref)) and
-prescribed vertex degrees or typed ports (edge-by-edge canonical generation via
-[`DegreeHistogram`](@ref), [`DegreeSequence`](@ref), [`PortMatching`](@ref), and
-[`UndirectedPortMatching`](@ref)).
-
-```@contents
-Pages = ["generation.md"]
-Depth = 2:3
-```
+How many different graphs are there with five vertices? If you write down all of them and remove the
+duplicates, you soon have far too many. This package builds the graphs step by step and
+drops duplicates along the way [McKay1998](@cite), so that you get each graph once.
 
 ## Simple, bipartite, and multigraph generation
 
-When only vertex counts, degree or edge bounds, girth, color admissibility, or hereditary
-forbidden subgraphs are prescribed, [`SimpleGraphs`](@ref), [`BipartiteGraphs`](@ref), and
-[`Multigraphs`](@ref) stream isomorphism classes in ``O(\text{depth})`` memory via
-[`foreach_graph`](@ref) or collect them with [`generate_graphs`](@ref), with optional
-multithreading and sharding. Passing `forbidden` (either [`ColoredGraph`](@ref)s for
-induced exclusion or [`EmbeddingPattern`](@ref)s for induced or monomorphic exclusion)
-prunes forbidden patterns in-flight as vertices are added:
+You first describe the graphs you want, and then generate them. There are 21 connected graphs with
+five vertices:
 
 ```@example gen
 using GraphCombinations
 
-c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
-length(generate_graphs(SimpleGraphs(5; min_girth=4))),
-length(generate_graphs(SimpleGraphs(8; connectivity=AnyConnectivity, forbidden=[EmbeddingPattern(c4; induced=false)]))),
-length(generate_graphs(BipartiteGraphs(3, 3; edges=5:7)))
+length(generate_graphs(SimpleGraphs(5)))
 ```
+
+You can restrict them further. With `min_girth=4` there are no triangles:
+
+```@example gen
+length(generate_graphs(SimpleGraphs(5; min_girth=4)))
+```
+
+With `forbidden` you can exclude any other pattern, for example squares:
+
+```@example gen
+square = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+no_square = EmbeddingPattern(square; induced=false)
+length(generate_graphs(SimpleGraphs(5; forbidden=[no_square])))
+```
+
+Only connected graphs are generated, unless you pass `connectivity=AnyConnectivity`.
+
+If there are too many graphs to keep in memory, use [`foreach_graph`](@ref). It hands you one graph
+at a time.
 
 ```@docs
 generate_graphs
@@ -49,22 +49,14 @@ BipartiteGraphs
 Multigraphs
 ```
 
-## Edge-colored graphs, directed graphs, and tournaments
+## Edge colors and directions
 
-[`EdgeColoredGraphs`](@ref) decorates simple graphs with edge colors in `1:num_edge_colors`
-modulo the graph's automorphism group, with optional `edge_color_symmetry=true` to quotient
-out permutations of the edge colors as well. For simple loopless directed graphs,
-[`SimpleDiGraphs`](@ref) allows arbitrary arc pairs, [`OrientedGraphs`](@ref) forbids
-antiparallel 2-cycles, and [`Tournaments`](@ref) enumerates complete orientations:
+There are similar problems for graphs with colored edges and for directed graphs. A tournament, for
+example, has one arrow between every two vertices, like a competition where everybody plays everybody
+once. With four players there are four possible outcomes:
 
 ```@example gen
-(
-    colored_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity))),
-    colorblind_k5=length(generate_graphs(EdgeColoredGraphs(5, 2; edges=10, connectivity=AnyConnectivity, edge_color_symmetry=true))),
-    digraphs_4=length(generate_graphs(SimpleDiGraphs(4; connectivity=AnyConnectivity))),
-    oriented_5=length(generate_graphs(OrientedGraphs(5; connectivity=AnyConnectivity))),
-    tournaments_6=length(generate_graphs(Tournaments(6))),
-)
+length(generate_graphs(Tournaments(4)))
 ```
 
 ```@docs
@@ -76,15 +68,18 @@ Tournaments
 
 ## Degree histograms
 
-A [`DegreeHistogram`](@ref) prescribes the count of vertices of each degree, keeping every
-degree-1 boundary vertex distinguishable by assigning it a unique vertex color. With two
-degree-1 vertices and two degree-4 vertices, there are three connected multigraph
-topologies; dropping connectivity adds the disconnected ones:
+You can also prescribe how many edges meet at each vertex, the degree. This is what you need for
+Feynman diagrams. A [`DegreeHistogram`](@ref) says how many vertices there are of degree 1, 2, 3 and
+so on. Here we ask for two vertices of degree 1 and two of degree 4:
 
 ```@example gen
-p = DegreeHistogram([2, 0, 0, 2])
-length(generate_graphs(p)), length(generate_graphs(p; connectivity=AnyConnectivity))
+problem = DegreeHistogram([2, 0, 0, 2])
+length(generate_graphs(problem))
 ```
+
+The vertices of degree 1 are the external points of a diagram. Each of them has a color of its own,
+so they are never exchanged. [Feynman diagrams of ``\phi^4`` theory](../examples/phi_four_topologies.md)
+draws these graphs.
 
 ```@docs
 DegreeHistogram
@@ -92,25 +87,21 @@ DegreeHistogram
 
 ## Degree sequences
 
-When vertices of the same degree must remain distinguishable, [`DegreeSequence`](@ref) pairs
-each vertex's degree with an explicit color and an optional admissibility matrix governing
-which colors may connect. A histogram is a degree sequence with a fixed coloring, so the
-two yield identical classes, while forbidding edges between colors `1` and `2` removes the
-disconnected topologies where those boundary vertices join directly:
+With a [`DegreeSequence`](@ref) you choose the degree and the color of each vertex yourself. The
+histogram above is the same as this:
 
 ```@example gen
-q = DegreeSequence(vertex_degrees(p), vertex_colors(p))
-same_as_hist = [r.graph for r in generate_graphs(q)] == [r.graph for r in generate_graphs(p)]
+sequence = DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3])
+length(generate_graphs(sequence))
+```
 
-allowed = trues(3, 3)
-allowed[1, 2] = allowed[2, 1] = false
-filtered = length(
-    generate_graphs(
-        DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed);
-        connectivity=AnyConnectivity,
-    ),
-)
-same_as_hist, filtered
+You can also say which colors may be joined by an edge. If the vertices of color 3 may not be
+joined to each other or to themselves, there is nothing left, because eight ends of edges have only
+two partners:
+
+```@example gen
+allowed = [true true true; true true true; true true false]
+length(generate_graphs(DegreeSequence([1, 1, 4, 4], [1, 2, 3, 3], allowed)))
 ```
 
 ```@docs
@@ -126,17 +117,24 @@ allowed_loops
 
 ## Port matchings
 
-A [`PortMatching`](@ref) describes each vertex by its typed source and target ports and
-generates the directed multigraphs matching every source port to one target port. Three
-vertices with one source and one target port each yield three classes (a 3-cycle, a 2-cycle
-plus a loop, and three loops) whose weights sum to ``3! = 6``:
+For directed graphs, a [`PortMatching`](@ref) says how many arrows start and end at each vertex. The
+places where they start and end are called ports. We take three vertices, with one arrow starting and
+one ending at each:
 
 ```@example gen
-m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-[r.weight for r in generate_graphs(m; connectivity=AnyConnectivity)]
+ports = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+results = generate_graphs(ports; connectivity=AnyConnectivity)
+length(results)
 ```
 
-[Weights and transports](@ref) explains what these weights count and how to customize them.
+The three graphs are a ring of three, a ring of two with a loop, and three loops. Each
+result has a weight, the number of ways to connect the ports that lead to this graph:
+
+```@example gen
+[r.weight for r in results]
+```
+
+Together these are all ``3! = 6`` ways. [Weights and transports](@ref) continues from here.
 
 ```@docs
 PortMatching
@@ -148,15 +146,22 @@ vertex_ports
 
 ## Structural constraints and edge connectivity
 
-Generation problems accept structural constraints either as keyword arguments or bundled
-into a reusable [`GraphConstraints`](@ref) value (with [`AutoBoundary`](@ref) inferring
-degree-1 boundary vertices automatically). The same predicates can test existing graphs in
-linear time, reusing a [`PruningScratch`](@ref) buffer across repeated calls:
+Often you only want graphs that do not fall apart when you cut an edge. We take four vertices of
+degree 4:
 
 ```@example gen
-vac4 = DegreeHistogram([0, 0, 0, 4])
-length(generate_graphs(vac4)), length(generate_graphs(vac4; min_edge_connectivity=3))
+vacuum = DegreeHistogram([0, 0, 0, 4])
+length(generate_graphs(vacuum))
 ```
+
+Only two of them stay in one piece if you cut any two edges:
+
+```@example gen
+length(generate_graphs(vacuum; min_edge_connectivity=3))
+```
+
+You can collect such conditions in a [`GraphConstraints`](@ref) and use them for several problems.
+The functions below also test graphs that you already have.
 
 ```@docs
 GraphConstraints
