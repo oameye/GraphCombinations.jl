@@ -19,14 +19,23 @@
 # where ``X`` has no negative eigenvalues, its trace is 1, and ``X_{ij} = 0`` if ``i`` and ``j`` are
 # connected.
 #
+# We look at two graphs, a ring of five vertices and the Petersen graph.
+
+using GraphCombinations, Graphs, DataFrames, LinearAlgebra, Random
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+graphs = [cycle_graph(5), smallgraph(:petersen)]
+draw_graphs(
+    graphs;
+    titles=["ring of 5", "Petersen"],
+    positions=[on_circle(5), [on_circle(5); 0.5 * on_circle(5)]],
+)
+
 # If the graph is symmetric, we can average any solution over all symmetries and get a solution
 # that is just as good [Gatermann2004](@cite). So it is enough to look at matrices that do not
 # change under the symmetries. [`project_invariant`](@ref) computes this average. We apply it to a
 # matrix with random entries, and count how many different values are left.
-
-using GraphCombinations, Graphs, DataFrames, LinearAlgebra, Random
-
-graphs = [cycle_graph(5), smallgraph(:petersen)]
 
 function average_over_symmetries(g)
     random_matrix = rand(Xoshiro(1), 1:1000, nv(g), nv(g))

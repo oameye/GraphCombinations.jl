@@ -59,13 +59,15 @@ function cluster_graph(cluster)
     n = length(cluster)
     are_neighbors(i, j) = cluster[i] .- cluster[j] in steps
     edges = Pair{Int,Int}[i => j for i in 1:n for j in (i + 1):n if are_neighbors(i, j)]
-    return canonical_form(ColoredGraph(n, edges))
+    return ColoredGraph(n, edges)
 end
 
 L = Dict{ColoredGraph,Int}()
+example = Dict{ColoredGraph,Vector{Tuple{Int,Int}}}()
 for cluster in Iterators.flatten(clusters)
-    c = cluster_graph(cluster)
+    c = canonical_form(cluster_graph(cluster))
     L[c] = get(L, c, 0) + 1
+    example[c] = cluster
 end
 graphs = sort!(collect(keys(L)); by=num_vertices)
 
@@ -76,8 +78,19 @@ DataFrame(;
 )
 
 # With six sites there are 216 clusters, but only ten different graphs. These are the only ones
-# we have to solve.
-#
+# we have to solve. We draw one cluster for each of them, and write above it how many clusters
+# have the same graph:
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+six_sites = filter(g -> num_vertices(g) == 6, graphs)
+draw_graphs(
+    [cluster_graph(example[g]) for g in six_sites];
+    titles=["$(L[g]) clusters" for g in six_sites],
+    positions=[example[g] for g in six_sites],
+    columns=5,
+)
+
 # ## Subtracting the smaller clusters
 #
 # For the weights we need to know how often a smaller graph appears inside a larger one. This is

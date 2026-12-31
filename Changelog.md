@@ -7,6 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v0.9.4]
+
+### Changed
+
+- **Worked examples:** more pages draw their graphs: the lattice clusters, the isomers of C4H6, the
+  Steane code, the Petersen graph, and the diagrams on the Keldysh contour.
+
 ## [v0.9.3]
 
 ### Changed
@@ -273,6 +280,7 @@ stored with `v0.5.0` must be recomputed.
 [v0.9.1]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.1
 [v0.9.2]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.2
 [v0.9.3]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.3
+[v0.9.4]: https://github.com/oameye/GraphCombinations.jl/releases/tag/v0.9.4
 [#242]: https://github.com/oameye/GraphCombinations.jl/issues/242
 [#349]: https://github.com/oameye/GraphCombinations.jl/issues/349
 [#350]: https://github.com/oameye/GraphCombinations.jl/issues/350

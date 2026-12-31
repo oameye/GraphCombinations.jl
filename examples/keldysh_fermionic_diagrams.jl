@@ -21,10 +21,9 @@ diagrams = generate_graphs(
     density; connectivity=AnyConnectivity, transport=MatchingSigns(density)
 )
 
-DataFrame(;
-    lines=[[(e.source, e.target) for e in r.port_edges] for r in diagrams],
-    weight=[r.weight for r in diagrams],
-)
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+draw_graphs([r.graph for r in diagrams]; titles=["weight $(r.weight)" for r in diagrams])
 
 # In one diagram each vertex is connected to itself, which gives two closed loops. In the other
 # one the lines go from vertex 1 to vertex 2 and back, which is a single loop. The two diagrams
@@ -124,11 +123,17 @@ causal_diagrams = generate_graphs(hubbard; transport)
 (; all_diagrams=length(all_diagrams), causal_diagrams=length(causal_diagrams))
 
 # Only 12 of the 39 diagrams are left. Each of them has a weight of ``2`` or ``-2``. The factor 2
-# comes from exchanging the two equal interactions:
+# comes from exchanging the two equal interactions. The external points are drawn in orange:
 
-println([Int(r.weight) for r in causal_diagrams])
+draw_graphs(
+    [r.graph for r in causal_diagrams];
+    titles=["weight $(r.weight)" for r in causal_diagrams],
+    external=2,
+    columns=4,
+)
 
-# As an example, these are the lines of the first diagram:
+# The drawings do not show the spin and the kind of each line, so some diagrams look the same. For
+# the first diagram these are:
 
 propagator(line) = is_retarded(line) ? "retarded" : "Keldysh"
 
