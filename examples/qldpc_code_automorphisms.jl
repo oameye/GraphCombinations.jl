@@ -42,6 +42,20 @@ H = [
     0 1 1 0 0 1 1
     1 0 1 0 1 0 1
 ]
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+in_a_row(n, height) = [Point2f(i - (n + 1) / 2, height) for i in 1:n]
+draw_graphs(
+    [check_graph(H, H)];
+    titles=["Steane code"],
+    positions=[[in_a_row(7, 0); 2 * in_a_row(3, 0.8); 2 * in_a_row(3, -0.8)]],
+    external=7,
+)
+
+# The qubits are drawn in orange. The ``X`` checks are above them and the ``Z`` checks below. How
+# many symmetries does this graph have?
+
 symmetries(H, H)
 
 # We find only 6 symmetries, but the Steane code is known to have 168. The reason is that the

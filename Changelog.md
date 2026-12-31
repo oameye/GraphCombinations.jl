@@ -7,6 +7,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Worked examples:** more pages draw their graphs: the lattice clusters, the isomers of C4H6, the
+  Steane code, the Petersen graph, and the diagrams on the Keldysh contour.
+
 ## [v0.9.3]
 
 ### Changed

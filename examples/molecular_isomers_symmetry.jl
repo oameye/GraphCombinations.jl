@@ -32,14 +32,12 @@ DataFrame(; formula=["CH4"; ["C$(k)H$(2k + 2)" for k in 2:9]], isomers=length.(a
 c4h6 = generate_graphs(
     Multigraphs(4; edges=5, max_multiplicity=3, allow_loops=false, max_degree=4)
 )
-rows = [
-    (;
-        rings=length(edge_entries(g)) - num_vertices(g) + 1,
-        double_bonds=count(e -> e.multiplicity == 2, edge_entries(g)),
-        triple_bonds=count(e -> e.multiplicity == 3, edge_entries(g)),
-    ) for g in c4h6
-]
-sort!(DataFrame(rows))
+number_of_rings(g) = length(edge_entries(g)) - num_vertices(g) + 1
+sort!(c4h6; by=number_of_rings)
+
+include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
+
+draw_graphs(c4h6; titles=["rings: $(number_of_rings(g))" for g in c4h6], columns=5)
 
 # There are nine isomers. The first four have no ring: the two butynes with a triple bond, and
 # the two butadienes with two double bonds. Four others have one ring and one double bond. The
@@ -48,8 +46,6 @@ sort!(DataFrame(rows))
 # Back to the alkanes. We draw the five skeletons of hexane, ``\mathrm{C}_6\mathrm{H}_{14}``.
 # Above each one we write its number of symmetries, which is the number of ways to exchange
 # atoms without changing which atoms are bonded. Leaving every atom in place also counts as one.
-
-include(joinpath(pkgdir(GraphCombinations), "examples", "utils", "draw_graphs.jl"))
 
 draw_graphs(
     alkanes[6];
