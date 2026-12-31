@@ -5,56 +5,41 @@ CollapsedDocStrings = true
 
 # Subgraph matching
 
-Isomorphism compares two graphs of the same size; subgraph matching searches for copies of a
-smaller pattern graph inside a larger host graph. Both induced subgraph isomorphism and
-edge-monomorphic substructure matching are supported on colored multigraphs, directed graphs,
-and [`Graphs.AbstractGraph`](@extref) inputs.
+Here we look for a small graph, the pattern, inside a larger one, the host.
 
-```@contents
-Pages = ["subgraph_matching.md"]
-Depth = 2:3
-```
+## Finding a pattern
 
-We follow one running host graph through the page: a 6-ring with an internal chord `(2, 5)`,
-two vertex colors (color `2` at vertex `1` and color `1` elsewhere), and two edge colors
-(alternating double bonds of color `2` on `(1, 2)`, `(3, 4)`, `(5, 6)`, and single bonds of
-color `1` elsewhere):
+Our host is a ring of six vertices with one extra edge across it, from 2 to 5. This edge splits the
+ring into two squares, so we look for squares:
 
 ```@example submatch
 using GraphCombinations
 
-host = ColoredGraph(
-    [2, 1, 1, 1, 1, 1],
-    [
-        (1, 2, 2),
-        (2, 3, 1),
-        (3, 4, 2),
-        (4, 5, 1),
-        (5, 6, 2),
-        (6, 1, 1),
-        (2, 5, 1),
-    ],
-)
-skeleton = ColoredGraph(6, [(e.src, e.dst) for e in edge_entries(host)])
-c4 = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+ring = [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1]
+host = ColoredGraph(6, [ring; 2 => 5])
+square = ColoredGraph(4, [1 => 2, 2 => 3, 3 => 4, 4 => 1])
+
+count_embeddings(square, host)
 ```
 
-## Decision, witnesses, counting, and streaming
-
-Pick the verb matching the output you need: [`has_embedding`](@ref) for existence,
-[`find_embedding`](@ref) for one witness mapping, [`count_embeddings`](@ref) for exact
-counts without building match vectors, and [`foreach_embedding`](@ref) for streaming every
-match into a callback.
-
-On the monochrome `skeleton`, `c4` embeds into both 4-cycles separated by the chord `(2, 5)`:
+[`find_embedding`](@ref) gives you one of them, as the list of host vertices that the vertices of
+the pattern are placed on:
 
 ```@example submatch
-ok, phi = find_embedding(c4, skeleton)
-matches = Vector{Int}[]
-foreach_embedding(m -> push!(matches, copy(m)), c4, skeleton)
-
-has_embedding(c4, skeleton), ok, phi, count_embeddings(c4, skeleton), matches
+found, vertices = find_embedding(square, host)
 ```
+
+If you only want to know whether there is one, use [`has_embedding`](@ref). To go through all of
+them, use [`foreach_embedding`](@ref). It uses the same list each time, so make a copy if you want
+to keep it:
+
+```@example submatch
+squares = Vector{Int}[]
+foreach_embedding(vertices -> push!(squares, copy(vertices)), square, host)
+squares
+```
+
+These functions also accept graphs from `Graphs.jl`.
 
 ```@docs
 has_embedding
@@ -63,21 +48,74 @@ count_embeddings
 foreach_embedding
 ```
 
-## Reusable patterns and zero-allocation hot loops
+## Induced and non-induced matching
 
-When matching the same pattern against many host graphs (for example, filtering a stream
-of generated graphs for forbidden induced subgraphs), precompile the pattern once with
-[`EmbeddingPattern`](@ref) and pass a task-owned [`EmbeddingWorkspace`](@ref) to
-[`has_embedding!`](@ref), [`find_embedding!`](@ref), [`count_embeddings!`](@ref), or
-[`foreach_embedding!`](@ref). On simple single-edge-color hosts up to 128 vertices,
-repeated calls after warmup allocate zero bytes for `has_embedding!`, `find_embedding!`,
-and `foreach_embedding!` (and only the returned `BigInt` for `count_embeddings!`):
+Does the host contain a ring of six vertices? It has all the edges of the ring, but there is also
+the edge across it. By default the match has to be induced, which means that
+such extra edges are not allowed:
 
 ```@example submatch
-pat = EmbeddingPattern(c4; induced=true)
-ews = EmbeddingWorkspace()
-has_embedding!(ews, pat, skeleton), count_embeddings!(ews, pat, skeleton)
+hexagon = ColoredGraph(6, ring)
+count_embeddings(hexagon, host)
 ```
+
+With `induced=false`, the host may have more edges than the pattern (a monomorphism):
+
+```@example submatch
+count_embeddings(hexagon, host; induced=false)
+```
+
+## Labeled and unlabeled counting
+
+You can place a square on another square in eight ways, by rotating and reflecting it. By default
+these count as one copy. With `labeled=true` they are counted separately, so we get 16 instead of
+2:
+
+```@example submatch
+count_embeddings(square, host; labeled=true)
+```
+
+Skipping the equivalent placements is called symmetry breaking [Grochow2007](@cite). It also makes the
+search faster.
+
+## Custom predicates
+
+Normally, a vertex of the pattern is only placed on a host vertex with the same color. You can
+replace this by a rule of your own. As an example, we give vertex 1 of the host the color 2, and
+look for squares that contain it:
+
+```@example submatch
+colored_host = ColoredGraph([2, 1, 1, 1, 1, 1], [ring; 2 => 5])
+corner_has_color_2(u, h) = u != 1 || vertex_color(colored_host, h) == 2
+
+count_embeddings(square, colored_host; vertex_relation=corner_has_color_2, labeled=true)
+```
+
+Vertex 1 of the square has to sit on the colored vertex, and the other vertices can be anywhere.
+There are two placements, one for each direction around the square. If you use your own rule for
+counting, pass `labeled=true`, because the symmetries of the pattern may not respect the rule.
+
+`edge_relation` does the same for edges. With `mandatory` and `forbidden` you say where single
+vertices must or must not go, and `max_matches` and `timeout` stop the search early.
+
+```@docs
+DefaultVertexRelation
+DefaultEdgeRelation
+```
+
+## Reusable patterns
+
+If you look for the same pattern in many graphs, prepare it first. The workspace keeps the memory of
+the search, so that it can be used again:
+
+```@example submatch
+pattern = EmbeddingPattern(square)
+workspace = EmbeddingWorkspace()
+count(g -> has_embedding!(workspace, pattern, g), generate_graphs(SimpleGraphs(6)))
+```
+
+So 49 of the 112 connected graphs with six vertices contain a square without extra edges. Use one
+workspace per task if you run this in parallel.
 
 ```@docs
 EmbeddingPattern
@@ -86,109 +124,4 @@ has_embedding!
 find_embedding!
 count_embeddings!
 foreach_embedding!
-```
-
-## Induced vs. edge-monomorphic matching
-
-Induced matching (`induced=true`, default) forbids extra host edges between matched vertices;
-edge-monomorphic matching (`induced=false`, matching VF2 substructure queries) permits extra
-chords. Because of the chord `(2, 5)`, a 6-cycle embeds in `skeleton` monomorphically but
-not as an induced subgraph:
-
-```@example submatch
-c6 = ColoredGraph(6, [1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 1])
-(
-    induced=count_embeddings(c6, skeleton; induced=true),
-    monomorphic=count_embeddings(c6, skeleton; induced=false),
-)
-```
-
-## Unlabeled symmetry breaking vs. labeled embeddings
-
-With `labeled=false` (default), Grochow–Kellis BSGS symmetry breaking [Grochow2007](@cite)
-from [`automorphism_group`](@ref) visits each unlabeled copy once, giving an exact
-``|\mathrm{Aut}(\text{pattern})|`` speedup on counting and unsatisfiable decision queries
-(see [From small clusters to an infinite lattice](../examples/nlce_frustrated_lattice.md)). Setting
-`labeled=true` enumerates all injective mappings:
-
-```@example submatch
-unlabeled = count_embeddings(c4, skeleton; labeled=false)
-labeled = count_embeddings(c4, skeleton; labeled=true)
-aut_order = Int(group_order(automorphism_group(c4)))
-unlabeled, labeled, labeled == aut_order * unlabeled
-```
-
-## Custom predicates, pins, and search limits
-
-When exact color equality is too rigid (for instance, non-transitive SMARTS-style wildcards
-like "color `1` or color `2`" or bond-order predicates), pass custom `vertex_relation(u, h)`
-and `edge_relation(u, v, hu, hv)` callbacks alongside optional `mandatory`, `forbidden`,
-`max_matches`, and `timeout` constraints.
-
-Here we match `c6` monomorphically into `host` so that vertex `1` accepts color `1` or `2`,
-vertices `2:6` require color `1`, alternating edges `(1, 2)`, `(3, 4)`, `(5, 6)` require
-bond color `2`, and vertex `1` is pinned to host vertex `1`:
-
-```@example submatch
-vcols = vertex_colors(host)
-bond_orders = zeros(Int, num_vertices(host), num_vertices(host))
-for e in edge_entries(host)
-    bond_orders[e.src, e.dst] = e.color
-    bond_orders[e.dst, e.src] = e.color
-end
-
-want_double(u, v) =
-    (u == 1 && v == 2) || (u == 2 && v == 1) ||
-    (u == 3 && v == 4) || (u == 4 && v == 3) ||
-    (u == 5 && v == 6) || (u == 6 && v == 5)
-
-vrel(u, h) = u == 1 ? (vcols[h] == 1 || vcols[h] == 2) : (vcols[h] == 1)
-erel(u, v, hu, hv) = bond_orders[hu, hv] == (want_double(u, v) ? 2 : 1)
-
-(
-    all_hits=count_embeddings(
-        c6, host; induced=false, labeled=true, vertex_relation=vrel, edge_relation=erel
-    ),
-    pinned=find_embedding(
-        c6,
-        host;
-        induced=false,
-        vertex_relation=vrel,
-        edge_relation=erel,
-        mandatory=[1 => 1],
-        forbidden=[2 => 6],
-    ),
-    capped=count_embeddings(
-        c6,
-        host;
-        induced=false,
-        labeled=true,
-        vertex_relation=vrel,
-        edge_relation=erel,
-        max_matches=2,
-        timeout=5.0,
-    ),
-)
-```
-
-```@docs
-DefaultVertexRelation
-DefaultEdgeRelation
-```
-
-## Working with `Graphs.jl` inputs
-
-All four verbs accept [`Graphs.AbstractGraph`](@extref) pairs (with optional vertex color
-vectors) when `Graphs.jl` is loaded, and [`GraphCombinationsAlg`](@ref) plugs directly into
-all nine `Graphs.Experimental` isomorphism and subgraph-isomorphism functions; see
-[Graphs and builders](@ref):
-
-```@example submatch
-using Graphs
-
-count_embeddings(cycle_graph(3), complete_graph(5)),
-has_embedding(path_graph(4), wheel_graph(6); induced=false),
-Graphs.Experimental.has_subgraphisomorph(
-    wheel_graph(6), path_graph(4), GraphCombinationsAlg()
-)
 ```

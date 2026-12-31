@@ -5,31 +5,29 @@ CollapsedDocStrings = true
 
 # Canonical forms and isomorphism
 
-Two labelings of the same graph are distinct values, yet represent the same isomorphism
-class. Canonical labeling assigns every vertex a canonical position that depends only on the
-graph structure and colors, sending every relabeling of a graph to the same
-[`canonical_form`](@ref). Comparing graphs then reduces to value equality, and canonical
-forms serve directly as dictionary keys.
-
-```@contents
-Pages = ["canonical_forms.md"]
-Depth = 2:3
-```
+Two graphs are isomorphic if they only differ in the numbering of their vertices. Comparing all
+numberings would take forever. Instead, we give every graph a standard numbering that does not
+depend on the one it came with. The result is its canonical form, and two graphs are isomorphic
+exactly when their canonical forms are equal.
 
 ## Canonical labeling
 
-Take the 6-cycle and a scrambled copy of it. Both canonicalize to the same graph, and
-reusing the [`Canonicalization`](@ref) result avoids a second search:
+We take a ring of six vertices, and the same ring with other numbers:
 
 ```@example canon
 using GraphCombinations
 
-cycle = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
-scrambled = relabel(cycle, [4, 1, 6, 3, 5, 2])
+ring = ColoredGraph(6, [i => mod1(i + 1, 6) for i in 1:6])
+renumbered = relabel(ring, [4, 1, 6, 3, 5, 2])
+canonical_form(ring) == canonical_form(renumbered)
+```
 
-c = canonicalize(scrambled)
-canonical_form(cycle) == canonical_form(scrambled, c),
-relabel(scrambled, canonical_permutation(c)) == canonical_form(scrambled, c)
+[`canonicalize`](@ref) does the actual work. Its result also knows the new numbering, so you can
+apply it yourself:
+
+```@example canon
+c = canonicalize(renumbered)
+relabel(renumbered, canonical_permutation(c)) == canonical_form(ring)
 ```
 
 ```@docs
@@ -41,17 +39,25 @@ canonical_permutation(::Canonicalization)
 canonical_rank(::Canonicalization, ::Integer)
 ```
 
-## Symmetry as a by-product
+## The number of symmetries
 
-The canonicalization search discovers the vertex automorphism group order at no extra cost.
-It counts vertex relabelings only; a multigraph [`symmetry_factor`](@ref) also accounts for
-parallel edges and undirected self-loop ends. Coloring one vertex of the 6-cycle breaks its
-12 symmetries down to the single reflection through that vertex:
+The search for the standard numbering also gives the order of the automorphism group, the number of
+symmetries. The ring
+has six rotations, and six more with a reflection:
 
 ```@example canon
-colored = ColoredGraph([2, 1, 1, 1, 1, 1], [i => mod1(i + 1, 6) for i in 1:6])
-group_order(c), group_order(canonicalize(colored))
+group_order(c)
 ```
+
+If one vertex gets its own color, only the reflection through this vertex is left, besides the
+identity:
+
+```@example canon
+marked = ColoredGraph([2, 1, 1, 1, 1, 1], [i => mod1(i + 1, 6) for i in 1:6])
+group_order(canonicalize(marked))
+```
+
+[Automorphism groups](@ref) shows how to get the symmetries themselves.
 
 ```@docs
 group_order
@@ -60,16 +66,15 @@ has_trivial_automorphisms
 
 ## Canonical hashing
 
-When deduplicating graphs in large hash tables or streaming loops, materializing a relabeled
-[`canonical_form`](@ref) allocates a new graph on every call. [`canonical_hash128`](@ref)
-and [`canonical_hash128!`](@ref) hash the canonical representation directly into a `UInt128`
-digest without building a new graph. Both accept [`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) and
-[`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) directly, and [`canonical_hash128!`](@ref) allocates `0 B`
-on warmed calls (see [Common patterns in a large network](../examples/high_throughput_hashing.md)):
+To find duplicates among many graphs you do not have to store the canonical forms. A hash of 128
+bits is enough in practice, and it is faster because no new graph is made:
 
 ```@example canon
-canonical_hash128(cycle) == canonical_hash128(scrambled)
+canonical_hash128(ring) == canonical_hash128(renumbered)
 ```
+
+[Common patterns in a large network](../examples/high_throughput_hashing.md) uses this to sort many
+small graphs.
 
 ```@docs
 canonical_hash128
@@ -78,14 +83,17 @@ canonical_hash128!
 
 ## Isomorphism
 
-Use [`is_isomorphic`](@ref) for a boolean equivalence check and [`isomorphism`](@ref) when
-you also need an explicit witness permutation; use their `!` workspace counterparts in hot
-loops. For embedding a smaller pattern inside a larger host graph, see
-[Subgraph matching](@ref).
+If you only want to compare two graphs, use [`is_isomorphic`](@ref):
 
 ```@example canon
-ok, p = isomorphism(cycle, scrambled)
-is_isomorphic(cycle, colored), ok && relabel(cycle, p) == scrambled
+is_isomorphic(ring, marked)
+```
+
+[`isomorphism`](@ref) also tells you how to renumber the first graph to get the second one:
+
+```@example canon
+same, numbering = isomorphism(ring, renumbered)
+relabel(ring, numbering) == renumbered
 ```
 
 ```@docs
@@ -95,22 +103,33 @@ isomorphism
 isomorphism!
 ```
 
-## Dynamic canonicalization and incremental edits
+## Dynamic canonicalization
 
-When a local search, branch-and-bound solver, or Markov-chain sampler modifies a graph one
-edge or color at a time, [`DynamicCanonicalState`](@ref) maintains canonical state
-incrementally with ``O(1)`` rollback via [`checkpoint!`](@ref) and [`rollback!`](@ref),
-surviving automorphisms, edge stabilizers, orbit-reduced proposals, and exact multigraph
-symmetry-factor ratios:
+In a simulation or a search you often add an edge, look at the result, and go back. A
+[`DynamicCanonicalState`](@ref) remembers what it already knows, so going back is immediate. We add
+a bond across the ring:
 
 ```@example canon
-st = DynamicCanonicalState(cycle)
-ratio = symmetry_factor_ratio(st, 1, 4)
-mark = checkpoint!(st)
-insert_edge!(st, 1, 4)
-after_order = group_order(canonicalize!(st))
-rollback!(st, mark)
-ratio, after_order, group_order(canonicalize!(st))
+state = DynamicCanonicalState(ring)
+group_order(canonicalize!(state))
+```
+
+```@example canon
+before = checkpoint!(state)
+insert_edge!(state, 1, 4)
+group_order(canonicalize!(state))
+```
+
+```@example canon
+rollback!(state, before)
+group_order(canonicalize!(state))
+```
+
+[`symmetry_factor_ratio`](@ref) tells how the symmetry factor would change, without changing the
+graph:
+
+```@example canon
+symmetry_factor_ratio(state, 1, 4)
 ```
 
 ```@docs
@@ -127,18 +146,19 @@ symmetry_factor_ratio
 equivalent_edge_orbit
 ```
 
-## Two-tier lazy canonical cache
+## Canonical cache
 
-When most graphs in a workload are distinct, [`CanonicalCache`](@ref) avoids running exact
-canonicalization on every lookup by indexing entries first with an ``O(n + m)`` 1-WL
-color-refinement signature and canonicalizing lazily on bucket collisions:
+A [`CanonicalCache`](@ref) is a dictionary in which isomorphic graphs are the same key:
 
 ```@example canon
 cache = CanonicalCache(ColoredGraph, String)
-cache[cycle] = "C6"
-cache[colored] = "colored C6"
-cache[scrambled], cache_stats(cache)
+cache[ring] = "ring"
+cache[marked] = "ring with a marked vertex"
+cache[renumbered]
 ```
+
+It compares graphs by color refinement (1-WL) first, which is fast, and only computes the canonical
+form if this cannot tell them apart. This pays off if most of your graphs are different.
 
 ```@docs
 CanonicalCache
@@ -146,12 +166,9 @@ CacheStats
 cache_stats
 ```
 
-## Automatic differentiation (`ChainRulesCore.jl`)
+## Automatic differentiation
 
-When `ChainRulesCore.jl` is loaded, all discrete canonicalization, isomorphism,
-automorphism, BSGS, double-coset, subgraph-matching, generation, constraint, and
-dynamic-state queries are marked with `ChainRulesCore.@non_differentiable`. Reverse-mode
-automatic differentiation backends therefore treat discrete graph structure as constant
-without differentiating through search internals, while continuous operations built on top
-(such as [`project_invariant`](@ref) and numeric [`AbstractTransport`](@ref) weights) remain
-end-to-end differentiable.
+A canonical form has no derivative. If you load `ChainRulesCore.jl`, the functions that compare,
+search or generate graphs are marked as not differentiable, so automatic differentiation treats
+their results as constants. [`project_invariant`](@ref) and your own numeric weights can still be
+differentiated.

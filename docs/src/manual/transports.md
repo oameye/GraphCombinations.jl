@@ -5,27 +5,22 @@ CollapsedDocStrings = true
 
 # Weights and transports
 
-Every generated class carries a weight, by default the number of labeled pairings of edge
-ends that produce it. Custom transports attach algebraic weights, signs, or monotone online
-pruning rules directly to the generation traversal.
-
-```@contents
-Pages = ["transports.md"]
-Depth = 2:3
-```
+When you generate graphs with given degrees or ports, every result has a weight. It counts in how
+many ways you can connect the ends of the edges to get this graph. In physics these are the Wick
+contractions. You can also replace the count by a weight of your own, which is what a transport is
+for.
 
 ## Symmetry factors
 
-For undirected degree problems, dividing the total labeled pairing count
-([`combinatoric_factor`](@ref)) by a class weight gives its multigraph
-[`symmetry_factor`](@ref), accounting for vertex automorphisms, parallel edges, and
-undirected loop ends:
+The weight and the symmetry factor of a graph carry the same information. Their product is the number
+of all ways to connect the ends, [`combinatoric_factor`](@ref). We take the graphs with two external
+points and two vertices of degree 4:
 
 ```@example weights
 using GraphCombinations
 
-p = DegreeHistogram([2, 0, 0, 2])
-[symmetry_factor(p, r) for r in generate_graphs(p)]
+problem = DegreeHistogram([2, 0, 0, 2])
+[symmetry_factor(problem, r) for r in generate_graphs(problem)]
 ```
 
 ```@docs
@@ -33,50 +28,50 @@ combinatoric_factor(::DegreeSequence)
 symmetry_factor
 ```
 
-## Transports
+## Pruning
 
-A [`PortMatching`](@ref) accepts a transport subtype of [`AbstractTransport`](@ref) that
-maps a parent weight to each child contribution as edges are added. Contributions landing on
-the same canonical state are summed, and states whose weights cancel are discarded.
-
-Giving every edge a factor ``-1`` and forbidding self-loops leaves only the 3-cycle among
-the three classes of the three-vertex matching in [Generating graphs](@ref):
+We continue with the three vertices from [Generating graphs](@ref), with one arrow starting and one
+ending at each. Suppose that we do not want loops. We write a rule that looks at every new edge
+and says whether to keep it:
 
 ```@example weights
-using GraphCombinations:
-    AbstractTransport,
-    PrunedMultiplicities,
-    MatchingSigns,
-    transport_weight,
-    keep,
-    generation_statistics
+using GraphCombinations: PrunedMultiplicities
 
-struct SignedNoLoops <: AbstractTransport{Int} end
-GraphCombinations.transport_weight(
-    ::SignedNoLoops, parent::Int, multiplicity::Int, _, _, _, _
-) = -parent * multiplicity
-GraphCombinations.keep(::SignedNoLoops, _, edge) = edge.source != edge.target
-
-m = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
-[
-    (r.weight, r.graph) for
-    r in generate_graphs(m; connectivity=AnyConnectivity, transport=SignedNoLoops())
-]
-```
-
-When a rule only prunes edges without changing weights, wrapping it in
-[`PrunedMultiplicities`](@ref) keeps the fast multiplicity traversal:
-
-```@example weights
 struct NoLoops end
-GraphCombinations.keep(::NoLoops, _, edge) = edge.source != edge.target
+GraphCombinations.keep(::NoLoops, state, edge) = edge.source != edge.target
 
-[
-    (r.weight, r.graph) for r in generate_graphs(
-        m; connectivity=AnyConnectivity, transport=PrunedMultiplicities(NoLoops())
-    )
-]
+ports = PortMatching(ones(Int, 3, 1), ones(Int, 3, 1))
+results = generate_graphs(
+    ports; connectivity=AnyConnectivity, transport=PrunedMultiplicities(NoLoops())
+)
+[(r.weight, r.graph) for r in results]
 ```
+
+Only the ring is left. The graphs with loops were never built, which saves time compared to removing
+them at the end. This only works for monotone rules, where a rejected graph stays bad when more edges are added.
+
+## Custom weights
+
+To change the weight itself, define a subtype of [`AbstractTransport`](@ref) and a method of
+[`transport_weight`](@ref). It is called for each new edge, with the weight so far and the number of
+ports the edge could have gone to. The ordinary weight is their product. Here every edge gives an
+extra minus sign:
+
+```@example weights
+using GraphCombinations: AbstractTransport
+
+struct MinusPerEdge <: AbstractTransport{Int} end
+function GraphCombinations.transport_weight(
+    ::MinusPerEdge, weight, choices, edge, raw_child, canonical_child, witness
+)
+    return -weight * choices
+end
+
+results = generate_graphs(ports; connectivity=AnyConnectivity, transport=MinusPerEdge())
+[r.weight for r in results]
+```
+
+If the weights of a graph add up to zero, it is left out.
 
 ```@docs
 AbstractTransport
@@ -89,18 +84,19 @@ keep
 
 ## Signed matchings
 
-[`MatchingSigns`](@ref) weights every labeled bijection between ordered source and target
-ports by its permutation parity ``\operatorname{sgn}(\sigma)``, canceling classes whose
-signed matchings sum to zero. On two vertices with one source and one target port each, the
-2-cycle and the pair of loops carry opposite signs:
+For fermions, exchanging two of them gives a minus sign. [`MatchingSigns`](@ref) counts each way to
+connect the ports with the sign of its permutation. For two vertices, the two loops get a plus and
+the ring gets a minus:
 
 ```@example weights
-c = PortMatching(reshape([1, 1], 2, 1), reshape([1, 1], 2, 1))
-[
-    (r.weight, r.graph) for
-    r in generate_graphs(c; connectivity=AnyConnectivity, transport=MatchingSigns(c))
-]
+using GraphCombinations: MatchingSigns
+
+two = PortMatching(ones(Int, 2, 1), ones(Int, 2, 1))
+results = generate_graphs(two; connectivity=AnyConnectivity, transport=MatchingSigns(two))
+[(r.weight, r.graph) for r in results]
 ```
+
+[Fermions on the Keldysh contour](../examples/keldysh_fermionic_diagrams.md) uses these signs.
 
 ```@docs
 MatchingSigns
@@ -109,17 +105,11 @@ PfaffianSigns
 PrunedPfaffianSigns
 ```
 
-## Writing a transport
+## What a transport can see
 
-A custom transport receives read-only views of the partial matching
-([`ColoredPortState`](@ref) and [`ColoredPortEdge`](@ref)) along with the
-[`PortRelabeling`](@ref) mapping the raw child state to its canonical representative. Every
-generated result also exposes its canonical [`ColoredPortEdge`](@ref) list via
-`r.port_edges`:
-
-```@example weights
-first(generate_graphs(m; connectivity=AnyConnectivity)).port_edges
-```
+The rules above only looked at the new edge. A transport can also look at the graph built so far and
+at the way its vertices were renumbered. You need this if your weight depends on the order of the
+ports. The types and functions for it are:
 
 ```@docs
 ColoredPortEdge
@@ -136,13 +126,16 @@ canonical_permutation(::PortRelabeling)
 
 ## Inspecting the traversal
 
-Use [`generation_statistics`](@ref) to measure how many canonicalization calls and transitions a
-pruning transport eliminated:
+[`generation_statistics`](@ref) shows how much work a rule saves:
 
 ```@example weights
-_, plain = generation_statistics(m; connectivity=AnyConnectivity)
-_, pruned = generation_statistics(m; connectivity=AnyConnectivity, transport=SignedNoLoops())
-plain.canonicalization_calls, pruned.canonicalization_calls, pruned.pruned_transitions
+using GraphCombinations: generation_statistics
+
+_, all_graphs = generation_statistics(ports; connectivity=AnyConnectivity)
+_, without_loops = generation_statistics(
+    ports; connectivity=AnyConnectivity, transport=PrunedMultiplicities(NoLoops())
+)
+all_graphs.canonicalization_calls, without_loops.canonicalization_calls
 ```
 
 ```@docs

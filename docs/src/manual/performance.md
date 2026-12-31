@@ -1,86 +1,81 @@
 ```@meta
 CurrentModule = GraphCombinations
+CollapsedDocStrings = true
 ```
 
 # Workspaces and performance
 
-Graph-generation and graph-mining loops canonicalize millions of small or medium graphs,
-where allocating search buffers and intermediate graphs dominates runtime. The package
-separates reusable storage ([`CanonicalizationWorkspace`](@ref)) from graph input
-([`GraphBuilder`](@ref), [`ColoredGraph`](@ref), or direct [`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) /
-[`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) inputs).
+For a few graphs you can skip this page. If you have millions of small graphs, asking for new
+memory each time makes your program slow, and you can avoid that.
 
-```@contents
-Pages = ["performance.md"]
-Depth = 2:3
-```
+## Zero-allocation loops
 
-## Zero-allocation workspace loops
-
-Refilling one [`GraphBuilder`](@ref) and reusing one [`CanonicalizationWorkspace`](@ref)
-sizes the internal buffers on the first call and allocates nothing afterward:
+A [`CanonicalizationWorkspace`](@ref) holds the memory of the search, and a [`GraphBuilder`](@ref)
+holds the graph. You make both once and use them for all graphs:
 
 ```@example perf
 using GraphCombinations
 
-ws = CanonicalizationWorkspace()
-b = GraphBuilder{ColoredGraph}()
+workspace = CanonicalizationWorkspace()
+builder = GraphBuilder{ColoredGraph}()
 
-function load!(b)
-    empty!(b)
-    foreach(color -> push_vertex!(b, color), (1, 2, 3, 3))
-    foreach(edge -> push!(b, edge), (1 => 3, 2 => 4, 3 => 4, 3 => 4, 3 => 4))
-    return b
+function canonicalize_ring!(workspace, builder, n)
+    empty!(builder)
+    for _ in 1:n
+        push_vertex!(builder)
+    end
+    for i in 1:n
+        push!(builder, i => mod1(i + 1, n))
+    end
+    return canonicalize!(workspace, builder)
 end
 
-allocations(ws, b) = @allocated canonicalize!(ws, load!(b))
-allocations(ws, b)
-allocations(ws, b)
+group_order(canonicalize_ring!(workspace, builder, 6))
 ```
 
-The returned [`Canonicalization`](@ref) aliases workspace storage, so extract any data you
-need before the next mutating call:
+The first call sets up the memory. After that, no new memory is needed:
 
 ```@example perf
-c = canonicalize!(ws, load!(b))
-group_order(Int, c), canonical_form(b, c) == canonical_form(ColoredGraph(b))
+count_bytes(workspace, builder) = @allocated canonicalize_ring!(workspace, builder, 6)
+count_bytes(workspace, builder)
+count_bytes(workspace, builder)
 ```
 
-All six `!` workspace verbs ([`canonicalize!`](@ref), [`automorphism_group!`](@ref),
-[`canonicalize_with_group!`](@ref), [`canonical_hash128!`](@ref), [`is_isomorphic!`](@ref),
-and [`isomorphism!`](@ref)) achieve `0 B` warmed allocations across both colored multigraphs
-and direct [`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) / [`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph) inputs.
-Workspaces are single-threaded and inexpensive to create, so parallel loops allocate one
-workspace per task (see
-[Common patterns in a large network](../examples/high_throughput_hashing.md)).
+There are two things to know:
+
+- The result lives in the workspace, and the next call overwrites it. Take out what you need first.
+- A workspace belongs to one task. If you run in parallel, make one for each task, as in
+  [Common patterns in a large network](../examples/high_throughput_hashing.md).
+
+The other functions that use this workspace also end in `!` and work in the same way, for example
+[`canonical_hash128!`](@ref) and [`is_isomorphic!`](@ref). They also accept a
+[`Graphs.SimpleGraph`](@extref Graphs.SimpleGraphs.SimpleGraph) or
+[`Graphs.SimpleDiGraph`](@extref Graphs.SimpleGraphs.SimpleDiGraph).
 
 ```@docs
 CanonicalizationWorkspace
 canonicalize!
 ```
 
-## Automatic solver dispatch
+## Choosing the algorithm
 
-Canonicalization and automorphism queries dispatch automatically using only isomorphism
-invariants (connected components, tree/cycle structure, twin modules, degree profile,
-multiplicity, and graph size), so kernel choice never affects canonicity:
+You do not have to choose an algorithm. The package looks at the graph and picks one:
 
-- Disconnected graphs split into connected components first.
-- Simple trees and cycles use ``O(n)`` exact structural kernels [Aho1974, Booth1980](@cite).
-- Sparse graphs apply exact canonical-safe preprocessing (twin-module quotienting
-  [Anders2023](@cite), 2-core leaf peeling, and singleton stripping) before search.
-- Dense and moderate graphs run on packed bitset refinement kernels, while larger or
-  multi-edged graphs use a sparse individualization-refinement engine with component
-  recursion and dynamic Schreier–Sims pruning
-  [McKay2014, Junttila2007, Junttila2011, Anders2021, Seress2003](@cite).
+- A graph with several separate parts is split, and each part is solved on its own.
+- Trees and rings have fast methods of their own [Aho1974, Booth1980](@cite).
+- Large sparse graphs are made smaller first, for example by reducing them to their 2-core and merging
+  twins, vertices with the same neighbors [Anders2023](@cite).
+- What is left goes to an individualization-refinement search, which uses the symmetries it finds to
+  skip equivalent branches [McKay2014, Junttila2007, Junttila2011, Anders2021](@cite).
 
-Workspace memory scales as ``O(n + m)`` with actual search depth rather than ``O(n^2)``,
-with sub-workspaces allocated lazily on first use.
-
-## C-ABI and native solver benchmarks
-
-The repository also ships a standalone `--trim=safe` C-ABI shared library (`cabi/`, built
-with `make cabi`) for C, C++, Python, and Rust callers, and a reproducible 8-solver
-benchmark harness (`benchmarks/solver_suite/`) generating Dolan–Moré profiles against
-natively compiled `nauty`, `Traces`, `bliss`, `dejavu`, and `sassy`. See
+The choice depends only on the graph and not on its numbering, so it never changes the
+result. For timings, see
 [Comparison with nauty, Traces, bliss, dejavu, and sassy](@ref).
+
+## Standalone binaries and other languages
+
+The package is trimmable: `juliac` can compile a program that uses it with `--trim=safe`, which leaves
+out all code that is not needed. The tests check this for the public functions whenever the code changes.
+
+In the same way you can build a shared library and call it from C, C++, Python or Rust. The folder
+`cabi/` in the repository contains the code, and `make cabi` builds it.
