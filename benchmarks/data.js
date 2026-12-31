@@ -1,224 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798731648706,
+  "lastUpdate": 1798732851831,
   "repoUrl": "https://github.com/oameye/GraphCombinations.jl",
   "entries": {
     "Benchmark Results": [
-      {
-        "commit": {
-          "author": {
-            "email": "orjan.ameye@hotmail.com",
-            "name": "Orjan Ameye",
-            "username": "oameye"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": true,
-          "id": "946e8c3fddb86f68696ea879f7c4394fede7c928",
-          "message": "perf: add partition-aware canonical keys (#94)",
-          "timestamp": "2026-09-11T08:04:25+02:00",
-          "tree_id": "f761ce13fd6f71f2900c9bdd6d1517c814033beb",
-          "url": "https://github.com/oameye/GraphCombinations.jl/commit/946e8c3fddb86f68696ea879f7c4394fede7c928"
-        },
-        "date": 1789106987631,
-        "tool": "julia",
-        "benches": [
-          {
-            "name": "Canonical form/2 internal vertices/in-place",
-            "value": 199.83475177304965,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=512\nallocs=4\nparams={\"evals\":705,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/3 internal vertices/in-place",
-            "value": 367.3860465116279,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=608\nallocs=4\nparams={\"evals\":215,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/4 internal vertices/in-place",
-            "value": 1500.35,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=720\nallocs=4\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/5 internal vertices/in-place",
-            "value": 25808.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=29376\nallocs=123\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/4 internal vertices, mixed valence/in-place",
-            "value": 1233.3,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=624\nallocs=4\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/5 internal vertices/partition key",
-            "value": 4896.357142857143,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=11920\nallocs=142\nparams={\"evals\":7,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/4 internal vertices, mixed valence/partition key",
-            "value": 3653.125,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=8960\nallocs=110\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/5 internal vertices, symmetric/partition key",
-            "value": 3248.625,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=7680\nallocs=77\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/2 internal vertices/reference",
-            "value": 1486.8,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=3744\nallocs=38\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/3 internal vertices/reference",
-            "value": 3620.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=9008\nallocs=83\nparams={\"evals\":8,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/4 internal vertices/reference",
-            "value": 14206,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=34352\nallocs=282\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/5 internal vertices/reference",
-            "value": 80771,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=201296\nallocs=1458\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/2 internal vertices/scratch",
-            "value": 940.2786885245902,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=2224\nallocs=27\nparams={\"evals\":61,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/3 internal vertices/scratch",
-            "value": 1739.3,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=3808\nallocs=48\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/4 internal vertices/scratch",
-            "value": 5774.166666666667,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=11520\nallocs=139\nparams={\"evals\":6,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/5 internal vertices/scratch",
-            "value": 36478,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=78656\nallocs=739\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/2 loops/direct",
-            "value": 12463,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=22384\nallocs=344\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/3 loops/direct",
-            "value": 111729,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=178544\nallocs=2402\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/4 loops/direct",
-            "value": 3098195,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=2614368\nallocs=30055\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/5 loops/direct",
-            "value": 140653435,
-            "unit": "ns",
-            "extra": "gctime=14859488.5\nmemory=255484080\nallocs=3016893\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Labeled candidate count/2 loops",
-            "value": 1369.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=2336\nallocs=21\nparams={\"evals\":10,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Labeled candidate count/3 loops",
-            "value": 10570,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=17648\nallocs=106\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Labeled candidate count/4 loops",
-            "value": 160735.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=277264\nallocs=1337\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Labeled candidate count/5 loops",
-            "value": 4337121.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=6349696\nallocs=26462\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/2 loops/production",
-            "value": 12774,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=22480\nallocs=345\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/3 loops/production",
-            "value": 112625.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=178640\nallocs=2403\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Reference pipeline, 2 loops/Wick pairings, cached",
-            "value": 230,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=192\nallocs=4\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Reference pipeline, 2 loops/Wick pairings, cold",
-            "value": 99736,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=336528\nallocs=3021\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/2 loops/production, single evaluation",
-            "value": 12544,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=22480\nallocs=345\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Canonical form/2 internal vertices/production",
-            "value": 197.7124087591241,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=512\nallocs=4\nparams={\"evals\":685,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Reference pipeline, 2 loops/connected filter",
-            "value": 475279.5,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=1114752\nallocs=13755\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          },
-          {
-            "name": "Feynman graph generation/Reference pipeline, 2 loops/isomorphism reduction",
-            "value": 210013,
-            "unit": "ns",
-            "extra": "gctime=0\nmemory=393856\nallocs=3077\nparams={\"evals\":1,\"evals_set\":false,\"gcsample\":false,\"gctrial\":true,\"memory_tolerance\":0.01,\"overhead\":0,\"samples\":10000,\"seconds\":10,\"time_tolerance\":0.05}"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -66376,6 +66160,496 @@ window.BENCHMARK_DATA = {
           {
             "name": "Typed multigraph generation/Generate: loopless n5/production",
             "value": 17902.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=67288\nallocs=681\ncpu=Intel(R) Xeon(R) 6975P-C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Orjan Ameye",
+            "username": "oameye",
+            "email": "orjan.ameye@hotmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "7989179388827d59ffeab679a295b269a4a2d67c",
+          "message": "docs: draw more graphs in the examples (v0.9.4) (#363)\n\n* docs: draw more graphs in the examples\n\n* chore: release v0.9.4",
+          "timestamp": "2026-12-31T15:57:17Z",
+          "url": "https://github.com/oameye/GraphCombinations.jl/commit/7989179388827d59ffeab679a295b269a4a2d67c"
+        },
+        "date": 1798732849278,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "Automorphism group/automorphism_group!/K_256 (dense twins)",
+            "value": 160757.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Automorphism group/automorphism_group!/bintree-4095 (O(n) tree)",
+            "value": 262961.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Automorphism group/automorphism_group!/hadamard-64",
+            "value": 217656,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Automorphism group/automorphism_group!/mz-20",
+            "value": 136529,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Automorphism group/automorphism_group!/paley-101",
+            "value": 29320.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Automorphism group/canonicalize_with_group!/rook-12",
+            "value": 92563,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/bsgs/Aut(Petersen)",
+            "value": 9599,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=12288\nallocs=173\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/bsgs/S_5 wr S_12 (n=60)",
+            "value": 5156550,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=214440\nallocs=1147\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/bsgs/S_5 wr S_20 (n=100)",
+            "value": 19288867.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=772808\nallocs=1915\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/double_coset_canonicalize/S_6 antisymmetric",
+            "value": 5586.214285714286,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=15096\nallocs=255\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/double_coset_canonicalize/S_6 vanishing",
+            "value": 4369.8125,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=13624\nallocs=226\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/project_invariant/Aut(Petersen) 10x10 matrix",
+            "value": 1282.1,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=4144\nallocs=25\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/rand!/S_5 wr S_12",
+            "value": 30694.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/setwise_pair_stabilizer/S_5 wr S_12 (1,2)",
+            "value": 85920.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=314208\nallocs=808\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "BSGS and double-coset/stabilizer/S_5 wr S_12 pt=1",
+            "value": 14585.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=65856\nallocs=211\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Dense (>512)/paley-733",
+            "value": 1529397.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed128/K_128 (dense twins)",
+            "value": 53408.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed128/K_64_64 (dense twins)",
+            "value": 27662,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed128/paley-101",
+            "value": 21661.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed128/sts-21 (trace-abort SRG)",
+            "value": 20725,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed256/hadamard-64 (n=256)",
+            "value": 189771.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed256/latin-brk-12 (trace-abort SRG)",
+            "value": 926942,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed256/random-di-200 (directed)",
+            "value": 25978.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed256/rook-12 (n=144)",
+            "value": 79827.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed512/K_512 (dense twins)",
+            "value": 973994,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed512/paley-313",
+            "value": 258311,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed64/GraphBuilder-48",
+            "value": 9455.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed64/edge-colored-32",
+            "value": 4117.785714285714,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Packed64/petersen (n=10)",
+            "value": 1745.65,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Sparse/cfi-rigid-p20 (n=280)",
+            "value": 90604,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Sparse/grid-25x25 (n=625)",
+            "value": 69754,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Sparse/mz-20 (n=400)",
+            "value": 122112.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Sparse/mz-aug-20 (2-core peel)",
+            "value": 146223,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Canonicalization kernels/Structural O(n)/bintree-4095",
+            "value": 104428.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Colored port generation/order 4/production",
+            "value": 7467151,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=279888\nallocs=3285\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Colored port generation/order 5/production",
+            "value": 87676560.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1015744\nallocs=14570\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Connectivity/prism64/is_2edge_connected",
+            "value": 2393.3500000000004,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=13056\nallocs=44\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Connectivity/prism64/is_3edge_connected",
+            "value": 2632.4444444444443,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=14144\nallocs=45\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Connectivity/prism64/is_bridge_free",
+            "value": 3134.8888888888887,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=14880\nallocs=49\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed canonicalization/directed cycle n=16/public warmed",
+            "value": 712.3854166666667,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed canonicalization/disconnected colored/public warmed",
+            "value": 329.3065217391304,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed canonicalization/loops and multiplicity/public warmed",
+            "value": 367.1903669724771,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed canonicalization/many small unresolved cells/public warmed",
+            "value": 740.0330882352941,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/asymmetric-24/public",
+            "value": 537.8403141361257,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/cycle-31/public",
+            "value": 2229.8888888888887,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/directed-c7x4/public",
+            "value": 909.1444444444444,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/hypercube-5/public",
+            "value": 3954.75,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/k6-6/public",
+            "value": 2588.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Directed hard corpus/triangular-6/public",
+            "value": 3810.625,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Dynamic canonicalization and cache/CanonicalCache/promoted 1-WL lookup (Shrikhande)",
+            "value": 6883,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Dynamic canonicalization and cache/DynamicCanonicalState/dirty edit + canonicalize! (n=64)",
+            "value": 5372.833333333333,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Dynamic canonicalization and cache/DynamicCanonicalState/symmetry_factor_ratio (n=32)",
+            "value": 2163.8999999999996,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=624\nallocs=24\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Feynman graph generation/2 loops/production",
+            "value": 27932,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=69176\nallocs=737\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Feynman graph generation/3 loops/production",
+            "value": 143736,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=143616\nallocs=1152\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Feynman graph generation/4 loops/production",
+            "value": 1362001,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=199328\nallocs=2186\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Feynman graph generation/5 loops/production",
+            "value": 12436898,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=438688\nallocs=7223\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/GraphsExt/canonicalize! SimpleGraph n=64",
+            "value": 4388.285714285714,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/canonical_hash128!/GraphBuilder-48",
+            "value": 12016,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/canonical_hash128!/paley-101",
+            "value": 107236.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/is_isomorphic!/Rook4 vs Shrikhande (1-WL collision)",
+            "value": 8282,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/is_isomorphic!/rook-12 isomorphic",
+            "value": 293250,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Hashing and isomorphism/isomorphism!/rook-12 witness",
+            "value": 291068.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=0\nallocs=0\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/BipartiteGraphs/4x4",
+            "value": 327198,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=387584\nallocs=4949\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/Constrained/3-regular n=6 2-edge-connected",
+            "value": 350259.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=150752\nallocs=1094\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/DegreeSequence/2-regular n=6",
+            "value": 19849,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=68592\nallocs=685\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/MatchingSigns/order 2 signed port matching",
+            "value": 1595.7,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=4224\nallocs=94\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/Multigraphs/n=4 edges=5 mult<=2",
+            "value": 22840.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=82456\nallocs=1064\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/SimpleGraphs/n=7",
+            "value": 1956717.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1654376\nallocs=22815\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "McKay CCP generation/Streaming (threaded)/foreach_graph SimpleGraphs(7)",
+            "value": 1395171,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=1642640\nallocs=23985\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Subgraph embeddings/directed induced/C_3 in circulant-20",
+            "value": 7590.416666666666,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=29664\nallocs=534\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Subgraph embeddings/edge-monomorphic/K_3 in K_10",
+            "value": 8863.875,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=31520\nallocs=604\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Subgraph embeddings/induced/C_4 in cubic-20",
+            "value": 8769.125,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=32352\nallocs=615\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Subgraph embeddings/induced/C_5 in Petersen",
+            "value": 8768.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=31680\nallocs=629\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: bipartite n8/production",
+            "value": 26529,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=71080\nallocs=708\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: colored n6/production",
+            "value": 51049.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=71096\nallocs=735\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: fixed species n6/production",
+            "value": 137983.5,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=136664\nallocs=981\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: identity group n6/production",
+            "value": 679072,
+            "unit": "ns",
+            "extra": "gctime=0.0\nmemory=139000\nallocs=1853\ncpu=Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "Typed multigraph generation/Generate: loopless n5/production",
+            "value": 18561,
             "unit": "ns",
             "extra": "gctime=0.0\nmemory=67288\nallocs=681\ncpu=Intel(R) Xeon(R) 6975P-C"
           }
